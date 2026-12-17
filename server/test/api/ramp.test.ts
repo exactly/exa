@@ -152,6 +152,7 @@ describe("ramp api", () => {
     it("returns providers info", async () => {
       vi.spyOn(manteca, "getProvider").mockResolvedValue({
         onramp: { currencies: ["ARS", "USD"] },
+        offramp: { currencies: ["ARS"] },
         status: "NOT_STARTED",
       });
       vi.spyOn(bridge, "getProvider").mockResolvedValue({
@@ -160,7 +161,10 @@ describe("ramp api", () => {
         status: "NOT_AVAILABLE",
       });
 
-      const response = await appClient.index.$get({ query: {} }, { headers: { "test-credential-id": "ramp-test" } });
+      const response = await appClient.index.$get(
+        { query: { offramp: "manteca" } },
+        { headers: { "test-credential-id": "ramp-test" } },
+      );
 
       expect(response.status).toBe(200);
       const json = await response.json();
@@ -168,6 +172,7 @@ describe("ramp api", () => {
         manteca: {
           provider: "manteca",
           onramp: { currencies: ["ARS", "USD"] },
+          offramp: { currencies: ["ARS"] },
           status: "NOT_STARTED",
         },
         bridge: {
@@ -192,7 +197,12 @@ describe("ramp api", () => {
       expect(response.status).toBe(200);
       const json = await response.json();
       expect(json).toStrictEqual({
-        manteca: { provider: "manteca", onramp: { currencies: [] }, status: "NOT_AVAILABLE" },
+        manteca: {
+          provider: "manteca",
+          onramp: { currencies: [] },
+          offramp: { currencies: [] },
+          status: "NOT_AVAILABLE",
+        },
         bridge: {
           provider: "bridge",
           onramp: { currencies: [] },
@@ -205,16 +215,25 @@ describe("ramp api", () => {
     it("returns NOT_AVAILABLE when bridge provider fails", async () => {
       vi.spyOn(manteca, "getProvider").mockResolvedValue({
         onramp: { currencies: ["ARS"] },
+        offramp: { currencies: ["ARS"] },
         status: "ACTIVE",
       });
       vi.spyOn(bridge, "getProvider").mockRejectedValue(new Error("bridge error"));
 
-      const response = await appClient.index.$get({ query: {} }, { headers: { "test-credential-id": "ramp-test" } });
+      const response = await appClient.index.$get(
+        { query: { offramp: "manteca" } },
+        { headers: { "test-credential-id": "ramp-test" } },
+      );
 
       expect(response.status).toBe(200);
       const json = await response.json();
       expect(json).toStrictEqual({
-        manteca: { provider: "manteca", onramp: { currencies: ["ARS"] }, status: "ACTIVE" },
+        manteca: {
+          provider: "manteca",
+          onramp: { currencies: ["ARS"] },
+          offramp: { currencies: ["ARS"] },
+          status: "ACTIVE",
+        },
         bridge: {
           provider: "bridge",
           onramp: { currencies: [] },
@@ -223,6 +242,40 @@ describe("ramp api", () => {
         },
       });
     });
+
+    it.each([{}, { offramp: "bridge" } as unknown as { offramp: "manteca" }])(
+      "hides manteca offramp currencies with query %o",
+      async (query) => {
+        vi.spyOn(manteca, "getProvider").mockResolvedValue({
+          onramp: { currencies: ["ARS"] },
+          offramp: { currencies: ["ARS"] },
+          status: "ACTIVE",
+        });
+        vi.spyOn(bridge, "getProvider").mockResolvedValue({
+          onramp: { currencies: [] },
+          offramp: { currencies: [] },
+          status: "NOT_AVAILABLE",
+        });
+
+        const response = await appClient.index.$get({ query }, { headers: { "test-credential-id": "ramp-test" } });
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual({
+          manteca: {
+            provider: "manteca",
+            onramp: { currencies: ["ARS"] },
+            offramp: { currencies: [] },
+            status: "ACTIVE",
+          },
+          bridge: {
+            provider: "bridge",
+            onramp: { currencies: [] },
+            offramp: { currencies: [] },
+            status: "NOT_AVAILABLE",
+          },
+        });
+      },
+    );
 
     it("passes the business account type without a bridge customer", async () => {
       await setBridgeCredential({ bridgeId: null, salt: business });
@@ -243,7 +296,7 @@ describe("ramp api", () => {
         persona,
       );
       await expect(response.json()).resolves.toMatchObject({
-        manteca: { onramp: { currencies: [] }, status: "NOT_AVAILABLE" },
+        manteca: { onramp: { currencies: [] }, offramp: { currencies: [] }, status: "NOT_AVAILABLE" },
         bridge: { tosLink: "https://bridge.test/agreement?session=one" },
       });
     });
@@ -251,6 +304,7 @@ describe("ramp api", () => {
     it("forwards valid redirectURL to bridge provider", async () => {
       const mantecaSpy = vi.spyOn(manteca, "getProvider").mockResolvedValue({
         onramp: { currencies: [] },
+        offramp: { currencies: [] },
         status: "NOT_AVAILABLE",
       });
       const bridgeSpy = vi.spyOn(bridge, "getProvider").mockResolvedValue({
@@ -481,6 +535,40 @@ describe("ramp api", () => {
         expect(getUser).not.toHaveBeenCalled();
         expect(getDepositDetails).not.toHaveBeenCalled();
         expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("returns the offramp quote and minimum", async () => {
+        const getQuote = vi.spyOn(manteca, "getQuote").mockResolvedValue({ buyRate: "1650.10", sellRate: "1607.89" });
+        const getMinimum = vi.spyOn(manteca, "getMinimum").mockResolvedValueOnce("0.1");
+        const getUser = vi.spyOn(manteca, "getUser");
+
+        const response = await appClient.quote.$get(
+          { query: { provider: "manteca", currency: "ARS", direction: "offramp" } },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual({
+          quote: { buyRate: "1650.10", sellRate: "1607.89" },
+          depositInfo: [],
+          min: "0.1",
+        });
+        expect(getQuote).toHaveBeenCalledExactlyOnceWith("USDC_ARS");
+        expect(getMinimum).toHaveBeenCalledExactlyOnceWith();
+        expect(getUser).not.toHaveBeenCalled();
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("returns 400 for an offramp currency other than ars", async () => {
+        const getQuote = vi.spyOn(manteca, "getQuote");
+
+        const response = await appClient.quote.$get(
+          { query: { provider: "manteca", currency: "BRL", direction: "offramp" as "pay" } },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(400);
+        expect(getQuote).not.toHaveBeenCalled();
       });
 
       it("returns 400 for a pay currency without a quote", async () => {
@@ -4317,6 +4405,190 @@ describe("ramp api", () => {
 
         expect(response.status).toBe(500);
       });
+    });
+  });
+
+  describe("offramp destination", () => {
+    const cbu = "2850590940090418135201";
+    const destination = {
+      exchange: "ARGENTINA",
+      asset: "ARS",
+      destination: cbu,
+      recipientName: "PEREZ JUAN CARLOS",
+      recipientLegalId: "20*******89",
+      accountType: "CBU",
+    };
+    const person = {
+      tin: { value: "20-12345678-9" },
+      name: { value: { first: { value: "Juan" }, last: { value: "Pérez" } } }, // cspell:ignore Pérez
+    };
+
+    function lookup(
+      {
+        user = mantecaUser as Awaited<ReturnType<typeof manteca.getUser>>,
+        found = destination as Awaited<ReturnType<typeof manteca.getDestination>>,
+        fields = person as null | object,
+      } = {},
+      query = cbu,
+    ) {
+      vi.spyOn(manteca, "getUser").mockResolvedValueOnce(user);
+      vi.spyOn(manteca, "getDestination").mockResolvedValueOnce(found);
+      vi.spyOn(persona, "getAccount").mockResolvedValueOnce(fields ? ({ attributes: { fields } } as never) : undefined);
+      return appClient.off.destination.$get(
+        { query: { destination: query } },
+        { headers: { "test-credential-id": "ramp-test" } },
+      );
+    }
+
+    it("returns the holder name of an account of the user", async () => {
+      const response = await lookup();
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toStrictEqual({ name: "PEREZ JUAN CARLOS" });
+      expect(manteca.getDestination).toHaveBeenCalledExactlyOnceWith(cbu);
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("trims the destination", async () => {
+      const response = await lookup({}, ` ${cbu} `);
+
+      expect(response.status).toBe(200);
+      expect(manteca.getDestination).toHaveBeenCalledExactlyOnceWith(cbu);
+    });
+
+    it.each([
+      ["another holder's tax id", { ...destination, recipientLegalId: "27*******41" }],
+      ["another holder's name", { ...destination, recipientName: "GOMEZ MARIA" }],
+      ["a destination without a holder name", { ...destination, recipientName: undefined }],
+    ])("hides the holder of %s", async (_, found) => {
+      const response = await lookup({ found });
+
+      expect(response.status).toBe(400);
+      await expect(response.json()).resolves.toStrictEqual({ code: "not owner" });
+    });
+
+    it.each([
+      ["unknown", null],
+      ["not in ars", { ...destination, asset: "USD" }],
+    ])("returns invalid destination for a destination %s", async (_, found) => {
+      const response = await lookup({ found });
+
+      expect(response.status).toBe(400);
+      await expect(response.json()).resolves.toStrictEqual({ code: "invalid destination" });
+    });
+
+    it.each([
+      ["without a manteca user", null],
+      ["for an onboarding manteca user", { ...mantecaUser, status: "ONBOARDING" as const }],
+    ])("returns not active %s before reading the destination", async (_, user) => {
+      const response = await lookup({ user });
+
+      expect(response.status).toBe(400);
+      await expect(response.json()).resolves.toStrictEqual({ code: "not active" });
+      expect(manteca.getDestination).not.toHaveBeenCalled();
+      expect(persona.getAccount).not.toHaveBeenCalled();
+    });
+
+    it("returns no credential for an unknown credential", async () => {
+      const getUser = vi.spyOn(manteca, "getUser");
+      const getDestination = vi.spyOn(manteca, "getDestination");
+      const getAccount = vi.spyOn(persona, "getAccount");
+
+      const response = await appClient.off.destination.$get(
+        { query: { destination: cbu } },
+        { headers: { "test-credential-id": "non-existent" } },
+      );
+
+      expect(response.status).toBe(400);
+      await expect(response.json()).resolves.toStrictEqual({ code: "no credential" });
+      expect(getUser).not.toHaveBeenCalled();
+      expect(getDestination).not.toHaveBeenCalled();
+      expect(getAccount).not.toHaveBeenCalled();
+    });
+
+    it("returns not supported for a business account", async () => {
+      const getUser = vi.spyOn(manteca, "getUser");
+      await setBridgeCredential({ salt: business });
+
+      const response = await appClient.off.destination.$get(
+        { query: { destination: cbu } },
+        { headers: { "test-credential-id": "ramp-bridge" } },
+      );
+
+      expect(response.status).toBe(400);
+      await expect(response.json()).resolves.toStrictEqual({ code: "not supported" });
+      expect(getUser).not.toHaveBeenCalled();
+    });
+
+    it("fails when the destination lookup fails", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => undefined);
+      vi.spyOn(manteca, "getUser").mockResolvedValueOnce(mantecaUser);
+      vi.spyOn(manteca, "getDestination").mockRejectedValueOnce(new Error("timeout"));
+      vi.spyOn(persona, "getAccount").mockResolvedValueOnce({ attributes: { fields: person } } as never);
+
+      const response = await appClient.off.destination.$get(
+        { query: { destination: cbu } },
+        { headers: { "test-credential-id": "ramp-test" } },
+      );
+
+      expect(response.status).toBe(500);
+    });
+
+    it("fails on an unexpected persona account", async () => {
+      const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+      vi.spyOn(manteca, "getUser").mockResolvedValueOnce(mantecaUser);
+      vi.spyOn(manteca, "getDestination").mockResolvedValueOnce(destination as never);
+      vi.spyOn(persona, "getAccount").mockRejectedValueOnce(
+        new ValiError([
+          {
+            kind: "schema",
+            type: "string",
+            input: 7,
+            expected: "string",
+            received: "7",
+            message: "Invalid type: Expected string but received 7",
+            path: [{ type: "object", origin: "value", input: { tin: 7 }, key: "tin", value: 7 }],
+          } as never,
+        ]),
+      );
+
+      const response = await appClient.off.destination.$get(
+        { query: { destination: cbu } },
+        { headers: { "test-credential-id": "ramp-test" } },
+      );
+
+      expect(response.status).toBe(500);
+      const error: unknown = log.mock.calls.find(([logged]) => logged instanceof Error)?.[0];
+      expect(error).toStrictEqual(new Error("unexpected persona account"));
+      expect((error as Error).cause).toStrictEqual([{ type: "string", path: "tin" }]);
+    });
+
+    it("returns not supported for a user outside argentina", async () => {
+      const response = await lookup({ user: { ...mantecaUser, exchange: "BRAZIL" } });
+
+      expect(response.status).toBe(400);
+      await expect(response.json()).resolves.toStrictEqual({ code: "not supported" });
+      expect(manteca.getDestination).not.toHaveBeenCalled();
+    });
+
+    it("returns no persona account for an unverified user", async () => {
+      const response = await lookup({ fields: null });
+
+      expect(response.status).toBe(400);
+      await expect(response.json()).resolves.toStrictEqual({ code: "no persona account" });
+    });
+
+    it("returns bad request for a malformed destination", async () => {
+      const getDestination = vi.spyOn(manteca, "getDestination");
+
+      const response = await appClient.off.destination.$get(
+        { query: { destination: "x" } },
+        { headers: { "test-credential-id": "ramp-test" } },
+      );
+
+      expect(response.status).toBe(400);
+      await expect(response.json()).resolves.toMatchObject({ code: "bad request" });
+      expect(getDestination).not.toHaveBeenCalled();
     });
   });
 

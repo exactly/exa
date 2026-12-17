@@ -24,7 +24,7 @@ export default function events({ auth, database }: { auth: Auth; database: NodeP
 Open a server-sent event stream for the authenticated user's account.
 
 The stream starts with a \`ready\` event and then sends an event named after what changed for the account:
-- \`activity\`: its balances or activity, after funds arrive or are deposited.
+- \`activity\`: its balances or activity, after funds arrive or are deposited, and when one of its cash-outs is recorded or changes status.
 - \`card\`: its card or card purchases, when the card changes, a purchase is collected, declined or refunded.
 - \`kyc\`: one of its identity verifications.
 - \`pay\`: the status of one of its payments.

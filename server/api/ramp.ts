@@ -19,6 +19,7 @@ import {
   boolean,
   check,
   decimal,
+  fallback,
   getDotPath,
   is,
   literal,
@@ -96,6 +97,7 @@ import {
   offramp,
   offrampAmount,
   offrampExpiry,
+  offrampPrice,
   payCountry,
   payCurrencies,
   payDocument,
@@ -117,7 +119,7 @@ import type { Auth } from "../middleware/auth";
 import type createPersona from "../utils/persona";
 import type createBridge from "../utils/ramps/bridge";
 import type createManteca from "../utils/ramps/manteca";
-import type { OfframpSynthetic } from "../utils/ramps/manteca";
+import type { DestinationResponse, OfframpSynthetic } from "../utils/ramps/manteca";
 import type createSardine from "../utils/sardine";
 import type createPay from "../workers/pay/queue";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
@@ -150,6 +152,15 @@ export default function route({
       throw error;
     });
   }
+  function getMantecaAccount(credentialId: string) {
+    return persona.getAccount(credentialId, "manteca").catch((error: unknown) => {
+      if (!(error instanceof ValiError)) throw error;
+      if (error.issues.every((issue: BaseIssue<unknown>) => isMissingOrNull(issue))) return;
+      throw new Error("unexpected persona account", {
+        cause: error.issues.map((issue: BaseIssue<unknown>) => ({ type: issue.type, path: getDotPath(issue) })),
+      });
+    });
+  }
   return new Hono()
     .get(
       "/",
@@ -157,7 +168,7 @@ export default function route({
       describeRoute({
         summary: "Get ramp providers",
         description:
-          "Get the onramp and offramp currencies and the onboarding status of the authenticated user in each provider.",
+          "Get the onramp and offramp currencies and the onboarding status of the authenticated user in each provider. Manteca offramp currencies are listed only with `offramp=manteca`, sent by clients that can cash out through manteca. Any other `offramp` value is ignored.",
         tags: ["Ramp"],
         security: [{ credentialAuth: [] }],
         responses: {
@@ -185,7 +196,11 @@ export default function route({
       }),
       vValidator(
         "query",
-        object({ countryCode: optional(string()), redirectURL: optional(pipe(string(), url())) }),
+        object({
+          countryCode: optional(string()),
+          offramp: fallback(optional(literal("manteca")), () => undefined),
+          redirectURL: optional(pipe(string(), url())),
+        }),
         validatorHook(),
       ),
       async (c) => {
@@ -204,10 +219,10 @@ export default function route({
         const accountType = parse(Address, credential.salt) === business ? "business" : "consumer";
         const [mantecaProvider, bridgeProvider] = await Promise.all([
           accountType === "business"
-            ? { onramp: { currencies: [] }, status: "NOT_AVAILABLE" as const }
+            ? { onramp: { currencies: [] }, offramp: { currencies: [] }, status: "NOT_AVAILABLE" as const }
             : manteca.getProvider(account, countryCode).catch((error: unknown) => {
                 captureException(error, { level: "error", contexts: { credential, params: { countryCode } } });
-                return { onramp: { currencies: [] }, status: "NOT_AVAILABLE" as const };
+                return { onramp: { currencies: [] }, offramp: { currencies: [] }, status: "NOT_AVAILABLE" as const };
               }),
           bridge
             .getProvider(
@@ -232,7 +247,11 @@ export default function route({
 
         return c.json(
           {
-            manteca: { provider: "manteca" as const, ...mantecaProvider } satisfies InferInput<typeof ProviderInfo>,
+            manteca: {
+              provider: "manteca" as const,
+              ...mantecaProvider,
+              ...(c.req.valid("query").offramp !== "manteca" && { offramp: { currencies: [] } }),
+            } satisfies InferInput<typeof ProviderInfo>,
             bridge: { provider: "bridge" as const, ...bridgeProvider } satisfies InferInput<typeof ProviderInfo>,
           },
           200,
@@ -298,6 +317,11 @@ export default function route({
           object({
             currency: payCurrencies,
             direction: literal("pay"),
+            provider: literal("manteca"),
+          }),
+          object({
+            currency: literal("ARS"),
+            direction: literal("offramp"),
             provider: literal("manteca"),
           }),
           object({
@@ -368,7 +392,7 @@ export default function route({
 
         switch (query.provider) {
           case "manteca": {
-            if (query.direction === "pay") {
+            if (query.direction === "pay" || query.direction === "offramp") {
               try {
                 const [quote, min] = await Promise.all([
                   manteca.getQuote(`USDC_${query.currency}`),
@@ -1063,6 +1087,71 @@ Start or resume the persona inquiry where the authenticated user adds a national
         return c.json(await getOrCreateInquiry(credentialId, PAY_TEMPLATE, persona, inquiry), 200);
       },
     )
+    .get(
+      "/off/destination",
+      auth,
+      describeRoute({
+        summary: "Get offramp destination",
+        description:
+          "Get the holder name of `destination`, a CBU, CVU or alias, to show before starting an offramp to it. Only users with an active manteca account in Argentina can look up a destination, and only one whose holder tax id and name match the user's: any other, or one manteca returns without a holder name, returns `400` with `not owner`, without its holder. A destination manteca can't pay out in ARS returns `400` with `invalid destination`.",
+        tags: ["Ramp"],
+        security: [{ credentialAuth: [] }],
+        responses: {
+          200: {
+            description: "Destination",
+            content: { "application/json": { schema: resolver(object({ name: string() })) } },
+          },
+          400: {
+            description: "Bad request",
+            content: {
+              "application/json": {
+                schema: resolver(
+                  object({
+                    code: picklist([
+                      "bad request",
+                      "invalid destination",
+                      "no credential",
+                      "no persona account",
+                      "not active",
+                      "not owner",
+                      "not supported",
+                    ]),
+                    legacy: optional(string()),
+                    message: optional(array(string())),
+                  }),
+                ),
+              },
+            },
+          },
+        },
+      }),
+      vValidator("query", object({ destination: OfframpDestination }), validatorHook()),
+      async (c) => {
+        const { credentialId } = c.req.valid("cookie");
+        const credential = await database.query.credentials.findFirst({
+          where: eq(credentials.id, credentialId),
+          columns: { account: true, salt: true },
+        });
+        if (!credential) return c.json({ code: "no credential" }, 400);
+        const account = parse(Address, credential.account);
+        setUser({ id: account });
+        if (parse(Address, credential.salt) === business) return c.json({ code: "not supported" }, 400);
+        const user = await manteca.getUser(account);
+        if (user?.status !== "ACTIVE") return c.json({ code: "not active" }, 400);
+        if (user.exchange !== "ARGENTINA") return c.json({ code: "not supported" }, 400);
+        const [destination, personaAccount] = await Promise.all([
+          manteca.getDestination(c.req.valid("query").destination),
+          getMantecaAccount(credentialId),
+        ]);
+        if (destination?.asset !== "ARS") return c.json({ code: "invalid destination" }, 400);
+        if (!personaAccount) return c.json({ code: "no persona account" }, 400);
+        const name = destination.recipientName;
+        if (!name || unowned(destination, personaAccount.attributes.fields)) {
+          return c.json({ code: "not owner" }, 400);
+        }
+        return c.json({ name }, 200);
+      },
+    )
     .post(
       "/off",
       async (c, next) => {
@@ -1141,7 +1230,7 @@ The response carries the \`address\` to withdraw exactly \`amount\` USDC to, the
           id: pipe(string(), uuid(), toLowerCase()),
           currency: literal("ARS"),
           amount: pipe(string(), maxLength(24), regex(/^\d+$|^\d+\.\d{1,6}$/), regex(/[1-9]/)),
-          destination: pipe(string(), trim(), regex(/^(?:(?!000)\d{22}|000\d{19}|[\d.a-z-]{6,20})$/i)),
+          destination: OfframpDestination,
         }),
         (result, c) => {
           if (result.success) return;
@@ -1211,13 +1300,7 @@ The response carries the \`address\` to withdraw exactly \`amount\` USDC to, the
         using attempt = overlap([
           manteca.getMinimum(),
           manteca.getDestination(request.destination),
-          persona.getAccount(credentialId, "manteca").catch((error: unknown) => {
-            if (!(error instanceof ValiError)) throw error;
-            if (error.issues.every((issue: BaseIssue<unknown>) => isMissingOrNull(issue))) return;
-            throw new Error("unexpected persona account", {
-              cause: error.issues.map((issue: BaseIssue<unknown>) => ({ type: issue.type, path: getDotPath(issue) })),
-            });
-          }),
+          getMantecaAccount(credentialId),
         ]);
         using funds = overlap([manteca.balances(user.numberId)]);
         using safety = overlap([
@@ -1294,20 +1377,7 @@ The response carries the \`address\` to withdraw exactly \`amount\` USDC to, the
         }
         if (destination?.asset !== "ARS") return c.json({ code: "invalid destination" }, 400);
         if (!personaAccount) return c.json({ code: "no persona account" }, 400);
-        const holder = /^(\d+)\*+(\d+)$/.exec(destination.recipientLegalId ?? "");
-        const tin = personaAccount.attributes.fields.tin.value.replaceAll(/\D/g, "");
-        const recipient = new Set(words(destination.recipientName ?? ""));
-        const { first, last } = personaAccount.attributes.fields.name.value;
-        const reason =
-          !holder?.[1] ||
-          !holder[2] ||
-          (holder.input.length !== tin.length && holder.input.length !== tin.length + 1) ||
-          !tin.startsWith(holder[1]) ||
-          !tin.endsWith(holder[2])
-            ? "tin"
-            : !named(last.value, recipient) || !named(first.value, recipient)
-              ? "name"
-              : undefined;
+        const reason = unowned(destination, personaAccount.attributes.fields);
         if (reason) {
           captureException(new Error("offramp destination not owned"), {
             level: "warning",
@@ -1349,9 +1419,7 @@ The response carries the \`address\` to withdraw exactly \`amount\` USDC to, the
           const deposit = safeParse(Address, synthetic.details.depositAddress);
           const sold = offrampAmount(synthetic);
           const expireAt = offrampExpiry(synthetic);
-          const price = [synthetic.stages["2"]?.price, synthetic.details.price].find(
-            (quoted): quoted is string => typeof quoted === "string",
-          );
+          const price = offrampPrice(synthetic);
           if (synthetic.status === "STARTING" && (!deposit.success || sold === undefined || !price || !expireAt)) {
             return c.json({ code: "offramp pending" }, 409);
           }
@@ -1736,7 +1804,7 @@ A lock to the same recipient for the same \`assetAmount\` in \`asset\` as a paym
         description: `
 Retrieve the status of the payment made by the user operation \`userOpHash\` of the authenticated user.
 
-Returns the synthetic of the payment once the server executed it, or \`FAILED\` when the user operation reverted. When the lock expired before the execution, manteca refused the execution or the merchant cancelled the synthetic, the server refunds to the account the USDC that went to the ARS settlement and returns \`REFUNDING\` while the refund is pending, \`REFUNDED\` once it is sent, or \`EXPIRED\` if it is cancelled. When nothing is refunded, like for a payment to the BRL settlement, it returns the cancelled synthetic, or \`EXPIRED\` when the lock expired or manteca refused the execution. When the synthetic was cancelled after manteca tried to pay the merchant, \`reason\` carries manteca's code for why the payment failed (\`P1\` to \`P8\`). Returns 404 with \`payment not executed\` while the server has not processed the payment yet.
+Returns the synthetic of the payment once the server executed it, or \`FAILED\` when the user operation reverted. When the lock expired before the execution, manteca refused the execution or the merchant cancelled the synthetic, the server refunds to the account the USDC that went to the settlement of the currency of the lock, when that currency is ARS, or BOB, COP, PEN, PYG or VES while the server can still read the lock, and returns \`REFUNDING\` while the refund is pending, \`REFUNDED\` once it is sent, or \`EXPIRED\` if it is cancelled. When nothing is refunded, like for a payment in BRL, or one whose lock is unknown or expired outside the ARS settlement, it returns the cancelled synthetic, or \`EXPIRED\` when the lock expired or manteca refused the execution. When the synthetic was cancelled after manteca tried to pay the merchant, \`reason\` carries manteca's code for why the payment failed (\`P1\` to \`P8\`). Returns 404 with \`payment not executed\` while the server has not processed the payment yet.
         `,
         tags: ["Pay"],
         security: [{ credentialAuth: [] }],
@@ -2165,6 +2233,25 @@ function unwrap<T>(result: PromiseSettledResult<T>) {
   return result.value;
 }
 
+function unowned(
+  destination: InferOutput<typeof DestinationResponse>,
+  fields: { name: { value: { first: { value: string }; last: { value: string } } }; tin: { value: string } },
+) {
+  const holder = /^(\d+)\*+(\d+)$/.exec(destination.recipientLegalId ?? "");
+  const tin = fields.tin.value.replaceAll(/\D/g, "");
+  const recipient = new Set(words(destination.recipientName ?? ""));
+  const { first, last } = fields.name.value;
+  return !holder?.[1] ||
+    !holder[2] ||
+    (holder.input.length !== tin.length && holder.input.length !== tin.length + 1) ||
+    !tin.startsWith(holder[1]) ||
+    !tin.endsWith(holder[2])
+    ? "tin"
+    : !named(last.value, recipient) || !named(first.value, recipient)
+      ? "name"
+      : undefined;
+}
+
 function named(name: string, recipient: Set<string>) {
   const parts = words(name).filter(
     (word) => !["DA", "DAS", "DE", "DEL", "DI", "DO", "DOS", "LA", "LAS", "LOS", "Y"].includes(word),
@@ -2180,6 +2267,12 @@ function words(name: string) {
     .split(/[^A-Z]+/)
     .filter(Boolean);
 }
+
+const OfframpDestination = pipe(
+  string(),
+  trim(),
+  regex(/^(?:(?!000)\d{22}|000\d{19}|[\d.a-z-]{6,20})$/i), // cspell:ignore
+);
 
 const OfframpResponse = object({
   address: Address,
@@ -2356,6 +2449,7 @@ const ProviderInfo = variant("provider", [
         }),
       ),
     }),
+    offramp: object({ currencies: array(picklist(currencies)) }),
     status: ProviderStatus,
   }),
   object({

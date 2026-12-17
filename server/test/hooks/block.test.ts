@@ -137,7 +137,7 @@ import { attempts, type Job as Check } from "../../workers/pay/job";
 import createPay from "../../workers/pay/queue";
 import createPayWorker from "../../workers/pay/worker";
 import anvilClient from "../anvilClient";
-import listen from "../events";
+import listen, { flush } from "../events";
 import { finished, tip } from "../redis";
 
 import type * as sentry from "@sentry/node";
@@ -162,7 +162,7 @@ const defaults = {
   database,
   executor: bob.account,
   manteca,
-  onesignal: createOnesignal("onesignal"),
+  onesignal: createOnesignal('{"2f79a35c-8b11-4725-84d8-fc096f3f216e":"onesignal"}'),
   persona,
   checks: pay,
   redis,
@@ -1093,7 +1093,7 @@ describe("proposal", () => {
     let proposal: (typeof proposals)[number];
 
     beforeEach(async () => {
-      await quote("offramp-123", 0);
+      await quote("offramp-111", 0);
       proposals = await getLogs([await proposeWithdraw(3_000_000n, deposit)]);
       proposal = proposals[0]!; // eslint-disable-line @typescript-eslint/no-non-null-assertion
       await anvilClient.mine({ blocks: 1, interval: deploy.proposalManager.delay[anvil.id] });
@@ -1108,21 +1108,125 @@ describe("proposal", () => {
     });
 
     it("executes with a live synthetic", async () => {
+      const published = await listen(bobAccount);
       const getOfframp = vi.spyOn(manteca, "getOfframp").mockResolvedValue(live());
       const executions = waitForSuccessfulProposalExecutions([proposal.args.nonce]);
       const removals = waitForProposalRemovals([{ account: proposal.args.account, nonce: proposal.args.nonce }]);
 
       const [, receipts, removed] = await Promise.all([postOfframp(proposal), executions, removals]);
-      await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length === 1, 26_666);
+      await drained(bobAccount, proposal.args.nonce);
+      await flush();
 
       expect(hasExpectedTransfers(receipts, [{ receiver: deposit, amount: proposal.args.amount }])).toBe(true);
       expect(removed).toStrictEqual([1]);
-      expect(getOfframp).toHaveBeenCalledExactlyOnceWith("offramp-123");
-      expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith(
-        expect.objectContaining({ userId: bobAccount, headings: t("Withdraw completed") }),
-      );
+      expect(getOfframp).toHaveBeenCalledExactlyOnceWith("offramp-111");
+      expect(sendPushNotificationMock).not.toHaveBeenCalled();
+      expect(published).toHaveBeenCalledWith("activity");
       expect(captureException).not.toHaveBeenCalled();
-      await expect(claimOf("offramp-123")).resolves.toBe(`${getAddress(proposal.address)}:${proposal.args.nonce}`);
+      await expect(claimOf("offramp-111")).resolves.toBe(`${getAddress(proposal.address)}:${proposal.args.nonce}`);
+      await expect(
+        database.query.transactions.findFirst({
+          columns: { hashes: true, payload: true },
+          where: eq(transactions.id, "offramp-111"),
+        }),
+      ).resolves.toStrictEqual({
+        hashes: [receipts[0]?.transactionHash],
+        payload: {
+          type: "offramp",
+          provider: "manteca",
+          status: "ACTIVE",
+          currency: "ARS",
+          address: deposit,
+          at: 0,
+          expireAt: 0,
+          claim: `${getAddress(proposal.address)}:${proposal.args.nonce}`,
+        },
+      });
+    });
+
+    it("records the quote of the cash-out", async () => {
+      const synthetic = live();
+      vi.spyOn(manteca, "getOfframp").mockResolvedValue({
+        ...synthetic,
+        details: { price: "1394.48" },
+        stages: { ...synthetic.stages, "2": { ...order, price: undefined } },
+      });
+      const executions = waitForSuccessfulProposalExecutions([proposal.args.nonce]);
+
+      await Promise.all([postOfframp(proposal), executions]);
+      await drained(bobAccount, proposal.args.nonce);
+
+      await expect(
+        database.query.transactions.findFirst({
+          columns: { payload: true },
+          where: eq(transactions.id, "offramp-111"),
+        }),
+      ).resolves.toStrictEqual({
+        payload: {
+          type: "offramp",
+          provider: "manteca",
+          status: "ACTIVE",
+          currency: "ARS",
+          quote: 1394.48,
+          address: deposit,
+          at: 0,
+          expireAt: 0,
+          claim: `${getAddress(proposal.address)}:${proposal.args.nonce}`,
+        },
+      });
+    });
+
+    it("keeps an outcome that arrives before the receipt", async () => {
+      vi.spyOn(manteca, "getOfframp").mockResolvedValue(live());
+      await database
+        .update(transactions)
+        .set({ payload: sql`${transactions.payload} || '{"status":"COMPLETED"}'::jsonb` })
+        .where(eq(transactions.id, "offramp-111"));
+      const executions = waitForSuccessfulProposalExecutions([proposal.args.nonce]);
+
+      const [, receipts] = await Promise.all([postOfframp(proposal), executions]);
+      await drained(bobAccount, proposal.args.nonce);
+
+      await expect(
+        database.query.transactions.findFirst({
+          columns: { hashes: true, payload: true },
+          where: eq(transactions.id, "offramp-111"),
+        }),
+      ).resolves.toStrictEqual({
+        hashes: [receipts[0]?.transactionHash],
+        payload: {
+          type: "offramp",
+          provider: "manteca",
+          status: "COMPLETED",
+          currency: "ARS",
+          address: deposit,
+          at: 0,
+          expireAt: 0,
+          claim: `${getAddress(proposal.address)}:${proposal.args.nonce}`,
+        },
+      });
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("reports the cash-out it can't record with its hash", async () => {
+      const published = await listen(bobAccount);
+      vi.spyOn(manteca, "getOfframp").mockResolvedValue(live());
+      const error = new Error("database down");
+      const update = database.update.bind(database);
+      vi.spyOn(database, "update")
+        .mockImplementationOnce(update)
+        .mockReturnValueOnce({ set: () => ({ where: () => Promise.reject(error) }) } as never);
+      const executions = waitForSuccessfulProposalExecutions([proposal.args.nonce]);
+
+      const [, receipts] = await Promise.all([postOfframp(proposal), executions]);
+      await drained(bobAccount, proposal.args.nonce);
+      await flush();
+
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
+        level: "error",
+        contexts: { offramp: { id: "offramp-111", hash: receipts[0]?.transactionHash } },
+      });
+      expect(published).not.toHaveBeenCalledWith("activity");
     });
 
     it("executes with the expiry of the deposit stage", async () => {
@@ -1139,7 +1243,7 @@ describe("proposal", () => {
       const removals = waitForProposalRemovals([{ account: proposal.args.account, nonce: proposal.args.nonce }]);
 
       const [, receipts, removed] = await Promise.all([postOfframp(proposal), executions, removals]);
-      await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length === 1, 26_666);
+      await drained(bobAccount, proposal.args.nonce);
 
       expect(hasExpectedTransfers(receipts, [{ receiver: deposit, amount: proposal.args.amount }])).toBe(true);
       expect(removed).toStrictEqual([1]);
@@ -1153,7 +1257,7 @@ describe("proposal", () => {
       const executions = waitForSuccessfulProposalExecutions([proposal.args.nonce]);
 
       const [, receipts] = await Promise.all([postOfframp(proposal), executions]);
-      await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length === 1, 26_666);
+      await drained(bobAccount, proposal.args.nonce);
 
       expect(hasExpectedTransfers(receipts, [{ receiver: deposit, amount: proposal.args.amount }])).toBe(true);
     });
@@ -1205,7 +1309,7 @@ describe("proposal", () => {
       ["releases its own claim", () => `${getAddress(proposal.address)}:${proposal.args.nonce}`, undefined],
       ["keeps the claim of another withdraw", () => "other", "other"],
     ])("%s when the synthetic expired after it", async (_, holder, kept) => {
-      await claim("offramp-123", holder());
+      await claim("offramp-111", holder());
       vi.spyOn(manteca, "getOfframp").mockResolvedValue({
         ...live(),
         expireAt: new Date(Date.now() + 30_000).toISOString(),
@@ -1213,11 +1317,11 @@ describe("proposal", () => {
 
       await expect(expectSkip("expired")).resolves.toBe("expired");
 
-      await expect(claimOf("offramp-123")).resolves.toBe(kept);
+      await expect(claimOf("offramp-111")).resolves.toBe(kept);
     });
 
     it("releases its own claim when the skip of an expired synthetic reverts once", async () => {
-      await claim("offramp-123", `${getAddress(proposal.address)}:${proposal.args.nonce}`);
+      await claim("offramp-111", `${getAddress(proposal.address)}:${proposal.args.nonce}`);
       vi.spyOn(manteca, "getOfframp").mockResolvedValue({
         ...live(),
         expireAt: new Date(Date.now() + 30_000).toISOString(),
@@ -1250,11 +1354,11 @@ describe("proposal", () => {
       const [, removed] = await Promise.all([postOfframp(proposal), removals]);
 
       expect(removed).toStrictEqual([1]);
-      await expect(claimOf("offramp-123")).resolves.toBeUndefined();
+      await expect(claimOf("offramp-111")).resolves.toBeUndefined();
     });
 
     it("reports a failed release of its claim when the synthetic expired after it", async () => {
-      await claim("offramp-123", `${getAddress(proposal.address)}:${proposal.args.nonce}`);
+      await claim("offramp-111", `${getAddress(proposal.address)}:${proposal.args.nonce}`);
       vi.spyOn(manteca, "getOfframp").mockResolvedValue({
         ...live(),
         expireAt: new Date(Date.now() + 30_000).toISOString(),
@@ -1266,20 +1370,20 @@ describe("proposal", () => {
 
       expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
         fingerprint: ["offramp-release"],
-        contexts: { offramp: { account: bobAccount, synthetic: "offramp-123" } },
+        contexts: { offramp: { account: bobAccount, synthetic: "offramp-111" } },
       });
-      await expect(claimOf("offramp-123")).resolves.toBe(`${getAddress(proposal.address)}:${proposal.args.nonce}`);
+      await expect(claimOf("offramp-111")).resolves.toBe(`${getAddress(proposal.address)}:${proposal.args.nonce}`);
     });
 
     it("checks the synthetic the proposal was quoted on", async () => {
       const getOfframp = vi
         .spyOn(manteca, "getOfframp")
         .mockImplementation((id) =>
-          Promise.resolve(id === "offramp-123" ? { ...live(), status: "CANCELLED" } : { ...live(), externalId: id }),
+          Promise.resolve(id === "offramp-111" ? { ...live(), status: "CANCELLED" } : { ...live(), externalId: id }),
         );
 
       await expect(expectSkip("expired")).resolves.toBe("expired");
-      expect(getOfframp).toHaveBeenCalledExactlyOnceWith("offramp-123");
+      expect(getOfframp).toHaveBeenCalledExactlyOnceWith("offramp-111");
     });
 
     it("checks the newest quote answered before the proposal", async () => {
@@ -1302,10 +1406,10 @@ describe("proposal", () => {
       const executions = waitForSuccessfulProposalExecutions([proposal.args.nonce]);
 
       const [, receipts] = await Promise.all([postOfframp(proposal), executions]);
-      await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length === 1, 26_666);
+      await drained(bobAccount, proposal.args.nonce);
 
       expect(hasExpectedTransfers(receipts, [{ receiver: deposit, amount: proposal.args.amount }])).toBe(true);
-      expect(getOfframp).toHaveBeenCalledExactlyOnceWith("offramp-123");
+      expect(getOfframp).toHaveBeenCalledExactlyOnceWith("offramp-111");
     });
 
     it("checks the last synthetic among quotes that expire together", async () => {
@@ -1317,7 +1421,7 @@ describe("proposal", () => {
       const executions = waitForSuccessfulProposalExecutions([proposal.args.nonce]);
 
       const [, receipts] = await Promise.all([postOfframp(proposal), executions]);
-      await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length === 1, 26_666);
+      await drained(bobAccount, proposal.args.nonce);
 
       expect(hasExpectedTransfers(receipts, [{ receiver: deposit, amount: proposal.args.amount }])).toBe(true);
       expect(getOfframp).toHaveBeenCalledExactlyOnceWith("offramp-789");
@@ -1325,7 +1429,7 @@ describe("proposal", () => {
 
     it.each([0, 1])("skips a withdraw proposed %i s before its quote", async (offset) => {
       const queued = Number(proposal.args.unlock) - deploy.proposalManager.delay[anvil.id];
-      await database.delete(transactions).where(eq(transactions.id, "offramp-123"));
+      await database.delete(transactions).where(eq(transactions.id, "offramp-111"));
       await quote("offramp-456", queued + offset);
       const getOfframp = vi
         .spyOn(manteca, "getOfframp")
@@ -1337,16 +1441,16 @@ describe("proposal", () => {
 
     it("executes a withdraw proposed after its quote", async () => {
       const queued = Number(proposal.args.unlock) - deploy.proposalManager.delay[anvil.id];
-      await database.delete(transactions).where(eq(transactions.id, "offramp-123"));
-      await quote("offramp-123", queued - 1);
+      await database.delete(transactions).where(eq(transactions.id, "offramp-111"));
+      await quote("offramp-111", queued - 1);
       const getOfframp = vi.spyOn(manteca, "getOfframp").mockResolvedValue(live());
       const executions = waitForSuccessfulProposalExecutions([proposal.args.nonce]);
 
       const [, receipts] = await Promise.all([postOfframp(proposal), executions]);
-      await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length === 1, 26_666);
+      await drained(bobAccount, proposal.args.nonce);
 
       expect(hasExpectedTransfers(receipts, [{ receiver: deposit, amount: proposal.args.amount }])).toBe(true);
-      expect(getOfframp).toHaveBeenCalledExactlyOnceWith("offramp-123");
+      expect(getOfframp).toHaveBeenCalledExactlyOnceWith("offramp-111");
     });
 
     it("retries when the quote read fails", async () => {
@@ -1356,7 +1460,7 @@ describe("proposal", () => {
       const executions = waitForSuccessfulProposalExecutions([proposal.args.nonce]);
 
       const [, receipts] = await Promise.all([postOfframp(proposal), executions]);
-      await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length === 1, 26_666);
+      await drained(bobAccount, proposal.args.nonce);
 
       expect(hasExpectedTransfers(receipts, [{ receiver: deposit, amount: proposal.args.amount }])).toBe(true);
       expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
@@ -1373,7 +1477,7 @@ describe("proposal", () => {
       const executions = waitForSuccessfulProposalExecutions([proposal.args.nonce]);
 
       const [, receipts] = await Promise.all([postOfframp(proposal), executions]);
-      await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length === 1, 26_666);
+      await drained(bobAccount, proposal.args.nonce);
 
       expect(hasExpectedTransfers(receipts, [{ receiver: deposit, amount: proposal.args.amount }])).toBe(true);
       expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
@@ -1390,7 +1494,7 @@ describe("proposal", () => {
 
       await expect(expectSkip("unavailable", { captured: false })).resolves.toBe("unavailable");
 
-      expect(getOfframp).toHaveBeenCalledExactlyOnceWith("offramp-123");
+      expect(getOfframp).toHaveBeenCalledExactlyOnceWith("offramp-111");
       expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
         level: "warning",
         fingerprint: ["offramp-check", "{{ default }}"],
@@ -1398,7 +1502,7 @@ describe("proposal", () => {
     });
 
     it("does not notify nor release its claim when the nonce was already consumed", async () => {
-      await claim("offramp-123", `${getAddress(proposal.address)}:${proposal.args.nonce}`);
+      await claim("offramp-111", `${getAddress(proposal.address)}:${proposal.args.nonce}`);
       vi.spyOn(manteca, "getOfframp").mockResolvedValue(null);
       const exaSend = keeper.exaSend.bind(keeper);
       vi.spyOn(keeper, "exaSend").mockImplementation((span, call, options) =>
@@ -1412,7 +1516,7 @@ describe("proposal", () => {
 
       expect(removed).toStrictEqual([1]);
       expect(sendPushNotificationMock).not.toHaveBeenCalled();
-      await expect(claimOf("offramp-123")).resolves.toBe(`${getAddress(proposal.address)}:${proposal.args.nonce}`);
+      await expect(claimOf("offramp-111")).resolves.toBe(`${getAddress(proposal.address)}:${proposal.args.nonce}`);
     });
 
     it("executes against the quote answered before the proposal when a newer one follows", async () => {
@@ -1423,10 +1527,10 @@ describe("proposal", () => {
       const executions = waitForSuccessfulProposalExecutions([proposal.args.nonce]);
 
       const [, receipts] = await Promise.all([postOfframp(proposal), executions]);
-      await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length === 1, 26_666);
+      await drained(bobAccount, proposal.args.nonce);
 
       expect(hasExpectedTransfers(receipts, [{ receiver: deposit, amount: proposal.args.amount }])).toBe(true);
-      expect(getOfframp).toHaveBeenCalledExactlyOnceWith("offramp-123");
+      expect(getOfframp).toHaveBeenCalledExactlyOnceWith("offramp-111");
       await expect(claimOf("offramp-456")).resolves.toBeUndefined();
     });
 
@@ -1440,11 +1544,11 @@ describe("proposal", () => {
       const executions = waitForSuccessfulProposalExecutions([proposal.args.nonce]);
 
       const [, receipts] = await Promise.all([postOfframp(proposal, later), executions]);
-      await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length === 2, 26_666);
+      await drained(bobAccount, proposal.args.nonce);
+      await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length === 1, 26_666);
 
       expect(hasExpectedTransfers(receipts, [{ receiver: deposit, amount: proposal.args.amount }])).toBe(true);
       expect(sendPushNotificationMock.mock.calls.map(([{ headings }]) => headings)).toStrictEqual([
-        t("Withdraw completed"),
         t("Withdraw canceled"),
       ]);
       expect(
@@ -1460,7 +1564,7 @@ describe("proposal", () => {
           args: [bobAccount],
         }),
       ).resolves.toBe(later.args.nonce + 1n);
-      await expect(claimOf("offramp-123")).resolves.toBe(`${getAddress(proposal.address)}:${proposal.args.nonce}`);
+      await expect(claimOf("offramp-111")).resolves.toBe(`${getAddress(proposal.address)}:${proposal.args.nonce}`);
     }, 36_666);
 
     it("releases the claim when the execution reverts", async () => {
@@ -1493,7 +1597,7 @@ describe("proposal", () => {
           args: [bobAccount],
         }),
       ).resolves.toBe(proposal.args.nonce + 1n);
-      await expect(claimOf("offramp-123")).resolves.toBeUndefined();
+      await expect(claimOf("offramp-111")).resolves.toBeUndefined();
     });
 
     it("keeps the claim when the reverted execution's nonce was already consumed", async () => {
@@ -1522,16 +1626,16 @@ describe("proposal", () => {
       const [, removed] = await Promise.all([postOfframp(proposal), removals]);
 
       expect(removed).toStrictEqual([1]);
-      await expect(claimOf("offramp-123")).resolves.toBe(`${getAddress(proposal.address)}:${proposal.args.nonce}`);
+      await expect(claimOf("offramp-111")).resolves.toBe(`${getAddress(proposal.address)}:${proposal.args.nonce}`);
     });
 
     it("executes a withdraw that already holds the synthetic", async () => {
-      await claim("offramp-123", `${getAddress(proposal.address)}:${proposal.args.nonce}`);
+      await claim("offramp-111", `${getAddress(proposal.address)}:${proposal.args.nonce}`);
       vi.spyOn(manteca, "getOfframp").mockResolvedValue(live());
       const executions = waitForSuccessfulProposalExecutions([proposal.args.nonce]);
 
       const [, receipts] = await Promise.all([postOfframp(proposal), executions]);
-      await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length === 1, 26_666);
+      await drained(bobAccount, proposal.args.nonce);
 
       expect(hasExpectedTransfers(receipts, [{ receiver: deposit, amount: proposal.args.amount }])).toBe(true);
     });
@@ -1552,7 +1656,7 @@ describe("proposal", () => {
         ["setProposalNonce", proposal.args.nonce + 1n],
         ["setProposalNonce", later.args.nonce + 1n],
       ]);
-      expect(getOfframp.mock.calls).toStrictEqual([["offramp-123"], ["offramp-123"]]);
+      expect(getOfframp.mock.calls).toStrictEqual([["offramp-111"], ["offramp-111"]]);
       expect(sendPushNotificationMock).toHaveBeenNthCalledWith(
         2,
         expect.objectContaining({ userId: bobAccount, headings: t("Withdraw canceled") }),
@@ -1682,7 +1786,7 @@ describe("proposal", () => {
           level: "warning",
           fingerprint: ["offramp-check", "{{ default }}"],
         });
-        expect(getOfframp).toHaveBeenCalledExactlyOnceWith("offramp-123");
+        expect(getOfframp).toHaveBeenCalledExactlyOnceWith("offramp-111");
         await consume();
       },
       36_666,
@@ -1732,7 +1836,7 @@ describe("proposal", () => {
 
     it("skips once the reads keep failing for 30 minutes", async () => {
       vi.setSystemTime(new Date((Number(proposal.args.unlock) + 30 * 60) * 1000));
-      await claim("offramp-123", `${getAddress(proposal.address)}:${proposal.args.nonce}`);
+      await claim("offramp-111", `${getAddress(proposal.address)}:${proposal.args.nonce}`);
       const getOfframp = vi.spyOn(manteca, "getOfframp").mockRejectedValue(new Error("manteca down"));
 
       await expect(expectSkip("unavailable", { captured: false })).resolves.toBe("unavailable");
@@ -1742,7 +1846,7 @@ describe("proposal", () => {
         level: "warning",
         fingerprint: ["offramp-check", "{{ default }}"],
       });
-      await expect(claimOf("offramp-123")).resolves.toBeUndefined();
+      await expect(claimOf("offramp-111")).resolves.toBeUndefined();
     });
 
     it("retries a failed read and executes", async () => {
@@ -1752,7 +1856,7 @@ describe("proposal", () => {
       const executions = waitForSuccessfulProposalExecutions([proposal.args.nonce]);
 
       const [, receipts] = await Promise.all([postOfframp(proposal), executions]);
-      await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length === 1, 26_666);
+      await drained(bobAccount, proposal.args.nonce);
 
       expect(hasExpectedTransfers(receipts, [{ receiver: deposit, amount: proposal.args.amount }])).toBe(true);
       expect(getOfframp).toHaveBeenCalledTimes(2);
@@ -1776,7 +1880,8 @@ describe("proposal", () => {
       const executions = waitForSuccessfulProposalExecutions([proposal.args.nonce, later.args.nonce]);
 
       const [, receipts] = await Promise.all([postOfframp(later), executions]);
-      await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length === 2, 26_666);
+      await drained(bobAccount, proposal.args.nonce);
+      await drained(bobAccount, later.args.nonce);
 
       expect(
         hasExpectedTransfers(receipts, [
@@ -1808,7 +1913,8 @@ describe("proposal", () => {
       const executions = waitForSuccessfulProposalExecutions([proposal.args.nonce, later.args.nonce]);
 
       const [, receipts] = await Promise.all([postOfframp(later), executions]);
-      await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length === 2, 26_666);
+      await drained(bobAccount, proposal.args.nonce);
+      await drained(bobAccount, later.args.nonce);
 
       expect(
         hasExpectedTransfers(receipts, [
@@ -1816,8 +1922,8 @@ describe("proposal", () => {
           { receiver: deposit, amount: later.args.amount },
         ]),
       ).toBe(true);
-      expect(getOfframp.mock.calls).toStrictEqual([["offramp-123"], ["offramp-456"]]);
-      await expect(claimOf("offramp-123")).resolves.toBe(`${getAddress(proposal.address)}:${proposal.args.nonce}`);
+      expect(getOfframp.mock.calls).toStrictEqual([["offramp-111"], ["offramp-456"]]);
+      await expect(claimOf("offramp-111")).resolves.toBe(`${getAddress(proposal.address)}:${proposal.args.nonce}`);
       await expect(claimOf("offramp-456")).resolves.toBe(`${getAddress(later.address)}:${later.args.nonce}`);
     }, 36_666);
 
@@ -1850,13 +1956,11 @@ describe("proposal", () => {
           })) > later.args.nonce,
         { timeout: 40_000, interval: 500 },
       );
-      await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length === 2, 26_666);
+      await drained(bobAccount, proposal.args.nonce);
+      await drained(bobAccount, later.args.nonce);
 
       expect(hasExpectedTransfers(receipts, [{ receiver: deposit, amount: proposal.args.amount }])).toBe(true);
-      expect(sendPushNotificationMock.mock.calls.map(([{ headings }]) => headings)).toStrictEqual([
-        t("Withdraw completed"),
-        t("Withdraw completed"),
-      ]);
+      expect(sendPushNotificationMock).not.toHaveBeenCalled();
       expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
         level: "warning",
         fingerprint: ["offramp-check", "{{ default }}"],
@@ -1918,12 +2022,8 @@ describe("proposal", () => {
           })) > later.args.nonce,
         { timeout: 60_000, interval: 500 },
       );
-      await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length === 2, 26_666);
 
-      expect(sendPushNotificationMock.mock.calls.map(([{ headings }]) => headings)).toStrictEqual([
-        t("Withdraw completed"),
-        t("Withdraw completed"),
-      ]);
+      expect(sendPushNotificationMock).not.toHaveBeenCalled();
       expect(
         sends.mock.calls
           .filter(([, call]) => call.functionName === "executeProposal" && isAddressEqual(call.address, bobAccount))
@@ -1994,7 +2094,7 @@ describe("proposal", () => {
       ]);
 
       const { 1: removed } = await Promise.all([postOfframp(proposal, withdraw), removals]);
-      await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length === 1, 26_666);
+      await drained(bobAccount, proposal.args.nonce);
 
       expect(removed).toStrictEqual([1, 1]);
       expect(
@@ -2016,14 +2116,14 @@ describe("proposal", () => {
         { account: bobAccount, nonce },
       ]);
       await postOfframp(proposal);
-      await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length === 1, 26_666);
+      await drained(bobAccount, proposal.args.nonce);
       const [skipped] = await getLogs([await proposeWithdraw(69n, deposit, market, type)]);
       if (!skipped) throw new Error("missing proposal");
       await anvilClient.mine({ blocks: 1, interval: deploy.proposalManager.delay[anvil.id] });
       vi.setSystemTime(new Date(Number(skipped.args.unlock + 10n) * 1000));
 
       const { 2: removed } = await Promise.all([postOfframp(skipped), nonceSkip, removals]);
-      await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length === 2, 26_666);
+      await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length === 1, 26_666);
 
       expect(skipped.args.nonce).toBe(nonce);
       expect(removed).toStrictEqual([1, 1]);
@@ -2081,18 +2181,47 @@ describe("proposal", () => {
       ]);
 
       const { 1: removed } = await Promise.all([postOfframp(proposal, repay), removals]);
-      await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length === 1, 26_666);
+      await drained(bobAccount, proposal.args.nonce);
 
       expect(removed).toStrictEqual([1, 1]);
       expect(select).toHaveBeenCalledOnce();
       expect(getOfframp).toHaveBeenCalledOnce();
     });
 
+    it("executes against the quote next to a bridge offramp", async () => {
+      quoted.push("tr_bridge");
+      await database.insert(transactions).values({
+        id: "tr_bridge",
+        credentialId: "bob",
+        hashes: [],
+        payload: { type: "offramp", provider: "bridge", status: "COMPLETED", currency: "USD", amount: 3 },
+      });
+      const getOfframp = vi.spyOn(manteca, "getOfframp").mockResolvedValue(live());
+      const zadd = spyZadd();
+      const executions = waitForSuccessfulProposalExecutions([proposal.args.nonce]);
+      const removals = waitForProposalRemovals([{ account: proposal.args.account, nonce: proposal.args.nonce }]);
+
+      const [, receipts, removed] = await Promise.all([postOfframp(proposal), executions, removals]);
+      await drained(bobAccount, proposal.args.nonce);
+
+      expect(hasExpectedTransfers(receipts, [{ receiver: deposit, amount: proposal.args.amount }])).toBe(true);
+      expect(removed).toStrictEqual([1]);
+      expect(getOfframp).toHaveBeenCalledExactlyOnceWith("offramp-111");
+      expect(zadd.mock.calls.filter(([key]) => key === "proposals")).toHaveLength(1);
+      expect(captureException).not.toHaveBeenCalled();
+      await expect(claimOf("offramp-111")).resolves.toBe(`${getAddress(proposal.address)}:${proposal.args.nonce}`);
+      await expect(
+        database.query.transactions.findFirst({ columns: { payload: true }, where: eq(transactions.id, "tr_bridge") }),
+      ).resolves.toStrictEqual({
+        payload: { type: "offramp", provider: "bridge", status: "COMPLETED", currency: "USD", amount: 3 },
+      });
+    });
+
     it("executes a withdraw to another receiver without reading manteca", async () => {
       await database
         .update(transactions)
         .set({ payload: { type: "offramp", address: getAddress(padHex("0xfee", { size: 20 })), at: 0, expireAt: 0 } })
-        .where(eq(transactions.id, "offramp-123"));
+        .where(eq(transactions.id, "offramp-111"));
       const getOfframp = vi.spyOn(manteca, "getOfframp");
       const executions = waitForSuccessfulProposalExecutions([proposal.args.nonce]);
       const removals = waitForProposalRemovals([{ account: proposal.args.account, nonce: proposal.args.nonce }]);
@@ -2140,8 +2269,8 @@ describe("proposal", () => {
         account,
         factory,
       });
-      await database.delete(transactions).where(eq(transactions.id, "offramp-123"));
-      await quote("offramp-123", 0, account);
+      await database.delete(transactions).where(eq(transactions.id, "offramp-111"));
+      await quote("offramp-111", 0, account);
       return { account, manager };
     }
 
@@ -2168,7 +2297,7 @@ describe("proposal", () => {
 
     function live(): InferOutput<typeof OfframpSynthetic> {
       return {
-        externalId: "offramp-123",
+        externalId: "offramp-111",
         userExternalId: bobAccount.slice(2),
         status: "ACTIVE",
         details: {},
@@ -4599,9 +4728,9 @@ describe("pay", () => {
   });
 
   it("executes a payment in a new currency against its entity settlement without automatic refund", async () => {
-    const { account, receipt, operation, withdraw } = await payOnchain("block-pay-pen", code);
+    const { account, receipt, operation, withdraw } = await payOnchain("block-pay-clp", code);
     vi.spyOn(manteca, "getSettlements").mockResolvedValue({ CRYPTO_GLOBAL: [settlement] });
-    vi.spyOn(manteca, "getPaymentLock").mockResolvedValueOnce({ ...lock, paymentAsset: "PEN" });
+    vi.spyOn(manteca, "getPaymentLock").mockResolvedValueOnce({ ...lock, paymentAsset: "CLP" });
     vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
     const executePayment = vi.spyOn(manteca, "executePayment").mockResolvedValueOnce(synthetic);
 
@@ -4620,9 +4749,10 @@ describe("pay", () => {
     expect(enqueue).toHaveBeenCalledExactlyOnceWith(
       {
         account,
+        amount: "0",
         expireAt: lock.expireAt,
         lockedAt: lock.creationTime,
-        payment: { ...summary, currency: "PEN" },
+        payment: { ...summary, currency: "CLP" },
         code,
         timestamp,
         withdraws: [{ receiver: settlement, assets: "2449218" }],
@@ -4822,7 +4952,7 @@ describe("pay", () => {
           database,
           manteca,
           mantecaWebhookKey: "manteca",
-          onesignal: createOnesignal("onesignal"),
+          onesignal: defaults.onesignal,
           pay,
           redis,
           sardine: createSardine("sardine", "https://sardine.test"),
@@ -5861,6 +5991,7 @@ describe("pay", () => {
     expect(enqueue).toHaveBeenCalledExactlyOnceWith(
       {
         account: payer,
+        amount: "0",
         expireAt: lock.expireAt,
         lockedAt: lock.creationTime,
         payment: { ...summary, currency: "BRL" },
@@ -6552,7 +6683,7 @@ describe("pay", () => {
           database,
           manteca,
           mantecaWebhookKey: "manteca",
-          onesignal: createOnesignal("onesignal"),
+          onesignal: defaults.onesignal,
           pay,
           redis,
           sardine: createSardine("sardine", "https://sardine.test"),
@@ -8042,7 +8173,7 @@ describe("pay", () => {
       ]);
       vi.spyOn(manteca, "getPaymentLock").mockResolvedValue(null);
       const getSynthetic = vi.spyOn(manteca, "getSynthetic").mockResolvedValue(null);
-      const failure = new Error("missing collect address");
+      const failure = new Error("missing deposit address");
       const topUp = vi
         .spyOn(manteca, "topUp")
         .mockRejectedValueOnce(failure)
@@ -8077,7 +8208,7 @@ describe("pay", () => {
         refunded: true,
         refundReason: "expired",
         rejected: "expired",
-        reported: ["pay top up failed: missing collect address"],
+        reported: ["pay top up failed: missing deposit address"],
         sentryBaggage: expect.any(String) as unknown,
         sentryTrace: expect.any(String) as unknown,
         timestamp,
@@ -8336,7 +8467,7 @@ describe("pay", () => {
         "NoCredit",
         "no credit",
       );
-      const missing = new Error("missing collect address");
+      const missing = new Error("missing deposit address");
       const unsupported = new Error("not supported chain id");
       const topUp = vi
         .spyOn(manteca, "topUp")
@@ -8373,7 +8504,7 @@ describe("pay", () => {
 
       expect(fifth?.data.reported).toStrictEqual([
         "pay top up failed: MantecaNoCredit",
-        "pay top up failed: missing collect address",
+        "pay top up failed: missing deposit address",
         "pay top up failed: not supported chain id",
       ]);
       expect(vi.mocked(captureException).mock.calls).toStrictEqual(reports);
@@ -9166,7 +9297,13 @@ describe("pay", () => {
       const brazil = parse(validation.Address, padHex("0xb7a", { size: 20 }));
       vi.spyOn(manteca, "getSettlements").mockResolvedValue({ WALLET_ARG: [settlement], CRYPTO_GLOBAL: [brazil] });
       mockReceipt([receiptLog({ receiver: brazil, owner: payer })]);
-      vi.spyOn(manteca, "getPaymentLock").mockResolvedValue(null);
+      vi.spyOn(manteca, "getPaymentLock").mockResolvedValue({
+        ...lock,
+        code: recorded,
+        paymentAsset: "BRL",
+        sender: { ...lock.sender, legalId: "99999999" },
+      });
+      vi.spyOn(persona, "getAccount").mockResolvedValue(basicAccount);
       vi.spyOn(manteca, "getSynthetic").mockResolvedValue(null);
       const refundPayment = vi.spyOn(manteca, "refundPayment").mockResolvedValue(withdraw);
       const topUp = vi.spyOn(manteca, "topUp").mockResolvedValue();
@@ -9184,35 +9321,279 @@ describe("pay", () => {
       expect(captureException).not.toHaveBeenCalled();
     });
 
-    it("ignores withdraws outside the settlements of a check without the argentina settlement", async () => {
-      const brazil = parse(validation.Address, padHex("0xb7a", { size: 20 }));
-      vi.spyOn(manteca, "getSettlements").mockResolvedValue({ CRYPTO_GLOBAL: [brazil] });
-      mockReceipt([
-        receiptLog({ receiver: brazil, owner: payer }),
-        receiptLog({ receiver: stranger, owner: payer, assets: 5n }),
-      ]);
-      vi.spyOn(manteca, "getPaymentLock").mockResolvedValue(null);
-      vi.spyOn(manteca, "getSynthetic").mockResolvedValue(null);
-      const refundPayment = vi.spyOn(manteca, "refundPayment");
+    it.each([
+      ["BOB", "BOB", 2_449_218n],
+      ["BRL", undefined, 0n],
+      ["COP", "COP", 2_449_218n],
+      ["PEN", "PEN", 2_449_218n],
+      ["PYG", "PYG", 2_449_218n],
+      ["VES", "VES", 2_449_218n],
+    ] as const)(
+      "refunds a %s payment to a shared settlement only in the currency of its lock",
+      async (asset, refunded, amount) => {
+        const shared = parse(validation.Address, padHex("0xc6b", { size: 20 }));
+        vi.spyOn(manteca, "getSettlements").mockResolvedValue({ WALLET_ARG: [settlement], CRYPTO_GLOBAL: [shared] });
+        mockReceipt([receiptLog({ receiver: shared, owner: payer })]);
+        vi.spyOn(manteca, "getPaymentLock").mockResolvedValue({
+          ...lock,
+          code: recorded,
+          paymentAsset: asset,
+          sender: { ...lock.sender, legalId: "99999999" },
+        });
+        vi.spyOn(persona, "getAccount").mockResolvedValue(basicAccount);
+        vi.spyOn(manteca, "getSynthetic").mockResolvedValue(null);
+        const refundPayment = vi.spyOn(manteca, "refundPayment").mockResolvedValue(withdraw);
+        const topUp = vi.spyOn(manteca, "topUp").mockResolvedValue();
 
-      await appClient.index.$post(withLogs([withdrawLog({ receiver: brazil, owner: payer, hash })]));
+        await appClient.index.$post(withLogs([withdrawLog({ receiver: shared, owner: payer, hash })]));
+        await run();
+
+        expect(enqueue).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({ amount: String(amount) }),
+          opHash,
+          expect.any(Number),
+        );
+        expect(refundPayment.mock.calls).toStrictEqual(refunded ? [[opHash, payer, amount, refunded]] : []);
+        expect(topUp.mock.calls).toStrictEqual(refunded ? [[opHash, amount, refunded]] : []);
+        const reports = refunded ? [] : [new Error("pay refund unsupported entity")];
+        expect(captureException).toHaveBeenCalledTimes(reports.length);
+        for (const report of reports) {
+          expect(captureException).toHaveBeenCalledWith(report, {
+            level: "error",
+            contexts: { refund: { account: payer, userOpHash: opHash, amount: "2449218" } },
+          });
+        }
+        const refund = refunded ? "automatic" : "manual";
+        expect(core.captureException).toHaveBeenCalledExactlyOnceWith(new Error("pay not executed"), {
+          level: refunded ? "info" : "error",
+          fingerprint: ["pay-not-executed", refund],
+          tags: { refund, userOpHash: opHash, cause: "payer" },
+          contexts: {
+            payment: {
+              account: payer,
+              userOpHash: opHash,
+              amount: "2449218",
+              code: recorded,
+              cause: "payer",
+              persona: "act_pay",
+              ...(refunded && { refund }),
+            },
+          },
+        });
+      },
+    );
+
+    it("refunds a payment whose lock is not in a pay currency like one without a lock", async () => {
+      vi.spyOn(manteca, "getSettlements").mockResolvedValue({ WALLET_ARG: [settlement] });
+      mockReceipt([receiptLog({ receiver: settlement, owner: payer })]);
+      vi.spyOn(manteca, "getPaymentLock").mockResolvedValue({
+        ...lock,
+        code: recorded,
+        paymentAsset: "USDC",
+        sender: { ...lock.sender, legalId: "99999999" },
+      });
+      vi.spyOn(persona, "getAccount").mockResolvedValue(basicAccount);
+      vi.spyOn(manteca, "getSynthetic").mockResolvedValue(null);
+      const refundPayment = vi.spyOn(manteca, "refundPayment").mockResolvedValue(withdraw);
+      const topUp = vi.spyOn(manteca, "topUp").mockResolvedValue();
+
+      await appClient.index.$post(withLogs([withdrawLog({ receiver: settlement, owner: payer, hash })]));
       await run();
 
       expect(enqueue).toHaveBeenCalledExactlyOnceWith(
-        {
-          account: payer,
-          code: recorded,
-          expireAt: null,
-          timestamp,
-          withdraws: [{ receiver: brazil, assets: "2449218" }],
-        },
+        expect.objectContaining({ amount: "2449218" }),
         opHash,
-        900_000,
+        expect.any(Number),
       );
+      expect(refundPayment).toHaveBeenCalledExactlyOnceWith(opHash, payer, 2_449_218n, "ARS");
+      expect(topUp).toHaveBeenCalledExactlyOnceWith(opHash, 2_449_218n, "ARS");
+      expect(core.captureException).toHaveBeenCalledExactlyOnceWith(new Error("pay not executed"), {
+        level: "info",
+        fingerprint: ["pay-not-executed", "automatic"],
+        tags: { refund: "automatic", userOpHash: opHash, cause: "payer" },
+        contexts: {
+          payment: {
+            account: payer,
+            userOpHash: opHash,
+            amount: "2449218",
+            code: recorded,
+            cause: "payer",
+            persona: "act_pay",
+            refund: "automatic",
+          },
+        },
+      });
+      expect(captureEvent).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          message: "PayRefund",
+          level: "warning",
+          // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
+          contexts: expect.objectContaining({
+            refund: {
+              account: payer,
+              userOpHash: opHash,
+              amount: "2449218",
+              created: true,
+              reason: "payer",
+              withdraw: withdraw.id,
+              withdrawn: withdraw.amount,
+            },
+          }),
+        }),
+      );
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["VES", "2449218"],
+      ["BRL", "0"],
+      [undefined, "0"],
+    ] as const)(
+      "keeps the refund amount of a %s payment to a shared settlement unknown until its lock loads",
+      async (asset, amount) => {
+        const error = new ServiceError("Manteca", 503, "unavailable");
+        const shared = parse(validation.Address, padHex("0xc6b", { size: 20 }));
+        vi.spyOn(manteca, "getSettlements").mockResolvedValue({ WALLET_ARG: [settlement], CRYPTO_GLOBAL: [shared] });
+        mockReceipt([receiptLog({ receiver: shared, owner: payer })]);
+        vi.spyOn(manteca, "getPaymentLock")
+          .mockRejectedValueOnce(error)
+          .mockResolvedValue(
+            asset && { ...lock, expireAt: new Date(timestamp * 1000).toISOString(), paymentAsset: asset },
+          );
+        vi.spyOn(manteca, "getSynthetic").mockResolvedValue(null);
+        const refundPayment = vi.spyOn(manteca, "refundPayment").mockResolvedValue(withdraw);
+        vi.spyOn(manteca, "topUp").mockResolvedValue();
+
+        const response = await appClient.index.$post(withLogs([withdrawLog({ receiver: shared, owner: payer, hash })]));
+        const job = await retry();
+
+        expect(response.status).toBe(500);
+        expect(enqueue).toHaveBeenCalledExactlyOnceWith(
+          { account: payer, code: recorded, timestamp, withdraws: [{ receiver: shared, assets: "2449218" }] },
+          opHash,
+          900_000,
+        );
+        expect(job?.data.amount).toBe(amount);
+        expect(job?.data.payment?.currency).toBe(asset);
+        expect(refundPayment).not.toHaveBeenCalled();
+        expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
+          tags: { userOpHash: opHash },
+          level: "error",
+          contexts: { payment: { account: payer, userOpHash: opHash, code: recorded } },
+        });
+        expect(core.captureException).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each(["BOB", "COP", "PEN", "PYG", "VES"])(
+      "keeps the automatic refund of a %s payment when the redelivery finds its lock expired",
+      async (asset) => {
+        const error = new ServiceError("Manteca", 503, "unavailable");
+        const shared = parse(validation.Address, padHex("0xc6b", { size: 20 }));
+        vi.spyOn(manteca, "getSettlements").mockResolvedValue({ WALLET_ARG: [settlement], CRYPTO_GLOBAL: [shared] });
+        mockReceipt([receiptLog({ receiver: shared, owner: payer })]);
+        vi.spyOn(manteca, "getPaymentLock")
+          .mockResolvedValueOnce({ ...lock, code: recorded, paymentAsset: asset })
+          .mockResolvedValue(null);
+        vi.spyOn(persona, "getAccount").mockResolvedValue(basicAccount);
+        vi.spyOn(manteca, "getSynthetic").mockResolvedValue(null);
+        vi.spyOn(manteca, "executePayment").mockRejectedValue(error);
+
+        const first = await appClient.index.$post(withLogs([withdrawLog({ receiver: shared, owner: payer, hash })]));
+        const redelivered = await appClient.index.$post(
+          withLogs([withdrawLog({ receiver: shared, owner: payer, hash })]),
+        );
+
+        expect([first.status, redelivered.status]).toStrictEqual([500, 200]);
+        expect(core.captureException).toHaveBeenCalledExactlyOnceWith(
+          new Error("pay not executed"),
+          expect.objectContaining({ level: "info", fingerprint: ["pay-not-executed", "automatic"] }),
+        );
+      },
+    );
+
+    it("keeps the currency of a VES lock when settlements fail after it loads", async () => {
+      const error = new ServiceError("Manteca", 503, "unavailable");
+      const shared = parse(validation.Address, padHex("0xc6b", { size: 20 }));
+      vi.spyOn(manteca, "getSettlements")
+        .mockResolvedValueOnce({ WALLET_ARG: [settlement], CRYPTO_GLOBAL: [shared] })
+        .mockRejectedValueOnce(error)
+        .mockResolvedValue({ WALLET_ARG: [settlement], CRYPTO_GLOBAL: [shared] });
+      mockReceipt([receiptLog({ receiver: shared, owner: payer })]);
+      vi.spyOn(manteca, "getPaymentLock")
+        .mockRejectedValueOnce(error)
+        .mockResolvedValueOnce({ ...lock, expireAt: new Date(timestamp * 1000).toISOString(), paymentAsset: "VES" })
+        .mockResolvedValue(null);
+      vi.spyOn(manteca, "getSynthetic").mockResolvedValue(null);
+      const refundPayment = vi.spyOn(manteca, "refundPayment").mockResolvedValue(withdraw);
+      vi.spyOn(manteca, "topUp").mockResolvedValue();
+
+      await appClient.index.$post(withLogs([withdrawLog({ receiver: shared, owner: payer, hash })]));
+      const failed = await retry();
+      const job = await retry();
+
+      expect(failed?.data.payment?.currency).toBe("VES");
+      expect(failed?.data.amount).toBeUndefined();
+      expect(job?.data.payment?.currency).toBe("VES");
+      expect(job?.data.amount).toBe("2449218");
       expect(refundPayment).not.toHaveBeenCalled();
-      expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("pay refund unsupported entity"), {
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
+        tags: { userOpHash: opHash },
         level: "error",
-        contexts: { refund: { account: payer, userOpHash: opHash, amount: "2449218" } },
+        contexts: { payment: { account: payer, userOpHash: opHash, code: recorded } },
+      });
+      expect(core.captureException).not.toHaveBeenCalled();
+    });
+
+    it("refunds a VES payment from the lock a redelivery saved after the lock expires", async () => {
+      const error = new ServiceError("Manteca", 503, "unavailable");
+      const shared = parse(validation.Address, padHex("0xc6b", { size: 20 }));
+      vi.spyOn(manteca, "getSettlements").mockResolvedValue({ WALLET_ARG: [settlement], CRYPTO_GLOBAL: [shared] });
+      mockReceipt([receiptLog({ receiver: shared, owner: payer })]);
+      vi.spyOn(manteca, "getPaymentLock")
+        .mockRejectedValueOnce(error)
+        .mockResolvedValueOnce({
+          ...lock,
+          code: recorded,
+          paymentAsset: "VES",
+          sender: { ...lock.sender, legalId: "99999999" },
+        })
+        .mockResolvedValue(null);
+      vi.spyOn(persona, "getAccount").mockResolvedValue(basicAccount);
+      vi.spyOn(manteca, "getSynthetic").mockResolvedValue(null);
+      const refundPayment = vi.spyOn(manteca, "refundPayment").mockResolvedValue(withdraw);
+      vi.spyOn(manteca, "topUp").mockResolvedValue();
+
+      const first = await appClient.index.$post(withLogs([withdrawLog({ receiver: shared, owner: payer, hash })]));
+      const redelivered = await appClient.index.$post(
+        withLogs([withdrawLog({ receiver: shared, owner: payer, hash })]),
+      );
+      const job = await retry();
+
+      expect([first.status, redelivered.status]).toStrictEqual([500, 200]);
+      expect(job?.data.payment?.currency).toBe("VES");
+      expect(job?.data.amount).toBe("2449218");
+      expect(refundPayment).not.toHaveBeenCalled();
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
+        tags: { userOpHash: opHash },
+        level: "error",
+        contexts: { payment: { account: payer, userOpHash: opHash, code: recorded } },
+      });
+      expect(core.captureException).toHaveBeenCalledExactlyOnceWith(new Error("pay not executed"), {
+        level: "info",
+        fingerprint: ["pay-not-executed", "automatic"],
+        tags: { cause: "payer", refund: "automatic", userOpHash: opHash },
+        contexts: {
+          payment: {
+            account: payer,
+            amount: "2449218",
+            cause: "payer",
+            code: recorded,
+            persona: "act_pay",
+            refund: "automatic",
+            userOpHash: opHash,
+          },
+        },
       });
     });
 
@@ -9309,7 +9690,7 @@ describe("pay", () => {
           database,
           manteca,
           mantecaWebhookKey: "manteca",
-          onesignal: createOnesignal("onesignal"),
+          onesignal: defaults.onesignal,
           pay,
           redis,
           sardine: createSardine("sardine", "https://sardine.test"),
@@ -10797,6 +11178,17 @@ const wrappedErrorAbi = [
 function processing(account: Address) {
   const id = getCurrentScope().getUser()?.id;
   return typeof id === "string" && isAddressEqual(id as Address, account);
+}
+
+function drained(account: Address, nonce: bigint) {
+  const match = matchProposal(account, nonce);
+  return vi.waitUntil(
+    () =>
+      redis
+        .zrange("proposals", 0, -1)
+        .then((messages) => messages.every((message) => !match.zrem(["proposals", message]))),
+    26_666,
+  );
 }
 
 function matchProposal(account: Address, nonce: bigint) {

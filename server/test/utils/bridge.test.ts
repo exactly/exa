@@ -5877,6 +5877,49 @@ describe("bridge utils", () => {
     });
   });
 
+  describe("getTemplateTransfers", () => {
+    const deposit = parse(Address, padHex("0xde9", { size: 20 }));
+    function instance(index: number) {
+      return {
+        ...staticTemplate({ externalAccountId: "ext-acc-1", currency: "usd", toAddress: deposit }),
+        id: `tr-instance-${index}`,
+        state: "payment_processed",
+        receipt: { final_amount: "2.97", source_tx_hash: padHex("0xabc", { size: 32 }) },
+      };
+    }
+
+    it("follows the pages of a template's transfers", async () => {
+      const first = Array.from({ length: 100 }, (_, index) => instance(index));
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(fetchResponse({ count: 100, data: first }))
+        .mockResolvedValueOnce(fetchResponse({ count: 1, data: [instance(100)] }));
+
+      const transfers = await bridge.getTemplateTransfers("tr-template");
+
+      expect(transfers).toStrictEqual([...first, instance(100)]);
+      expect(fetchSpy.mock.calls.map(([url]) => url)).toStrictEqual([
+        "https://bridge.test/transfers?template_id=tr-template&limit=100",
+        "https://bridge.test/transfers?template_id=tr-template&limit=100&starting_after=tr-instance-99",
+      ]);
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("fails when a page repeats", async () => {
+      const page = Array.from({ length: 100 }, (_, index) => instance(index));
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(fetchResponse({ count: 100, data: page }))
+        .mockResolvedValueOnce(fetchResponse({ count: 100, data: page }));
+
+      await expect(bridge.getTemplateTransfers("tr-template")).rejects.toThrow(
+        "bridge template transfers repeated page",
+      );
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+      expect(captureException).not.toHaveBeenCalled();
+    });
+  });
+
   describe("createOfframpTransfer", () => {
     const account = parse(Address, padHex("0x1", { size: 20 }));
     const deposit = parse(Address, padHex("0xde9", { size: 20 }));
