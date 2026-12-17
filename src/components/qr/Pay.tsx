@@ -11,7 +11,8 @@ import { getEntryPoint } from "@aa-sdk/core";
 import { continueTrace, getTraceData } from "@sentry/browser";
 import { timestampInSeconds } from "@sentry/core";
 import { startInactiveSpan, type Span } from "@sentry/react-native";
-import { skipToken, useQuery } from "@tanstack/react-query";
+import { skipToken, useQueries, useQuery } from "@tanstack/react-query";
+import { readContract } from "@wagmi/core/actions";
 import {
   BaseError,
   encodeFunctionData,
@@ -26,9 +27,9 @@ import {
 } from "viem";
 import { useSendCalls } from "wagmi";
 
-import chain, { marketAbi, marketUSDCAddress } from "@exactly/common/generated/chain";
+import chain, { chains, marketAbi, marketUSDCAddress } from "@exactly/common/generated/chain";
 import parsePay from "@exactly/common/pay";
-import { WAD, withdrawLimit } from "@exactly/lib";
+import { maxV, WAD, withdrawLimit } from "@exactly/lib";
 
 import RateSheet, { availabilityOptions, flag, format, quotesOptions } from "./RateSheet";
 import Status from "./Status";
@@ -46,6 +47,7 @@ import { getSymbol } from "../../utils/currencies";
 import errorToast from "../../utils/errorToast";
 import { returnAfterFunding } from "../../utils/fundingExit";
 import { present } from "../../utils/intercom";
+import networkOptions, { network, refreshNetworks } from "../../utils/networkOptions";
 import parseAmount from "../../utils/parseAmount";
 import publicClient from "../../utils/publicClient";
 import queryClient from "../../utils/queryClient";
@@ -55,7 +57,6 @@ import useAccount from "../../utils/useAccount";
 import useBeginKYC from "../../utils/useBeginKYC";
 import useCover from "../../utils/useCover";
 import useDraft from "../../utils/useDraft";
-import useMarkets from "../../utils/useMarkets";
 import useSingleMutation from "../../utils/useSingleMutation";
 import useTimeZone from "../../utils/useTimeZone";
 import exa from "../../utils/wagmi/exa";
@@ -86,12 +87,16 @@ export default function Pay() {
   const [submitted, setSubmitted] = useState<string>();
   const [rates, setRates] = useState(false);
   const [now, setNow] = useState(Date.now);
-  const [submission, setSubmission] = useState<{ at: number; hash: Hex; landed?: boolean; validUntil?: number }>();
+  const [submission, setSubmission] = useState<{
+    at: number;
+    chainId: number;
+    hash: Hex;
+    landed?: boolean;
+    validUntil?: number;
+  }>();
   const [sending, setSending] = useState(false);
 
   const { address: account } = useAccount({ config: exa });
-  const { markets, queryKey: marketsQueryKey } = useMarkets();
-  const available = markets ? withdrawLimit(markets, marketUSDCAddress) : 0n;
   const timeZone = useTimeZone();
   const { data: pay, isFetching: checkingAvailability } = useQuery(availabilityOptions(timeZone));
   const { data: quotes } = useQuery(quotesOptions(pay?.currencies));
@@ -116,14 +121,14 @@ export default function Pay() {
       }
       if (depositingRef.current) {
         depositingRef.current = false;
-        queryClient.invalidateQueries({ queryKey: marketsQueryKey }).catch(reportError);
+        refreshNetworks().catch(reportError);
         queryClient.invalidateQueries({ queryKey: ["ramp", "pay", "lock"] }).catch(reportError);
       }
       return () => {
         setFocused(false);
         focusedRef.current = false;
       };
-    }, [marketsQueryKey]),
+    }, []),
   );
   useEffect(() => () => returnAfterFunding(), []);
   useEffect(
@@ -139,7 +144,7 @@ export default function Pay() {
     mutationFn: async (target: Lock): Promise<void> => {
       payingRef.current = true;
       if (!target.code || !account) throw new Error("payment not ready");
-      const { nonceKey, receiver } = target;
+      const { nonceKey } = target;
       const sender = account;
       setSubmission(undefined);
       cancel(code, "REPLACED");
@@ -155,8 +160,9 @@ export default function Pay() {
       traces.set(nonceKey, trace);
       const preparedKey = prepareKeyOf(target);
       const state = queryClient.getQueryState<Prepared>(preparedKey);
-      const prepared = state?.data ?? served(target);
+      const prepared = state?.data ?? served(target, via(target));
       if (!prepared) throw new UnsentError("payment not sent", { cause: new Error("no user operation") });
+      const { chainId, operation, receiver } = prepared;
       const deadline = Date.parse(target.expireAt) - 30_000;
       const signs: [number, number][] = [];
       const { id, capabilities } = await traced("send", { nonce: nonceKey, parent: root }, async (span) => {
@@ -164,13 +170,13 @@ export default function Pay() {
         tried.add(target.code);
         try {
           return await mutateSendCalls({
-            chainId: chain.id,
-            calls: [withdraw(owed(target), receiver, sender)],
+            chainId,
+            calls: [withdraw(owed(target), receiver, sender, chainId)],
             capabilities: {
               nonceKey,
               deadline,
               signed: (start: number, end: number) => signs.push([start, end]),
-              operation: prepared.operation,
+              operation,
               fresh: true,
             },
           });
@@ -198,7 +204,7 @@ export default function Pay() {
           signs.length > 0 &&
           ((error instanceof BaseError &&
             !!error.walk((cause) => cause instanceof HttpRequestError || cause instanceof TimeoutError)) ||
-            (await sent(sender, nonceKey).catch(() => true)))
+            (await sent(sender, nonceKey, chainId).catch(() => true)))
         )
           throw new UnconfirmedError("payment unconfirmed", { cause: error });
         if (Date.now() >= deadline) throw new ExpiredError("payment price expired", { cause: error });
@@ -209,6 +215,7 @@ export default function Pay() {
       trace.hash = hash;
       setSubmission({
         at: Date.now(),
+        chainId,
         hash,
         validUntil: typeof capabilities?.validUntil === "number" ? capabilities.validUntil * 1000 : undefined,
       });
@@ -327,7 +334,24 @@ export default function Pay() {
   const expireAt = valid ? Date.parse(locked.expireAt) : undefined;
   const remaining = expireAt === undefined ? undefined : Math.max(0, expireAt - 30_000 - now);
   const expired = remaining === 0;
-  const insufficient = !!markets && assets !== undefined && assets > available;
+  const balances = useQueries({ queries: networks.map((id) => networkOptions(account, id)) });
+  const limits = networks.map((id, index) => {
+    const markets = balances[index]?.data?.markets;
+    return markets && withdrawLimit(markets, network(id).marketUSDC);
+  });
+  const short = valid && !covers(locked);
+  const stranded = short && relocked.has(code) && !locking;
+  const funded = short && !stranded && limits.some((limit) => limit !== undefined && limit >= owed(locked));
+  const searching =
+    short && !funded && (stranded ? limits[networks.indexOf(chain.id)] === undefined : limits.includes(undefined));
+  const insufficient = short && !funded && !searching;
+  const unread = searching ? networks.filter((_, index) => balances[index]?.isFetched && !balances[index].data) : [];
+  const spendable =
+    lock?.code && (covers(lock) || stranded)
+      ? limits[networks.indexOf(via(lock))]
+      : limits.every((limit) => limit !== undefined)
+        ? maxV(limits)
+        : undefined;
   const display = {
     amount: money(open ? amount : lock?.code ? lock.assetAmount : scanned?.amount),
     usdc:
@@ -347,20 +371,37 @@ export default function Pay() {
     }
   }
 
+  function covers(target: Extract<Lock, { code: string }>) {
+    return !!target.operations?.length || owed(target) <= (limits[networks.indexOf(chain.id)] ?? 0n);
+  }
+  function via(target: Extract<Lock, { code: string }>) {
+    const [first] = target.operations ?? [];
+    return first && chains.has(first.chainId) ? first.chainId : chain.id;
+  }
   function prepareKeyOf(target?: Extract<Lock, { code: string }>) {
-    return ["ramp", "pay", "prepare", account, target?.code, target?.amount, target?.expireAt] as const;
+    return [
+      "ramp",
+      "pay",
+      "prepare",
+      account,
+      target?.code,
+      target?.amount,
+      target?.expireAt,
+      target && via(target),
+    ] as const;
   }
   async function prepare(): Promise<Prepared> {
     if (!valid || !account) throw new Error("payment not ready");
     const previous = queryClient.getQueryData<Prepared>(prepareKeyOf(locked));
     if (previous) {
-      const baseFee = await queryClient.fetchQuery(baseFeeOptions).catch(() => null);
+      const baseFee =
+        previous.chainId === chain.id ? await queryClient.fetchQuery(baseFeeOptions).catch(() => null) : null;
       if (payingRef.current || isUsable(previous.operation, baseFee)) return previous;
       tried.add(locked.code);
       refresh().catch(reportError);
       throw new Error("user operation outdated");
     }
-    const server = served(locked);
+    const server = served(locked, via(locked));
     if (!server) {
       if (!relocked.has(code)) {
         relocked.add(code);
@@ -374,7 +415,14 @@ export default function Pay() {
   useQuery({
     queryKey: prepareKeyOf(locked),
     queryFn: prepare,
-    enabled: valid && !expired && !insufficient && !!account && focused && payment.isIdle,
+    enabled:
+      valid &&
+      !expired &&
+      !insufficient &&
+      !(searching && unread.length === 0) &&
+      !!account &&
+      focused &&
+      payment.isIdle,
     staleTime: Infinity,
     gcTime: 0,
     retry: 1,
@@ -477,8 +525,8 @@ export default function Pay() {
 
   const missing = active?.status === "NOT_FOUND" && lapsed(now);
   const onchain = useQuery({
-    queryKey: ["ramp", "pay", "landed", account, sentKey],
-    queryFn: () => (account && sentKey ? sent(account, sentKey) : null),
+    queryKey: ["ramp", "pay", "landed", account, sentKey, submission?.chainId],
+    queryFn: () => (account && sentKey ? sent(account, sentKey, submission?.chainId) : null),
     enabled: missing && !!account && !!sentKey,
     staleTime: Infinity,
     retry: 2,
@@ -522,9 +570,9 @@ export default function Pay() {
         ? "locking"
         : small
           ? "minimum"
-          : !markets || !account
-            ? "loading"
-            : undefined
+          : account
+            ? undefined
+            : "loading"
       : undefined;
   useEffect(() => {
     if (code) screen(code).setAttributes({ "pay.stage": stage, "pay.refused": refused, "pay.blocked": blocked });
@@ -1032,12 +1080,12 @@ export default function Pay() {
               <Text caption primary flex={1}>
                 {t("Available")}
               </Text>
-              {markets ? (
-                <Text caption primary>
-                  {`${Number(formatUnits(available, 6)).toLocaleString(language, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USDC`}
-                </Text>
-              ) : (
+              {spendable === undefined ? (
                 <Skeleton width={getTokens().space.s10.val} height={getTokens().space.s3.val} />
+              ) : (
+                <Text caption primary>
+                  {`${Number(formatUnits(spendable, 6)).toLocaleString(language, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USDC`}
+                </Text>
               )}
             </XStack>
           </YStack>
@@ -1049,6 +1097,16 @@ export default function Pay() {
               <TriangleAlert size={16} color="uiErrorSecondary" />
               <Text caption secondary flex={1}>
                 {t("You don't have enough USDC for this payment.")}
+              </Text>
+            </XStack>
+          )}
+          {unread.length > 0 && (
+            <XStack gap="s2" alignItems="center">
+              <TriangleAlert size={16} color="uiErrorSecondary" />
+              <Text caption secondary flex={1}>
+                {t("Couldn't load your deposits on {{networks}}. Your balance may be incomplete.", {
+                  networks: unread.map((id) => network(id).name).join(", "),
+                })}
               </Text>
             </XStack>
           )}
@@ -1093,7 +1151,7 @@ export default function Pay() {
           </XStack>
         </YStack>
 
-        {valid && insufficient ? (
+        {valid && (insufficient || (unread.length > 0 && relocked.has(code))) ? (
           <Button
             primary
             onPress={() => {
@@ -1124,8 +1182,8 @@ export default function Pay() {
         ) : valid ? (
           <Button
             primary
-            loading={!markets}
-            disabled={expired || insufficient || !markets || !account}
+            loading={searching}
+            disabled={expired || insufficient || searching || !account}
             onPress={() => {
               if (expireAt !== undefined && expireAt - 30_000 <= Date.now()) {
                 setNow(Date.now());
@@ -1142,8 +1200,8 @@ export default function Pay() {
         ) : (
           <Button
             primary
-            loading={sending || (entered && !markets) || (locking && (!open || submitted !== undefined))}
-            disabled={sending || locking || !open || !entered || small || !markets || !account}
+            loading={sending || (locking && (!open || submitted !== undefined))}
+            disabled={sending || locking || !open || !entered || small || !account}
             onPress={() => {
               const value = amount;
               const quoted = estimate;
@@ -1158,7 +1216,7 @@ export default function Pay() {
                 .then(
                   (target) => {
                     setSending(false);
-                    if (!focusedRef.current || !target.code || !markets || owed(target) > available) return;
+                    if (!focusedRef.current || !target.code || !covers(target)) return;
                     if (quoted === undefined || owed(target) * 100n > quoted * 101n) return;
                     payment.mutate(target);
                   },
@@ -1216,23 +1274,35 @@ class UnconfirmedError extends Error {}
 class ExpiredError extends Error {}
 class UnsentError extends Error {}
 
-type Prepared = { operation: NonNullable<Extract<Lock, { code: string }>["operations"]>[number]["userOp"] };
+type Prepared = {
+  chainId: number;
+  operation: NonNullable<Extract<Lock, { code: string }>["operations"]>[number]["userOp"];
+  receiver: Address;
+};
+const networks = [...chains.keys()];
 const tried = new Set<string>();
 const relocked = new Set<string>();
 
-function served({ code, amount, operations: [entry, ...rest] = [] }: Extract<Lock, { code: string }>) {
-  const userOp = rest.length === 0 && entry?.chainId === chain.id && entry.amount === amount ? entry.userOp : undefined;
-  return userOp && !tried.has(code) && isSponsored(userOp) && isUsable(userOp, null)
-    ? ({ operation: userOp } satisfies Prepared)
+function served({ code, amount, operations }: Extract<Lock, { code: string }>, chainId: number) {
+  const [planned, ...rest] = operations ?? [];
+  const route: Prepared | undefined =
+    planned && rest.length === 0 && planned.chainId === chainId && planned.amount === amount
+      ? { chainId, operation: planned.userOp, receiver: planned.receiver }
+      : undefined;
+  return route && !tried.has(code) && isSponsored(route.operation, chainId) && isUsable(route.operation, null)
+    ? route
     : undefined;
 }
 
-async function sent(sender: Address, nonceKey: Hex) {
+async function sent(sender: Address, nonceKey: Hex, chainId = chain.id) {
   const { address, abi } = getEntryPoint(chain);
   const key = hexToBigInt(nonceKey);
-  return (
-    (await publicClient.readContract({ address, abi, functionName: "getNonce", args: [sender, key] })) !== key << 64n
-  );
+  const args = [sender, key] as const;
+  const nonce =
+    chainId === chain.id
+      ? await publicClient.readContract({ address, abi, functionName: "getNonce", args })
+      : await readContract(exa, { chainId, address, abi, functionName: "getNonce", args });
+  return nonce !== key << 64n;
 }
 
 type Trace = { code: string; hash?: Hex; root: Span; settle?: Span; span: Span };
@@ -1320,9 +1390,9 @@ function startPaySpan(nonceKey: Hex, options: Omit<Parameters<typeof startInacti
   );
 }
 
-function withdraw(assets: bigint, receiver: Address, owner: Address) {
+function withdraw(assets: bigint, receiver: Address, owner: Address, chainId = chain.id) {
   return {
-    to: marketUSDCAddress,
+    to: chainId === chain.id ? marketUSDCAddress : network(chainId).marketUSDC,
     data: encodeFunctionData({ abi: marketAbi, functionName: "withdraw", args: [assets, receiver, owner] }),
   };
 }

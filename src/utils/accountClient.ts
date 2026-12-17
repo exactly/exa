@@ -506,10 +506,30 @@ export default async function createAccountClient({ credentialId, factory, x, y,
               abi: upgradeableModularAccountAbi,
             } as const;
             if (targetChainId !== chain.id) {
-              if (nonceKey !== undefined) throw new Error("bad nonce key");
-              if (deadline !== undefined) throw new Error("bad deadline");
               const targetChain = smartAccountChain(targetChainId);
               const remote = await getCrossChainAccount(targetChain);
+              if (nonceKey !== undefined || deadline !== undefined) {
+                const prebuilt = capabilities?.operation;
+                const data = await remote.account.encodeBatchExecute(uo);
+                if (
+                  nonceKey === undefined ||
+                  deadline === undefined ||
+                  !isPrepared(prebuilt, accountAddress, nonceKey << 64n, suffix ? concatHex([data, suffix]) : data) ||
+                  !isUsable(prebuilt, null)
+                ) {
+                  throw new Error("bad prepared operation");
+                }
+                if (Date.now() >= deadline) throw new Error("deadline exceeded");
+                const start = timestampInSeconds();
+                const signed = await remote.readClient.signUserOperation({ uoStruct: prebuilt });
+                capabilities?.signed?.(start, timestampInSeconds());
+                if (Date.now() >= deadline) throw new Error("deadline exceeded");
+                return submitted(
+                  await remote.readClient.sendRawUserOperation(signed, remote.account.getEntryPoint().address),
+                  targetChainId,
+                  signed,
+                );
+              }
               function sendFromOwner() {
                 return sendOwnerCalls({
                   account: getAddress(credentialId),
@@ -648,18 +668,7 @@ export default async function createAccountClient({ credentialId, factory, x, y,
                   return submit(await buildOperation(), deadline);
                 })
               : await submit(await buildOperation(), deadline);
-            const sponsorship = "paymasterAndData" in signed ? signed.paymasterAndData : "0x";
-            return {
-              id: concat([hash, numberToHex(chain.id, { size: 32 }), UO_MAGIC_ID]),
-              ...(size(sponsorship) >= 32 && {
-                capabilities: {
-                  validUntil: Math.max(
-                    hexToNumber(sliceHex(sponsorship, 20, 26)),
-                    hexToNumber(sliceHex(sponsorship, 26, 32)),
-                  ),
-                },
-              }),
-            };
+            return submitted(hash, chain.id, signed);
           }
           case "wallet_prepareCalls": {
             if (!Array.isArray(params) || params.length !== 1) throw new Error("bad params");
@@ -839,12 +848,28 @@ export async function prepareCalls(config: Config, chainId: number, calls: reado
     .then(({ data }) => data);
 }
 
-export function isSponsored(operation: UserOperationStruct) {
+function submitted(hash: Hex, chainId: number, signed: UserOperationStruct) {
+  const sponsorship = "paymasterAndData" in signed && isHex(signed.paymasterAndData) ? signed.paymasterAndData : "0x";
+  return {
+    id: concat([hash, numberToHex(chainId, { size: 32 }), UO_MAGIC_ID]),
+    ...(size(sponsorship) >= 32 && {
+      capabilities: {
+        validUntil: Math.max(hexToNumber(sliceHex(sponsorship, 20, 26)), hexToNumber(sliceHex(sponsorship, 26, 32))),
+      },
+    }),
+  };
+}
+
+export function isSponsored(operation: UserOperationStruct, chainId = chain.id) {
   const sponsorship =
     "paymasterAndData" in operation && isHex(operation.paymasterAndData) ? operation.paymasterAndData : "0x";
   return (
     size(sponsorship) >= 32 &&
-    (chain.id === anvil.id || isAddressEqual(sliceHex(sponsorship, 0, 20), getAlchemyPaymasterAddress(chain, "0.6.0")))
+    (chain.id === anvil.id ||
+      isAddressEqual(
+        sliceHex(sponsorship, 0, 20),
+        getAlchemyPaymasterAddress(chainId === chain.id ? chain : smartAccountChain(chainId), "0.6.0"),
+      ))
   );
 }
 
