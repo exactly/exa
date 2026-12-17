@@ -24,9 +24,9 @@ import { Address } from "@exactly/common/validation";
 import { MATURITY_INTERVAL } from "@exactly/lib";
 
 import database, { credentials } from "../../database";
-import createMaturity, { closeQueue, reminders, setup } from "../../utils/maturity";
 import createOnesignal from "../../utils/onesignal";
 import { bullmq, close as closeRedis } from "../../utils/redis";
+import createMaturity, { closeQueue, reminders, setup } from "../../workers/maturity/worker";
 import { finished, tip } from "../redis";
 
 import type * as publicClientModule from "../../utils/publicClient";
