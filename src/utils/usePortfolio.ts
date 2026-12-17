@@ -13,6 +13,7 @@ import { marketWETH } from "./networkOptions";
 import useAccount from "./useAccount";
 import useMarkets from "./useMarkets";
 
+import type { PricedToken } from "./lifi";
 import type { Hex, Address as ViemAddress } from "@exactly/common/validation";
 import type { TokenAmount } from "@lifi/sdk";
 
@@ -22,6 +23,7 @@ export type ProtocolAsset = {
   balance: bigint;
   chainId: number;
   decimals: number;
+  displayPrice: bigint;
   floatingDepositAssets: bigint;
   isFrozen: boolean;
   logoURI?: string;
@@ -39,6 +41,7 @@ export type ExternalAsset = {
   amount?: bigint;
   chainId: number;
   decimals: number;
+  displayPrice?: string;
   logoURI?: string;
   name: string;
   priceUSD: string;
@@ -75,9 +78,9 @@ export default function usePortfolio(options?: {
     const depositMarkets: { market: string; symbol: string; usdValue: bigint }[] = [];
     let balanceUSD = 0n;
     let collateralUSD = 0n;
-    for (const { floatingDepositAssets, usdPrice, decimals, market, nonCollateral, symbol } of markets) {
+    for (const { floatingDepositAssets, displayPrice, decimals, market, nonCollateral, symbol } of markets) {
       if (floatingDepositAssets <= 0n) continue;
-      const usdValue = (floatingDepositAssets * usdPrice) / 10n ** BigInt(decimals);
+      const usdValue = (floatingDepositAssets * displayPrice) / 10n ** BigInt(decimals);
       if (usdValue <= 0n) continue;
       balanceUSD += usdValue;
       if (nonCollateral) continue;
@@ -128,7 +131,7 @@ export default function usePortfolio(options?: {
         chainId: network,
         symbol: market.symbol.slice(3) === "WETH" ? "ETH" : market.symbol.slice(3),
         usdValue:
-          Number((withdrawLimit(markets, market.market) * market.usdPrice) / BigInt(10 ** market.decimals)) / 1e18,
+          Number((withdrawLimit(markets, market.market) * market.displayPrice) / BigInt(10 ** market.decimals)) / 1e18,
         type: "protocol" as const,
       }));
   }, [markets, network]);
@@ -242,11 +245,11 @@ function compareAssets(sortBy: "usdcFirst" | "usdValue" | undefined) {
   };
 }
 
-function toExternalAsset(token: TokenAmount): ExternalAsset | undefined {
+function toExternalAsset(token: PricedToken & TokenAmount): ExternalAsset | undefined {
   if (!token.amount) return undefined;
   const address = safeParse(Address, token.address);
   if (!address.success) return undefined;
-  const rawUsd = Number(formatUnits(token.amount, token.decimals)) * Number(token.priceUSD);
+  const rawUsd = Number(formatUnits(token.amount, token.decimals)) * Number(token.displayPrice ?? token.priceUSD);
   const usdValue = Number.isFinite(rawUsd) && rawUsd > 0 ? rawUsd : 0;
   return { ...token, address: address.output, type: "external", usdValue };
 }

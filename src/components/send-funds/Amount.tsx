@@ -11,9 +11,10 @@ import { focusManager, useQueries, useQuery } from "@tanstack/react-query";
 import { safeParse } from "valibot";
 import { formatUnits, zeroAddress } from "viem";
 
+import dollars from "@exactly/common/dollars";
 import chain, { alchemyChains } from "@exactly/common/generated/chain";
 import { Address } from "@exactly/common/validation";
-import { withdrawLimit } from "@exactly/lib";
+import { WAD, withdrawLimit } from "@exactly/lib";
 
 import PaySheet from "./PaySheet";
 import SwapSheet from "./SwapSheet";
@@ -194,10 +195,16 @@ export default function Amount() {
     refetchIntervalInBackground: true,
     retry: retryPrice,
   });
+  const par =
+    !!pay &&
+    (pay.type === "external" ? pay.displayPrice !== undefined : dollars.has(pay.symbol)) &&
+    (direct || !destinationToken || destinationToken.displayPrice !== undefined);
   const payPrice = pay
-    ? pay.type === "external"
-      ? parseAmount(payStats.data?.priceUSD ?? pay.priceUSD, 18)
-      : pay.usdPrice
+    ? par
+      ? WAD
+      : pay.type === "external"
+        ? parseAmount(payStats.data?.priceUSD ?? pay.priceUSD, 18)
+        : pay.usdPrice
     : 0n;
   const payLogoURI = pay?.type === "external" ? pay.logoURI : undefined;
   const available = pay
@@ -218,7 +225,9 @@ export default function Amount() {
         price:
           direct && payPrice > 0n
             ? payPrice
-            : parseAmount(destinationStats.data?.priceUSD ?? destinationToken.priceUSD, 18),
+            : par
+              ? WAD
+              : parseAmount(destinationStats.data?.priceUSD ?? destinationToken.priceUSD, 18),
         symbol: destinationToken.symbol,
       }
     : payDelivered && paySymbol && (typeof toToken !== "string" || direct)
