@@ -1,11 +1,14 @@
-import { SPAN_STATUS_ERROR, SPAN_STATUS_OK, type Span } from "@sentry/core";
+import { SPAN_STATUS_ERROR, SPAN_STATUS_OK, type Scope, type Span } from "@sentry/core";
 import {
   addBreadcrumb,
   captureException,
   continueTrace,
+  getIsolationScope,
   spanToBaggageHeader,
   spanToTraceHeader,
   startSpan,
+  withActiveSpan,
+  withIsolationScope,
 } from "@sentry/node";
 import { Queue, Worker, type Job } from "bullmq";
 import { v5 } from "uuid";
@@ -45,7 +48,11 @@ export default function worker({
     createNotificationWorker({ bullmq, onesignal }),
   ];
   return own(
-    { ready: Promise.all([reminders(queue).catch(() => reminders(queue)), notificationQueue.waitUntilReady()]) },
+    {
+      ready: reminders(queue)
+        .catch(() => reminders(queue))
+        .then(() => notificationQueue.setGlobalConcurrency(3)),
+    },
     ...workers.map((target) => () => target.close()),
     () => queue.close(),
     () => notificationQueue.close(),
@@ -62,6 +69,7 @@ const defaultJobOptions = {
   removeOnFail: { age: 7 * 86_400, count: 10_000 },
 };
 const windowSchema = picklist(["1h", "24h"]);
+const scopes = new WeakMap<Error, { isolation: Scope; span: Span }>();
 
 const traceSchema = { sentryBaggage: optional(string()), sentryTrace: optional(string()) };
 const checkDebtsSchema = object({ window: windowSchema, ...traceSchema });
@@ -113,15 +121,18 @@ function processJob<T extends { sentryBaggage?: string; sentryTrace?: string }, 
             const message = error instanceof Error ? error.message : "queue process failed";
             span.setStatus({ code: SPAN_STATUS_ERROR, message });
             parent.setStatus({ code: SPAN_STATUS_ERROR, message });
+            if (error instanceof Error) scopes.set(error, { isolation: getIsolationScope(), span });
             throw error;
           }
         },
       ),
     );
   }
-  return job.data.sentryTrace || job.data.sentryBaggage
-    ? continueTrace({ sentryTrace: job.data.sentryTrace, baggage: job.data.sentryBaggage }, callback)
-    : callback();
+  return withIsolationScope(() =>
+    job.data.sentryTrace || job.data.sentryBaggage
+      ? continueTrace({ sentryTrace: job.data.sentryTrace, baggage: job.data.sentryBaggage }, callback)
+      : callback(),
+  );
 }
 
 function createWorker({
@@ -411,7 +422,10 @@ function observe<T>(target: Worker<T>, name: typeof notificationQueueName | type
       captureException(error, { level: "error", tags: { queue: name } });
     })
     .on("failed", (job, error) => {
-      captureException(error, { level: "error", extra: { job: job?.data } });
+      const report = () => captureException(error, { level: "error", extra: { job: job?.data } });
+      const scope = scopes.get(error);
+      if (scope) withIsolationScope(scope.isolation, () => withActiveSpan(scope.span, report));
+      else report();
     });
   return target;
 }
