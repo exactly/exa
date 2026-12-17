@@ -8,17 +8,15 @@ import { useRouter } from "expo-router";
 
 import { View, XStack, YStack } from "tamagui";
 
-import { Info } from "../../generated/icons/Info";
+import InstallmentPlan, { PromoNote } from "./InstallmentPlan";
 import { X } from "../../generated/icons/X";
-import { presentArticle } from "../../utils/intercom";
-import { getPromoMonths, isPromoActive, isPromoted } from "../../utils/promo";
+import { isPromoActive } from "../../utils/promo";
 import reportError from "../../utils/reportError";
 import useCardInstallments from "../../utils/useCardInstallments";
 import useInstallmentRates from "../../utils/useInstallmentRates";
 import IconButton from "../shared/IconButton";
 import ModalSheet from "../shared/ModalSheet";
 import SafeView from "../shared/SafeView";
-import Skeleton from "../shared/Skeleton";
 import Text from "../shared/Text";
 
 export default function InstallmentsSheet({
@@ -33,11 +31,7 @@ export default function InstallmentsSheet({
   open: boolean;
 }) {
   const router = useRouter();
-  const {
-    t,
-    i18n: { language },
-  } = useTranslation();
-  const { promoEnd, refund } = getPromoMonths(language);
+  const { t } = useTranslation();
   const [selected, setSelected] = useState(mode > 0 ? mode : 1);
   useEffect(() => {
     if (open) setSelected(mode > 0 ? mode : 1); // eslint-disable-line @eslint-react/set-state-in-effect
@@ -76,35 +70,7 @@ export default function InstallmentsSheet({
                   "Choose how many installments to use for future card purchases. You can always change this before each purchase.",
                 )}
               </Text>
-              {isPromoActive() && (
-                <YStack
-                  backgroundColor="interactiveBaseSuccessDefault"
-                  borderRadius="r3"
-                  padding="s4"
-                  gap="s1"
-                  alignItems="center"
-                >
-                  <XStack alignItems="center" gap="s2">
-                    <Text emphasized subHeadline color="interactiveOnBaseSuccessDefault">
-                      {t("*0% interest promo through {{month}}", { month: promoEnd })}
-                    </Text>
-                    <IconButton
-                      icon={Info}
-                      size={16}
-                      color="interactiveOnBaseSuccessDefault"
-                      aria-label={t("More info")}
-                      onPress={() => {
-                        presentArticle("14424639").catch(reportError);
-                      }}
-                    />
-                  </XStack>
-                  <Text caption2 color="interactiveOnBaseSuccessDefault">
-                    {t("Applies only for 1, 2, or 3 installments. Interest is reimbursed in early {{month}}.", {
-                      month: refund,
-                    })}
-                  </Text>
-                </YStack>
-              )}
+              {isPromoActive() && <PromoNote />}
             </YStack>
             <View overflow="hidden" onLayout={handleLayout}>
               {width === 0 ? undefined : (
@@ -118,85 +84,27 @@ export default function InstallmentsSheet({
                   overscrollEnabled={false}
                   renderItem={({ item: page }) => (
                     <XStack gap={GAP}>
-                      {page.map((installment) => {
-                        const isSelected = selected === installment;
-                        const entry = rates?.installments[installment - 1];
-                        const rateLabel =
-                          entry?.payments === undefined
-                            ? null
-                            : t("{{rate}} APR", {
-                                rate: (Number(entry.rate) / 1e18).toLocaleString(language, {
-                                  style: "percent",
-                                  minimumFractionDigits: 2,
-                                  maximumFractionDigits: 2,
-                                }),
-                              });
-                        const promoted = isPromoted(installment) && rateLabel !== null;
-                        const accentColor = promoted ? "interactiveBaseSuccessDefault" : "cardCreditInteractive";
-                        return (
-                          <YStack
-                            key={installment}
-                            width={CARD_SIZE}
-                            height={CARD_SIZE}
-                            borderRadius="r3"
-                            alignItems="center"
-                            justifyContent="center"
-                            gap="s3_5"
-                            backgroundColor={isSelected ? accentColor : "transparent"}
-                            borderWidth={1}
-                            borderColor={isSelected || promoted ? accentColor : "cardCreditBorder"}
-                            transition={{ preset: "quick", properties: "transform" }}
-                            scale="press:0.96"
-                            cursor="pointer"
-                            onPress={() => {
-                              setSelected(installment);
-                              if (installment !== mode) onModeChange(installment);
-                              impactAsync(ImpactFeedbackStyle.Medium).catch(reportError);
-                              const target = Math.floor((installment - 1) / perPage);
-                              if (target !== carouselRef.current?.getCurrentIndex()) {
-                                requestAnimationFrame(() =>
-                                  carouselRef.current?.scrollTo({ index: target, animated: true }),
-                                );
-                              }
-                            }}
-                          >
-                            <Text title2 emphasized color={isSelected ? "cardCreditText" : accentColor}>
-                              {installment}
-                            </Text>
-                            {promoted ? (
-                              <YStack alignItems="center" gap="s1">
-                                <Text
-                                  caption2
-                                  emphasized
-                                  color={isSelected ? "cardCreditText" : accentColor}
-                                  numberOfLines={1}
-                                >
-                                  {t("0% APR*")}
-                                </Text>
-                                <Text
-                                  caption2
-                                  color={isSelected ? "cardCreditText" : "uiNeutralSecondary"}
-                                  numberOfLines={1}
-                                  textDecorationLine="line-through"
-                                  opacity={0.6}
-                                >
-                                  {rateLabel}
-                                </Text>
-                              </YStack>
-                            ) : rates ? (
-                              <Text
-                                caption2
-                                color={isSelected ? "cardCreditText" : "uiNeutralSecondary"}
-                                numberOfLines={1}
-                              >
-                                {rateLabel ?? t("N/A")}
-                              </Text>
-                            ) : (
-                              <Skeleton height={12} width={48} />
-                            )}
-                          </YStack>
-                        );
-                      })}
+                      {page.map((installment) => (
+                        <InstallmentPlan
+                          key={installment}
+                          installment={installment}
+                          rates={rates}
+                          selected={selected === installment}
+                          width={CARD_SIZE}
+                          height={CARD_SIZE}
+                          onPress={() => {
+                            setSelected(installment);
+                            if (installment !== mode) onModeChange(installment);
+                            impactAsync(ImpactFeedbackStyle.Medium).catch(reportError);
+                            const target = Math.floor((installment - 1) / perPage);
+                            if (target !== carouselRef.current?.getCurrentIndex()) {
+                              requestAnimationFrame(() =>
+                                carouselRef.current?.scrollTo({ index: target, animated: true }),
+                              );
+                            }
+                          }}
+                        />
+                      ))}
                     </XStack>
                   )}
                 />

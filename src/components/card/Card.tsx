@@ -456,6 +456,10 @@ export default function Card() {
                     onSelect={({ cardId }) => {
                       setFocusId(cardId);
                     }}
+                    onModePress={({ cardId }) => {
+                      selectionAsync().catch(reportError);
+                      router.push({ pathname: "/card-mode", params: { id: cardId } });
+                    }}
                     onPress={() => {
                       if (isRevealBusy()) return;
                       if (isGeneratingCard) {
