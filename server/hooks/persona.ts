@@ -1,5 +1,12 @@
 import { vValidator } from "@hono/valibot-validator";
-import { captureException, getActiveSpan, SEMANTIC_ATTRIBUTE_SENTRY_OP, setContext, setUser } from "@sentry/node";
+import {
+  captureException,
+  captureMessage,
+  getActiveSpan,
+  SEMANTIC_ATTRIBUTE_SENTRY_OP,
+  setContext,
+  setUser,
+} from "@sentry/node";
 import { and, eq, inArray } from "drizzle-orm";
 import { Hono } from "hono";
 import { v5 } from "uuid";
@@ -494,6 +501,13 @@ export default function hook({
           if (note && note !== domain) return c.json({ code: "other domain" }, 200);
           captureException(new Error("no credential"), { level: "error", contexts: { credential: { referenceId } } });
           return c.json({ code: "no credential" }, 200);
+        }
+        if (tenant(credential.salt) !== "business") {
+          captureMessage("representative inquiry on personal credential", {
+            level: "warning",
+            contexts: { credential: { referenceId } },
+          });
+          return c.json({ code: "not business" }, 200);
         }
         const account = parse(Address, credential.account);
         setUser({ id: account });

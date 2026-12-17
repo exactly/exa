@@ -5,11 +5,10 @@ import * as sardine from "../mocks/sardine";
 import * as segment from "../mocks/segment";
 import "../mocks/sentry";
 
-import { captureException, setUser } from "@sentry/node";
+import { captureException, captureMessage, setUser } from "@sentry/node";
 import { eq, sql } from "drizzle-orm";
 import { testClient } from "hono/testing";
 import { v5 } from "uuid";
-import { parse } from "valibot";
 import { hexToBytes, padHex, zeroAddress, zeroHash } from "viem";
 import { privateKeyToAddress } from "viem/accounts";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -18,7 +17,7 @@ import deriveAddress from "@exactly/common/deriveAddress";
 import domain from "@exactly/common/domain";
 import { chains, exaAccountFactoryAddress } from "@exactly/common/generated/chain";
 import { CLASSIC_PRODUCT_ID } from "@exactly/common/panda";
-import { Address } from "@exactly/common/validation";
+import { business } from "@exactly/common/tenants";
 
 import database, { cards, credentials } from "../../database";
 import createPersonaHook from "../../hooks/persona";
@@ -1357,7 +1356,7 @@ describe("business representative", () => {
   const referenceId = "hook-representative";
   const owner = privateKeyToAddress(padHex("0x789"));
   const factory = exaAccountFactoryAddress;
-  const salt = parse(Address, padHex("0x77", { size: 20 }));
+  const salt = business;
   const account = deriveAddress(factory, { salt, x: padHex(owner), y: zeroHash });
   const card = { ...cardUpdateResponse, id: "business-card", userId: "authorized-user", last4: "4321" };
   const address = { line1: "1 Main St", city: "Springfield", region: "IL", postalCode: "62701", countryCode: "US" };
@@ -1454,7 +1453,7 @@ describe("business representative", () => {
       userId: account,
       event: "VerificationUpdated",
       messageId: v5("https://exact.ly/persona-inquiry/inq_representative_123/approved", v5.URL),
-      properties: { flow: "representative", source: null, status: "approved", tenant: "personal" },
+      properties: { flow: "representative", source: null, status: "approved", tenant: "business" },
     });
     expect(captureException).not.toHaveBeenCalled();
     await expect(
@@ -1700,6 +1699,44 @@ describe("business representative", () => {
     );
   });
 
+  it("ignores the representative inquiry of a personal credential", async () => {
+    const personalId = "hook-representative-personal";
+    await database.insert(credentials).values([
+      {
+        id: personalId,
+        publicKey: new Uint8Array(hexToBytes(owner)),
+        account: deriveAddress(factory, { salt: zeroAddress, x: padHex(owner), y: zeroHash }),
+        factory,
+        pandaId: null,
+        salt: zeroAddress,
+      },
+    ]);
+    try {
+      const response = await appClient.index.$post({
+        header: { "persona-signature": "t=1,v1=sha256" },
+        json: representativePayload({ referenceId: personalId, status: "approved", weeklyCardLimit: 2000 }),
+      });
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toStrictEqual({ code: "not business" });
+      expect(captureMessage).toHaveBeenCalledExactlyOnceWith("representative inquiry on personal credential", {
+        level: "warning",
+        contexts: { credential: { referenceId: personalId } },
+      });
+      expect(captureException).not.toHaveBeenCalled();
+      expect(setUser).not.toHaveBeenCalled();
+      expect(panda.getCompanyApplication).not.toHaveBeenCalled();
+      expect(panda.createCard).not.toHaveBeenCalled();
+      expect(allow.enqueue).not.toHaveBeenCalled();
+      expect(segment.track).not.toHaveBeenCalled();
+      await expect(database.query.cards.findMany({ where: eq(cards.credentialId, personalId) })).resolves.toStrictEqual(
+        [],
+      );
+    } finally {
+      await database.delete(credentials).where(eq(credentials.id, personalId));
+    }
+  });
+
   it("only publishes kyc for the representative inquiry outside base", async () => {
     mocks.isBase.mockReturnValue(false);
     const events = await listen(account);
@@ -1749,7 +1786,7 @@ describe("business representative", () => {
       userId: account,
       event: "VerificationUpdated",
       messageId: v5("https://exact.ly/persona-inquiry/inq_representative_123/completed", v5.URL),
-      properties: { flow: "representative", source: null, status: "completed", tenant: "personal" },
+      properties: { flow: "representative", source: null, status: "completed", tenant: "business" },
     });
     expect(captureException).not.toHaveBeenCalled();
     await vi.waitFor(() => expect(events).toHaveBeenCalledExactlyOnceWith("kyc"));

@@ -2329,6 +2329,32 @@ describe("authenticated", () => {
       },
     );
 
+    it.each(["business", "panda-business"] as const)(
+      "rejects the %s scope for a personal credential",
+      async (scope) => {
+        const headers = { "test-credential-id": "bob", SessionID: "fakeSession", "do-connecting-ip": "127.0.0.1" };
+        const spies = [
+          vi.spyOn(panda, "getCompanyApplication"),
+          vi.spyOn(persona, "createInquiry"),
+          vi.spyOn(persona, "getInquiry"),
+          vi.spyOn(persona, "getPendingInquiryTemplate"),
+          vi.spyOn(persona, "getUnknownAccount"),
+        ];
+        vi.mocked(captureException).mockClear();
+
+        const responses = await Promise.all([
+          appClient.index.$get({ query: { scope, countryCode: "true" } }, { headers }),
+          appClient.index.$post({ json: { scope } }, { headers }),
+        ]);
+
+        for (const spy of spies) expect(spy).not.toHaveBeenCalled();
+        expect(captureException).not.toHaveBeenCalled();
+        await expect(
+          Promise.all(responses.map(async (response) => [response.status, await response.json()])),
+        ).resolves.toStrictEqual(Array.from({ length: 2 }, () => [400, { code: "not supported" }]));
+      },
+    );
+
     describe("getting kyc", () => {
       it("returns not started when the company application is missing", async () => {
         const getCompanyApplication = vi.spyOn(panda, "getCompanyApplication").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined

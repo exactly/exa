@@ -143,7 +143,7 @@ export default function route({
 }) {
   const Scope = pipe(
     picklist(["basic", "bridge", "business", "cardLimit", "manteca", "panda-business"]),
-    check((scope) => business || (scope !== "business" && scope !== "panda-business"), "business disabled"),
+    check((scope) => business || !isBusinessScope(scope), "business disabled"),
   );
   return new Hono()
     .get(
@@ -157,6 +157,8 @@ Get the verification status of the authenticated user for \`scope\`, \`basic\` b
 With \`countryCode=true\`, the \`User-Country\` header carries the country of the user when it is known.
 
 The \`panda-business\` scope returns the state of the company application, and \`processing\` while it is in review.
+
+The \`business\` and \`panda-business\` scopes need a business account, and answer \`not supported\` otherwise.
         `,
         tags: ["KYC"],
         security: [{ credentialAuth: [] }],
@@ -228,6 +230,9 @@ The \`panda-business\` scope returns the state of the company application, and \
           where: eq(credentials.id, credentialId),
         });
         if (!credential) return c.json({ code: "no credential", legacy: "no credential" }, 500);
+        if (isBusinessScope(scope) && tenant(credential.salt) !== "business") {
+          return c.json({ code: "not supported" }, 400);
+        }
 
         const account = parse(Address, credential.account);
         setUser({ id: account });
@@ -406,6 +411,8 @@ The \`panda-business\` scope returns the state of the company application, and \
 Start or resume the verification of the authenticated user for \`scope\`, \`basic\` by default.
 
 Returns the persona inquiry to complete, with its session token. The \`panda-business\` scope submits the company application and returns its state, or the next persona inquiry once the application is approved.
+
+The \`business\` and \`panda-business\` scopes need a business account, and answer \`not supported\` otherwise.
         `,
         tags: ["KYC"],
         security: [{ credentialAuth: [] }],
@@ -482,6 +489,9 @@ Returns the persona inquiry to complete, with its session token. The \`panda-bus
           where: eq(credentials.id, credentialId),
         });
         if (!credential) return c.json({ code: "no credential", legacy: "no credential" }, 500);
+        if (isBusinessScope(scope) && tenant(credential.salt) !== "business") {
+          return c.json({ code: "not supported" }, 400);
+        }
         const account = parse(Address, credential.account);
         setUser({ id: account });
         setContext("exa", { credential });
@@ -1292,3 +1302,7 @@ const UboFields = object({
   ),
   subdivision: pipe(string(), trim(), minLength(1)),
 });
+
+function isBusinessScope(scope: string) {
+  return scope === "business" || scope === "panda-business";
+}
