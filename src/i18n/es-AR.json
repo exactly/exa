@@ -253,6 +253,8 @@
   "Verify a national ID or passport not issued in Brazil to pay QR codes in Brazil.": "Verificá un documento nacional de identidad o pasaporte que no sea de Brasil para pagar QR en Brasil.",
   "Verify your identity to pay this QR code.": "Verificá tu identidad para pagar este QR.",
   "Verify your identity": "Verificá tu identidad",
+  "Take a quick selfie so we can open an account in your name.": "Sacate una selfie rápida para que abramos una cuenta a tu nombre.",
+  "Complete your verification to add funds.": "Completá tu verificación para agregar fondos.",
   "Verify your identity to use these funds": "Verificá tu identidad para usar estos fondos",
   "Funds you send to {{network}} stay in your Exa Account on {{network}}. They do not earn yield until you verify your identity.": "Los fondos que enviés a {{network}} quedan en tu Cuenta Exa en {{network}}. No generan rendimiento hasta que verifiqués tu identidad.",
   "Verifying your identity grants you access to our onchain Exa Card, enabling you to easily spend your digital assets. You must be 18 or older to get the card.": "Verificar tu identidad te da acceso a nuestra Exa Card onchain, permitiéndote gastar fácilmente tus activos digitales. Tenés que ser mayor de 18 años para obtener la tarjeta.",
@@ -352,5 +354,6 @@
   "We couldn’t add this CUIT or CUIL. Contact support so we can check what happened.": "No pudimos agregar este CUIT o CUIL. Contactá a soporte para que revisemos qué pasó.",
   "We couldn’t verify your document. Contact support so we can check what happened.": "No pudimos verificar tu documento. Contactá a soporte para que revisemos qué pasó.",
   "Pay with QR in": "Pagá con QR en",
-  "Pay with QR in {{countries}}": "Pagá con QR en {{countries}}"
+  "Pay with QR in {{countries}}": "Pagá con QR en {{countries}}",
+  "Allow pop-ups for this site, then tap again.": "Permití las ventanas emergentes para este sitio y tocá de nuevo."
 }

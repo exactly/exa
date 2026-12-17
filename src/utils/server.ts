@@ -955,10 +955,15 @@ export async function getPayment(userOpHash: Hex, parent?: Span) {
   return response.json();
 }
 
-export async function startRampOnboarding(onboarding: InferRequestType<typeof api.ramp.$post>["json"], parent?: Span) {
+export async function startRampOnboarding(
+  onboarding: InferRequestType<typeof api.ramp.$post>["json"],
+  parent?: Span,
+  { signal }: { signal?: AbortSignal } = {},
+) {
   await auth();
+  signal?.throwIfAborted();
   const response = await traceRequest(parent, `POST ${api.ramp.$url().href}`, "http.client", (headers) =>
-    api.ramp.$post({ json: onboarding }, { headers }),
+    api.ramp.$post({ json: onboarding }, { headers, init: { signal } }),
   );
   if (!response.ok) {
     const body = await response.json();
