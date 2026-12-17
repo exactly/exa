@@ -864,17 +864,28 @@ export default function hook({
                     })
                     .then((tx) =>
                       tx
-                        ? v.parse(
-                            v.object({
-                              bodies: v.array(
-                                v.looseObject({
-                                  action: v.string(),
-                                  body: v.looseObject({ spend: v.looseObject({ amount: v.optional(v.number()) }) }),
-                                }),
-                              ),
-                            }),
-                            tx.payload,
-                          ).bodies
+                        ? v
+                            .parse(
+                              v.object({
+                                bodies: v.array(
+                                  v.looseObject({
+                                    action: v.string(),
+                                    status: v.optional(v.string()),
+                                    body: v.looseObject({
+                                      spend: v.looseObject({
+                                        amount: v.optional(v.number(), 0),
+                                        authorizationUpdateAmount: v.optional(v.number(), 0),
+                                        status: v.optional(v.string()),
+                                      }),
+                                    }),
+                                  }),
+                                ),
+                              }),
+                              tx.payload,
+                            )
+                            .bodies.filter(
+                              ({ status, body }) => status !== "declined" && body.spend.status !== "declined",
+                            )
                         : [],
                     )
                 : undefined,
@@ -884,29 +895,39 @@ export default function hook({
             }
             const authorized = mode === null ? card : { ...card, mode: Number(mode) };
             if (
-              bodies?.some(
-                ({ action, body }) =>
-                  action === "completed" ||
-                  (action === "created" && (body.spend.amount ?? 0) >= payload.body.spend.amount),
-              )
+              bodies?.some(({ action }) => action === "created") &&
+              bodies.reduce(
+                (total, { action, body }) =>
+                  total +
+                  (action === "created"
+                    ? body.spend.amount
+                    : action === "updated"
+                      ? body.spend.authorizationUpdateAmount
+                      : 0),
+                0,
+              ) >= payload.body.spend.amount
             ) {
               collected = true;
+              replayed = true;
               return c.json({ code: "ok" });
             }
-            if (
-              payload.action === "updated" &&
-              bodies &&
-              !bodies.some(({ action }) => action === "created") &&
-              (await findCollections(
+            if (payload.action === "updated" && bodies && !bodies.some(({ action }) => action === "created")) {
+              const { free } = await findCollections(
                 database,
                 payload.body.id,
                 account,
                 (args) =>
                   args.timestamp === BigInt(Math.floor(new Date(payload.body.spend.authorizedAt).getTime() / 1000)),
-              ).then(({ free }) => free.length === 0))
-            ) {
-              captureMessage("panda increment before created", { level: "warning" });
-              return c.json({ code: "transaction not found" }, 553 as UnofficialStatusCode);
+              );
+              if (free.length === 0) {
+                captureMessage("panda increment before created", { level: "warning" });
+                return c.json({ code: "transaction not found" }, 553 as UnofficialStatusCode);
+              }
+              if (free.some(({ args }) => args.amount >= BigInt(Math.round((payload.body.spend.amount / 100) * 1e6)))) {
+                collected = true;
+                replayed = true;
+                return c.json({ code: "ok" });
+              }
             }
             const { amount, call, hold } = await prepareCollection(
               authorized,
