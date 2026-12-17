@@ -16,11 +16,13 @@ export default function validatorHook<
   code = "bad request" as Code,
   debug,
   filter,
+  legacy = true,
   status = 400 as Status,
 }: {
   code?: Code;
   debug?: ReturnType<typeof createDebug>;
   filter?: (result: TOutput) => boolean | undefined;
+  legacy?: boolean;
   status?: Status;
 } = {}) {
   return (result: SafeParseResult<BaseSchema<TInput, TOutput, TIssue>>, c: Context) => {
@@ -39,7 +41,7 @@ export default function validatorHook<
       return c.json(
         {
           code,
-          legacy: code,
+          ...(legacy && { legacy: code }),
           message: result.issues.length > 0 ? buildIssueMessages(result.issues) : undefined,
         },
         status,
