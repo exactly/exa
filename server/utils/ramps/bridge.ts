@@ -384,13 +384,14 @@ export default function bridge(key: string, url: string) {
         throw error;
       })
       .then(
-        ({ beneficiary_address_valid, bank_name, currency, id, account_owner_name }) =>
+        ({ beneficiary_address_valid, bank_name, currency, id, account_owner_name, account_validation }) =>
           ({
             addressValid: beneficiary_address_valid ?? undefined,
             bankName: bank_name ?? undefined,
             currency: parse(picklist(fiatCurrencies), fiatByBridgeCurrency[currency]),
             id,
             ownerName: account_owner_name,
+            ...verified(account_validation),
           }) satisfies InferOutput<typeof ExternalAccount>,
       );
   }
@@ -1369,6 +1370,7 @@ export default function bridge(key: string, url: string) {
           currency,
           id: account.id,
           ownerName: account.account_owner_name,
+          ...verified(account.account_validation),
         } satisfies InferOutput<typeof ExternalAccount>,
       ];
     });
@@ -1750,6 +1752,7 @@ export default function bridge(key: string, url: string) {
         currency: parse(picklist(fiatCurrencies), fiatByBridgeCurrency[externalAccount.currency]),
         id: externalAccount.id,
         ownerName: externalAccount.account_owner_name,
+        ...verified(externalAccount.account_validation),
       } satisfies InferOutput<typeof ExternalAccount>;
     } catch (error) {
       if (error instanceof ServiceError && typeof error.cause === "string" && error.cause.includes("not_found")) {
@@ -2637,6 +2640,9 @@ const BridgeExternalAccount = object({
   bank_name: nullish(string()),
   active: boolean(),
   beneficiary_address_valid: nullish(boolean()),
+  account_validation: nullish(
+    object({ validated_account_owner_name: nullish(string()), validated_bank_name: nullish(string()) }),
+  ),
 });
 
 const ExternalAccounts = object({ count: number(), data: array(BridgeExternalAccount) });
@@ -2649,7 +2655,16 @@ export const ExternalAccount = object({
   currency: picklist(fiatCurrencies),
   id: string(),
   ownerName: string(),
+  verifiedBank: optional(string()),
+  verifiedName: optional(string()),
 });
+
+function verified(validation: InferOutput<typeof BridgeExternalAccount>["account_validation"]) {
+  return {
+    ...(validation?.validated_account_owner_name && { verifiedName: validation.validated_account_owner_name }),
+    ...(validation?.validated_bank_name && { verifiedBank: validation.validated_bank_name }),
+  };
+}
 
 const fiatByBridgeCurrency: Partial<Record<(typeof bridgeCurrencies)[number], (typeof fiatCurrencies)[number]>> = {
   brl: "BRL",

@@ -6865,6 +6865,32 @@ describe("bridge utils", () => {
       });
     });
 
+    it("returns the validated owner and bank of a BRL Pix account", async () => {
+      const customer = { ...activeCustomer, endorsements: [endorsement("pix", "approved")] };
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+        fetchResponse({
+          ...externalAccountResponse("brl"),
+          account_validation: { validated_account_owner_name: "Joao Silva", validated_bank_name: "Banco Silva" },
+        }),
+      );
+
+      const result = await bridge.createExternalAccount(customer, {
+        currency: "BRL",
+        accountOwnerName: "Maria Silva",
+        account: { pixKey: "12345678901" },
+      });
+
+      expect(result).toStrictEqual({
+        addressValid: undefined,
+        bankName: "Test Bank",
+        currency: "BRL",
+        id: "ext-acc-1",
+        ownerName: "John Doe",
+        verifiedBank: "Banco Silva",
+        verifiedName: "Joao Silva",
+      });
+    });
+
     it("posts a GBP Faster Payments account for an individual", async () => {
       const fetchSpy = vi
         .spyOn(globalThis, "fetch")
@@ -7206,6 +7232,45 @@ describe("bridge utils", () => {
 
       expect(result).toStrictEqual([
         { addressValid: undefined, bankName: undefined, currency: "EUR", id: "ext-acc-1", ownerName: "John Doe" },
+      ]);
+    });
+
+    it("maps the pix account validation", async () => {
+      vi.spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(
+          fetchResponse({
+            count: 2,
+            data: [
+              {
+                ...externalAccountResponse("brl"),
+                account_validation: { validated_account_owner_name: "Joao Silva", validated_bank_name: null },
+              },
+              { ...externalAccountResponse("brl"), id: "ext-acc-2", account_validation: null },
+            ],
+          }),
+        )
+        .mockResolvedValueOnce(
+          fetchResponse({
+            count: 2,
+            data: [
+              staticTemplate({ externalAccountId: "ext-acc-1", currency: "brl", toAddress: deposit }),
+              staticTemplate({ externalAccountId: "ext-acc-2", currency: "brl", toAddress: deposit }),
+            ],
+          }),
+        );
+
+      const result = await bridge.listExternalAccounts("cust-123");
+
+      expect(result).toStrictEqual([
+        {
+          addressValid: undefined,
+          bankName: "Test Bank",
+          currency: "BRL",
+          id: "ext-acc-1",
+          ownerName: "John Doe",
+          verifiedName: "Joao Silva",
+        },
+        { addressValid: undefined, bankName: "Test Bank", currency: "BRL", id: "ext-acc-2", ownerName: "John Doe" },
       ]);
     });
 
