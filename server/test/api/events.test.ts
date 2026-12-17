@@ -12,7 +12,7 @@ import { exaAccountFactoryAddress } from "@exactly/common/generated/chain";
 import route from "../../api/events";
 import database, { credentials } from "../../database";
 import authenticate from "../../middleware/auth";
-import { drain, emit, listen, subscribe } from "../../utils/events";
+import { drain, emit, emitLatest, listen, subscribe } from "../../utils/events";
 import redis from "../../utils/redis";
 
 const app = route({ auth: authenticate("auth"), database });
@@ -174,6 +174,20 @@ describe("events api", () => {
     emit(redis, account, "pay");
 
     await vi.waitFor(() => expect(captureException).toHaveBeenCalledExactlyOnceWith(error, { level: "error" }));
+  });
+
+  it("rejects when the latest data cannot be published", async () => {
+    const error = new Error("redis down");
+    const multi = redis.multi.bind(redis);
+    vi.spyOn(redis, "multi")
+      .mockImplementationOnce(() => multi())
+      .mockImplementationOnce(() => {
+        const chain = multi();
+        vi.spyOn(chain, "exec").mockResolvedValueOnce([[error, undefined]]);
+        return chain;
+      });
+
+    await expect(emitLatest(redis, account, "ramp", "manteca", () => Promise.resolve({}))).rejects.toBe(error);
   });
 
   it("keeps idle streams open", async () => {
