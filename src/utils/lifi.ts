@@ -453,9 +453,11 @@ export function routeCalls(route: RouteFrom, allowed: bigint, atomic = true) {
     }),
   });
   return [
-    ...(allowed >= required ? [] : allowed > 0n ? [0n, required] : [required]).map((value) => approve(value)),
+    ...(allowed >= required ? [] : allowed > 0n && !nonzeroApprovals.has(token) ? [0n, required] : [required]).map(
+      (value) => approve(value),
+    ),
     { to: route.to, data: route.data, value: route.value },
-    ...(atomic && token !== zeroAddress ? [approve(0n)] : []),
+    ...(atomic && token !== zeroAddress && !nonzeroApprovals.has(token) ? [approve(0n)] : []),
   ];
 }
 
@@ -1086,6 +1088,8 @@ const QuoteEstimate = object({
   ),
   gasCosts: optional(array(object({ amount: pipe(string(), digits()), amountUSD: pipe(string(), decimal()) }))),
 });
+
+const nonzeroApprovals = new Set<Address>(["0xB8c77482e45F1F44dE1745F52C74426C631bDD52"]);
 
 const lifiContracts: Partial<Record<number, Address>> = {
   ...Object.fromEntries(
