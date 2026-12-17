@@ -16,6 +16,8 @@ import exa from "./wagmi/exa";
 
 import type { EventKind } from "@exactly/server/api"; // eslint-disable-line @nx/enforce-module-boundaries
 
+const client = Math.random().toString(36).slice(2);
+
 export default function useEvents() {
   useEffect(() => {
     if (isServer) return;
@@ -101,7 +103,7 @@ export default function useEvents() {
       const held = new Map<EventKind, boolean>();
       request = controller;
       watch();
-      stream(`${base}/events`, controller.signal, (chunk) => {
+      stream(`${base}/events?client=${client}`, controller.signal, (chunk) => {
         watch();
         parser.feed(chunk);
       }).then(end, () => end(0));
