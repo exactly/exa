@@ -135,7 +135,7 @@ onFlowComplete:
     when: { true: "${!!destination}" }
     commands: [{ runFlow: { file: scrollTo.yaml, env: { element: "~\\d+ min" } } }]
 - runFlow: confirmSend.yaml
-- assertVisible: (Processing send|Sent) to .*
+- assertVisible: Sent to .*
 - runFlow: getAccount.yaml
 - runFlow:
     when: { true: "${!!pay && amount !== 'max'}" }
@@ -154,9 +154,7 @@ onFlowComplete:
           env: { account: "${output.account}", max: "true", receiver: "${to}" }
 - runFlow:
     when: { true: "${!pay}" }
-    commands:
-      - assertVisible: Sent to .*
-      - extendedWaitUntil: { visible: "${output.sent}", timeout: 15000 }
+    commands: [{ extendedWaitUntil: { visible: "${output.sent}", timeout: 15000 } }]
 - runFlow:
     when: { true: "${!!destination}" }
     commands:
