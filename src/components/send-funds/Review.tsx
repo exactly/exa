@@ -331,7 +331,7 @@ export default function Review() {
                   )}
                   {(recipient?.currency === "BRL" || recipient?.currency === "MXN") && !recipient.verifiedName && (
                     <Text caption color="uiWarningSecondary">
-                      {t("Name not confirmed by the bank yet")}
+                      {t("Name not confirmed by the bank")}
                     </Text>
                   )}
                 </YStack>

@@ -27,7 +27,7 @@ appId: ${APP_ID ?? "app.exactly"}
 - inputText: "108"
 - pressKey: enter
 - tapOn: { text: Continue, enabled: true }
-- assertVisible: Name not confirmed by the bank yet
+- assertVisible: Name not confirmed by the bank
 - runFlow: { file: tapAria.yaml, env: { aria: Back } }
 - assertVisible: How much do you want to send?
 - runFlow: { file: tapAria.yaml, env: { aria: Back } }
