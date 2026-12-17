@@ -1,5 +1,13 @@
 # @exactly/server
 
+## 0.25.0
+
+### Minor Changes
+
+- [#2693](https://github.com/exactly/exa/pull/2693) [`646b9cd`](https://github.com/exactly/exa/commit/646b9cd84a084f6cca8417f14482bb7fa30b6aa1) Thanks [@patitonar](https://github.com/patitonar)! - ✨ return verified owner of bank accounts
+
+- [#2644](https://github.com/exactly/exa/pull/2644) [`1f490ea`](https://github.com/exactly/exa/commit/1f490ea750b4b8d60d4532278c017a1a94994c40) Thanks [@pikonha](https://github.com/pikonha)! - ✨ add third-party offramp payouts
+
 ## 0.24.0
 
 ### Minor Changes

@@ -1,5 +1,11 @@
 # @exactly/infra
 
+## 0.6.8
+
+### Patch Changes
+
+- [#2697](https://github.com/exactly/exa/pull/2697) [`e9b534b`](https://github.com/exactly/exa/commit/e9b534b82574ed1afaf74357c6ece3e5424b34fb) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🧱 drop capture groups from armor rule
+
 ## 0.6.7
 
 ### Patch Changes

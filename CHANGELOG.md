@@ -1,5 +1,16 @@
 # @exactly/mobile
 
+## 1.2.91
+
+### Patch Changes
+
+- [#2693](https://github.com/exactly/exa/pull/2693) [`405f892`](https://github.com/exactly/exa/commit/405f8926ebe6cfd30a0a751ccb3784a559902e44) Thanks [@patitonar](https://github.com/patitonar)! - 🚸 show verified beneficiary on bank transfers
+
+- [#2695](https://github.com/exactly/exa/pull/2695) [`2c186c2`](https://github.com/exactly/exa/commit/2c186c2b13b55ae408743a2570b3f000cb7d98d1) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🔥 remove installments spotlight
+
+- Updated dependencies [[`646b9cd`](https://github.com/exactly/exa/commit/646b9cd84a084f6cca8417f14482bb7fa30b6aa1), [`1f490ea`](https://github.com/exactly/exa/commit/1f490ea750b4b8d60d4532278c017a1a94994c40)]:
+  - @exactly/server@0.25.0
+
 ## 1.2.90
 
 ### Patch Changes
