@@ -7,6 +7,7 @@ const Statement = ({
   cards,
   maturity,
   payments,
+  pays,
   timeZone = "UTC",
 }: {
   account: string;
@@ -22,14 +23,31 @@ const Statement = ({
   }[];
   maturity: number;
   payments: { amount: number; id: string; positionAmount: number; timestamp: string }[];
+  pays: {
+    description: string;
+    id: string;
+    installments: { amount: number; current: number; total: number }[];
+    timestamp: string;
+  }[];
   timeZone?: string;
 }) => {
   const currency = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
+  const sections = [
+    ...cards.map(({ id, lastFour, purchases }) => ({
+      id,
+      purchases,
+      title: `Card **** ${lastFour} purchases`,
+      total: `Total spent on card **** ${lastFour}`,
+    })),
+    ...(pays.length > 0
+      ? [{ id: "pay", purchases: pays, title: "QR payments", total: "Total spent on QR payments" }]
+      : []),
+  ];
 
-  const totalSpent = cards.reduce(
-    (sum, card) =>
+  const totalSpent = sections.reduce(
+    (sum, section) =>
       sum +
-      card.purchases.reduce((s, p) => s + p.installments.reduce((a, installment) => a + installment.amount, 0), 0),
+      section.purchases.reduce((s, p) => s + p.installments.reduce((a, installment) => a + installment.amount, 0), 0),
     0,
   );
   const totalPayments = payments.reduce((sum, p) => sum + p.positionAmount, 0);
@@ -109,16 +127,16 @@ const Statement = ({
         </View>
         <View style={styles.summaryBox}>
           <Text style={styles.summaryTitle}>Summary</Text>
-          {cards.map((card) => {
-            const cardTotal = card.purchases.reduce(
+          {sections.map((section) => {
+            const sectionTotal = section.purchases.reduce(
               (sum, p) => sum + p.installments.reduce((a, installment) => a + installment.amount, 0),
               0,
             );
             return (
-              <View key={card.id} style={styles.summaryRow}>
-                <Text style={styles.summaryLabel}>Card **** {card.lastFour} purchases</Text>
+              <View key={section.id} style={styles.summaryRow}>
+                <Text style={styles.summaryLabel}>{section.title}</Text>
                 <View style={styles.summaryLeader} />
-                <Text style={styles.summaryAmount}>{currency.format(cardTotal)}</Text>
+                <Text style={styles.summaryAmount}>{currency.format(sectionTotal)}</Text>
               </View>
             );
           })}
@@ -134,21 +152,21 @@ const Statement = ({
             <Text style={styles.summaryAmount}>{currency.format(dueBalance)}</Text>
           </View>
         </View>
-        {cards.map((card) => {
-          const cardTotal = card.purchases.reduce(
+        {sections.map((section) => {
+          const sectionTotal = section.purchases.reduce(
             (sum, p) => sum + p.installments.reduce((a, installment) => a + installment.amount, 0),
             0,
           );
           return (
-            <View key={card.id} style={styles.section}>
-              <Text style={styles.sectionHeader}>Card **** {card.lastFour} purchases</Text>
+            <View key={section.id} style={styles.section}>
+              <Text style={styles.sectionHeader}>{section.title}</Text>
               <View style={styles.tableHeader}>
                 <Text style={styles.headerDate}>DATE</Text>
                 <Text style={styles.headerDesc}>DESCRIPTION</Text>
                 <Text style={styles.headerInst}>INSTALLMENTS</Text>
                 <Text style={styles.headerTotal}>TOTAL</Text>
               </View>
-              {card.purchases.map((purchase) => (
+              {section.purchases.map((purchase) => (
                 <View key={purchase.id} style={styles.tableRow}>
                   <Text style={styles.colDate}>{format(purchase.timestamp, timeZone)}</Text>
                   <Text style={styles.colDesc}>{purchase.description}</Text>
@@ -164,9 +182,9 @@ const Statement = ({
               ))}
               <View style={styles.totalRow}>
                 <Text style={styles.colDate} />
-                <Text style={styles.totalLabel}>Total spent on card **** {card.lastFour}</Text>
+                <Text style={styles.totalLabel}>{section.total}</Text>
                 <Text style={styles.colInst} />
-                <Text style={styles.totalAmount}>{currency.format(cardTotal)}</Text>
+                <Text style={styles.totalAmount}>{currency.format(sectionTotal)}</Text>
               </View>
             </View>
           );

@@ -11,16 +11,22 @@ import {
 } from "@sentry/node";
 import { DelayedError, UnrecoverableError } from "bullmq";
 import * as v from "valibot";
-import { formatUnits, isAddressEqual, parseEventLogs, parseUnits } from "viem";
+import { formatUnits, isAddressEqual, parseUnits } from "viem";
 
-import { marketAbi, marketUSDCAddress } from "@exactly/common/generated/chain";
 import { Address, Hash } from "@exactly/common/validation";
 
 import { attempts, getPayment, inWindow, name, summarize, type Job } from "./job";
 import { own } from "../../supervise";
 import { emit } from "../../utils/events";
 import { sendPayRoot } from "../../utils/payTrace";
-import { decodeNonceKey, entityOf, findOperation, payCurrencies, refundCurrency } from "../../utils/ramps/manteca";
+import {
+  decodeNonceKey,
+  entityOf,
+  findOperation,
+  outflows,
+  payCurrencies,
+  refundCurrency,
+} from "../../utils/ramps/manteca";
 import createWorker from "../worker";
 
 import type createManteca from "../../utils/ramps/manteca";
@@ -229,11 +235,8 @@ export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: Re
         });
         return "mismatch";
       }
-      const withdraws = parseEventLogs({ abi: marketAbi, eventName: "Withdraw", logs: operation.logs })
-        .filter(
-          ({ address, args: { owner } }) =>
-            isAddressEqual(address, marketUSDCAddress) && isAddressEqual(owner, account),
-        )
+      const withdraws = outflows(operation.logs)
+        .filter(({ args: { owner } }) => isAddressEqual(owner, account))
         .map(({ args: { receiver, assets } }) => ({ receiver: v.parse(Address, receiver), assets }));
       const settlements = await manteca.getSettlements();
       const currency = refundCurrency(withdraws, settlements, job.data.payment?.currency);

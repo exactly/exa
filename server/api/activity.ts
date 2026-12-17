@@ -94,9 +94,9 @@ export default function route({ auth, database }: { auth: Auth; database: NodePg
     describeRoute({
       summary: "Get activity",
       description: `
-Get the card purchases, deposits, repays and withdraws of the authenticated user, newest first.
+Get the card purchases, deposits, repays, withdraws and pays of the authenticated user, newest first. A pay borrowed at a fixed rate carries its installments in the \`borrow\` of its operation, like a card purchase.
 
-\`include\` limits the activity to the given types. With \`maturity\`, card purchases and repays are limited to that maturity, and the response is a pdf statement when the request accepts \`application/pdf\`. When the request accepts \`text/csv\`, the response is the card purchases as csv, without declined ones. Send the IANA time zone of the device in the \`time-zone\` header to date statements and csv rows in it: statement purchases, payments and the period by day, the statement due date with its time and zone, and csv rows by second. Without it, or with a time zone the server doesn't know, they are in UTC.
+\`include\` limits the activity to the given types. With \`maturity\`, card purchases, pays and repays are limited to that maturity, so only pays borrowed with an installment in it are left, and the response is a pdf statement when the request accepts \`application/pdf\`, with the card purchases and the pays borrowed in installments. When the request accepts \`text/csv\`, the response is the card purchases as csv, without declined ones. Send the IANA time zone of the device in the \`time-zone\` header to date statements and csv rows in it: statement purchases, payments and the period by day, the statement due date with its time and zone, and csv rows by second. Without it, or with a time zone the server doesn't know, they are in UTC.
       `,
       tags: ["Activity"],
       security: [{ credentialAuth: [] }],
@@ -183,7 +183,7 @@ Get the card purchases, deposits, repays and withdraws of the authenticated user
       const pdf = accept === "application/pdf";
       function ignore(type: InferInput<typeof ActivityTypes>) {
         if (accept === "text/csv" && type !== "card") return true;
-        if (include === undefined) return type === "pay";
+        if (include === undefined) return type === "pay" && !pdf;
         return Array.isArray(include) ? !include.includes(type) : include !== type;
       }
 
@@ -246,7 +246,19 @@ Get the card purchases, deposits, repays and withdraws of the authenticated user
             })
           : Promise.resolve(forbid([]));
 
-      const [deposits, repays, withdraws, borrows, userOperations] = await Promise.all([
+      const borrowed =
+        ignore("card") && ignore("pay")
+          ? Promise.resolve([])
+          : publicClient.getContractEvents({
+              abi: marketAbi,
+              eventName: "BorrowAtMaturity",
+              address: marketUSDCAddress,
+              args: { borrower: account },
+              toBlock: "latest",
+              fromBlock: 0n,
+              strict: true,
+            });
+      const [deposits, repays, withdraws, borrows, lent, userOperations] = await Promise.all([
         ignore("received")
           ? []
           : Promise.all([
@@ -459,24 +471,15 @@ Get the card purchases, deposits, repays and withdraws of the authenticated user
             ),
         ignore("card")
           ? undefined
-          : publicClient
-              .getContractEvents({
-                abi: marketAbi,
-                eventName: "BorrowAtMaturity",
-                address: marketUSDCAddress,
-                args: { borrower: account },
-                toBlock: "latest",
-                fromBlock: 0n,
-                strict: true,
-              })
-              .then((logs) =>
-                logs.reduce((map, { args, transactionHash, blockNumber }) => {
-                  const data = map.get(transactionHash);
-                  if (!data) return map.set(transactionHash, { blockNumber, events: [args] });
-                  data.events.push(args);
-                  return map;
-                }, new Map<Hash, { blockNumber: bigint; events: (typeof logs)[number]["args"][] }>()),
-              ),
+          : borrowed.then((logs) =>
+              logs.reduce((map, { args, transactionHash, blockNumber }) => {
+                const data = map.get(transactionHash);
+                if (!data) return map.set(transactionHash, { blockNumber, events: [args] });
+                data.events.push(args);
+                return map;
+              }, new Map<Hash, { blockNumber: bigint; events: (typeof logs)[number]["args"][] }>()),
+            ),
+        ignore("pay") ? [] : borrowed,
         ignore("pay")
           ? []
           : publicClient
@@ -494,16 +497,12 @@ Get the card purchases, deposits, repays and withdraws of the authenticated user
                 return [];
               }),
       ]);
-      const blocks = await Promise.all(
-        [
-          ...new Set(
-            [...deposits, ...repays, ...withdraws, ...(borrows?.values() ?? [])].map(({ blockNumber }) => blockNumber),
-          ),
-        ].map((blockNumber) => publicClient.getBlock({ blockNumber })),
-      );
-      const timestamps = new Map(blocks.map(({ number: block, timestamp }) => [block, timestamp]));
       const sends = new Map(withdraws.map((withdraw) => [withdraw.id, withdraw]));
+      const loans = new Map(
+        lent.map((loan) => [`${chain.id}:${loan.blockNumber}:${loan.transactionIndex}:${loan.logIndex}`, loan]),
+      );
       const pays: (Omit<InferOutput<typeof PayActivity>, "ids"> & {
+        credit: typeof lent;
         funding: WithdrawActivity[];
         hash: string;
         id: string;
@@ -523,10 +522,15 @@ Get the card purchases, deposits, repays and withdraws of the authenticated user
           const send = sends.get(sent);
           return send && hashes.includes(send.transactionHash) ? [send] : [];
         });
+        const credit = ids.flatMap((sent) => {
+          const loan = loans.get(sent);
+          return loan && hashes.includes(loan.transactionHash) ? [loan] : [];
+        });
         const [hash] = hashes;
         if (ignore("pay") || !hash) continue;
         for (const send of funding) sends.delete(send.id);
-        pays.push({ ...details, id, hash, funding });
+        if (maturity !== undefined && !credit.some(({ args }) => Number(args.maturity) === maturity)) continue;
+        pays.push({ ...details, id, hash, funding, credit });
       }
       const stored = new Set(credential.transactions.map(({ id }) => id));
       const batched = new Set(
@@ -545,8 +549,10 @@ Get the card purchases, deposits, repays and withdraws of the authenticated user
               transactionHash === hash && currency === market(marketUSDCAddress).symbol,
           )
           .toArray();
-        if (funding.length === 0) continue;
+        const credit = lent.filter(({ transactionHash }) => transactionHash === hash);
+        if (funding.length === 0 && credit.length === 0) continue;
         for (const send of funding) sends.delete(send.id);
+        if (maturity !== undefined && !credit.some(({ args: loan }) => Number(loan.maturity) === maturity)) continue;
         const { ids: _, ...pending } = parse(PayActivity, { type: "pay", bodies: [] });
         pays.push({
           ...pending,
@@ -554,8 +560,23 @@ Get the card purchases, deposits, repays and withdraws of the authenticated user
           id: userOpHash,
           hash,
           funding,
+          credit,
         });
       }
+      const blocks = await Promise.all(
+        [
+          ...new Set(
+            [
+              ...deposits,
+              ...repays,
+              ...withdraws,
+              ...(borrows?.values() ?? []),
+              ...pays.flatMap(({ credit }) => credit),
+            ].map(({ blockNumber }) => blockNumber),
+          ),
+        ].map((blockNumber) => publicClient.getBlock({ blockNumber })),
+      );
+      const timestamps = new Map(blocks.map(({ number: block, timestamp }) => [block, timestamp]));
       const purchases =
         !ignore("card") && borrows && maturity !== undefined
           ? await (() => {
@@ -739,15 +760,54 @@ Get the card purchases, deposits, repays and withdraws of the authenticated user
             });
           }),
         ),
-        ...pays.map(({ createdAt, funding, hash, id, ...pay }) => {
-          const operations = funding.map(({ blockNumber, receiver: _, type: __, ...send }) => {
-            const timestamp = timestamps.get(blockNumber);
-            return {
-              ...send,
-              mode: 0 as const,
-              timestamp: timestamp === undefined ? undefined : new Date(Number(timestamp) * 1000).toISOString(),
-            };
-          });
+        ...pays.map(({ amount, createdAt, credit, funding, hash, id, ...pay }) => {
+          const trimmed = maturity !== undefined && !pdf;
+          const owed = credit.filter(({ args }) => !trimmed || Number(args.maturity) === maturity);
+          const operations = [
+            ...(trimmed ? [] : funding).map(({ blockNumber, receiver: _, type: __, ...send }) => {
+              const timestamp = timestamps.get(blockNumber);
+              return {
+                ...send,
+                mode: 0,
+                timestamp: timestamp === undefined ? undefined : new Date(Number(timestamp) * 1000).toISOString(),
+              };
+            }),
+            ...credit.slice(0, 1).map((first) => {
+              const { blockNumber, ...loan } = transformActivity({
+                ...first,
+                args: {
+                  assets: owed.reduce((sum, { args }) => sum + args.assets, 0n),
+                },
+                market: market(marketUSDCAddress),
+              });
+              const timestamp = timestamps.get(blockNumber)!; // eslint-disable-line @typescript-eslint/no-non-null-assertion
+              if (credit.length === 1) {
+                return {
+                  ...loan,
+                  mode: 1,
+                  timestamp: new Date(Number(timestamp) * 1000).toISOString(),
+                  borrow: transformBorrow(first.args, timestamp),
+                };
+              }
+              const plan = schedule(
+                credit.map(({ args }) => args),
+                timestamp,
+              );
+              const due = plan.installments.filter((installment) => installment.maturity === maturity);
+              return {
+                ...loan,
+                mode: credit.length,
+                timestamp: new Date(Number(timestamp) * 1000).toISOString(),
+                borrow: trimmed
+                  ? {
+                      fee: due.reduce((sum, { fee }) => sum + fee, 0),
+                      rate: due.reduce((sum, { rate }) => sum + rate, 0) / due.length,
+                      installments: due,
+                    }
+                  : plan,
+              };
+            }),
+          ];
           const timestamp = operations.find((operation) => operation.timestamp !== undefined)?.timestamp ?? createdAt;
           if (timestamp === undefined) {
             captureException(new Error("pay without timestamp"), { level: "error", contexts: { pay: { id } } });
@@ -755,6 +815,12 @@ Get the card purchases, deposits, repays and withdraws of the authenticated user
           }
           return {
             ...pay,
+            amount:
+              trimmed && amount !== undefined
+                ? (amount * owed.reduce((sum, { args }) => sum + Number(args.assets) / 1e6, 0)) /
+                  (credit.reduce((sum, { args }) => sum + Number(args.assets) / 1e6, 0) +
+                    funding.reduce((sum, send) => sum + send.amount, 0))
+                : amount,
             type: "pay" as const,
             id,
             timestamp,
@@ -776,38 +842,41 @@ Get the card purchases, deposits, repays and withdraws of the authenticated user
         .toSorted((a, b) => b.timestamp.localeCompare(a.timestamp) || collator.compare(b.id, a.id));
 
       if (maturity !== undefined && pdf) {
-        const purchasesByCard = Map.groupBy(
-          response.flatMap((item) => {
-            if (item.type !== "panda" && (item.type !== "card" || !("borrow" in item))) return [];
-            const installments = (item.type === "panda" ? item.operations : [item])
-              .reduce((accumulator, operation) => {
-                if (!("borrow" in operation)) return accumulator;
-                const { borrow } = operation;
-                for (const { amount, current, total } of "installments" in borrow
-                  ? borrow.installments.flatMap((installment) =>
-                      installment.maturity === maturity ? [{ ...installment, total: borrow.installments.length }] : [],
-                    )
-                  : [{ amount: borrow.amount, current: 1, total: 1 }]) {
-                  const status = accumulator.get(`${current}/${total}`) ?? { current, total, amount: 0 };
-                  status.amount += amount;
-                  accumulator.set(`${current}/${total}`, status);
-                }
-                return accumulator;
-              }, new Map<string, { amount: number; current: number; total: number }>())
-              .values()
-              .toArray();
-            return [
-              {
-                cardId: item.cardId,
-                id: item.id,
-                timestamp: item.timestamp,
-                description: `${item.merchant.name}${item.merchant.city ? `, ${item.merchant.city}` : ""}`,
-                installments,
-              },
-            ];
-          }),
-          ({ cardId }) => cardId,
-        );
+        const listed = response.flatMap((item) => {
+          if (item.type !== "panda" && item.type !== "pay" && (item.type !== "card" || !("borrow" in item))) {
+            return [];
+          }
+          const installments = (item.type === "card" ? [item] : item.operations)
+            .reduce((accumulator, operation) => {
+              const borrow = "borrow" in operation ? operation.borrow : undefined;
+              if (!borrow) return accumulator;
+              for (const { amount, current, total } of "installments" in borrow
+                ? borrow.installments.flatMap((installment) =>
+                    installment.maturity === maturity ? [{ ...installment, total: borrow.installments.length }] : [],
+                  )
+                : [{ amount: borrow.amount, current: 1, total: 1 }]) {
+                const status = accumulator.get(`${current}/${total}`) ?? { current, total, amount: 0 };
+                status.amount += amount;
+                accumulator.set(`${current}/${total}`, status);
+              }
+              return accumulator;
+            }, new Map<string, { amount: number; current: number; total: number }>())
+            .values()
+            .toArray();
+          return [
+            {
+              cardId: item.type === "pay" ? undefined : item.cardId,
+              id: item.id,
+              timestamp: item.timestamp,
+              description:
+                item.type === "pay"
+                  ? (item.merchant?.name ?? "QR payment")
+                  : `${item.merchant.name}${item.merchant.city ? `, ${item.merchant.city}` : ""}`,
+              installments,
+            },
+          ];
+        });
+        const purchasesByCard = Map.groupBy(listed, ({ cardId }) => cardId);
         const statement = {
           account: `${account.slice(0, 6)}...${account.slice(-6)}`,
           maturity,
@@ -819,6 +888,7 @@ Get the card purchases, deposits, repays and withdraws of the authenticated user
               lastFour,
               purchases: (purchasesByCard.get(id) ?? []).map(({ cardId: _, ...rest }) => rest),
             })),
+          pays: listed.filter(({ cardId }) => cardId === undefined).map(({ cardId: _, ...rest }) => rest),
           payments: response
             .filter((item) => item.type === "repay")
             .filter((repay) => repay.currency === market(marketUSDCAddress).symbol)
@@ -896,6 +966,11 @@ const Markup = object({ low: number(), high: number() });
 
 const Installment = object({ amount: number(), maturity: number(), fee: number(), rate: number() });
 
+const Credit = union([
+  Installment,
+  object({ fee: number(), rate: number(), installments: array(object({ ...Installment.entries, current: number() })) }),
+]);
+
 const CardOperation = object({
   type: literal("card"),
   provider: picklist(["cryptomate", "panda"]),
@@ -912,16 +987,7 @@ const CardOperation = object({
   status: optional(literal("declined")),
   reason: optional(string()),
   mode: number(),
-  borrow: optional(
-    union([
-      Installment,
-      object({
-        fee: number(),
-        rate: number(),
-        installments: array(object({ ...Installment.entries, current: number() })),
-      }),
-    ]),
-  ),
+  borrow: optional(Credit),
 });
 
 const Onchain = {
@@ -957,7 +1023,9 @@ const Activity = array(
       timestamp: string(),
       transactionHash: string(),
       usdAmount: number(),
-      operations: array(object({ ...Onchain, timestamp: optional(string()), mode: number() })),
+      operations: array(
+        object({ ...Onchain, timestamp: optional(string()), mode: number(), borrow: optional(Credit) }),
+      ),
       merchant: optional(object({ name: string() })),
       amount: optional(number()),
       currency: optional(string()),
@@ -1201,6 +1269,24 @@ const CardActivity = pipe(
   ),
 );
 
+function schedule(events: InferOutput<typeof Borrow>[], timestamp: bigint) {
+  const sorted = events.toSorted((a, b) => Number(a.maturity) - Number(b.maturity));
+  return {
+    fee: Number(sorted.reduce((sum, { fee }) => sum + fee, 0n)) / 1e6,
+    rate:
+      Number(
+        effectiveRate(
+          sorted.reduce((sum, { assets }) => sum + assets, 0n),
+          Number(sorted[0]!.maturity), // eslint-disable-line @typescript-eslint/no-non-null-assertion
+          sorted.map(({ assets, fee }) => assets + fee),
+          sorted.map(({ maturity, assets, fee }) => fixedRate(maturity, assets, fee, timestamp)),
+          Number(timestamp),
+        ),
+      ) / 1e18,
+    installments: sorted.map((borrow, n) => ({ ...transformBorrow(borrow, timestamp), current: n + 1 })),
+  };
+}
+
 function transformBorrow(borrow: InferOutput<typeof Borrow>, timestamp: bigint) {
   return {
     amount: Number(borrow.assets + borrow.fee) / 1e6,
@@ -1291,25 +1377,7 @@ export const InstallmentsActivity = pipe(
   transform((activity) => {
     const { createdAt, events, blockTimestamp } = activity;
     const timestamp = blockTimestamp ?? BigInt(Math.floor(new Date(createdAt).getTime() / 1000));
-    events.sort((a, b) => Number(a.maturity) - Number(b.maturity));
-    return {
-      ...transformCard(activity),
-      mode: events.length,
-      borrow: {
-        fee: Number(events.reduce((sum, { fee }) => sum + fee, 0n)) / 1e6,
-        rate:
-          Number(
-            effectiveRate(
-              events.reduce((sum, { assets }) => sum + assets, 0n),
-              Number(events[0]!.maturity), // eslint-disable-line @typescript-eslint/no-non-null-assertion
-              events.map(({ assets, fee }) => assets + fee),
-              events.map(({ maturity, assets, fee }) => fixedRate(maturity, assets, fee, timestamp)),
-              Number(timestamp),
-            ),
-          ) / 1e18,
-        installments: events.map((borrow, n) => ({ ...transformBorrow(borrow, timestamp), current: n + 1 })),
-      },
-    };
+    return { ...transformCard(activity), mode: events.length, borrow: schedule(events, timestamp) };
   }),
 );
 
