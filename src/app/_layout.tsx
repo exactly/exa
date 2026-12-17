@@ -36,6 +36,7 @@ import {
   reactNavigationIntegration,
   setContext,
   wrap,
+  type Breadcrumb,
 } from "@sentry/react-native";
 import { IsRestoringProvider, QueryClientProvider, useQuery, type Query } from "@tanstack/react-query";
 import { getConnection, reconnect } from "@wagmi/core";
@@ -274,6 +275,7 @@ init({
       const exception = event.exception?.values?.[0];
       if (exception) exception.type = reason ?? "unknown";
     }
+    event.breadcrumbs = filterBreadcrumbs(event.breadcrumbs);
     if (androidPasskey && Platform.OS === "android") {
       return getEnrolledLevelAsync().then(
         (lock) => ({ ...event, tags: { ...event.tags, "passkey.lock": SecurityLevel[lock] ?? String(lock) } }),
@@ -282,6 +284,16 @@ init({
     }
     return event;
   },
+  beforeSendTransaction: (event) => ({ ...event, breadcrumbs: filterBreadcrumbs(event.breadcrumbs) }),
+  beforeSendSpan: (span) => ({
+    ...span,
+    description: span.description && filterKey(span.description),
+    data: filterData(span.data),
+  }),
+  beforeBreadcrumb: (breadcrumb) =>
+    typeof breadcrumb.data?.url === "string"
+      ? { ...breadcrumb, data: { ...breadcrumb.data, url: filterKey(breadcrumb.data.url) } }
+      : breadcrumb,
   spotlight: (__DEV__ || e2e) && (!local || !!process.env.EXPO_PUBLIC_SENTRY_DSN),
 });
 const useServerFonts = isServer ? useFonts : () => undefined; // eslint-disable-line @eslint-react/no-unnecessary-use-prefix -- ssr conditional
@@ -395,6 +407,7 @@ function unused(query: Query) {
     (query.queryKey[0] !== "settings" ||
       !["pay-intro-seen", "pay-opened"].includes(query.queryKey[1] as string) ||
       query.queryKey.length < 3) &&
+    (query.queryKey[0] !== "offramp" || query.queryKey[1] !== "unsure") &&
     (query.queryKey[0] !== "auth" || query.state.fetchStatus === "idle")
   );
 }
@@ -508,4 +521,30 @@ function Navigator() {
       <WalletSwitchSheet />
     </>
   );
+}
+
+function filterBreadcrumbs(breadcrumbs: Breadcrumb[] | undefined) {
+  return breadcrumbs?.map((breadcrumb) =>
+    breadcrumb.data
+      ? {
+          ...breadcrumb,
+          data: filterData(breadcrumb.data),
+        }
+      : breadcrumb,
+  );
+}
+
+function filterData<T>(data: Record<string, T>) {
+  const to = Object.values(data).some((value) => typeof value === "string" && rampTo(value));
+  return Object.fromEntries(
+    Object.entries(data).map(([key, value]) => [key, typeof value === "string" ? filterKey(value, to) : value]),
+  );
+}
+
+function filterKey(value: string, to = rampTo(value)) {
+  return to ? value.replaceAll(/((?:^|[?&])(?:k|%6b)(?:e|%65)(?:y|%79)=)[^&#]*/gi, "$1[Filtered]") : value;
+}
+
+function rampTo(value: string) {
+  return /\/ramp\/to(?:[?#]|$)/.test(value);
 }

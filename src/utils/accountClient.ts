@@ -489,7 +489,7 @@ export default async function createAccountClient({ credentialId, factory, x, y,
                 nonceKey?: unknown;
                 operation?: unknown;
                 retry?: () => void;
-                signed?: (start: number, end: number) => void;
+                signed?: (start: number, end: number, validUntil?: number) => Promise<void> | void;
                 spend?: Spend;
               };
               chainId?: Hex;
@@ -525,7 +525,8 @@ export default async function createAccountClient({ credentialId, factory, x, y,
                 if (Date.now() >= deadline) throw new Error("deadline exceeded");
                 const start = timestampInSeconds();
                 const signed = await remote.readClient.signUserOperation({ uoStruct: prebuilt });
-                capabilities?.signed?.(start, timestampInSeconds());
+                if (Date.now() >= deadline) throw new Error("deadline exceeded");
+                await capabilities?.signed?.(start, timestampInSeconds(), validity(signed));
                 if (Date.now() >= deadline) throw new Error("deadline exceeded");
                 return submitted(
                   await remote.readClient.sendRawUserOperation(signed, remote.account.getEntryPoint().address),
@@ -632,7 +633,8 @@ export default async function createAccountClient({ credentialId, factory, x, y,
               if (Date.now() >= until) throw new Error("deadline exceeded");
               const start = timestampInSeconds();
               const signed = await client.signUserOperation({ uoStruct });
-              capabilities?.signed?.(start, timestampInSeconds());
+              if (Date.now() >= until) throw new Error("deadline exceeded");
+              await capabilities?.signed?.(start, timestampInSeconds(), validity(signed));
               if (Date.now() >= until) throw new Error("deadline exceeded");
               return { signed, hash: await client.sendRawUserOperation(signed, account.getEntryPoint().address) };
             }
@@ -668,7 +670,9 @@ export default async function createAccountClient({ credentialId, factory, x, y,
               ? await submit(usable, deadline).catch(async (error: unknown) => {
                   if (fresh || !rejected(error) || Date.now() >= deadline) throw error;
                   reportError(error, { level: "warning" });
-                  return submit(await buildOperation(), deadline);
+                  return submit(await buildOperation(), deadline).catch((error_: unknown) => {
+                    throw error_ instanceof Error && error_.message === "deadline exceeded" ? error : error_;
+                  });
                 })
               : await submit(await buildOperation(), deadline);
             return submitted(hash, chain.id, signed);
@@ -852,15 +856,19 @@ export async function prepareCalls(config: Config, chainId: number, calls: reado
 }
 
 function submitted(hash: Hex, chainId: number, signed: UserOperationStruct) {
-  const sponsorship = "paymasterAndData" in signed && isHex(signed.paymasterAndData) ? signed.paymasterAndData : "0x";
+  const validUntil = validity(signed);
   return {
     id: concat([hash, numberToHex(chainId, { size: 32 }), UO_MAGIC_ID]),
-    ...(size(sponsorship) >= 32 && {
-      capabilities: {
-        validUntil: Math.max(hexToNumber(sliceHex(sponsorship, 20, 26)), hexToNumber(sliceHex(sponsorship, 26, 32))),
-      },
-    }),
+    ...(validUntil !== undefined && { capabilities: { validUntil } }),
   };
+}
+
+function validity(operation: UserOperationStruct) {
+  const sponsorship =
+    "paymasterAndData" in operation && isHex(operation.paymasterAndData) ? operation.paymasterAndData : "0x";
+  return size(sponsorship) >= 32
+    ? Math.max(hexToNumber(sliceHex(sponsorship, 20, 26)), hexToNumber(sliceHex(sponsorship, 26, 32)))
+    : undefined;
 }
 
 export function isSponsored(operation: UserOperationStruct, chainId = chain.id) {

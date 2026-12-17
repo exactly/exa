@@ -176,6 +176,7 @@ const dehydrateOptions = {
       "zxing",
     ].includes(queryKey[0] as string) &&
     !(queryKey[0] === "card" && queryKey[1] !== "details") &&
+    !(queryKey[0] === "offramp" && queryKey[1] !== "unsure") &&
     !(queryKey[0] === "kyc" && queryKey[1] !== "status" && queryKey[1] !== "panda") &&
     !(queryKey[0] === "onesignal" && queryKey[1] === "prompt") &&
     !(queryKey[0] === "lifi" && queryKey[1] !== "balances") &&
@@ -184,6 +185,7 @@ const dehydrateOptions = {
       (queryKey[1] === "kyc-tokens" ||
         queryKey[1] === "liveness" ||
         queryKey[1] === "repair" ||
+        queryKey[1] === "to" ||
         queryKey[1] === "trace" ||
         (queryKey[1] === "pay" && queryKey[2] !== "available"))
     ) &&
@@ -267,6 +269,8 @@ queryClient.setQueryDefaults(["credential"], {
 });
 queryClient.setQueryDefaults(["deeplink"], { staleTime: Infinity, gcTime: isServer ? Infinity : 30 * 60_000 });
 queryClient.setQueryDefaults(["draft"], { gcTime: isServer ? Infinity : 30 * 60_000 });
+queryClient.setQueryDefaults(["offramp"], { gcTime: isServer ? Infinity : 30 * 60_000, queryFn: skipToken });
+queryClient.setQueryDefaults(["offramp", "unsure"], { gcTime: Infinity, queryFn: skipToken });
 queryClient.setQueryDefaults(["getBytecode"], { staleTime: (query) => (query.state.data ? Infinity : 0) });
 queryClient.setQueryDefaults(["funding"], { staleTime: Infinity, gcTime: Infinity, queryFn: skipToken });
 queryClient.setQueryDefaults(["intercom"], { gcTime: Infinity, queryFn: skipToken });

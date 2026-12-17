@@ -90,7 +90,7 @@ export default function CardDetails({
                     {banner ? (
                       <>
                         <View position="absolute" top="s4" left="s5">
-                          <ExaLogoSignature height={20} width={63} />
+                          <ExaLogoSignature height={20} width={63} color="#fbfdfc" />
                         </View>
                         <View position="absolute" top="s4" right="s5">
                           {corporate ? (

@@ -22,7 +22,7 @@ export default function useRampOnboarding(direction: "offramp" | "onramp" = "onr
   const { currency, network, provider } = useLocalSearchParams();
   const offramp = direction === "offramp";
   const isBridge = provider === "bridge";
-  const isManteca = !offramp && provider === "manteca";
+  const isManteca = provider === "manteca";
   const [tosLink, setTOSLink] = useState<string>();
   const traceRef = useRef<Span>(undefined);
   const termsRef = useRef<Span>(undefined);

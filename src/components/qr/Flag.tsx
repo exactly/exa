@@ -17,25 +17,7 @@ export default function Flag({ currency, size }: { currency: string; size: numbe
     () => onlineManager.isOnline(),
     () => true,
   );
-  const Svg = useMemo(() => {
-    const file = files.get(country);
-    if (!file) return;
-    let component = loaded.get(country);
-    if (!component || (online && failed.has(country))) {
-      failed.delete(country);
-      component = lazy(() =>
-        (svgs(file) as Promise<{ default: React.FC<SvgProps> }>).catch((error: unknown) => {
-          reportError(error);
-          failed.add(country);
-          return {
-            default: ({ width }: SvgProps) => <Skeleton width={Number(width)} height={Number(width)} radius="round" />,
-          };
-        }),
-      );
-      loaded.set(country, component);
-    }
-    return component;
-  }, [country, online]);
+  const Svg = useMemo(() => flagSVG(currency, online), [currency, online]);
   return (
     <View width={size} height={size} borderRadius="r_0" overflow="hidden" alignItems="center" justifyContent="center">
       {Svg ? (
@@ -49,6 +31,27 @@ export default function Flag({ currency, size }: { currency: string; size: numbe
       )}
     </View>
   );
+}
+
+export function flagSVG(currency: string, online = true) {
+  const country = currency.slice(0, 2).toLowerCase();
+  const file = files.get(country);
+  if (!file) return;
+  let component = loaded.get(country);
+  if (!component || (online && failed.has(country))) {
+    failed.delete(country);
+    component = lazy(() =>
+      (svgs(file) as Promise<{ default: React.FC<SvgProps> }>).catch((error: unknown) => {
+        reportError(error);
+        failed.add(country);
+        return {
+          default: ({ width }: SvgProps) => <Skeleton width={Number(width)} height={Number(width)} radius="round" />,
+        };
+      }),
+    );
+    loaded.set(country, component);
+  }
+  return component;
 }
 
 const svgs = require.context("../../../node_modules/flag-icons/flags/1x1", false, /^\.\/[a-z]{2}\.svg$/, "lazy"); // eslint-disable-line unicorn/prefer-module

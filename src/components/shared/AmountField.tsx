@@ -10,6 +10,7 @@ import Text from "./Text";
 
 export default function AmountField({
   color,
+  gap = "s2",
   ref,
   suffix = false,
   symbol,
@@ -17,6 +18,7 @@ export default function AmountField({
   ...properties
 }: Omit<ComponentProps<typeof AmountInput>, "color" | "fontSize" | "height" | "ref"> & {
   color: ComponentProps<typeof Text>["color"];
+  gap?: ComponentProps<typeof XStack>["gap"];
   ref: RefObject<null | TamaguiElement>;
   suffix?: boolean;
   symbol?: string;
@@ -90,7 +92,7 @@ export default function AmountField({
           ref.current?.focus();
         }}
       >
-        <XStack gap="s2" alignItems="baseline" justifyContent="center">
+        <XStack gap={gap} alignItems="baseline" justifyContent="center">
           {!suffix && label}
           <AmountInput
             ref={ref}
