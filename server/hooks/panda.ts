@@ -856,6 +856,20 @@ export default function hook({
               captureMessage("authorized mode not found", { level: "warning" });
             }
             const authorized = mode === null ? card : { ...card, mode: Number(mode) };
+            if (
+              payload.action === "updated" &&
+              payload.body.spend.authorizationUpdateAmount > 0 &&
+              !(await isCreated(database, payload.body.id, payload.body.spend.cardId))
+            ) {
+              const timestamp = BigInt(Math.floor(new Date(payload.body.spend.authorizedAt).getTime() / 1000));
+              const { free } = await findCollections(
+                database,
+                payload.body.id,
+                account,
+                (args) => args.timestamp === timestamp,
+              );
+              if (free.length === 0) return c.json({ code: "transaction not found" }, 553 as UnofficialStatusCode);
+            }
             const { amount, call, hold } = await prepareCollection(
               authorized,
               payload,

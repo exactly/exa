@@ -4121,14 +4121,13 @@ describe("card operations", () => {
           ...authorization,
           json: {
             ...authorization.json,
-            action: "updated",
+            action: "created",
             body: {
               ...authorization.json.body,
               id: cardId,
               spend: {
                 ...authorization.json.body.spend,
                 amount: 60,
-                authorizationUpdateAmount: 60,
                 authorizedAt: new Date().toISOString(),
                 cardId,
                 status: "pending",
@@ -4142,7 +4141,7 @@ describe("card operations", () => {
           userId: account,
           event: "PandaCollectionFailed",
           properties: expect.objectContaining({
-            action: "updated",
+            action: "created",
             functionName: "collectCredit",
             id: cardId,
             knownTransaction: false,
@@ -4849,6 +4848,119 @@ describe("card operations", () => {
         await expect(
           database.query.transactions.findFirst({ where: eq(transactions.id, cardId) }),
         ).resolves.toBeUndefined();
+      });
+
+      it("retries an incremental update that arrives before created", async () => {
+        const cardId = "incremental-before-created";
+        const authorizedAt = new Date().toISOString();
+        await database
+          .insert(cards)
+          .values([{ id: cardId, credentialId: "cred", tenant: "OP", lastFour: "9999", mode: 0 }]);
+        const update = {
+          ...authorization,
+          json: {
+            ...authorization.json,
+            id: "a1b2c3-0004",
+            action: "updated" as const,
+            body: {
+              ...authorization.json.body,
+              id: cardId,
+              spend: {
+                ...authorization.json.body.spend,
+                amount: 30,
+                authorizedAmount: 30,
+                authorizationUpdateAmount: 5,
+                authorizedAt,
+                cardId,
+                localAmount: 30,
+                status: "pending" as const,
+              },
+            },
+          },
+        };
+
+        const early = await appClient.index.$post(update);
+        const created = await appClient.index.$post({
+          ...authorization,
+          json: {
+            ...authorization.json,
+            action: "created",
+            body: {
+              ...authorization.json.body,
+              id: cardId,
+              spend: { ...authorization.json.body.spend, amount: 25, cardId, localAmount: 25, authorizedAt },
+            },
+          },
+        });
+        const retried = await appClient.index.$post(update);
+
+        expect(early.status).toBe(553);
+        await expect(early.json()).resolves.toStrictEqual({ code: "transaction not found" });
+        expect(created.status).toBe(200);
+        expect(retried.status).toBe(200);
+
+        const transaction = await database.query.transactions.findFirst({ where: eq(transactions.id, cardId) });
+        const receipts = await Promise.all(
+          (transaction?.hashes ?? []).map((hash) =>
+            publicClient.waitForTransactionReceipt({ hash: hash as Hex, confirmations: 0 }),
+          ),
+        );
+
+        expect(receipts.map((receipt) => usdcToCollector(receipt))).toStrictEqual([250_000n, 50_000n]);
+      });
+
+      it("force-captures once after an incremental update that arrived before created", async () => {
+        const cardId = "incremental-without-created";
+        const authorizedAt = new Date().toISOString();
+        await database
+          .insert(cards)
+          .values([{ id: cardId, credentialId: "cred", tenant: "OP", lastFour: "9999", mode: 0 }]);
+        const spend = {
+          ...authorization.json.body.spend,
+          amount: 32,
+          authorizedAmount: 32,
+          authorizedAt,
+          cardId,
+          localAmount: 32,
+        };
+
+        const updateResponse = await appClient.index.$post({
+          ...authorization,
+          json: {
+            ...authorization.json,
+            id: "a1b2c3-0005",
+            action: "updated",
+            body: {
+              ...authorization.json.body,
+              id: cardId,
+              spend: { ...spend, authorizationUpdateAmount: 5, status: "pending" },
+            },
+          },
+        });
+        const completeResponse = await appClient.index.$post({
+          ...authorization,
+          json: {
+            ...authorization.json,
+            action: "completed",
+            body: {
+              ...authorization.json.body,
+              id: cardId,
+              spend: { ...spend, postedAt: new Date().toISOString(), status: "completed" },
+            },
+          },
+        });
+
+        expect(updateResponse.status).toBe(553);
+        expect(completeResponse.status).toBe(200);
+
+        const transaction = await database.query.transactions.findFirst({ where: eq(transactions.id, cardId) });
+        const receipt = await publicClient.waitForTransactionReceipt({
+          hash: transaction?.hashes[0] as Hex,
+          confirmations: 0,
+        });
+
+        expect(transaction?.hashes).toHaveLength(1);
+        expect(usdcToCollector(receipt)).toBe(320_000n);
       });
 
       it("keeps the created body when the settlement repairs the row first", async () => {
@@ -6160,7 +6272,7 @@ describe("concurrency", () => {
       expect(Panda.getMutex(account2)?.isLocked()).toBe(true);
     });
 
-    it("keeps mutex when an update of its failed collection is collected", async () => {
+    it("keeps mutex when an update of its failed collection is retried", async () => {
       const cardId = `${account2}-card`;
       const spend = await appClient.index.$post({
         ...authorization,
@@ -6202,7 +6314,7 @@ describe("concurrency", () => {
 
       expect(spend.status).toBe(200);
       expect(failed.status).not.toBe(200);
-      expect(updated.status).toBe(200);
+      expect(updated.status).toBe(553);
       expect(Panda.getMutex(account2)?.isLocked()).toBe(true);
 
       const collect = await appClient.index.$post({ ...created, json: { ...created.json, id: `${cardId}-retried` } });
