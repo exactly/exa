@@ -574,8 +574,7 @@ export default async function createAccountClient({ credentialId, factory, x, y,
               if (sent) return sent;
             }
             const operation = suffix ? concatHex([await account.encodeBatchExecute(uo), suffix]) : uo;
-            const overrides =
-              nonceKey === undefined ? undefined : { nonce: nonceKey << 64n, callGasLimit: { multiplier: 1.2 } };
+            const overrides = nonceKey === undefined ? undefined : { nonce: nonceKey << 64n };
             if (deadline === undefined) {
               const { hash } = await client.sendUserOperation({ uo: operation, overrides });
               return { id: concat([hash, numberToHex(chain.id, { size: 32 }), UO_MAGIC_ID]) };
@@ -646,11 +645,7 @@ export default async function createAccountClient({ credentialId, factory, x, y,
                 chainId: numberToHex(targetChainId),
                 data: await client.buildUserOperation({
                   uo: dataSuffix ? concatHex([await account.encodeBatchExecute(uo), dataSuffix]) : uo,
-                  overrides: {
-                    nonce: hexToBigInt(capabilities.nonceKey) << 64n,
-                    maxFeePerGas: { multiplier: 2 },
-                    callGasLimit: { multiplier: 1.2 },
-                  },
+                  overrides: { nonce: hexToBigInt(capabilities.nonceKey) << 64n, maxFeePerGas: { multiplier: 2 } },
                 }),
                 type: "user-operation-v060",
               };
@@ -768,7 +763,10 @@ async function gasEstimator<
   userOp: Deferrable<UserOperationStruct<TEntryPointVersion>>,
   context: ClientMiddlewareArgs<TAccount, C, undefined | UserOperationContext, TEntryPointVersion>,
 ): Promise<Deferrable<UserOperationStruct<TEntryPointVersion>>> {
-  const result = await defaultGasEstimator(context.client)(userOp, context);
+  const result = await defaultGasEstimator(context.client)(userOp, {
+    ...context,
+    feeOptions: { callGasLimit: { multiplier: 1.2 }, ...context.feeOptions },
+  });
   if (isSiwe()) return result;
   const limit = BigInt((await result.verificationGasLimit) ?? 0);
   if (!limit) throw new Error("missing verification gas limit");
