@@ -42,7 +42,7 @@ export function emit<K extends Kind>(redis: Redis, account: Address, kind: K, de
   const block = detail?.block === undefined ? {} : { block: String(detail.block), chainId: detail.chainId ?? chain.id };
   const data = detail && "data" in detail ? detail.data : undefined;
   redis
-    .publish(kind, JSON.stringify({ account, ...block, data }))
+    .publish(prefix(redis) + kind, JSON.stringify({ account, ...block, data }))
     .catch((error: unknown) => captureException(error, { level: "error" }));
 }
 
@@ -51,6 +51,8 @@ export function listen(urls: string) {
   if (!parsed.success) throw new Error("invalid events redis urls");
   const subscribers = parsed.output.map((url) => {
     const subscriber = new Redis(url, { maxRetriesPerRequest: null });
+    const scope = prefix(subscriber);
+    const channels = kinds.map((kind) => scope + kind);
     let connected = false;
     let reported = false;
     subscriber.on("error", (cause) => {
@@ -59,17 +61,17 @@ export function listen(urls: string) {
       captureException(new Error("events redis unreachable", { cause }), { level: "error" });
     });
     subscriber.on("message", (channel: string, message: string) => {
-      const kind = safeParse(Kind, channel);
+      const kind = safeParse(Kind, channel.slice(scope.length));
       if (!kind.success) return;
       const event = decode(message);
       if (event) deliver(listeners.get(event.account), kind.output, event.detail);
     });
     subscriber.on("ready", () => {
       reported = false;
-      if (connected) subscriber.subscribe(...kinds).then(resume, resume);
+      if (connected) subscriber.subscribe(...channels).then(resume, resume);
       connected = true;
     });
-    return { ready: subscriber.subscribe(...kinds).then(resume), close: () => subscriber.disconnect() };
+    return { ready: subscriber.subscribe(...channels).then(resume), close: () => subscriber.disconnect() };
   });
   return {
     ready: Promise.any(subscribers.map(({ ready }) => ready)),
@@ -94,6 +96,8 @@ export function drain() {
   closed = true;
   for (const current of listeners.values()) for (const end of current.values()) end();
 }
+
+const prefix = (redis: Redis) => (redis.options.db ? `${redis.options.db}:` : "");
 
 function resume() {
   for (const current of listeners.values()) deliver(current, "ready");
