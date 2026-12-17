@@ -145,6 +145,10 @@ export default function route({
     picklist(["basic", "bridge", "business", "cardLimit", "manteca", "panda-business"]),
     check((scope) => business || !isBusinessScope(scope), "business disabled"),
   );
+  const StatusScope = pipe(
+    picklist(["basic", "bridge", "business", "cardLimit", "manteca", "panda", "panda-business"]),
+    check((scope) => business || !isBusinessScope(scope), "business disabled"),
+  );
   return new Hono()
     .get(
       "/",
@@ -159,6 +163,8 @@ With \`countryCode=true\`, the \`User-Country\` header carries the country of th
 The \`panda-business\` scope returns the state of the company application, and \`processing\` while it is in review.
 
 The \`business\` and \`panda-business\` scopes need a business account, and answer \`not supported\` otherwise.
+
+The \`panda\` scope returns the state of the card issuer application of a personal account: \`ok\` once approved, \`denied\` when the issuer refuses it, with \`reason\` \`region\` when it does not serve the user's country and \`account\` otherwise, and \`processing\` while it decides.
         `,
         tags: ["KYC"],
         security: [{ credentialAuth: [] }],
@@ -171,6 +177,7 @@ The \`business\` and \`panda-business\` scopes need a business account, and answ
                   union([
                     object({ code: picklist(["ok", "legacy kyc"]), legacy: optional(string()) }),
                     object({ code: picklist(["ok", "processing"]), ...BusinessStatus.entries }),
+                    object({ code: literal("processing") }),
                   ]),
                 ),
               },
@@ -197,6 +204,7 @@ The \`business\` and \`panda-business\` scopes need a business account, and answ
                       message: optional(array(string())),
                     }),
                     object({ code: literal("bad kyb"), ...BusinessStatus.entries }),
+                    object({ code: literal("denied"), reason: picklist(["account", "region"]) }),
                   ]),
                 ),
               },
@@ -216,7 +224,7 @@ The \`business\` and \`panda-business\` scopes need a business account, and answ
         "query",
         object({
           countryCode: optional(literal("true")),
-          scope: optional(Scope),
+          scope: optional(StatusScope),
         }),
         validatorHook(),
       ),
@@ -240,6 +248,24 @@ The \`business\` and \`panda-business\` scopes need a business account, and answ
         const account = parse(Address, credential.account);
         setUser({ id: account });
         setContext("exa", { credential });
+
+        if (scope === "panda") {
+          if (!credential.pandaId) return c.json({ code: "not started" }, 400);
+          const application = await panda.getApplicationStatus(credential.pandaId);
+          setContext("panda", { reason: application.applicationReason, status: application.applicationStatus });
+          switch (application.applicationStatus) {
+            case "approved":
+              return c.json({ code: "ok" }, 200);
+            case "denied":
+            case "locked":
+            case "canceled": {
+              const reason = application.applicationReason?.includes("WRONG_USER_REGION") ? "region" : "account";
+              return c.json({ code: "denied", reason }, 400);
+            }
+            default:
+              return c.json({ code: "processing" }, 200);
+          }
+        }
 
         if (scope === "panda-business") {
           const application = await panda.getCompanyApplication(credentialId);
