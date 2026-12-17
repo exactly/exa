@@ -94,6 +94,7 @@ import Blocky from "../shared/Blocky";
 import ChainLogo from "../shared/ChainLogo";
 import GradientScrollView from "../shared/GradientScrollView";
 import IconButton from "../shared/IconButton";
+import ProposalBanner from "../shared/ProposalBanner";
 import SafeView from "../shared/SafeView";
 import Skeleton from "../shared/Skeleton";
 import ExaSpinner from "../shared/Spinner";
@@ -594,7 +595,6 @@ export default function Confirm() {
     isPending: pending,
     isSuccess: success,
     isError: sendError,
-    submittedAt,
     reset,
   } = useSingleMutation({
     onMutate() {
@@ -777,8 +777,10 @@ export default function Confirm() {
     (sendError && !submitted) ||
     execution?.executed === false ||
     routeStatus?.status === "FAILED" ||
+    routeStatus?.substatus === "REFUND_IN_PROGRESS" ||
     routeStatus?.substatus === "REFUNDED"; // cspell:ignore substatus
   const processing =
+    success &&
     !failed &&
     (routed && destinationChain !== payChain
       ? trackable && routeStatus?.status !== "DONE"
@@ -1476,7 +1478,10 @@ export default function Confirm() {
   }
 
   return (
-    <GradientScrollView variant={failed ? "error" : success ? (processing ? "info" : "success") : "neutral"}>
+    <GradientScrollView
+      variant={failed ? "error" : success ? "success" : "neutral"}
+      banner={processing ? <ProposalBanner /> : undefined}
+    >
       <View flex={1}>
         <YStack gap="s7" paddingBottom="s9">
           <IconButton
@@ -1495,38 +1500,40 @@ export default function Confirm() {
                 failed
                   ? "interactiveBaseErrorSoftDefault"
                   : success
-                    ? processing
-                      ? "interactiveBaseInformationSoftDefault"
-                      : "interactiveBaseSuccessSoftDefault"
+                    ? "interactiveBaseSuccessSoftDefault"
                     : "backgroundStrong"
               }
             >
               {(pending || (sendError && !!submitted)) && (
                 <ExaSpinner backgroundColor="transparent" color="uiNeutralPrimary" />
               )}
-              {success && processing && <ExaSpinner backgroundColor="transparent" color="uiInfoSecondary" />}
-              {success && !processing && !failed && <Check size={48} color="uiSuccessSecondary" strokeWidth={2} />}
+              {success && !failed && <Check size={48} color="uiSuccessSecondary" strokeWidth={2} />}
               {failed && <X size={48} color="uiErrorSecondary" strokeWidth={2} />}
             </Square>
           </XStack>
           <YStack gap="s4_5" justifyContent="center" alignItems="center">
-            <Text secondary body textAlign={sendError && !failed ? "center" : undefined}>
-              <Trans
-                i18nKey={
-                  pending
-                    ? "Sending to <em>{{recipient}}</em>"
-                    : failed
-                      ? "Failed to send to <em>{{recipient}}</em>"
-                      : sendError
-                        ? "Couldn't confirm send to <em>{{recipient}}</em>"
-                        : processing
-                          ? "Processing send to <em>{{recipient}}</em>"
+            <YStack gap="s2" alignItems="center">
+              <Text secondary body textAlign={sendError && !failed ? "center" : undefined}>
+                <Trans
+                  i18nKey={
+                    pending
+                      ? "Sending to <em>{{recipient}}</em>"
+                      : failed
+                        ? "Failed to send to <em>{{recipient}}</em>"
+                        : sendError
+                          ? "Couldn't confirm send to <em>{{recipient}}</em>"
                           : "Sent to <em>{{recipient}}</em>"
-                }
-                values={{ recipient: ens || shortenHex(receiver, 5, 7) }}
-                components={{ em: <Text emphasized primary body color="uiNeutralPrimary" /> }}
-              />
-            </Text>
+                  }
+                  values={{ recipient: recipientName ?? shortenHex(receiver, 5, 7) }}
+                  components={{ em: <Text emphasized primary body color="uiNeutralPrimary" /> }}
+                />
+              </Text>
+              {!!recipientName && (
+                <Text footnote secondary mono>
+                  {shortenHex(receiver, 5, 7)}
+                </Text>
+              )}
+            </YStack>
             <Text title primary color="uiNeutralPrimary">
               {`$${receivedUSD.toLocaleString(language, { style: "decimal", minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
             </Text>
@@ -1556,11 +1563,9 @@ export default function Confirm() {
                             : t("Delivering on {{network}}", { network: networkName })}
               </Text>
             )}
-            {routed && processing && arrivalEstimate !== undefined && (
+            {processing && (
               <Text caption secondary textAlign="center">
-                {now - submittedAt > arrivalEstimate.minutes * 120_000
-                  ? t("Taking longer than expected. You can close this screen safely.")
-                  : t("Estimated arrival ~{{minutes}} min", { minutes: arrivalEstimate.minutes })}
+                {t("You can close this screen.")}
               </Text>
             )}
           </YStack>

@@ -8,10 +8,12 @@ import SafeView from "./SafeView";
 import useInsets from "../../utils/useInsets";
 
 export default function GradientScrollView({
+  banner,
   children,
   variant = "neutral",
   stickyHeader = false,
 }: {
+  banner?: React.ReactNode;
   children: React.ReactNode;
   stickyHeader?: boolean;
   variant?: "error" | "info" | "neutral" | "success";
@@ -38,6 +40,7 @@ export default function GradientScrollView({
         opacity={config.gradientOpacity}
         colors={gradientColors}
       />
+      {banner}
       <ScrollView
         padding="s4"
         showsVerticalScrollIndicator={false}
