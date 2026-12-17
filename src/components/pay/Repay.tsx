@@ -401,6 +401,10 @@ export default function Repay() {
     fresh: () => Date.now() < routeUpdatedAt + quoteValidity,
   });
 
+  const pressed = {
+    amount: withUSDC ? repayAssets : route?.fromAmount,
+    proposal: mode === "repay" ? repayPropose : mode === "crossRepay" ? crossRepayPropose : undefined,
+  };
   const {
     mutate: repay,
     isPending: isRepaying,
@@ -408,31 +412,14 @@ export default function Repay() {
     error: writeContractError,
     reset: resetRepay,
   } = useSingleMutation({
-    async mutationFn() {
+    async mutationFn({ amount, proposal }: typeof pressed) {
       if (!repayMarket) throw new Error("no repay market");
-      const amount = withUSDC ? repayAssets : route?.fromAmount;
       if (!amount) throw new Error("no route");
-      const call = (() => {
-        switch (mode) {
-          case "repay": {
-            if (!repayPropose) throw new Error("no repay simulation");
-            const { address, abi, functionName, args } = repayPropose;
-            return { to: address, data: encodeFunctionData({ abi, functionName, args }) };
-          }
-
-          case "crossRepay": {
-            if (!crossRepayPropose) throw new Error("no cross repay simulation");
-            const { address, abi, functionName, args } = crossRepayPropose;
-            return { to: address, data: encodeFunctionData({ abi, functionName, args }) };
-          }
-
-          default:
-            throw new Error("unexpected mode");
-        }
-      })();
+      if (!proposal) throw new Error(mode === "crossRepay" ? "no cross repay simulation" : "no repay simulation");
+      const { address, abi, functionName, args } = proposal;
       const { id } = await mutateSendCalls({
         chainId,
-        calls: [call],
+        calls: [{ to: address, data: encodeFunctionData({ abi, functionName, args }) }],
         capabilities: { spend: { amount, token: repayMarket.market } },
       });
       const { receipts, status } = await waitForCalls(exa, id);
@@ -441,11 +428,10 @@ export default function Repay() {
         .then(setFee)
         .catch(reportError);
     },
-    onMutate() {
+    onMutate({ amount }) {
       setEnableSimulations(false);
       setFee(undefined);
       if (!repayMarket) return;
-      const amount = withUSDC ? repayAssets : route?.fromAmount;
       if (!amount) return;
       setDisplayValues({
         amount: Number(amount) / 10 ** repayMarket.decimals,
@@ -574,6 +560,7 @@ export default function Repay() {
     repayAssets === 0n ||
     isSimulating ||
     !!simulationError ||
+    (mode !== "external" && !pressed.proposal) ||
     (needsRoute && (!route || quoteExpired)) ||
     !!shortfall;
   const loading =
@@ -893,7 +880,7 @@ export default function Repay() {
                 primary
                 loading={loading && positionAssets > 0n}
                 disabled={disabled}
-                onPress={selectedAsset.external ? () => repayWithExternalAsset() : () => repay()}
+                onPress={selectedAsset.external ? () => repayWithExternalAsset() : () => repay(pressed)}
               >
                 <Button.Text>{handleButtonText()}</Button.Text>
                 <Button.Icon>
