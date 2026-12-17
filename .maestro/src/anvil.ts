@@ -110,6 +110,11 @@ export default function anvil(
   network?: string,
 ): Hex;
 export default function anvil(
+  method: "eth_getBlockByNumber",
+  params: readonly [block: BlockTag, full: false],
+  network?: string,
+): { timestamp: Quantity };
+export default function anvil(
   method: "eth_getLogs",
   params: readonly [filter: { address?: Address; fromBlock?: Hex; toBlock?: Hex; topics?: (Hex | Hex[] | null)[] }],
   network?: string,
