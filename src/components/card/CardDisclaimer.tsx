@@ -1,16 +1,14 @@
 import React from "react";
-import { Trans, useTranslation } from "react-i18next";
-import { Pressable, StyleSheet } from "react-native";
+import { useTranslation } from "react-i18next";
+import { StyleSheet } from "react-native";
 
 import { ScrollView, YStack } from "tamagui";
 
+import CardTerms from "./CardTerms";
 import exaCardBlob from "../../assets/images/exa-card-blob.svg";
 import exaCard from "../../assets/images/exa-card.svg";
 import { ArrowRight } from "../../generated/icons/ArrowRight";
 import { X } from "../../generated/icons/X";
-import { presentArticle } from "../../utils/intercom";
-import openBrowser from "../../utils/openBrowser";
-import reportError from "../../utils/reportError";
 import IconButton from "../shared/IconButton";
 import ModalSheet, { Inset } from "../shared/ModalSheet";
 import SafeView from "../shared/SafeView";
@@ -51,49 +49,14 @@ export default function CardDisclaimer({
                   {t("Activate your new Exa Card")}
                 </Text>
               </YStack>
-              <YStack gap="s4_5">
-                <YStack gap="s4">
-                  <Pressable
-                    onPress={() => {
-                      presentArticle("10707672").catch(reportError);
-                    }}
-                  >
-                    <Text color="uiNeutralPlaceholder" footnote textAlign="center">
-                      <Trans
-                        i18nKey="By continuing, you accept both the notice below and the <terms>Terms and Conditions</terms> of the Exa Card."
-                        components={{
-                          terms: <Text color="interactiveTextBrandDefault" footnote />,
-                        }}
-                      />
-                    </Text>
-                  </Pressable>
-                  <Button primary width="100%" onPress={onActionPress}>
-                    <Button.Text>{t("Accept and enable card")}</Button.Text>
-                    <Button.Icon>
-                      <ArrowRight />
-                    </Button.Icon>
-                  </Button>
-                </YStack>
-                <Text color="interactiveOnDisabled" caption>
-                  <Trans
-                    i18nKey="The Exa Card is issued by Third National pursuant to a license from Visa. Any credit issued by <protocol>Exactly Protocol</protocol> subject to its separate terms and conditions. Third National is not a party to any agreement with <protocol>Exactly Protocol</protocol> and is not responsible for any funding or credit arrangement between user and <protocol>Exactly Protocol</protocol>."
-                    components={{
-                      protocol: (
-                        <Text
-                          role="link"
-                          cursor="pointer"
-                          caption
-                          color="interactiveOnDisabled"
-                          textDecorationLine="underline"
-                          onPress={() => {
-                            openBrowser("https://exact.ly/").catch(reportError);
-                          }}
-                        />
-                      ),
-                    }}
-                  />
-                </Text>
-              </YStack>
+              <CardTerms>
+                <Button primary width="100%" onPress={onActionPress}>
+                  <Button.Text>{t("Accept and enable card")}</Button.Text>
+                  <Button.Icon>
+                    <ArrowRight />
+                  </Button.Icon>
+                </Button>
+              </CardTerms>
             </YStack>
           </View>
           <Inset />

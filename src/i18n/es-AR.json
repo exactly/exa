@@ -1,4 +1,8 @@
 {
+  "Create new virtual Exa Card": "Creá una nueva Exa Card virtual",
+  "Use it to separate trips, subscriptions or online shopping.": "Usala para separar viajes, suscripciones o compras online.",
+  "Want more Exa Cards?": "¿Querés más Exa Cards?",
+  "Your account has all the cards it includes. If you need more, support can review your account.": "Tu cuenta ya tiene todas las tarjetas que incluye. Si necesitás más, soporte puede revisar tu cuenta.",
   "{{asset}} on {{chain}} can’t be used with your Exa Card. Once it arrives, swap it in-app to a collateral asset.": "{{asset}} en {{chain}} no puede usarse con tu Exa Card. Cuando llegue, hacé swap en la app a un activo en garantía.",
   "{{asset}} on {{chain}} won’t count toward payments, collateral or yield until you swap it to a collateral asset.": "{{asset}} en {{chain}} no contará para pagos, garantía ni rendimiento hasta que hagás swap a un activo en garantía.",
   "{{asset}} on {{network}} won’t count toward payments, collateral or yield until you bridge it to {{chain}} and swap it to a collateral asset.": "{{asset}} en {{network}} no contará para pagos, garantía ni rendimiento hasta que hagás bridge a {{chain}} y swap a un activo en garantía.",
