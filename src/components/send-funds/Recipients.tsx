@@ -203,7 +203,14 @@ function RecipientRow({
   onDelete: () => void;
   onEdit: () => void;
   onSelect: () => void;
-  recipient: { addressValid?: boolean; bankName?: string; id: string; ownerName: string };
+  recipient: {
+    addressValid?: boolean;
+    bankName?: string;
+    id: string;
+    ownerName: string;
+    verifiedBank?: string;
+    verifiedName?: string;
+  };
 }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
@@ -229,10 +236,10 @@ function RecipientRow({
         </View>
         <YStack flex={1} gap="s1">
           <Text subHeadline primary>
-            {recipient.ownerName}
+            {recipient.verifiedName ?? recipient.ownerName}
           </Text>
           <Text caption color="uiNeutralSecondary">
-            {recipient.bankName ?? fallbackBank}
+            {recipient.verifiedBank ?? recipient.bankName ?? fallbackBank}
           </Text>
         </YStack>
       </XStack>

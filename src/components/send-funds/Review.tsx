@@ -135,7 +135,7 @@ export default function Review() {
 
   if (!ready) return <Redirect href="/send-funds" />;
 
-  const recipientName = recipient?.ownerName ?? t("beneficiary");
+  const recipientName = recipient?.verifiedName ?? recipient?.ownerName ?? t("beneficiary");
   const recipientValid = !!recipient && recipient.currency === currencyString && recipient.addressValid !== false;
   const meetsMinimum = usdcAmount !== undefined && usdcAmount >= parseAmount(String(MINIMUM_USDC), 6);
 
@@ -318,11 +318,21 @@ export default function Review() {
               value={
                 <YStack alignItems="flex-end" gap="s1">
                   <Text emphasized primary>
-                    {recipient?.ownerName ?? "—"}
+                    {recipient?.verifiedName ?? recipient?.ownerName ?? "—"}
                   </Text>
                   <Text emphasized primary>
-                    {recipient?.bankName ?? t("Bank account")}
+                    {recipient?.verifiedBank ?? recipient?.bankName ?? t("Bank account")}
                   </Text>
+                  {recipient?.verifiedName && !sameName(recipient.verifiedName, recipient.ownerName) && (
+                    <Text caption color="uiNeutralSecondary">
+                      {t("Saved as {{name}}", { name: recipient.ownerName })}
+                    </Text>
+                  )}
+                  {recipient?.currency === "BRL" && !recipient.verifiedName && (
+                    <Text caption color="uiWarningSecondary">
+                      {t("Name not verified by the bank")}
+                    </Text>
+                  )}
                 </YStack>
               }
             />
@@ -428,6 +438,14 @@ export default function Review() {
       />
     </SafeView>
   );
+}
+
+function sameName(a: string, b: string) {
+  return normalizeName(a) === normalizeName(b);
+}
+
+function normalizeName(name: string) {
+  return name.normalize("NFD").replaceAll(/\p{M}/gu, "").replaceAll(/\s+/g, " ").trim().toUpperCase();
 }
 
 function ReviewRow({ label, value }: { label: string; value: React.ReactNode }) {
