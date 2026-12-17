@@ -8,6 +8,7 @@ import * as schema from "../database/schema";
 import supervise, { disabled, own } from "../supervise";
 import { drain, listen } from "../utils/events";
 import createIntercom from "../utils/intercom";
+import createOnesignal from "../utils/onesignal";
 import createPanda from "../utils/panda";
 import createPax from "../utils/pax";
 import createPersona from "../utils/persona";
@@ -18,15 +19,18 @@ import secret from "../utils/secret";
 import createSegment from "../utils/segment";
 import createWalletExtension from "../utils/walletExtension";
 import createCredit from "../workers/credit/queue";
+import createMaturity from "../workers/maturity/worker";
 import createPay from "../workers/pay/queue";
 import createSubscribe from "../workers/subscribe/queue";
+import { connect } from "../workers/worker";
 
 const secrets = new SecretManagerServiceClient();
+const redisUrl = secret("redis-url", secrets);
 
 supervise(
   "api",
   Promise.all([
-    secret("redis-url", secrets).then((url) => {
+    redisUrl.then((url) => {
       const redis = new Redis(url);
       return [redis, createCredit(redis), createPay(redis), createSubscribe(redis)] as const;
     }),
@@ -41,6 +45,12 @@ supervise(
     Promise.all([secret("api-manteca-api-key", secrets), secret("manteca-api-url", secrets)]).then(([key, url]) =>
       createManteca(key, url),
     ),
+    disabled().has("maturity")
+      ? undefined
+      : Promise.all([
+          redisUrl.then((url) => connect(url)),
+          secret("api-onesignal-api-keys", secrets).then((keys) => createOnesignal(keys)),
+        ]).then(([bullmq, onesignal]) => ({ bullmq, onesignal })),
     Promise.all([
       secret("api-panda-api-key", secrets),
       secret("panda-api-url", secrets),
@@ -72,6 +82,7 @@ supervise(
       database,
       intercom,
       manteca,
+      maturity,
       panda,
       pax,
       persona,
@@ -97,14 +108,21 @@ supervise(
         subscribe,
         walletExtension,
       });
+      const worker = maturity && own(createMaturity({ ...maturity, database }), () => maturity.bullmq.quit());
       return own(
         {
           app: web(new Hono().route("/api", app)),
           drain,
-          ready: Promise.all([ready, events.ready, credit.ready(), pay.ready(), subscribe.ready()]),
+          ready: Promise.all([ready, events.ready, credit.ready(), pay.ready(), subscribe.ready(), worker?.ready]),
         },
         () => events.close(),
-        () => database.$client.end(),
+        () =>
+          new Promise((resolve, reject) => {
+            const deadline = setTimeout(() => reject(new Error("maturity close timed out")), 5000);
+            Promise.resolve(worker?.close())
+              .then(resolve, reject)
+              .finally(() => clearTimeout(deadline));
+          }).finally(() => database.$client.end()),
         () => secrets.close(),
         () => segment.close(),
         () => Promise.all([credit.close(), pay.close(), subscribe.close()]).finally(() => redis.quit()),
