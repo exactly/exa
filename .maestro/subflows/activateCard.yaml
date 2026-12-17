@@ -8,7 +8,7 @@ appId: ${APP_ID ?? "app.exactly"}
 - assertVisible: Manually add your card to Apple Pay & Google Pay to make contactless payments.
 - assertVisible: 4\d{3}( \d{4}){3}
 - tapOn: Close
-- tapOn: Freeze card
+- tapOn: Freeze
 - assertVisible: Freeze your card?
 - tapOn: Cancel
 - runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Hide sensitive } }
@@ -33,8 +33,9 @@ appId: ${APP_ID ?? "app.exactly"}
       - assertVisible:
           text: \$[\s\d,.\xa0]+
           above: Available balance
-- runFlow: { file: scrollTo.yaml, env: { element: View PIN number, center: true } }
-- tapOn: View PIN number
+- runFlow: { file: scrollTo.yaml, env: { element: Manage, center: true } }
+- tapOn: Manage
+- tapOn: View PIN
 - tapOn: Hide PIN
 - assertVisible: { text: '\*', above: Show PIN }
 - tapOn: Show PIN
@@ -43,7 +44,7 @@ appId: ${APP_ID ?? "app.exactly"}
 - tapOn: Weekly spending limit
 - tapOn: Close
 - assertNotVisible: Spending limits
-- tapOn: Freeze card
+- tapOn: Freeze
 - tapOn: { text: Freeze card, below: "Freeze your card?" }
 - assertNotVisible: "Freeze your card?"
 - waitForAnimationToEnd

@@ -39,9 +39,9 @@ appId: ${APP_ID ?? "app.exactly"}
 - launchApp: { stopApp: false }
 - tapOn: Close
 - runFlow: { file: tapAria.yaml, env: { aria: Card } }
-- assertVisible: Card details
+- assertVisible: Details
 - runFlow: leaveApp.yaml
-- assertVisible: Card details
+- assertVisible: Details
 - runFlow: { file: tapAria.yaml, env: { aria: Home } }
 - runFlow: storeCoverage.yaml
 - assertVisible: ${output.update.marker}
