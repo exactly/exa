@@ -329,9 +329,9 @@ export default function Review() {
                       {t("Saved as {{name}}", { name: recipient.ownerName })}
                     </Text>
                   )}
-                  {recipient?.currency === "BRL" && !recipient.verifiedName && (
+                  {(recipient?.currency === "BRL" || recipient?.currency === "MXN") && !recipient.verifiedName && (
                     <Text caption color="uiWarningSecondary">
-                      {t("Name not verified by the bank")}
+                      {t("Name not confirmed by the bank yet")}
                     </Text>
                   )}
                 </YStack>
