@@ -28,7 +28,7 @@ export default define({
         "redis-url",
         "sardine-api-url",
       ],
-      timeout: "3600s",
+      timeout: "360s",
     },
     activity: {
       secrets: ["alchemy-webhooks-key", "onesignal-api-key", "postgres-url", "sardine-api-key"],
