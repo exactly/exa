@@ -11,7 +11,7 @@ import { onlineManager } from "@tanstack/react-query";
 import { getConnection, signMessage } from "@wagmi/core";
 import { hc, parseResponse, type InferRequestType, type InferResponseType } from "hono/client";
 import i18n from "i18next";
-import { check, number, object, parse, picklist, pipe, safeParse, string, ValiError } from "valibot";
+import { check, number, object, parse, picklist, pipe, regex, safeParse, string, ValiError } from "valibot";
 
 import AUTH_EXPIRY from "@exactly/common/AUTH_EXPIRY";
 import deriveAddress from "@exactly/common/deriveAddress";
@@ -84,7 +84,7 @@ queryClient.setQueryDefaults<number | undefined>(["auth"], {
           });
     const post = await api.auth.authentication.$post(
       { json },
-      { init: { signal: deadline(signal) }, ...(sessionId && { headers: { "x-session-id": sessionId } }) },
+      { init: { signal: deadline(signal) }, headers: authHeaders(sessionId) },
     );
     if (!post.ok) {
       const { code } = await post.json();
@@ -99,6 +99,7 @@ queryClient.setQueryDefaults<number | undefined>(["auth"], {
             : undefined,
       });
     }
+    forgetReferral();
     const result = await post.json();
     const { expires, intercomToken, credentialId, factory, x, y, salt } = result;
     if (queryClient.getQueryCache().find({ queryKey: ["auth"], exact: true }) !== query) return 0;
@@ -127,6 +128,9 @@ queryClient.setQueryDefaults<number | undefined>(["auth"], {
 export function isUnlinked(error: unknown) {
   return error instanceof APIError && error.text === "no credential" && "owner" in error && error.owner === undefined;
 }
+
+const Referral = pipe(string(), regex(/^[\w-]{1,32}$/));
+let referral = rememberReferral();
 
 const api = hc<ExaAPI>(base, {
   init: { credentials: "include" },
@@ -492,6 +496,32 @@ function kycFallback(error: unknown) {
   return { code: result.output };
 }
 
+function rememberReferral() {
+  if (Platform.OS !== "web" || typeof window === "undefined") return;
+  const parameter = safeParse(Referral, new URLSearchParams(window.location.search).get("ref"));
+  try {
+    if (parameter.success) localStorage.setItem("referral", parameter.output);
+    const stored = safeParse(Referral, localStorage.getItem("referral"));
+    return stored.success ? stored.output : undefined;
+  } catch {
+    return parameter.success ? parameter.output : undefined;
+  }
+}
+
+function forgetReferral() {
+  if (!referral) return;
+  referral = undefined;
+  try {
+    localStorage.removeItem("referral");
+  } catch (error) {
+    reportError(error);
+  }
+}
+
+function authHeaders(sessionId: null | string) {
+  return { ...(sessionId && { "x-session-id": sessionId }), ...(referral && { "Client-Fid": `ref:${referral}` }) };
+}
+
 const KYCCode = picklist([
   "bad kyb",
   "bad kyc",
@@ -603,7 +633,7 @@ async function register(hints?: string[]) {
           });
   const post = await api.auth.registration.$post(
     { json },
-    { init: { signal: deadline() }, ...(sessionId && { headers: { "x-session-id": sessionId } }) },
+    { init: { signal: deadline() }, headers: authHeaders(sessionId) },
   );
   if (!post.ok) {
     const body = await post.json();
@@ -613,6 +643,7 @@ async function register(hints?: string[]) {
       aaguid: typeof body === "object" && "aaguid" in body ? body.aaguid : undefined,
     });
   }
+  forgetReferral();
   const { auth: expires, intercomToken, ...credential } = await post.json();
   await loginIntercom(
     deriveAddress(credential.factory, { x: credential.x, y: credential.y, salt: credential.salt }),
