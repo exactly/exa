@@ -24,7 +24,7 @@ appId: ${APP_ID ?? "app.exactly"}
 - pressKey: enter
 - tapOn: Continue
 - tapOn: "0.00"
-- inputText: "5"
+- inputText: "108"
 - pressKey: enter
 - tapOn: { text: Continue, enabled: true }
 - assertVisible: Name not confirmed by the bank yet
