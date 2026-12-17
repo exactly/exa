@@ -29,7 +29,7 @@ import { getRampQuote } from "../../utils/server";
 import useAccount from "../../utils/useAccount";
 import useIsBusiness from "../../utils/useIsBusiness";
 import useMarkets from "../../utils/useMarkets";
-import { cardNetworks } from "../../utils/useReceiveNetworks";
+import { useCardNetworks } from "../../utils/useReceiveNetworks";
 import AssetLogo from "../shared/AssetLogo";
 import Callout from "../shared/Callout";
 import ChainLogo from "../shared/ChainLogo";
@@ -69,7 +69,8 @@ export default function AddCrypto() {
     typeof chainIdParameter === "string" && Number.isInteger(parsed) && parsed > 0 && parsed !== chain.id
       ? parsed
       : undefined;
-  const card = !!receiveChainId && chains.has(receiveChainId) && cardNetworks.has(receiveChainId);
+  const { networks: cards, isPending: checking } = useCardNetworks();
+  const card = !!receiveChainId && chains.has(receiveChainId) && (checking || cards.has(receiveChainId));
   const { supportedAssets: cardAssets, isPending: cardPending } = useMarkets({ enabled: card }, receiveChainId);
   const isBridge = provider === "bridge" && !!currency && !!network;
 
@@ -335,8 +336,8 @@ export default function AddCrypto() {
                 </XStack>
                 <Text subHeadline secondary>
                   {t(
-                    "Only {{assets}} on {{chain}} serve as collateral, earn yield while held, and increase your Exa Card credit limit.",
-                    { assets: supportedAssets.join(", "), chain: chain.name },
+                    "Only {{assets}} serve as collateral, earn yield while held, and increase your Exa Card credit limit.",
+                    { assets: supportedAssets.join(", ") },
                   )}
                 </Text>
               </EducationSheet>
