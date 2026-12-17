@@ -22,7 +22,8 @@ env:
 - runFlow: { file: ../subflows/scrollTo.yaml, env: { element: Later in 1, center: true } }
 - tapOn: Later in 1
 - tapOn: { text: Close, below: How installment repayment works }
-- tapOn: Tap here to change the number of installments
+- assertVisible: Credit limit
+- tapOn: Later in 1
 - tapOn: { text: "3", below: Set installments }
 - runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Close } }
 - runScript:
