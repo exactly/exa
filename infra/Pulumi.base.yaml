@@ -9,3 +9,5 @@ config:
   exa:personaMinimum: 1
   exa:pokeMinimum: 1
   exa:stopped: [block]
+  exa:valkey: production
+  exa:valkeyStandby: true
