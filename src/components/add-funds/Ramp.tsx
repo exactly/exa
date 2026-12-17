@@ -536,7 +536,9 @@ function depositRows(
       return [
         ...("depositAlias" in deposit && deposit.depositAlias ? [{ label: "Alias", value: deposit.depositAlias }] : []),
         { label: deposit.displayName, value: deposit.cbu },
-        ...("beneficiaryName" in deposit ? [{ label: "Beneficiary name", value: deposit.beneficiaryName }] : []),
+        ...("beneficiaryName" in deposit && deposit.beneficiaryName
+          ? [{ label: "Beneficiary name", value: deposit.beneficiaryName }]
+          : []),
       ];
     case "PIX":
       return [

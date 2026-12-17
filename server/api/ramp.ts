@@ -2601,7 +2601,7 @@ const RampResponse = object({
         depositAlias: optional(string()),
         cbu: string(),
         displayName: picklist(["CBU", "CVU"]),
-        beneficiaryName: string(),
+        beneficiaryName: optional(string()),
         fee: string(),
         estimatedProcessingTime: string(),
       }),
@@ -2730,6 +2730,14 @@ const ProviderInfo = variant("provider", [
     provider: literal("manteca"),
     onramp: object({
       currencies: array(picklist(currencies)),
+      pending: optional(
+        array(
+          object({
+            currency: picklist(currencies),
+            status: picklist(["CONTACT_SUPPORT", "NOT_STARTED", "ONBOARDING"]),
+          }),
+        ),
+      ),
       limits: optional(
         object({
           monthly: object({ available: string(), limit: string(), symbol: string() }),

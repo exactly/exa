@@ -227,7 +227,13 @@ export default function AddFunds() {
                     "reviewCurrencies" in provider ? (provider.reviewCurrencies?.onramp ?? []) : [];
                   const replacedCurrencies: readonly string[] =
                     "replacedCurrencies" in provider ? (provider.replacedCurrencies?.onramp ?? []) : [];
-                  if (fiatCurrencies.length === 0 && kycCurrencies.length === 0 && reviewCurrencies.length === 0) {
+                  const pending = "pending" in provider.onramp ? (provider.onramp.pending ?? []) : [];
+                  if (
+                    fiatCurrencies.length === 0 &&
+                    kycCurrencies.length === 0 &&
+                    reviewCurrencies.length === 0 &&
+                    pending.length === 0
+                  ) {
                     return null;
                   }
                   return (
@@ -242,6 +248,15 @@ export default function AddFunds() {
                             : t("From any account")}
                       </Text>
                       <YStack gap="s3_5">
+                        {pending.map(({ currency, status }) => (
+                          <RampButton
+                            key={currency}
+                            currency={currency}
+                            direction="onramp"
+                            provider={key}
+                            status={status}
+                          />
+                        ))}
                         {fiatCurrencies.map((item) => {
                           if (typeof item !== "string") return null;
                           return (

@@ -6633,12 +6633,6 @@ describe("manteca hook", () => {
       event: "RampAccount",
       properties: { provider: "manteca", source: null },
     };
-    const notification = {
-      userId: account,
-      headings: t("Fiat onramp activated"),
-      contents: t("Your fiat onramp account has been activated"),
-      idempotencyKey: activation,
-    };
     const brazilian = {
       exchange: "BRAZIL",
       onboarding: {
@@ -6649,7 +6643,7 @@ describe("manteca hook", () => {
       platformStatus: { BROKER: "ONBOARDING", CAMBIO: "ONBOARDING", CRIPTO: "ACTIVE", WALLET: "ONBOARDING" }, // cspell:ignore CAMBIO CRIPTO
     };
 
-    it("tracks and notifies when the crypto platform becomes active", async () => {
+    it("tracks without notifying until the cvu is active when the crypto platform becomes active", async () => {
       const events = await listen(account);
       vi.spyOn(segment, "track").mockReturnValue();
 
@@ -6658,7 +6652,7 @@ describe("manteca hook", () => {
       });
 
       expect(segment.track).toHaveBeenCalledExactlyOnceWith(tracked);
-      expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith(notification);
+      expect(sendPushNotificationMock).not.toHaveBeenCalled();
       expect(setUser).toHaveBeenCalledExactlyOnceWith({ id: account });
       expect(captureException).not.toHaveBeenCalled();
       await vi.waitFor(() => expect(events).toHaveBeenCalledExactlyOnceWith("ramp"));
@@ -6778,7 +6772,7 @@ describe("manteca hook", () => {
       await vi.waitFor(() =>
         expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("convert"), { level: "error" }),
       );
-      expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith(notification);
+      expect(sendPushNotificationMock).not.toHaveBeenCalled();
     });
 
     it("tracks an active brazilian without notifying until the pix account is active", async () => {
@@ -6805,7 +6799,7 @@ describe("manteca hook", () => {
       expect(captureException).not.toHaveBeenCalled();
     });
 
-    it("tracks and notifies when a legacy update completes identity validation for an active user", async () => {
+    it("tracks when a legacy update completes identity validation for an active user", async () => {
       vi.spyOn(segment, "track").mockReturnValue();
 
       await expect(
@@ -6817,7 +6811,7 @@ describe("manteca hook", () => {
 
       expect(setUser).toHaveBeenCalledExactlyOnceWith({ id: account });
       expect(segment.track).toHaveBeenCalledExactlyOnceWith(tracked);
-      expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith(notification);
+      expect(sendPushNotificationMock).not.toHaveBeenCalled();
       expect(captureException).not.toHaveBeenCalled();
     });
 
@@ -6831,7 +6825,7 @@ describe("manteca hook", () => {
       });
 
       expect(vi.mocked(segment.track).mock.calls).toStrictEqual([[tracked], [tracked]]);
-      expect(sendPushNotificationMock.mock.calls).toStrictEqual([[notification], [notification]]);
+      expect(sendPushNotificationMock).not.toHaveBeenCalled();
       expect(captureException).not.toHaveBeenCalled();
     });
 
@@ -6848,7 +6842,7 @@ describe("manteca hook", () => {
       await expect(deliver({ event: "USER_CRIPTO_STATUS_UPDATE", data })).resolves.toStrictEqual({ code: "ok" });
 
       expect(segment.track).toHaveBeenCalledExactlyOnceWith(tracked);
-      expect(sendPushNotificationMock).toHaveBeenCalledOnce();
+      expect(sendPushNotificationMock).not.toHaveBeenCalled();
       expect(captureException).not.toHaveBeenCalled();
     });
 
@@ -6906,19 +6900,6 @@ describe("manteca hook", () => {
       expect(segment.track).not.toHaveBeenCalled();
       expect(sendPushNotificationMock).not.toHaveBeenCalled();
       expect(captureException).not.toHaveBeenCalled();
-    });
-
-    it("captures activation notification errors", async () => {
-      const error = new Error("push failed");
-      vi.spyOn(segment, "track").mockReturnValue();
-      sendPushNotificationMock.mockRejectedValueOnce(error);
-
-      await expect(deliver({ event: "USER_CRIPTO_STATUS_UPDATE", data: profile() })).resolves.toStrictEqual({
-        code: "ok",
-      });
-      await vi.waitUntil(() => vi.mocked(captureException).mock.calls.some(([captured]) => captured === error));
-
-      expect(captureException).toHaveBeenCalledExactlyOnceWith(error, { level: "error" });
     });
 
     it("reports an onboarding update for an account without a credential", async () => {
@@ -6997,7 +6978,7 @@ describe("manteca hook", () => {
       });
 
       expect(segment.track).toHaveBeenCalledExactlyOnceWith(tracked);
-      expect(sendPushNotificationMock).toHaveBeenCalledOnce();
+      expect(sendPushNotificationMock).not.toHaveBeenCalled();
       expect(captureException).not.toHaveBeenCalled();
     });
 
@@ -7100,6 +7081,25 @@ describe("manteca hook", () => {
       });
     });
 
+    it("notifies when the assigned cvu of an argentine is already active", async () => {
+      const assign = vi
+        .spyOn(manteca, "assignVirtualAccount")
+        .mockResolvedValue({ externalId: `${userExternalId}-ARS`, status: "ACTIVE" });
+
+      await expect(
+        deliver({ event: "USER_WALLET_STATUS_UPDATE", data: profile({ ...brazilian, exchange: "ARGENTINA" }) }),
+      ).resolves.toStrictEqual({ code: "ok" });
+
+      expect(assign).toHaveBeenCalledExactlyOnceWith(account, "ARS");
+      expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith({
+        userId: account,
+        headings: t("Your CVU is ready"),
+        contents: t("You now have your own CVU to deposit pesos"),
+        idempotencyKey: v5(`https://exact.ly/manteca-account/${userExternalId}-ARS/active`, v5.URL),
+      });
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
     it("reads the user status when the wallet platform is missing", async () => {
       const assign = vi.spyOn(manteca, "assignVirtualAccount").mockResolvedValue({ status: "PENDING" });
 
@@ -7112,7 +7112,7 @@ describe("manteca hook", () => {
 
     it.each([
       ["a wallet in onboarding", { platformStatus: { CRIPTO: "ACTIVE", WALLET: "ONBOARDING" } }], // cspell:ignore CRIPTO
-      ["an exchange without pix accounts", { exchange: "ARGENTINA" }],
+      ["an exchange without virtual accounts", { exchange: "CHILE" }],
     ])("assigns nothing for %s", async (_, overrides) => {
       const assign = vi.spyOn(manteca, "assignVirtualAccount");
 
@@ -7215,6 +7215,19 @@ describe("manteca hook", () => {
       await vi.waitFor(() => expect(events).toHaveBeenCalledExactlyOnceWith("ramp"));
     });
 
+    it("notifies the owner when the cvu is active", async () => {
+      await expect(deliver(update({ externalId: `${userExternalId}-ARS` }))).resolves.toStrictEqual({ code: "ok" });
+
+      expect(setUser).toHaveBeenCalledExactlyOnceWith({ id: account });
+      expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith({
+        userId: account,
+        headings: t("Your CVU is ready"),
+        contents: t("You now have your own CVU to deposit pesos"),
+        idempotencyKey: v5(`https://exact.ly/manteca-account/${userExternalId}-ARS/active`, v5.URL),
+      });
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
     it("captures activation notification errors", async () => {
       const error = new Error("push failed");
       sendPushNotificationMock.mockRejectedValueOnce(error);
@@ -7269,7 +7282,7 @@ describe("manteca hook", () => {
 
     it.each([
       ["an external id that is no account", { externalId: "va5-probe-brl" }],
-      ["a currency without pix accounts", { externalId: `${userExternalId}-ARS` }],
+      ["a currency without virtual accounts", { externalId: `${userExternalId}-USD` }],
     ])("warns on an account with %s", async (_, overrides) => {
       const { data } = update(overrides);
 

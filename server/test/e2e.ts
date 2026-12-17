@@ -525,7 +525,9 @@ describe("e2e", () => {
             return c.json({ code: "ok" });
           });
           app.get("/e2e/manteca/wallet/v1/accounts/:id", (c) => {
-            const virtual = virtualAccounts.get(c.req.param("id"));
+            const id = c.req.param("id");
+            const virtual =
+              virtualAccounts.get(id) ?? [...virtualAccounts.values()].find(({ address }) => address === id);
             return virtual ? c.json(virtual) : c.json({ internalStatus: "ACCOUNT_NF" }, 404);
           });
           app.post("/e2e/manteca/wallet/v1/user-actions/assign-virtual-account", async (c) => {
@@ -536,17 +538,21 @@ describe("e2e", () => {
             return c.json(virtual);
           });
           app.post("/e2e/manteca/deposit", async (c) => {
-            const account = await c.req.text();
-            const externalId = `${account.slice(2)}-BRL`;
-            if (virtualAccounts.get(externalId)?.status !== "ACTIVE") return c.json({ code: "no account" }, 400);
+            const body = await c.req.text();
+            const currency = c.req.query("currency") ?? "BRL";
+            const virtual =
+              currency === "ARS"
+                ? [...virtualAccounts.values()].find(({ address }) => address === body)
+                : virtualAccounts.get(`${body.slice(2)}-${currency}`);
+            if (virtual?.status !== "ACTIVE") return c.json({ code: "no account" }, 400);
             await mantecaHook({
               event: "VIRTUAL_ACCOUNT_TRANSFER_STATUS",
               data: {
                 id: crypto.randomUUID(),
                 type: "DEPOSIT",
-                to: externalId,
+                to: virtual.address ?? virtual.externalId,
                 toLegalId: "52998224725",
-                currency: "BRL",
+                currency,
                 amount: c.req.query("amount") ?? "0",
                 status: "COMPLETED",
               },
@@ -858,7 +864,7 @@ const inquiries = vi.hoisted(() => new Map<string, Inquiry>());
 const countries = vi.hoisted(() => new Map<string, string>());
 
 const virtualAccounts = vi.hoisted(
-  () => new Map<string, { externalId: string; qrCode?: string; status: "ACTIVE" | "PENDING" }>(),
+  () => new Map<string, { address?: string; externalId: string; qrCode?: string; status: "ACTIVE" | "PENDING" }>(),
 );
 
 type Company = Awaited<ReturnType<ReturnType<typeof panda.default>["createCompanyApplication"]>>;
@@ -1733,7 +1739,9 @@ vi.mock("../utils/ramps/manteca", async (importOriginal: () => Promise<typeof ma
       getAccountBalance: vi.fn().mockResolvedValue("0"),
       getOwner: vi
         .fn()
-        .mockImplementation((address: string) => Promise.resolve(getAddress(`0x${address.slice(0, 40)}`))),
+        .mockImplementation((address: string) =>
+          original.default(parameters[0], "http://localhost:3000/e2e/manteca").getOwner(address),
+        ),
       getPayCountries: vi.fn().mockResolvedValue(["AR"]),
       getPaymentLock: vi.fn().mockImplementation((code: string) => Promise.resolve(locks.get(code))),
       getRefund: vi.fn().mockImplementation((userOpHash: string) => {
@@ -1850,7 +1858,42 @@ vi.mock("../utils/ramps/manteca", async (importOriginal: () => Promise<typeof ma
         const offramp = { currencies: original.offrampCurrencies(user) };
         for (const currency of currencies.filter((item) => original.isVirtual(item))) {
           const virtual = virtualAccounts.get(original.virtualAccountId(account, currency));
-          if (!virtual) return Promise.resolve({ onramp: { currencies }, offramp, status: "NOT_STARTED" });
+          if (!virtual) {
+            return Promise.resolve(
+              currency === "ARS"
+                ? {
+                    onramp: {
+                      currencies: currencies.filter((item) => item !== "ARS"),
+                      pending: [{ currency: "ARS", status: "NOT_STARTED" }],
+                    },
+                    offramp,
+                    status: "ACTIVE",
+                  }
+                : { onramp: { currencies }, offramp, status: "NOT_STARTED" },
+            );
+          }
+          if (virtual.status !== "ACTIVE" && currency === "ARS") {
+            if (!reads.has(virtual.externalId)) {
+              reads.set(virtual.externalId, 1);
+              setTimeout(2000)
+                .then(() => {
+                  virtualAccounts.set(virtual.externalId, { ...virtual, address: cvu(account), status: "ACTIVE" });
+                  return mantecaHook({
+                    event: "VIRTUAL_ACCOUNT_STATUS_UPDATE",
+                    data: { externalId: virtual.externalId, status: "ACTIVE" },
+                  });
+                })
+                .catch((error: unknown) => captureException(error, { level: "error" }));
+            }
+            return Promise.resolve({
+              onramp: {
+                currencies: currencies.filter((item) => item !== "ARS"),
+                pending: [{ currency: "ARS", status: "ONBOARDING" }],
+              },
+              offramp,
+              status: "ACTIVE",
+            });
+          }
           if (virtual.status !== "ACTIVE") {
             const count = (reads.get(virtual.externalId) ?? 0) + 1;
             reads.set(virtual.externalId, count);
@@ -1861,7 +1904,11 @@ vi.mock("../utils/ramps/manteca", async (importOriginal: () => Promise<typeof ma
                 status: count === 1 ? "NOT_STARTED" : "ONBOARDING",
               });
             }
-            virtualAccounts.set(virtual.externalId, { ...virtual, qrCode: BR_CODE, status: "ACTIVE" });
+            virtualAccounts.set(virtual.externalId, {
+              ...virtual,
+              ...(currency === "BRL" ? { qrCode: BR_CODE } : { address: cvu(account) }),
+              status: "ACTIVE",
+            });
             mantecaHook({
               event: "VIRTUAL_ACCOUNT_STATUS_UPDATE",
               data: { externalId: virtual.externalId, status: "ACTIVE" },
@@ -1989,6 +2036,10 @@ vi.mock("../utils/ramps/manteca", async (importOriginal: () => Promise<typeof ma
 
 const BR_CODE =
   "00020126580014br.gov.bcb.pix01362c3b5f0e-6f7a-4d8b-9c1e-0a2b3c4d5e6f5204000053039865802BR5909Test User6009SAO PAULO61080131010062070503***6304B61A"; // cspell:ignore bcb
+
+function cvu(account: string) {
+  return `0000003${String(BigInt(account) % 10n ** 15n).padStart(15, "0")}`;
+}
 
 async function mantecaHook(payload: object) {
   const body = JSON.stringify(payload);
