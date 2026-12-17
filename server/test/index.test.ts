@@ -65,8 +65,8 @@ beforeEach(() => {
     ...(await importOriginal<typeof Supervise>()),
     default: mocks.supervise,
   }));
-  vi.doMock("../utils/maturity", () => ({ default: workers.maturity }));
   vi.doMock("../workers/hook/worker", () => ({ default: workers.hook }));
+  vi.doMock("../workers/maturity/worker", () => ({ default: workers.maturity }));
   vi.doMock("../workers/pay/worker", () => ({ default: workers.pay }));
 });
 
