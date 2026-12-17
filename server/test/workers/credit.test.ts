@@ -29,6 +29,7 @@ import { bullmq } from "../../utils/redis";
 import wallet from "../../utils/wallet";
 import createCredit from "../../workers/credit/queue";
 import creditWorker from "../../workers/credit/worker";
+import listen from "../events";
 import { finished, tip } from "../redis";
 
 import type { Job as Credit } from "../../workers/credit/job";
@@ -163,12 +164,14 @@ describe("credit worker", () => {
 
   it("automatically activates credit mode", async () => {
     const setAttribute = await spySpanSetAttribute(account);
+    const card = await listen(account);
 
     const job = await jobFinished(account);
 
     await expect(
       database.query.cards.findFirst({ columns: { mode: true }, where: eq(cards.id, "credit-card") }),
     ).resolves.toStrictEqual({ mode: 1 });
+    await vi.waitFor(() => expect(card).toHaveBeenCalledExactlyOnceWith("card", { cardId: "credit-card", mode: 1 }));
     expect(pushes(account)).toStrictEqual([
       [
         {
@@ -291,6 +294,30 @@ describe("credit worker", () => {
     await expect(
       database.query.cards.findFirst({ columns: { mode: true }, where: eq(cards.id, "credit-card") }),
     ).resolves.toStrictEqual({ mode: 1 });
+  });
+
+  it("reports a card event that cannot be sent and still notifies", async () => {
+    const error = new Error("redis down");
+    const multi = bullmq.multi.bind(bullmq);
+    vi.spyOn(bullmq, "multi").mockImplementation(() => {
+      const chain = multi();
+      const incr = chain.incr.bind(chain);
+      vi.spyOn(chain, "incr").mockImplementation((key) => {
+        if (key === `events:${account}:card:credit-card`) throw error;
+        return incr(key);
+      });
+      return chain;
+    });
+    const card = await listen(account);
+
+    await jobFinished(account);
+
+    await expect(
+      database.query.cards.findFirst({ columns: { mode: true }, where: eq(cards.id, "credit-card") }),
+    ).resolves.toStrictEqual({ mode: 1 });
+    await vi.waitFor(() => expect(captures()).toStrictEqual([[error, { level: "error" }]]));
+    expect(pushes(account)).toHaveLength(1);
+    expect(card).not.toHaveBeenCalled();
   });
 
   it("retries automatic credit failures", async () => {
