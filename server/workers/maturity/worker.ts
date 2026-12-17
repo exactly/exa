@@ -17,12 +17,12 @@ import { chains, marketAbi } from "@exactly/common/generated/chain";
 import { Address } from "@exactly/common/validation";
 import { MATURITY_INTERVAL } from "@exactly/lib";
 
-import { clients } from "./publicClient";
-import { bullmq as connection } from "./redis";
-import database, { credentials } from "../database";
-import t from "../i18n";
+import database, { credentials } from "../../database";
+import t from "../../i18n";
+import { clients } from "../../utils/publicClient";
+import { bullmq as connection } from "../../utils/redis";
 
-import type createOnesignal from "./onesignal";
+import type createOnesignal from "../../utils/onesignal";
 
 export default function start(onesignal: ReturnType<typeof createOnesignal>) {
   setup(onesignal);
