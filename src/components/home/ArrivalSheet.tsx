@@ -50,8 +50,7 @@ export default function ArrivalSheet({ focused }: { focused: boolean }) {
   const { externalAssets, crossChainAssets, portfolio, isBalancesPending, isExternal } = usePortfolio();
   const { markets, supportedAssets, isPending } = useMarkets();
   const { data: tokens } = useQuery(lifiTokensOptions);
-  const { data: dismissed } = useQuery<string[]>({ queryKey: ["settings", "arrivals", address], enabled: !!address });
-  const { fetchStatus } = useQuery(balancesOptions(address));
+  const { fetchStatus, isSuccess } = useQuery(balancesOptions(address));
   const { data: credential } = useQuery<Credential>({ queryKey: ["credential"] });
   const { isFetched: kyc } = useKYC();
   const allowlists = useAllowlists();
@@ -61,13 +60,7 @@ export default function ArrivalSheet({ focused }: { focused: boolean }) {
   const factories = useQueries({ queries: networks.map((id) => deployedOptions(credential?.factory, id)) });
   const previews = useQueries({ queries: networks.map((id) => networkOptions(address, id)) });
   const ready =
-    !!dismissed &&
-    kyc &&
-    !isPending &&
-    !!markets &&
-    !isBalancesPending &&
-    !!tokens &&
-    factories.every(({ isLoading }) => !isLoading);
+    kyc && !isPending && !!markets && !isBalancesPending && !!tokens && factories.every(({ isLoading }) => !isLoading);
   const allowed = swappable(allowlists[chain.id], markets);
   const collateral = (symbol: string) => supportedAssets.includes(correlate(symbol));
   const deposited = new Set([
@@ -80,7 +73,25 @@ export default function ArrivalSheet({ focused }: { focused: boolean }) {
     ...networks.flatMap((id, index) => (previews[index]?.data?.collateral ?? []).map((asset) => `${id}:${asset}`)),
   ]);
   const [arrival, setArrival] = useState<ExternalAsset>();
-  const pending = [...externalAssets, ...crossChainAssets]
+  const held = [...externalAssets, ...crossChainAssets];
+  // eslint-disable-next-line @tanstack/query/exhaustive-deps -- runs each time balances settle
+  const { data: seen } = useQuery({
+    queryKey: ["settings", "arrived", address],
+    queryFn: ({ queryKey }) => {
+      const saved = queryClient.getQueryData<Record<string, bigint>>(queryKey);
+      return {
+        ...saved,
+        ...Object.fromEntries(
+          held.map(({ chainId, address: token, amount = 0n }) => {
+            const last = saved ? (saved[`${chainId}:${token.toLowerCase()}`] ?? 0n) : amount;
+            return [`${chainId}:${token.toLowerCase()}`, amount < last ? amount : last];
+          }),
+        ),
+      };
+    },
+    enabled: !!address && ready && fetchStatus === "idle" && isSuccess,
+  });
+  const pending = held
     .filter(
       (asset) =>
         asset.usdValue > 0 &&
@@ -92,7 +103,8 @@ export default function ArrivalSheet({ focused }: { focused: boolean }) {
             isSendable(allowlists[asset.chainId], asset.address)) &&
         !(asset.chainId === chain.id && portfolio.collateralUSD > 0n) &&
         !deposited.has(`${asset.chainId}:${asset.address.toLowerCase()}`) &&
-        !dismissed?.includes(`${asset.chainId}:${asset.address.toLowerCase()}`),
+        !!seen &&
+        (asset.amount ?? 0n) * 10n > (seen[`${asset.chainId}:${asset.address.toLowerCase()}`] ?? 0n) * 11n,
     )
     .sort((a, b) => b.usdValue - a.usdValue);
   if (
@@ -129,10 +141,12 @@ export default function ArrivalSheet({ focused }: { focused: boolean }) {
   }[variant];
   const correlated = collateral(arrival.symbol) ? correlate(arrival.symbol) : undefined;
   function close() {
-    queryClient.setQueryData(
-      ["settings", "arrivals", address],
-      [...(dismissed ?? []), ...pending.map((asset) => `${asset.chainId}:${asset.address.toLowerCase()}`)],
-    );
+    queryClient.setQueryData(["settings", "arrived", address], {
+      ...seen,
+      ...Object.fromEntries(
+        held.map((asset) => [`${asset.chainId}:${asset.address.toLowerCase()}`, asset.amount ?? 0n]),
+      ),
+    });
     setArrival(undefined);
   }
   return (
