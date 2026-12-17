@@ -530,6 +530,7 @@ export default function hook({
               segment.track({
                 userId: account,
                 event: "Offramp",
+                messageId: v5(`https://exact.ly/bridge-transfer/${payload.event_object.id}/payment_processed`, v5.URL),
                 properties: {
                   currency: payload.event_object.destination.currency,
                   amount: Number(payload.event_object.receipt.final_amount),

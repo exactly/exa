@@ -1339,6 +1339,7 @@ describe("bridge hook", () => {
     expect(segment.track).toHaveBeenCalledExactlyOnceWith({
       userId: account,
       event: "Offramp",
+      messageId: v5("https://exact.ly/bridge-transfer/tr_123/payment_processed", v5.URL),
       properties: { currency: "usd", amount: 2.97, provider: "bridge", source: null, usdcAmount: 3 },
     });
     expect(sardineCustomer).toHaveBeenCalledExactlyOnceWith({
@@ -1400,6 +1401,7 @@ describe("bridge hook", () => {
     expect(segment.track).toHaveBeenCalledExactlyOnceWith({
       userId: account,
       event: "Offramp",
+      messageId: v5("https://exact.ly/bridge-transfer/tr_123/payment_processed", v5.URL),
       properties: { currency: "eur", amount: 2.55, provider: "bridge", source: null, usdcAmount: 3 },
     });
     expect(sardineCustomer).toHaveBeenCalledExactlyOnceWith({
@@ -1482,6 +1484,7 @@ describe("bridge hook", () => {
     expect(segment.track).toHaveBeenCalledExactlyOnceWith({
       userId: account,
       event: "Offramp",
+      messageId: v5("https://exact.ly/bridge-transfer/tr_123/payment_processed", v5.URL),
       properties: { currency: "usd", amount: 2.97, provider: "bridge", source: null, usdcAmount: 3 },
     });
   });
