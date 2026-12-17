@@ -63,6 +63,7 @@ export default function ReceiverSelection() {
   const { data: savedContacts } = useQuery<Contact[] | undefined>({ queryKey: ["contacts", "saved"] });
   const { data: recentContacts } = useQuery<Contact[] | undefined>({ queryKey: ["contacts", "recent"] });
   const [editing, setEditing] = useState<{ address: string; ens: string; list: "recent" | "saved" }>();
+  const selectionRef = useRef(0);
 
   function setAdvanced(enabled: boolean) {
     queryClient.setQueryData(["settings", "advanced-mode"], enabled);
@@ -74,6 +75,7 @@ export default function ReceiverSelection() {
   useEffect(() => {
     if (typeof receiver !== "string") return;
     form.setFieldValue("receiver", receiver);
+    selectionRef.current += 1;
     router.setParams({ receiver: undefined });
   }, [form, receiver, router]);
   const value = useStore(form.store, ({ values }) => values.receiver);
@@ -92,6 +94,7 @@ export default function ReceiverSelection() {
   const ready = name ? !!resolved : !!chainType && !incompatible;
 
   function submit(to: string, type: ChainType, ens?: string) {
+    selectionRef.current += 1;
     const preset = safeParse(Address, asset);
     router.push(
       preset.success && type === ChainType.EVM
@@ -382,10 +385,16 @@ export default function ReceiverSelection() {
                                 const type = contact.chainType ?? ChainType.EVM;
                                 if (type !== ChainType.EVM && !advanced) setAdvanced(true);
                                 if (contact.ens) {
+                                  const current = ++selectionRef.current;
                                   queryClient
                                     .fetchQuery(ensOptions(contact.ens, chain.id))
-                                    .then((address) => submit(address ?? contact.address, type, contact.ens))
-                                    .catch(() => submit(contact.address, type, contact.ens));
+                                    .then((address) => {
+                                      if (current === selectionRef.current)
+                                        submit(address ?? contact.address, type, contact.ens);
+                                    })
+                                    .catch(() => {
+                                      if (current === selectionRef.current) submit(contact.address, type, contact.ens);
+                                    });
                                 } else {
                                   submit(contact.address, type);
                                 }
