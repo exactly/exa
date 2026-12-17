@@ -5,6 +5,8 @@ import { createConnection } from "node:net";
 import { env } from "node:process";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import stack from "@exactly/common/stack";
+
 import postgres, { databases, end } from "../../utils/postgres";
 
 import type * as CloudSqlConnector from "@google-cloud/cloud-sql-connector";
@@ -172,7 +174,7 @@ describe("postgres", () => {
     expect(mocks.getOptions).not.toHaveBeenCalled();
   });
 
-  it("reads views from the database of the indexer instance", async () => {
+  it("reads views from the database of its stack", async () => {
     vi.stubEnv("INDEXER_INSTANCE", "exa-dev:us-west1:sandbox-indexer");
 
     const { database, views } = await databases("api", secrets);
@@ -182,7 +184,7 @@ describe("postgres", () => {
     );
 
     expect(server.rows).toStrictEqual([{ current_database: "exa" }]);
-    expect(indexer.rows).toStrictEqual([{ current_database: "indexer" }]);
+    expect(indexer.rows).toStrictEqual([{ current_database: stack }]);
     expect(mocks.getOptions).toHaveBeenCalledTimes(2);
     expect(mocks.getOptions).toHaveBeenCalledWith({
       authType: AuthTypes.IAM,
