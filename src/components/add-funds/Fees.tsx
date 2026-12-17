@@ -51,7 +51,7 @@ export default function Fees({ direction }: { direction: "offramp" | "onramp" })
     ? `https://help.exactly.app/${locale}/articles/13862897-bridge-terms-and-conditions`
     : `https://help.exactly.app/${locale}/articles/13616694-fiat-on-ramp-terms-and-conditions`;
 
-  const validProvider = provider === "bridge" || (!offramp && provider === "manteca");
+  const validProvider = provider === "bridge" || provider === "manteca";
   const validSelection = offramp ? validCurrency && !isCrypto : validCurrency || (!!currency && isCrypto);
   if (!validProvider || !validSelection) {
     return <Redirect href={offramp ? "/send-funds" : "/add-funds"} />;
@@ -102,10 +102,14 @@ export default function Fees({ direction }: { direction: "offramp" | "onramp" })
               </Text>
               <Text color="uiNeutralSecondary" subHeadline>
                 {offramp
-                  ? t(
-                      "Bridge provides a United States virtual account, converts your USDC to {{currency}}, and sends the funds to bank accounts.",
-                      { currency },
-                    )
+                  ? isBridge
+                    ? t(
+                        "Bridge provides a United States virtual account, converts your USDC to {{currency}}, and sends the funds to bank accounts.",
+                        { currency },
+                      )
+                    : t("Manteca converts your USDC to {{currency}} and sends the funds to bank accounts.", {
+                        currency,
+                      })
                   : isBridge
                     ? t(
                         "Bridge provides a United States virtual account, converts your {{currency}} to USDC, and sends the funds to Exa App.",
@@ -126,7 +130,7 @@ export default function Fees({ direction }: { direction: "offramp" | "onramp" })
         </ScrollView>
 
         <YStack gap="s4_5">
-          {isBridge ? <BridgeDisclaimer /> : <MantecaDisclaimer />}
+          {isBridge ? <BridgeDisclaimer /> : <MantecaDisclaimer offramp={offramp} />}
           <XStack alignItems="center" gap="s4" justifyContent="flex-start">
             <XStack
               cursor="pointer"
