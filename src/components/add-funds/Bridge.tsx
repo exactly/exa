@@ -53,6 +53,7 @@ import fundingExit from "../../utils/fundingExit";
 import {
   balancesOptions,
   bridgeSlippage,
+  classify,
   gasReserveBuffer,
   getBridgeSources,
   getRouteFrom,
@@ -70,7 +71,7 @@ import networkOptions from "../../utils/networkOptions";
 import openBrowser from "../../utils/openBrowser";
 import parseAmount from "../../utils/parseAmount";
 import { display, format } from "../../utils/precision";
-import queryClient from "../../utils/queryClient";
+import queryClient, { retry } from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import useAccount from "../../utils/useAccount";
 import useAllowlists from "../../utils/useAllowlists";
@@ -567,7 +568,8 @@ export default function Bridge() {
       );
     },
     enabled: bridgeQuoteEnabled,
-    refetchInterval: 15_000,
+    retry: (failureCount, error) => classify(error) === "quote" && retry(failureCount, error),
+    refetchInterval: ({ state }) => (state.error && classify(state.error) !== "quote" ? false : 15_000),
     meta: { warnError: () => true },
   });
 
