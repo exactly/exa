@@ -8,7 +8,7 @@ import openBrowser from "../../utils/openBrowser";
 import reportError from "../../utils/reportError";
 import Text from "../shared/Text";
 
-export default function MantecaDisclaimer({ brief }: { brief?: boolean }) {
+export default function MantecaDisclaimer({ brief, offramp }: { brief?: boolean; offramp?: boolean }) {
   const {
     i18n: { language },
   } = useTranslation();
@@ -23,7 +23,9 @@ export default function MantecaDisclaimer({ brief }: { brief?: boolean }) {
             i18nKey={
               brief
                 ? "Service provided by <provider>Manteca</provider> (Sixalime SAS), subject to <terms>Terms and Conditions</terms>. Exa Labs SAS does not custody fiat funds."
-                : "The fiat deposit services are provided by <provider>Manteca</provider> (Sixalime SAS) and are subject to <terms>Terms and Conditions</terms>. Exa Labs SAS does not custody fiat funds."
+                : offramp
+                  ? "The fiat withdrawal services are provided by <provider>Manteca</provider> (Sixalime SAS) and are subject to <terms>Terms and Conditions</terms>. Exa Labs SAS does not custody fiat funds."
+                  : "The fiat deposit services are provided by <provider>Manteca</provider> (Sixalime SAS) and are subject to <terms>Terms and Conditions</terms>. Exa Labs SAS does not custody fiat funds."
             }
             components={{
               provider: (
