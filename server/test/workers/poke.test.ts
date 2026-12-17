@@ -291,15 +291,6 @@ afterAll(async () => {
 });
 
 describe("poke queue", () => {
-  it("publishes panda ids", async () => {
-    await poke.enqueue({ ...request, origin: "activity", pandaId: `queue-${account}` });
-
-    const job = await queue.getJob(`${request.chainId}-${account}`);
-    if (!job) throw new Error("job not found");
-    expect(job.data).toMatchObject({ pandaId: `queue-${account}` });
-    await job.remove();
-  });
-
   it("publishes account poke jobs", async () => {
     await expect(poke.enqueue(request)).resolves.toBeUndefined();
 
@@ -807,15 +798,60 @@ describe("poke worker", () => {
     const deposit = parseEther("5");
     await anvilClient.setBalance({ address: account, value: deposit });
 
-    await jobFinished({ ...request, assets: [eth], origin: "activity", pandaId: `poke-${account}` });
+    const refreshed = finished(events, `${request.chainId}-${account}-${eth}`);
+    await poke.enqueue({
+      ...request,
+      assets: [eth],
+      origin: "activity",
+      otherPandaId: `poke-base-${account}`,
+      pandaId: `poke-${account}`,
+    });
+    await refreshed;
 
-    const positions = deserialize<{ floatingDepositAssets: bigint; market: string }[]>(
-      (await bullmq.hget(key(`poke-${account}`), String(chain.id))) ?? "[]",
-    );
-    expect(
-      Number(positions.find(({ market }) => market === marketWETHAddress)?.floatingDepositAssets) / 1e18,
-    ).toBeCloseTo(Number(deposit) / 1e18, 9);
+    for (const user of [`poke-${account}`, `poke-base-${account}`]) {
+      const positions = deserialize<{ floatingDepositAssets: bigint; market: string }[]>(
+        (await bullmq.hget(key(user), String(chain.id))) ?? "[]",
+      );
+      expect(
+        Number(positions.find(({ market }) => market === marketWETHAddress)?.floatingDepositAssets) / 1e18,
+      ).toBeCloseTo(Number(deposit) / 1e18, 9);
+    }
     expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("refreshes liquidity when another poker deposits first", async () => {
+    const deposit = parseEther("2");
+    const pandaId = `poke-${account}`;
+    await mint(token, account, deposit);
+    await jobFinished({ ...request, assets: [token], pandaId });
+    await bullmq.del(key(pandaId));
+    const readContract = publicClient.readContract;
+    vi.spyOn(publicClient, "readContract").mockImplementation((parameters) =>
+      parameters.functionName === "balanceOf" && parameters.args?.includes(account)
+        ? Promise.resolve(deposit)
+        : readContract(parameters as never),
+    );
+    async function live() {
+      return floatingWETH(
+        await readContract({ address: previewerAddress, abi: previewerAbi, functionName: "exactly", args: [account] }),
+      );
+    }
+    const add = vi.spyOn(Queue.prototype, "add");
+    const before = await live();
+
+    const job = await jobFinished({ ...request, assets: [token], pandaId });
+
+    expect(credits(add)).toStrictEqual([
+      ["credit", expect.objectContaining({ account }), { jobId: `poke-${job.id}-1` }],
+    ]);
+    const stored = floatingWETH(
+      deserialize<{ floatingDepositAssets: bigint; market: string }[]>(
+        (await bullmq.hget(key(pandaId), String(chain.id))) ?? "[]",
+      ),
+    );
+    expect(stored).toBeGreaterThanOrEqual(before);
+    expect(stored).toBeLessThanOrEqual(await live());
+    expect(captures()).toStrictEqual([]);
   });
 
   it("captures liquidity refresh failures", async () => {
@@ -1031,11 +1067,12 @@ describe("poke worker", () => {
   it("pokes funds that land while a poke completes", async () => {
     const deposit = parseEther("2");
     const usdcDeposit = 2_000_000n;
-    const holders = [`poke-${account}`];
+    const holders = [`poke-${account}`, `poke-base-${account}`];
     const current = {
       ...request,
       assets: [token, token2],
       origin: "activity" as const,
+      otherPandaId: `poke-base-${account}`,
       pandaId: `poke-${account}`,
     };
     const id = `${current.chainId}-${account}-${token}-${token2}`;
@@ -1244,14 +1281,14 @@ describe("poke worker", () => {
     expect(pushes()).toStrictEqual([]);
   });
 
-  it("deploys and pokes other chains without queuing credit", async () => {
+  it("deploys and pokes the other program network and queues credit", async () => {
     const deposit = parseEther("5");
     await anvil2Client.setBalance({ address: account, value: deposit });
     await allow(account);
     const readContract = vi.spyOn(publicClient, "readContract");
     const add = vi.spyOn(Queue.prototype, "add");
 
-    await jobFinished({ ...request, chainId: moonbeamDev.id });
+    const job = await jobFinished({ ...request, chainId: moonbeamDev.id });
 
     expect(reads(readContract)).toStrictEqual([]);
     await expect(getAnvil2Market(account, marketWETHAddress)).resolves.toStrictEqual({
@@ -1259,7 +1296,13 @@ describe("poke worker", () => {
       isCollateral: true,
     });
     expect(walletCalls()).toStrictEqual([[poker, anvil2]]);
-    expect(credits(add)).toStrictEqual([]);
+    expect(credits(add)).toStrictEqual([
+      [
+        "credit",
+        { account, sentryBaggage: expect.any(String) as string, sentryTrace: expect.any(String) as string },
+        { jobId: `poke-${job.id}-1` },
+      ],
+    ]);
     expect(pushes()).toHaveLength(1);
     expect(captures()).toStrictEqual([]);
   });
@@ -1346,7 +1389,7 @@ describe("poke worker", () => {
     await mint(token, account, deposit, anvil2Client);
     const add = vi.spyOn(Queue.prototype, "add");
 
-    await jobFinished({ ...request, assets: [asset, token], chainId: moonbeamDev.id, origin: "activity" });
+    const job = await jobFinished({ ...request, assets: [asset, token], chainId: moonbeamDev.id, origin: "activity" });
 
     await expect(getAnvil2Market(account, frozen)).resolves.toStrictEqual({
       floatingDepositAssets: 0n,
@@ -1356,7 +1399,13 @@ describe("poke worker", () => {
       floatingDepositAssets: deposit,
       isCollateral: true,
     });
-    expect(credits(add)).toStrictEqual([]);
+    expect(credits(add)).toStrictEqual([
+      [
+        "credit",
+        { account, sentryBaggage: expect.any(String) as string, sentryTrace: expect.any(String) as string },
+        { jobId: `poke-${job.id}-1` },
+      ],
+    ]);
     expect(captures()).toStrictEqual([]);
   });
 
@@ -2060,6 +2109,12 @@ async function getMarket(address: Address, asset: Address) {
 }
 
 const getWETHMarket = (address: Address) => getMarket(address, token);
+
+function floatingWETH(positions: readonly { floatingDepositAssets: bigint; market: string }[]) {
+  const position = positions.find(({ market }) => market === marketWETHAddress);
+  if (!position) throw new Error("missing weth position");
+  return position.floatingDepositAssets;
+}
 
 async function getAnvil2Market(address: Address, market: `0x${string}`) {
   const [shares, listing, entered] = await Promise.all([

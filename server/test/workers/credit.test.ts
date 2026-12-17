@@ -6,16 +6,20 @@ import { captureException, continueTrace, spanToTraceHeader, startSpan, withScop
 import { Queue, QueueEvents } from "bullmq";
 import { eq, inArray } from "drizzle-orm";
 import { v5 } from "uuid";
-import { hexToBigInt, padHex, parseEther, zeroHash, type Hex } from "viem";
+import { hexToBigInt, padHex, parseEther, zeroHash, type Chain, type Hex } from "viem";
 import { privateKeyToAccount, privateKeyToAddress } from "viem/accounts";
+import { moonbeamDev } from "viem/chains";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 
 import deriveAddress from "@exactly/common/deriveAddress";
 import {
+  alchemyChains,
   chains,
   exaAccountFactoryAbi,
   exaAccountFactoryAddress,
   exaPluginAbi,
+  exaPreviewerAbi,
+  firewallAbi,
   marketUSDCAddress,
   marketWETHAddress,
   usdcAddress,
@@ -44,7 +48,9 @@ const debit = derive("0xc12ed2");
 const empty = derive("0xc12ed3");
 const unknown = derive("0xc12ed4");
 const holder = derive("0xc12ed5");
+const split = derive("0xc12ed6");
 const keeper = wallet(privateKeyToAccount(padHex("0x69")));
+const remoteKeeper = wallet(privateKeyToAccount(padHex("0x69")), alchemyChains.get(moonbeamDev.id) as Chain);
 const credit = createCredit(bullmq);
 const onesignal = createOnesignal('{"2f79a35c-8b11-4725-84d8-fc096f3f216e":"onesignal"}');
 const queue = new Queue<Credit, void, "credit">("credit", { connection: bullmq });
@@ -53,9 +59,10 @@ const readContract = publicClient.readContract;
 let worker: ReturnType<typeof creditWorker>;
 const traces = new Set<string>();
 let recorded: { parameters: Parameters<typeof captureException>; trace?: string }[] = [];
-const tenants = [
-  { isBase: false, own: "OP", other: "BASE" },
-  { isBase: true, own: "BASE", other: "OP" },
+const served = [
+  { isBase: false, tenant: "OP" },
+  { isBase: false, tenant: "BASE" },
+  { isBase: true, tenant: "BASE" },
 ] as const;
 const mocks = vi.hoisted(() => ({ isBase: vi.fn<(base: boolean) => boolean>() }));
 
@@ -75,6 +82,7 @@ beforeAll(async () => {
     { id: "credit-debit", account: debit, factory: exaAccountFactoryAddress, publicKey: new Uint8Array() },
     { id: "credit-empty", account: empty, factory: exaAccountFactoryAddress, publicKey: new Uint8Array() },
     { id: "credit-holder", account: holder, factory: exaAccountFactoryAddress, publicKey: new Uint8Array() },
+    { id: "credit-split", account: split, factory: exaAccountFactoryAddress, publicKey: new Uint8Array() },
   ]);
   await database.insert(cards).values([
     { id: "credit-card", credentialId: "credit-worker", tenant: "OP", lastFour: "1234" },
@@ -84,9 +92,12 @@ beforeAll(async () => {
     { id: "credit-deleted", credentialId: "credit-holder", tenant: "OP", lastFour: "2222", status: "DELETED" },
     { id: "credit-frozen", credentialId: "credit-holder", tenant: "OP", lastFour: "3333", status: "FROZEN" },
     { id: "credit-installments", credentialId: "credit-holder", tenant: "OP", lastFour: "4444", mode: 3 },
+    { id: "credit-split-op", credentialId: "credit-split", tenant: "OP", lastFour: "5555" },
+    { id: "credit-split-base", credentialId: "credit-split", tenant: "BASE", lastFour: "6666" },
   ]);
   await Promise.all([
     collateralize("0xc12ed1", [wethAddress, marketWETHAddress, parseEther("1")]),
+    collateralize("0xc12ed6", [wethAddress, marketWETHAddress, parseEther("1")]),
     collateralize(
       "0xc12ed2",
       [wethAddress, marketWETHAddress, parseEther("1")],
@@ -94,6 +105,10 @@ beforeAll(async () => {
     ),
     collateralize("0xc12ed4", [wethAddress, marketWETHAddress, parseEther("1")]),
     collateralize("0xc12ed5", [wethAddress, marketWETHAddress, parseEther("1")]),
+  ]);
+  await Promise.all([
+    fund(remoteKeeper, "0xc12ed1", [wethAddress, marketWETHAddress, parseEther("1")]),
+    fund(remoteKeeper, "0xc12ed6", [usdcAddress, marketUSDCAddress, 1_000_000n]),
   ]);
 });
 
@@ -118,10 +133,12 @@ beforeEach(async () => {
 afterAll(async () => {
   await database
     .delete(cards)
-    .where(inArray(cards.credentialId, ["credit-worker", "credit-debit", "credit-empty", "credit-holder"]));
+    .where(
+      inArray(cards.credentialId, ["credit-worker", "credit-debit", "credit-empty", "credit-holder", "credit-split"]),
+    );
   await database
     .delete(credentials)
-    .where(inArray(credentials.id, ["credit-worker", "credit-debit", "credit-empty", "credit-holder"]));
+    .where(inArray(credentials.id, ["credit-worker", "credit-debit", "credit-empty", "credit-holder", "credit-split"]));
   await Promise.all([queue.close(), events.close(), credit.close()]);
 });
 
@@ -225,12 +242,16 @@ describe("credit worker", () => {
       { id: "credit-frozen", mode: 1 },
       { id: "credit-installments", mode: 3 },
     ]);
-    expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith({
-      userId: holder,
-      headings: t("Credit mode activated"),
-      contents: t("Your card is now in credit mode", { count: 2 }),
-      idempotencyKey: v5(`https://exact.ly/credit/${holder}/${job.timestamp}`, v5.URL),
-    });
+    expect(pushes(holder)).toStrictEqual([
+      [
+        {
+          userId: holder,
+          headings: t("Credit mode activated"),
+          contents: t("Your card is now in credit mode", { count: 2 }),
+          idempotencyKey: v5(`https://exact.ly/credit/${holder}/${job.timestamp}`, v5.URL),
+        },
+      ],
+    ]);
     expect(setAttribute.mock.calls.filter(([attribute]) => String(attribute).startsWith("exa."))).toStrictEqual([
       ["exa.autoCredit", true],
       ["exa.cards", expect.arrayContaining(["credit-active", "credit-frozen"])],
@@ -293,9 +314,9 @@ describe("credit worker", () => {
     expect(pushes(account)).toStrictEqual([]);
   });
 
-  it.each(tenants)("activates credit mode on cards of $own tenant", async ({ isBase, own }) => {
+  it.each(served)("activates credit mode on $tenant cards when base is $isBase", async ({ isBase, tenant }) => {
     mocks.isBase.mockReturnValue(isBase);
-    await database.update(cards).set({ tenant: own }).where(eq(cards.id, "credit-card"));
+    await database.update(cards).set({ tenant }).where(eq(cards.id, "credit-card"));
 
     const job = await jobFinished(account);
 
@@ -314,9 +335,22 @@ describe("credit worker", () => {
     ]);
   });
 
-  it.each(tenants)("does not change cards from $other tenant", async ({ isBase, other }) => {
-    mocks.isBase.mockReturnValue(isBase);
-    await database.update(cards).set({ tenant: other }).where(eq(cards.id, "credit-card"));
+  it("keeps base cards in debit when the base program network has usdc", async () => {
+    mocks.isBase.mockReturnValue(false);
+
+    await jobFinished(split);
+
+    await expect(
+      database.query.cards.findFirst({ columns: { mode: true }, where: eq(cards.id, "credit-split-base") }),
+    ).resolves.toStrictEqual({ mode: 0 });
+    await expect(
+      database.query.cards.findFirst({ columns: { mode: true }, where: eq(cards.id, "credit-split-op") }),
+    ).resolves.toStrictEqual({ mode: 1 });
+  });
+
+  it("does not change op cards on the base stack", async () => {
+    mocks.isBase.mockReturnValue(true);
+    await database.update(cards).set({ tenant: "OP" }).where(eq(cards.id, "credit-card"));
 
     await jobFinished(account);
 
@@ -464,8 +498,26 @@ async function jobFinished(
 }
 
 async function collateralize(owner: Hex, ...deposits: (readonly [Hex, Hex, bigint])[]) {
+  await fund(keeper, owner, ...deposits);
+}
+
+async function fund(network: typeof keeper, owner: Hex, ...deposits: (readonly [Hex, Hex, bigint])[]) {
   const address = derive(owner);
-  await keeper.exaSend(
+  if (network === remoteKeeper) {
+    const previewer = chains.get(moonbeamDev.id)?.exaPreviewer;
+    if (!previewer) throw new Error("missing remote previewer");
+    const { firewall } = await network.readContract({
+      address: previewer,
+      abi: exaPreviewerAbi,
+      functionName: "discover",
+      args: [[]],
+    });
+    await network.exaSend(
+      { name: "allow", op: "exa.firewall" },
+      { address: firewall, abi: firewallAbi, functionName: "allow", args: [address, true] },
+    );
+  }
+  await network.exaSend(
     { name: "create account", op: "exa.account" },
     {
       address: exaAccountFactoryAddress,
@@ -475,11 +527,11 @@ async function collateralize(owner: Hex, ...deposits: (readonly [Hex, Hex, bigin
     },
   );
   for (const [asset, market, amount] of deposits) {
-    await keeper.exaSend(
+    await network.exaSend(
       { name: "mint", op: "tx.mint" },
       { address: asset, abi: mockERC20Abi, functionName: "mint", args: [address, amount] },
     );
-    await keeper.exaSend(
+    await network.exaSend(
       { name: "poke", op: "exa.poke" },
       { address, abi: exaPluginAbi, functionName: "poke", args: [market] },
     );
@@ -507,8 +559,8 @@ function users(setUser: ReturnType<typeof vi.fn>) {
   return setUser.mock.calls.filter(([user]) => [account, debit, empty, unknown].includes((user as { id: Address }).id));
 }
 
-function pushes(current: Address) {
-  return sendPushNotificationMock.mock.calls.filter(([{ userId }]) => userId === current);
+function pushes(user: Address) {
+  return sendPushNotificationMock.mock.calls.filter(([{ userId }]) => userId === user);
 }
 
 function reads(spy: MockInstance<typeof publicClient.readContract>) {

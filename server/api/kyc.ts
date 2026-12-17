@@ -47,7 +47,12 @@ import { credentials, walletAddresses } from "../database/schema";
 import { origin } from "../utils/appOrigin";
 import clientIP from "../utils/clientIP";
 import decodePublicKey from "../utils/decodePublicKey";
-import { Application, UpdateApplicationRequest as ApplicationUpdate, BusinessApplicationError } from "../utils/panda";
+import {
+  Application,
+  UpdateApplicationRequest as ApplicationUpdate,
+  BusinessApplicationError,
+  home,
+} from "../utils/panda";
 import {
   BUSINESS_PANDA_REPRESENTATIVE_TEMPLATE,
   BUSINESS_TEMPLATE,
@@ -219,7 +224,16 @@ The \`panda-business\` scope returns the state of the company application, and \
 
         const { credentialId } = c.req.valid("cookie");
         const credential = await database.query.credentials.findFirst({
-          columns: { id: true, account: true, pandaId: true, factory: true, publicKey: true, salt: true },
+          columns: {
+            id: true,
+            account: true,
+            otherPandaId: true,
+            pandaId: true,
+            factory: true,
+            publicKey: true,
+            salt: true,
+            source: true,
+          },
           where: eq(credentials.id, credentialId),
         });
         if (!credential) return c.json({ code: "no credential", legacy: "no credential" }, 500);
@@ -229,7 +243,7 @@ The \`panda-business\` scope returns the state of the company application, and \
         setContext("exa", { credential });
 
         if (scope === "panda-business") {
-          const application = await panda.getCompanyApplication(credentialId);
+          const application = await panda.program("BASE").getCompanyApplication(credentialId);
           if (!application) return c.json({ code: "not started" }, 400);
           const status = application.applicationStatus ?? "unknown";
           const code =
@@ -307,7 +321,7 @@ The \`panda-business\` scope returns the state of the company application, and \
           }
         }
 
-        if (scope === "basic" && credential.pandaId) {
+        if (scope === "basic" && panda.applicant(credential)) {
           if (c.req.valid("query").countryCode) {
             const unknownAccount = await persona.getUnknownAccount(credentialId).catch((error: unknown) => {
               captureException(error, { level: "error", contexts: { details: { credentialId, scope } } });
@@ -487,7 +501,7 @@ Returns the persona inquiry to complete, with its session token. The \`panda-bus
             return c.json({ code: "bad request", message: ["missing valid client IP address"] }, 400);
           }
           try {
-            let application = await panda.getCompanyApplication(credentialId);
+            let application = await panda.program("BASE").getCompanyApplication(credentialId);
             if (!application) {
               const inquiry = await persona.getInquiry(credentialId, BUSINESS_TEMPLATE);
               if (!inquiry) throw new BusinessApplicationError("business inquiry not started", "not started");
@@ -587,7 +601,7 @@ Returns the persona inquiry to complete, with its session token. The \`panda-bus
                 });
               const [owner] = owners;
               if (!owner) throw new BusinessApplicationError("business account is not complete", "processing");
-              application = await panda.createCompanyApplication(credentialId, {
+              application = await panda.program("BASE").createCompanyApplication(credentialId, {
                 name: fields.business_name,
                 address: {
                   line1: fields.street_1_2,
@@ -986,7 +1000,7 @@ The admin should add a member using [addMember method](https://www.better-auth.c
 
         const { credentialId } = c.req.valid("cookie");
         const credential = await database.query.credentials.findFirst({
-          columns: { id: true, account: true, pandaId: true },
+          columns: { id: true, account: true, otherPandaId: true, pandaId: true },
           where: eq(credentials.id, credentialId),
         });
         if (!credential) return c.json({ code: "no credential" }, 500);
@@ -1022,13 +1036,19 @@ The admin should add a member using [addMember method](https://www.better-auth.c
           );
         }
 
-        if (credential.pandaId) return c.json({ code: "already started" }, 409);
+        if (panda.applicant({ ...credential, source: member.organization.id })) {
+          return c.json({ code: "already started" }, 409);
+        }
+        const tenant = panda.issuing(member.organization.id);
 
         try {
-          const application = await panda.submitApplication(body);
+          const application = await panda.program(tenant).submitApplication(body);
           await database
             .update(credentials)
-            .set({ pandaId: application.id, source: member.organization.id })
+            .set({
+              ...(tenant === home() ? { pandaId: application.id } : { otherPandaId: application.id }),
+              source: member.organization.id,
+            })
             .where(eq(credentials.id, credentialId));
           return c.json({ status: application.applicationStatus }, 200);
         } catch (error) {
@@ -1092,17 +1112,18 @@ The admin should add a member using [addMember method](https://www.better-auth.c
         const { credentialId } = c.req.valid("cookie");
         const payload = c.req.valid("json");
         const credential = await database.query.credentials.findFirst({
-          columns: { id: true, account: true, pandaId: true },
+          columns: { id: true, account: true, otherPandaId: true, pandaId: true, source: true },
           where: eq(credentials.id, credentialId),
         });
         if (!credential) return c.json({ code: "no credential", legacy: "no credential" }, 500);
         setUser({ id: parse(Address, credential.account) });
         setContext("exa", { credential });
-        if (!credential.pandaId) {
+        const applicant = panda.applicant(credential);
+        if (!applicant) {
           return c.json({ code: "not started", legacy: "not started" }, 400);
         }
         try {
-          await panda.updateApplication(credential.pandaId, payload);
+          await panda.program(applicant.tenant).updateApplication(applicant.pandaId, payload);
         } catch (error) {
           if (error instanceof ServiceError && error.status === 400) {
             return c.json({ code: "bad request", message: [error.message] }, 400);
@@ -1157,16 +1178,17 @@ The admin should add a member using [addMember method](https://www.better-auth.c
       async (c) => {
         const { credentialId } = c.req.valid("cookie");
         const credential = await database.query.credentials.findFirst({
-          columns: { id: true, account: true, pandaId: true },
+          columns: { id: true, account: true, otherPandaId: true, pandaId: true, source: true },
           where: eq(credentials.id, credentialId),
         });
         if (!credential) return c.json({ code: "no credential", legacy: "no credential" }, 500);
         setUser({ id: parse(Address, credential.account) });
         setContext("exa", { credential });
-        if (!credential.pandaId) {
+        const applicant = panda.applicant(credential);
+        if (!applicant) {
           return c.json({ code: "not started", legacy: "not started" }, 400);
         }
-        const status = await panda.getApplicationStatus(credential.pandaId);
+        const status = await panda.program(applicant.tenant).getApplicationStatus(applicant.pandaId);
         return c.json(
           { code: "ok", legacy: "ok", status: status.applicationStatus, reason: status.applicationReason ?? "unknown" },
           200,

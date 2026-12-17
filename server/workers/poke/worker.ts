@@ -26,6 +26,7 @@ import { own } from "../../supervise";
 import decodePublicKey from "../../utils/decodePublicKey";
 import { emit } from "../../utils/events";
 import remember from "../../utils/liquidity";
+import { programChain, served } from "../../utils/panda";
 import publicClient from "../../utils/publicClient";
 import revertFingerprint from "../../utils/revertFingerprint";
 import createWallet, { headroom } from "../../utils/wallet";
@@ -179,6 +180,7 @@ export default function worker({
         const notAllowed = `NotAllowed(${job.data.account})`;
         const pending: Address[] = [];
         let poked = false;
+        let moved = false;
         for (const [index, { asset, balance }] of balances.entries()) {
           if (hasETH && asset === WETH) continue;
           if (balance === 0n) {
@@ -210,6 +212,7 @@ export default function worker({
           }
           if (reason === MARKET_FROZEN) continue;
           if (!receipt) {
+            if (reason === NO_BALANCE) moved = true;
             pending.push(asset);
             continue;
           }
@@ -229,15 +232,17 @@ export default function worker({
             });
           }
         }
-        if (poked) {
-          await Promise.all([
-            job.data.pandaId &&
-              remember(bullmq, job.data.pandaId, job.data.account, chain.id).catch((error: unknown) =>
-                captureException(error, { level: "warning", tags: { chainId: chain.id } }),
-              ),
-            chain.id === exaChain.id && credit.enqueue(job.data.account, `poke-${job.id}-${job.attemptsStarted}`),
-          ]);
-        }
+        const users = [job.data.pandaId, job.data.otherPandaId].flatMap((user) => (user ? [user] : []));
+        await Promise.all([
+          (poked || moved) &&
+            users.length > 0 &&
+            remember(bullmq, users, job.data.account, chain.id).catch((error: unknown) =>
+              captureException(error, { level: "warning", tags: { chainId: chain.id } }),
+            ),
+          (poked || moved) &&
+            served().some((tenant) => programChain(tenant) === chain.id) &&
+            credit.enqueue(job.data.account, `poke-${job.id}-${job.attemptsStarted}`),
+        ]);
         if (job.data.origin === "activity" && pending.length > 0) {
           await job.updateData({ ...job.data, assets: pending });
           throw new Error(NO_BALANCE);
@@ -281,6 +286,7 @@ export default function worker({
             chainId: data.chainId,
             factory: data.factory,
             origin: "activity",
+            otherPandaId: data.otherPandaId,
             pandaId: data.pandaId,
             publicKey: data.publicKey,
             salt: data.salt,
