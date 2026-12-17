@@ -1,7 +1,7 @@
 import { useId, useState } from "react";
 
 import { startSpan } from "@sentry/react-native";
-import { queryOptions, skipToken, useQuery } from "@tanstack/react-query";
+import { hashKey, queryOptions, skipToken, useQuery } from "@tanstack/react-query";
 import { useSendCalls } from "wagmi";
 
 import chain from "@exactly/common/generated/chain";
@@ -34,21 +34,33 @@ export default function useSend(chainId: number, { key, spend }: { key?: readonl
     let id = queryClient.getQueryData<null | string>(queryKey);
     if (!id) {
       setBundle(null);
-      const send = () => mutateAsync({ chainId, calls, capabilities: spend && { spend } });
-      ({ id } = await (parent
-        ? startSpan({ name: "wallet.send", op: "wallet.send", parentSpan: parent }, (span) =>
-            send().catch((error: unknown) => {
-              const { bundleCancelled, passkeyCancelled, walletRejected } = classifyError(error);
-              if (bundleCancelled || passkeyCancelled || walletRejected) {
-                span.setStatus({ code: 2, message: "cancelled" });
-              }
-              throw error;
-            }),
-          )
-        : send()));
+      const inflightKey = hashKey(queryKey);
+      let pending = inflight.get(inflightKey);
+      if (!pending) {
+        const send = () => mutateAsync({ chainId, calls, capabilities: spend && { spend } });
+        pending = (
+          parent
+            ? startSpan({ name: "wallet.send", op: "wallet.send", parentSpan: parent }, (span) =>
+                send().catch((error: unknown) => {
+                  const { bundleCancelled, passkeyCancelled, walletRejected } = classifyError(error);
+                  if (bundleCancelled || passkeyCancelled || walletRejected) {
+                    span.setStatus({ code: 2, message: "cancelled" });
+                  }
+                  throw error;
+                }),
+              )
+            : send()
+        )
+          .then((result) => {
+            queryClient.setQueryData(queryKey, result.id);
+            onSent?.(result.id);
+            return result.id;
+          })
+          .finally(() => inflight.delete(inflightKey));
+        inflight.set(inflightKey, pending);
+      }
+      id = await pending;
       setBundle(id);
-      queryClient.setQueryData(queryKey, id);
-      onSent?.(id);
     }
     const result = await (parent
       ? startSpan({ name: "wallet.receipt", op: "wallet.receipt", parentSpan: parent }, async (span) => {
@@ -66,6 +78,8 @@ export default function useSend(chainId: number, { key, spend }: { key?: readonl
   const ownerSent = bundle ? chainId !== chain.id && !bundle.endsWith(UO_MAGIC_ID.slice(2)) : undefined;
   return { sendCalls, submitted, status, queryKey, ownerSent };
 }
+
+const inflight = new Map<string, Promise<string>>();
 
 function statusOptions(id?: null | string) {
   return queryOptions({

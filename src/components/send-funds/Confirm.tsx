@@ -336,10 +336,10 @@ export default function Confirm() {
   const route = confirmed ?? quote;
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
-    if (!routeUpdatedAt) return;
+    if (!routeUpdatedAt && !confirmed) return;
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
-  }, [routeUpdatedAt]);
+  }, [routeUpdatedAt, confirmed]);
   const quoteSeconds = route
     ? Math.max(0, Math.ceil((routeUpdatedAt + quoteValidity / 3 - Math.max(now, routeUpdatedAt)) / 1000))
     : undefined;
@@ -581,24 +581,53 @@ export default function Confirm() {
     refetchInterval: deficit ? quoteValidity / 3 : false,
     notifyOnChangeProps: [],
   });
-  const { sendCalls, submitted, ownerSent, queryKey: sendKey } = useSend(payChain, { spend });
+  const {
+    sendCalls,
+    submitted,
+    ownerSent,
+    status,
+    queryKey: sendKey,
+  } = useSend(payChain, {
+    key: ["transfer", address, pay, destinationChain, toToken, receiverHex ?? receiver, String(entry ?? amount)],
+    spend,
+  });
+  const { data: submission } = useQuery<{ amount: bigint; at: number; paid?: typeof paid; route?: typeof route }>({
+    queryKey: [...sendKey, "sent"],
+    queryFn: skipToken,
+  });
+  const [resumed, setResumed] = useState(!!submitted);
+  if (resumed && submission?.route && !confirmed) setConfirmed(submission.route);
+  if (resumed && submission?.paid && !paid) setPaid(submission.paid);
+  if (resumed && enableSimulations) setEnableSimulations(false);
+  const sentRef = useRef<typeof submission>(undefined);
+  const onSent = () => queryClient.setQueryData([...sendKey, "sent"], sentRef.current);
   const {
     mutate: send,
-    data: receipt,
-    isPending: pending,
-    isSuccess: success,
-    isError: sendError,
-    submittedAt,
+    data: sentReceipt,
+    isPending: sending,
+    isSuccess: delivered,
+    isError: sendFailed,
+    submittedAt: mutatedAt,
     reset,
   } = useSingleMutation({
-    onMutate() {
+    onMutate(resume: boolean) {
+      setResumed(false);
       setEnableSimulations(false);
       if (external) setPaid(external);
+      if (!resume) {
+        sentRef.current = {
+          amount: destinationAmount,
+          at: Date.now(),
+          paid: external ?? undefined,
+          route: routed ? route : undefined,
+        };
+      }
     },
     onSuccess() {
       if (external) queryClient.invalidateQueries({ queryKey: ["lifi", "balances"] }).catch(reportError);
     },
-    async mutationFn() {
+    async mutationFn(resume: boolean) {
+      if (resume) return sendCalls([], { onFailure: (bundle) => fail(address, bundleId(bundle)) });
       if ((!sendReady && !submitted) || !receiver) throw new Error("not ready");
       if (routed) {
         if (!route || !payUnderlying) throw new Error("no route ready");
@@ -606,6 +635,7 @@ export default function Confirm() {
         const callbacks = {
           onFailure: (bundle: string) => fail(address, bundleId(bundle)),
           onSent: (bundle: string) => {
+            onSent();
             if (!address || !destination) return;
             track(address, {
               amount: route.toAmount,
@@ -630,12 +660,12 @@ export default function Confirm() {
       }
       if (proposeSimulation) {
         const { address: to, abi, functionName, args } = proposeSimulation;
-        return sendCalls([{ to, data: encodeFunctionData({ abi, functionName, args }) }]);
+        return sendCalls([{ to, data: encodeFunctionData({ abi, functionName, args }) }], { onSent });
       }
-      if (isNativeTransfer && calls) return sendCalls(calls);
+      if (isNativeTransfer && calls) return sendCalls(calls, { onSent });
       if (erc20TransferSimulation) {
         const { address: to, abi, functionName, args } = erc20TransferSimulation.request;
-        return sendCalls([{ to, data: encodeFunctionData({ abi, functionName, args }) }]);
+        return sendCalls([{ to, data: encodeFunctionData({ abi, functionName, args }) }], { onSent });
       }
       throw new Error("no simulation ready");
     },
@@ -645,6 +675,12 @@ export default function Confirm() {
       if (reportError(error).authKnown) retry();
     },
   });
+  const restored = resumed ? status : undefined;
+  const pending = sending || !!restored?.isFetching;
+  const success = delivered || restored?.data?.status === "success";
+  const sendError = sendFailed || !!restored?.isError || (!!restored?.data && restored.data.status !== "success");
+  const receipt = sentReceipt ?? (restored?.data?.status === "success" ? restored.data.receipts?.[0] : undefined);
+  const submittedAt = submission?.at ?? mutatedAt;
 
   const web = Platform.OS === "web";
   const hold = useSharedValue(0);
@@ -652,10 +688,13 @@ export default function Confirm() {
   function retry() {
     hold.value = 0;
     if (submitted) {
-      send();
+      send(true);
       return;
     }
+    setResumed(false);
     setConfirmed(undefined);
+    setPaid(undefined);
+    setEnableSimulations(true);
     reset();
   }
 
@@ -788,6 +827,11 @@ export default function Confirm() {
   const exit = market ? "/activity" : "/";
 
   useEffect(() => {
+    if (!resumed || !success) return;
+    queryClient.invalidateQueries({ queryKey: ["lifi", "balances"] }).catch(reportError);
+  }, [resumed, success]);
+
+  useEffect(() => {
     if (!success || !receiver) return;
     queryClient.setQueryData<undefined | { address: string; chainType?: ChainType; date?: number; ens: string }[]>(
       ["contacts", "recent"],
@@ -830,6 +874,7 @@ export default function Confirm() {
     );
   }, [failed]);
 
+  const sentAmount = (pending || success || sendError ? submission?.amount : undefined) ?? destinationAmount;
   const received = useMemo(() => {
     const settled =
       routeStatus && "receiving" in routeStatus ? (routeStatus.receiving as ExtendedTransactionInfo) : undefined;
@@ -842,9 +887,9 @@ export default function Confirm() {
         symbol: settled.token?.symbol ?? destination?.symbol,
       };
     }
-    const quoted = routed ? route?.toAmount : (moved ?? destinationAmount);
+    const quoted = routed ? route?.toAmount : (moved ?? sentAmount);
     return destination && quoted !== undefined ? { ...destination, amount: quoted } : undefined;
-  }, [routeStatus, routed, route?.toAmount, destination, moved, destinationAmount]);
+  }, [routeStatus, routed, route?.toAmount, destination, moved, sentAmount]);
   const receivedTokens = received ? Number(formatUnits(received.amount, received.decimals)) : 0;
   const receivedUSD = received
     ? Number(formatUnits(floorCents((received.amount * received.price) / 10n ** BigInt(received.decimals)), 18))
@@ -957,7 +1002,7 @@ export default function Confirm() {
       return;
     }
     notificationAsync(NotificationFeedbackType.Success).catch(reportError);
-    send();
+    send(false);
   }
 
   const focused = useIsFocused();
@@ -1332,7 +1377,7 @@ export default function Confirm() {
                 {...(web
                   ? {
                       onPress: () => {
-                        send();
+                        send(false);
                       },
                     }
                   : {
