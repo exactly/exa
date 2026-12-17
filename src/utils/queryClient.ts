@@ -442,12 +442,7 @@ queryClient.setQueryDefaults<boolean>(["settings", "pay-opened"], {
   gcTime: Infinity,
   queryFn: ({ queryKey }) => queryClient.getQueryData(queryKey) ?? false,
 });
-queryClient.setQueryDefaults<string[]>(["settings", "arrivals"], {
-  retry: false,
-  staleTime: Infinity,
-  gcTime: Infinity,
-  queryFn: ({ queryKey }) => queryClient.getQueryData<string[]>(queryKey) ?? [],
-});
+queryClient.setQueryDefaults(["settings", "arrived"], { gcTime: Infinity });
 queryClient.setQueryDefaults(["settings", "bridge-needed-shown"], {
   initialData: false,
   retry: false,

@@ -174,7 +174,7 @@ onFlowComplete:
 - runFlow: { file: tapAria.yaml, env: { aria: Close } }
 - runFlow: { file: tapAria.yaml, env: { aria: Home } }
 - runFlow:
-    when: { true: "${!!destination && to === output.account && output.dismissed !== asset + ' on ' + destination}" }
+    when: { true: "${!!destination && to === output.account}" }
     commands:
       - assertVisible: ${asset} on ${destination}
       - runFlow: dismissSheet.yaml
