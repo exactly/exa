@@ -3,6 +3,7 @@ import { picklist, safeParse } from "valibot";
 export const currencies = {
   ARS: { name: "Argentine Pesos", shortName: "Pesos", emoji: "🇦🇷", symbol: "$" },
   BRL: { name: "Brazilian Real", shortName: "Reals", emoji: "🇧🇷", symbol: "R$" },
+  COP: { name: "Colombian Pesos", shortName: "Pesos", emoji: "🇨🇴", symbol: "COL$" },
   EUR: { name: "Euros", shortName: "Euros", emoji: "🇪🇺", symbol: "€" },
   GBP: { name: "British Pounds", shortName: "Pounds", emoji: "🇬🇧", symbol: "£" },
   MXN: { name: "Mexican Pesos", shortName: "Pesos", emoji: "🇲🇽", symbol: "MX$" },

@@ -26,10 +26,16 @@ export default function useSend(chainId: number, { key, spend }: { key?: readonl
   async function sendCalls(
     calls: readonly { data?: Hex; to: Address; value?: bigint }[],
     {
+      capabilities,
       onFailure,
       onSent,
       parent,
-    }: { onFailure?: (id: string) => void; onSent?: (id: string) => void; parent?: Span } = {},
+    }: {
+      capabilities?: { deadline?: number; nonceKey?: Hex; operation?: unknown };
+      onFailure?: (id: string) => void;
+      onSent?: (id: string) => void;
+      parent?: Span;
+    } = {},
   ) {
     let id = queryClient.getQueryData<null | string>(queryKey);
     if (!id) {
@@ -37,7 +43,12 @@ export default function useSend(chainId: number, { key, spend }: { key?: readonl
       const inflightKey = hashKey(queryKey);
       let pending = inflight.get(inflightKey);
       if (!pending) {
-        const send = () => mutateAsync({ chainId, calls, capabilities: spend && { spend } });
+        const send = () =>
+          mutateAsync({
+            chainId,
+            calls,
+            capabilities: spend || capabilities ? { ...(spend && { spend }), ...capabilities } : undefined,
+          });
         pending = (
           parent
             ? startSpan({ name: "wallet.send", op: "wallet.send", parentSpan: parent }, (span) =>
