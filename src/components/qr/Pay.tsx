@@ -1197,7 +1197,9 @@ const rejections = new Set<string | undefined>([
   "invalid order size",
   "invalid pay",
   "merchant blocked",
+  "not available",
   "pay unavailable",
+  "unsupported currency",
 ]);
 
 function owed({ amount }: { amount: string }) {
