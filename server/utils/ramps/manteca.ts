@@ -705,6 +705,13 @@ export default function manteca(key: string, url: string) {
             captureException(error, { level: "warning", fingerprint: ["pay-country-not-enabled"] });
             throw new Error("not supported currency", { cause: error });
           }
+          if (error.status === 403 && cause.includes("PERMISSIONS") && /company has no such permission/i.test(cause)) {
+            captureException(error, {
+              level: "warning",
+              fingerprint: ["pay-company-not-enabled", parsePay(lock.paymentDestination)?.currency ?? "unknown"],
+            });
+            throw new Error("not available", { cause: error });
+          }
           const rejection = cause.includes("legalId has wrong value")
             ? "INVALID_LEGAL_ID"
             : (["PAYER_BLOCKED", "PAYER_NAME_MISMATCH", "RESTRICTED_NATIONALITY"] as const).find((status) =>

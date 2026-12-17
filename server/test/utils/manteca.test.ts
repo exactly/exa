@@ -2369,6 +2369,41 @@ describe("manteca utils", () => {
     });
 
     it.each([
+      ["ARS", "00020101021153030325802AR6304E01B"],
+      ["unknown", "qr3"],
+    ])("throws not available when manteca hasn't enabled the %s currency for the company", async (currency, code) => {
+      const body = { internalStatus: "PERMISSIONS", message: "Company has no such permission." };
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchError(403, JSON.stringify(body)));
+
+      await expect(
+        manteca.lockPayment({
+          paymentDestination: code,
+          amount: "100",
+          against: "USDC",
+          sender: { legalIdNationality: "VE", legalId: "12345678", name: "JANE", surname: "DOE" },
+        }),
+      ).rejects.toThrow(new Error("not available"));
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(expect.any(ServiceError), {
+        level: "warning",
+        fingerprint: ["pay-company-not-enabled", currency],
+      });
+    });
+
+    it("rethrows another manteca permission error", async () => {
+      const body = { internalStatus: "PERMISSIONS", message: "Forbidden" };
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchError(403, JSON.stringify(body)));
+
+      await expect(
+        manteca.lockPayment({
+          paymentDestination: "qr3",
+          against: "USDC",
+          sender: { legalIdNationality: "AR", legalId: "12345678", name: "JANE", surname: "DOE" },
+        }),
+      ).rejects.toBeInstanceOf(ServiceError);
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it.each([
       ["PAYER_BLOCKED", { internalStatus: "PAYER_BLOCKED", message: "Payer is blocked" }],
       ["PAYER_NAME_MISMATCH", { internalStatus: "PAYER_NAME_MISMATCH" }],
       ["RESTRICTED_NATIONALITY", { internalStatus: "RESTRICTED_NATIONALITY" }],

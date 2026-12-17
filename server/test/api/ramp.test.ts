@@ -6123,6 +6123,29 @@ describe("ramp api", () => {
       });
 
       it.each([
+        ["with", true],
+        ["without", false],
+      ])("returns 400 for a destination in a currency manteca hasn't enabled %s an active span", async (_, active) => {
+        const setAttributes = vi.fn<Span["setAttributes"]>();
+        vi.mocked(getActiveSpan).mockReturnValue(active ? ({ setAttributes } as unknown as Span) : undefined);
+        onTestFinished(() => {
+          vi.mocked(getActiveSpan).mockReset();
+        });
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
+        vi.spyOn(manteca, "lockPayment").mockRejectedValueOnce(new Error("not available"));
+
+        const response = await appClient.pay.$post(
+          { json: { pay: "qr3" } },
+          { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Argentina/Buenos_Aires" } },
+        );
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "not available" });
+        expect(setAttributes.mock.calls.at(-1)).toStrictEqual(active ? [{ "pay.exit": "not available" }] : undefined);
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it.each([
         ["a zone without country", { "time-zone": "Etc/UTC" }],
         ["an empty time zone", { "time-zone": "" }],
       ])("returns 400 for %s without reading providers", async (_, headers) => {
