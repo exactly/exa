@@ -94,6 +94,7 @@ export default define({
         "persona-webhook-secret",
         "postgres-url",
         "sardine-api-key",
+        "segment-write-key",
       ],
       shared: [
         "panda-api-url",
