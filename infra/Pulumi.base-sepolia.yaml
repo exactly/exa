@@ -6,5 +6,6 @@ config:
   exa:apiMinimum: 1
   exa:appOrigins: https://business.sandbox.exactly.app
   exa:disabled: [chat, indexer, manteca, maturity, mockfi, panda, pax, pay]
+  exa:environment: sandbox
   exa:stopped: [block]
   exa:whatsappPhoneNumberId: "1284591438064923"
