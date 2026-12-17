@@ -9,6 +9,9 @@ import { getTokens, XStack } from "tamagui";
 
 import { useQuery } from "@tanstack/react-query";
 
+import ProposalType, { decodeWithdraw } from "@exactly/common/ProposalType";
+import shortenHex from "@exactly/common/shortenHex";
+
 import AssetLogo from "./AssetLogo";
 import BridgeBanner, {
   describe,
@@ -16,15 +19,24 @@ import BridgeBanner, {
   palette,
   Progress,
   progressOf,
+  short,
   toneOf,
   useLogoSize,
 } from "./BridgeBanner";
+import { ArrowRight } from "../../generated/icons/ArrowRight";
 import { ChevronRight } from "../../generated/icons/ChevronRight";
-import useBridges, { useChainName } from "../../utils/useBridges";
-import usePendingOperations from "../../utils/usePendingOperations";
+import { ensNameOptions } from "../../utils/ensOptions";
+import useBridges, { formatAmount, useChainName } from "../../utils/useBridges";
+import usePendingOperations, {
+  timingOf,
+  useProposalAmount,
+  type PendingProposal,
+} from "../../utils/usePendingOperations";
 import AnimatedView from "../shared/AnimatedView";
 import Text from "../shared/Text";
 import View from "../shared/View";
+
+import type { TFunction } from "i18next";
 
 function ProposalBanner() {
   const { t, i18n } = useTranslation();
@@ -32,11 +44,15 @@ function ProposalBanner() {
   const name = useChainName();
   const size = useLogoSize();
   const { width } = useWindowDimensions();
-  const { count: requests } = usePendingOperations();
-  const { bridges, now } = useBridges();
+  const {
+    count: requests,
+    proposals: { data: proposals },
+  } = usePendingOperations();
+  const { bridges, now } = useBridges(proposals.length > 0);
   const { data: hidden } = useQuery<boolean>({ queryKey: ["settings", "sensitive"] });
   if (requests + bridges.length === 0) return null;
   const [single] = bridges.length === 1 && requests === 0 ? bridges : [];
+  const [solo] = bridges.length === 0 && requests === 1 ? proposals : [];
   const failed = bridges.filter(({ state }) => state === "failed").length;
   const refunded = bridges.filter(({ state }) => state === "refunded").length;
   const partial = bridges.filter(({ state }) => state === "partial").length;
@@ -45,7 +61,10 @@ function ProposalBanner() {
   const strip = open.length > 0 ? open : bridges;
   const count = requests + bridges.length - settled;
   const late = bridges.some(({ state }) => state === "late");
-  const [last] = bridges
+  const [last] = [
+    ...bridges,
+    ...proposals.map((proposal) => timingOf(proposal, now)).filter(({ state }) => state === "pending"),
+  ]
     .filter(({ state, duration }) => (state === "pending" || state === "waiting") && duration)
     .sort((a, b) => b.timestamp + (b.duration ?? 0) * 1000 - a.timestamp - (a.duration ?? 0) * 1000);
   const tracked = single ?? last;
@@ -99,6 +118,8 @@ function ProposalBanner() {
       >
         {single ? (
           <BridgeBanner bridge={single} now={now} />
+        ) : solo ? (
+          <ProposalStrip item={solo} now={now} hidden={hidden} />
         ) : (
           <>
             {bridges.length > 0 && (
@@ -153,6 +174,53 @@ function ProposalBanner() {
       )}
     </AnimatedView>
   );
+}
+
+function ProposalStrip({ item, now, hidden }: { hidden?: boolean; item: PendingProposal; now: number }) {
+  const {
+    t,
+    i18n: { language },
+  } = useTranslation();
+  const size = useLogoSize();
+  const [, color] = palette("information");
+  const { chainId, proposal } = item;
+  const { market, symbol, amount } = useProposalAmount(item);
+  const send =
+    proposal.proposalType === (ProposalType.Withdraw as number) ||
+    proposal.proposalType === (ProposalType.Redeem as number);
+  const receiver = send ? decodeWithdraw(proposal.data) : undefined;
+  const { data: name } = useQuery(ensNameOptions(receiver, chainId));
+  return (
+    <>
+      <XStack alignItems="center" gap="s3" flexShrink={1}>
+        {market && symbol && (
+          <>
+            <AssetLogo symbol={symbol} chainId={chainId} width={size} height={size} />
+            <Text emphasized footnote color={color} flexShrink={0}>
+              {`${hidden ? "***" : formatAmount({ amount, toToken: { decimals: market.decimals, symbol } }, language)} ${symbol}`}
+            </Text>
+          </>
+        )}
+        {receiver && (
+          <XStack alignItems="center" gap="s3" flexShrink={1}>
+            <ArrowRight size={12} color={color} />
+            <Text footnote color={color} numberOfLines={1} flexShrink={1}>
+              {name ?? shortenHex(receiver)}
+            </Text>
+          </XStack>
+        )}
+      </XStack>
+      <View flex={1} />
+      <Text footnote color={color} flexShrink={0}>
+        {remaining(item, now, t)}
+      </Text>
+    </>
+  );
+}
+
+export function remaining(item: PendingProposal, now: number, t: TFunction) {
+  const timing = timingOf(item, now);
+  return timing.state === "pending" ? short(timing, now, t) : t("Processing");
 }
 
 export default ProposalBanner;

@@ -12,6 +12,7 @@ import ProposalType, {
 } from "@exactly/common/ProposalType";
 
 import useAccount from "./useAccount";
+import useAsset from "./useAsset";
 import { bridgesOptions, tracked } from "./useBridges";
 import exa from "./wagmi/exa";
 
@@ -35,8 +36,8 @@ export default function usePendingOperations() {
               code: appPreviewerCode,
               args: [exaAccount, [], { auditor: zeroAddress, previewer: zeroAddress, ratePreviewer: zeroAddress }],
             });
-            const { proposalManager } = wallet.proposalManager;
-            return wallet.proposals.map((proposal) => ({ ...proposal, chainId, proposalManager }));
+            const { proposalManager, delay } = wallet.proposalManager;
+            return wallet.proposals.map((proposal) => ({ ...proposal, chainId, proposalManager, delay }));
           }
         : skipToken,
       gcTime: 0,
@@ -110,3 +111,21 @@ export default function usePendingOperations() {
 }
 
 const chainIds = [chain.id, ...[...chains.keys()].filter((id) => id !== chain.id)];
+
+export type PendingProposal = ReturnType<typeof usePendingOperations>["proposals"]["data"][number];
+
+export function timingOf({ proposal, delay }: Pick<PendingProposal, "delay" | "proposal">, now: number) {
+  const timestamp = Number(proposal.timestamp) * 1000;
+  const duration = Number(delay);
+  return { timestamp, duration, state: now < timestamp + duration * 1000 ? "pending" : "waiting" } as const;
+}
+
+export function useProposalAmount({ chainId, proposal }: Pick<PendingProposal, "chainId" | "proposal">) {
+  const { market: asset } = useAsset(proposal.market, chainId);
+  const symbol = asset && (asset.symbol.slice(3) === "WETH" ? "ETH" : asset.symbol.slice(3));
+  const amount =
+    proposal.proposalType === (ProposalType.Redeem as number) && asset && asset.totalFloatingDepositShares > 0n
+      ? (proposal.amount * asset.totalFloatingDepositAssets) / asset.totalFloatingDepositShares
+      : proposal.amount;
+  return { market: asset, symbol, amount };
+}

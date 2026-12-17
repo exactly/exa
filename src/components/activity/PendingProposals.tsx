@@ -34,13 +34,17 @@ import { presentArticle } from "../../utils/intercom";
 import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import useAccount from "../../utils/useAccount";
-import useAsset from "../../utils/useAsset";
 import useBridges, { dismiss, formatAmount, useChainName } from "../../utils/useBridges";
-import usePendingOperations from "../../utils/usePendingOperations";
+import usePendingOperations, {
+  timingOf,
+  useProposalAmount,
+  type PendingProposal,
+} from "../../utils/usePendingOperations";
 import AssetLogo from "../shared/AssetLogo";
 import { describe, palette, Progress, progressOf, short, toneOf, useLogoSize } from "../shared/BridgeBanner";
 import ChainLogo from "../shared/ChainLogo";
 import IconButton from "../shared/IconButton";
+import { remaining } from "../shared/ProposalBanner";
 import RefreshControl from "../shared/RefreshControl";
 import SafeView from "../shared/SafeView";
 import Text from "../shared/Text";
@@ -152,7 +156,7 @@ export default function PendingProposals() {
     mutations,
     proposals: { refetch: refetchPendingProposals, data: pendingProposals },
   } = usePendingOperations();
-  const { bridges, now } = useBridges();
+  const { bridges, now } = useBridges(pendingProposals.length > 0);
   return (
     <SafeView fullScreen>
       <View fullScreen padded>
@@ -220,9 +224,9 @@ export default function PendingProposals() {
                 {t("Requests")}
               </Text>
             )}
-            {pendingProposals.map(({ chainId, nonce, proposal }) => {
-              return <ProposalItem key={`${chainId}:${nonce}`} chainId={chainId} proposal={proposal} />;
-            })}
+            {pendingProposals.map((item) => (
+              <ProposalItem key={`${item.chainId}:${item.nonce}`} item={item} now={now} />
+            ))}
             {mutations.map((mutation) => {
               return <MutationItem key={mutation.id} mutation={mutation} />;
             })}
@@ -318,19 +322,18 @@ function BridgeItem({ bridge, now }: { bridge: Tracked; now: number }) {
   );
 }
 
-function ProposalItem({ chainId, proposal }: { chainId: number; proposal: Proposal }) {
+function ProposalItem({ item, now }: { item: PendingProposal; now: number }) {
+  const { chainId, proposal } = item;
   const {
     t,
     i18n: { language },
   } = useTranslation();
-  const { label, icon, decoded, market: proposalMarket, proposalType } = getProposal(proposal, t);
-  const { market } = useAsset(proposalMarket, chainId);
-  const symbol = market ? (market.symbol.slice(3) === "WETH" ? "ETH" : market.symbol.slice(3)) : null;
-  const amount =
-    proposalType === ProposalType.Redeem && market && market.totalFloatingDepositShares > 0n
-      ? (proposal.amount * market.totalFloatingDepositAssets) / market.totalFloatingDepositShares
-      : proposal.amount;
+  const { label, icon, decoded, proposalType } = getProposal(proposal, t);
+  const { market, symbol, amount } = useProposalAmount(item);
   const usdValue = market ? (amount * market.usdPrice) / BigInt(10 ** market.decimals) : 0n;
+  const timing = timingOf(item, now);
+  const [, color] = palette("information");
+  const progress = progressOf(timing, now);
   const receiver = decoded && "receiver" in decoded ? decoded.receiver : undefined;
   const { data: receiverName } = useQuery(ensNameOptions(receiver, chainId));
 
@@ -375,38 +378,50 @@ function ProposalItem({ chainId, proposal }: { chainId: number; proposal: Propos
       >
         {icon}
       </View>
-      <XStack justifyContent="space-between" flex={1}>
-        <YStack flex={1}>
-          <Text subHeadline maxFontSizeMultiplier={1} numberOfLines={1}>
-            {label}
-          </Text>
-          {maturityDisplay ? (
-            <Text footnote maxFontSizeMultiplier={1} color="uiNeutralSecondary" numberOfLines={1}>
-              {maturityDisplay}
+      <YStack flex={1} gap="s2">
+        <XStack justifyContent="space-between">
+          <YStack flex={1}>
+            <Text subHeadline maxFontSizeMultiplier={1} numberOfLines={1}>
+              {label}
             </Text>
-          ) : (
-            receiver && (
-              <ReceiverLabel address={receiver} name={receiverName} start={5} end={5} maxFontSizeMultiplier={1} />
-            )
-          )}
-        </YStack>
-        <YStack alignItems="flex-end">
-          <Text primary emphasized subHeadline numberOfLines={1}>
-            {`$${(Number(usdValue) / 1e18).toLocaleString(language, { style: "decimal", minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
-          </Text>
-          {rendersAmount ? (
-            <Text secondary footnote maxFontSizeMultiplier={1} numberOfLines={1}>
-              {`${(Number(amount) / 10 ** (market?.decimals ?? 18)).toLocaleString(language, {
-                minimumFractionDigits: 0,
-                maximumFractionDigits: Math.min(
-                  8,
-                  Math.max(0, (market?.decimals ?? 18) - Math.ceil(Math.log10(Math.max(1, Number(amount) / 1e18)))),
-                ),
-              })} ${symbol}`}
+            {maturityDisplay ? (
+              <Text footnote maxFontSizeMultiplier={1} color="uiNeutralSecondary" numberOfLines={1}>
+                {maturityDisplay}
+              </Text>
+            ) : (
+              receiver && (
+                <ReceiverLabel address={receiver} name={receiverName} start={5} end={5} maxFontSizeMultiplier={1} />
+              )
+            )}
+          </YStack>
+          <YStack alignItems="flex-end">
+            <Text primary emphasized subHeadline numberOfLines={1}>
+              {`$${(Number(usdValue) / 1e18).toLocaleString(language, { style: "decimal", minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
             </Text>
-          ) : null}
-        </YStack>
-      </XStack>
+            {rendersAmount ? (
+              <Text secondary footnote maxFontSizeMultiplier={1} numberOfLines={1}>
+                {`${(Number(amount) / 10 ** (market?.decimals ?? 18)).toLocaleString(language, {
+                  minimumFractionDigits: 0,
+                  maximumFractionDigits: Math.min(
+                    8,
+                    Math.max(0, (market?.decimals ?? 18) - Math.ceil(Math.log10(Math.max(1, Number(amount) / 1e18)))),
+                  ),
+                })} ${symbol}`}
+              </Text>
+            ) : null}
+          </YStack>
+        </XStack>
+        <XStack alignItems="center" gap="s3">
+          <View flex={1}>
+            {progress !== undefined && (
+              <Progress color={color} value={progress} duration={timing.duration} timestamp={timing.timestamp} />
+            )}
+          </View>
+          <Text footnote emphasized color={color} flexShrink={0}>
+            {remaining(item, now, t)}
+          </Text>
+        </XStack>
+      </YStack>
     </XStack>
   );
 }

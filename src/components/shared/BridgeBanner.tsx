@@ -21,7 +21,7 @@ import Text from "./Text";
 import View from "./View";
 import { formatAmount } from "../../utils/useBridges";
 
-import type { Bridge, Tracked } from "../../utils/useBridges";
+import type { Tracked } from "../../utils/useBridges";
 import type { TFunction } from "i18next";
 
 export default function BridgeBanner({ bridge, now }: { bridge: Tracked; now: number }) {
@@ -106,7 +106,7 @@ export function describe(
   }
 }
 
-export function short(bridge: Tracked, now: number, t: TFunction) {
+export function short(bridge: Timing, now: number, t: TFunction) {
   switch (bridge.state) {
     case "pending":
       return t("~{{minutes}} min", { minutes: minutesLeft(bridge, now) });
@@ -163,11 +163,11 @@ export function useLogoSize() {
   return Math.round(getTokens().size.s4.val * Math.min(Math.max(fontScale, 1), 2));
 }
 
-export function minutesLeft({ timestamp, duration = 0 }: Bridge, now: number) {
+export function minutesLeft({ timestamp, duration = 0 }: Pick<Timing, "duration" | "timestamp">, now: number) {
   return Math.max(1, Math.ceil((timestamp + duration * 1000 - now) / 60_000));
 }
 
-export function progressOf({ state, timestamp, duration }: Tracked, now: number) {
+export function progressOf({ state, timestamp, duration }: Timing, now: number) {
   if (state === "unknown" || state === "refunding" || state === "late") return "indeterminate";
   if ((state !== "pending" && state !== "waiting") || !duration) return;
   const value = Math.max(0, (now - timestamp) / (duration * 1000));
@@ -257,5 +257,7 @@ export function Progress({
     </View>
   );
 }
+
+export type Timing = Pick<Tracked, "duration" | "state" | "timestamp">;
 
 export type Tone = "error" | "information" | "success" | "warning";

@@ -30,7 +30,7 @@ import { publicClient } from "./waitForCalls";
 import type { StatusResponse } from "@lifi/sdk";
 import type { Address, Hex } from "viem";
 
-export default function useBridges() {
+export default function useBridges(active = false) {
   const { t, i18n } = useTranslation();
   const name = useChainName();
   const { address: account } = useAccount();
@@ -38,7 +38,7 @@ export default function useBridges() {
   const { data: bridges = [] } = useQuery(bridgesOptions(account));
   const { data: hidden } = useQuery<boolean>({ queryKey: ["settings", "sensitive"] });
   const open = bridges.filter(({ result }) => !result);
-  const now = useNow(open.length > 0);
+  const now = useNow(open.length > 0 || active);
   const executions = useQueries({
     queries: open.map(({ fromChain, proposal }) =>
       executionOptions(fromChain, account, proposal?.proposalManager, proposal?.nonce, proposal?.since, 60_000),
