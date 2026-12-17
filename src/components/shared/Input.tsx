@@ -1,6 +1,7 @@
 import { Input, styled } from "tamagui";
 
 export default styled(Input, {
+  autoComplete: "off",
   size: false,
   // @ts-expect-error tamagui 3 types font variants as an impossible string and array intersection
   fontVariant: ["stylistic-one", "stylistic-two", "stylistic-three"],
