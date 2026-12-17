@@ -36,9 +36,9 @@ import { CLASSIC_PRODUCT_ID } from "@exactly/common/panda";
 import { Address } from "@exactly/common/validation";
 
 import { cards, credentials } from "../database/schema";
-import { emit } from "../utils/events";
 import { cardName } from "../utils/identity";
 import issueCard from "../utils/issueCard";
+import { publishKYC, type default as getKYC } from "../utils/kyc";
 import {
   ADDRESS_TEMPLATE,
   BUSINESS_PANDA_REPRESENTATIVE_TEMPLATE,
@@ -106,6 +106,14 @@ export default function hook({
   redis: Redis;
   sardine: ReturnType<typeof createSardine>;
 }) {
+  function publish(referenceId: string, credential?: Omit<Parameters<typeof getKYC>[1], "id">) {
+    publishKYC(
+      database,
+      redis,
+      { panda, persona },
+      credential ? { ...credential, id: referenceId } : eq(credentials.id, referenceId),
+    );
+  }
   const app = new Hono().post(
     "/",
     headerValidator(personaWebhookSecret),
@@ -358,11 +366,7 @@ export default function hook({
         (payload.template === "representative" && (!isBase || payload.data.attributes.status !== "approved"))
       ) {
         getActiveSpan()?.setAttribute(SEMANTIC_ATTRIBUTE_SENTRY_OP, "persona.inquiry.status");
-        const credential = await database.query.credentials.findFirst({
-          columns: { account: true },
-          where: eq(credentials.id, payload.data.attributes.referenceId),
-        });
-        if (credential) emit(redis, parse(Address, credential.account), "kyc");
+        publish(payload.data.attributes.referenceId);
         return c.json({ code: "ok" }, 200);
       }
       if (payload.template === "cardLimit") {
@@ -441,11 +445,7 @@ export default function hook({
           id_issuing_country: { value: payload.data.attributes.fields.selectedCountryCode.value },
           id_document_id: { value: payload.data.attributes.fields.currentGovernmentId1.value.id },
         });
-        const credential = await database.query.credentials.findFirst({
-          columns: { account: true },
-          where: eq(credentials.id, payload.data.attributes.referenceId),
-        });
-        if (credential) emit(redis, parse(Address, credential.account), "kyc");
+        publish(payload.data.attributes.referenceId);
         return c.json({ code: "ok" }, 200);
       }
       if (payload.template === "representative") {
@@ -468,25 +468,24 @@ export default function hook({
         }
         const account = parse(Address, credential.account);
         setUser({ id: account });
+        let { pandaId } = credential;
         try {
           if (credential.cards.length > 0) return c.json({ code: "already created" }, 200);
           const application = await panda.getCompanyApplication(referenceId);
           if (application?.applicationStatus !== "approved") return c.json({ code: "not approved" }, 200);
-          const pandaId: string =
-            credential.pandaId ??
-            (await panda
-              .getCompanyUsers(application.id)
-              .then((users) =>
-                users.find(({ walletAddress }) => walletAddress && parse(Address, walletAddress) === account),
-              )
-              .then((user) => {
-                if (!user) throw new Error("company user not found");
-                return database
-                  .update(credentials)
-                  .set({ pandaId: user.id })
-                  .where(eq(credentials.id, referenceId))
-                  .then(() => user.id);
-              }));
+          pandaId ??= await panda
+            .getCompanyUsers(application.id)
+            .then((users) =>
+              users.find(({ walletAddress }) => walletAddress && parse(Address, walletAddress) === account),
+            )
+            .then((user) => {
+              if (!user) throw new Error("company user not found");
+              return database
+                .update(credentials)
+                .set({ pandaId: user.id })
+                .where(eq(credentials.id, referenceId))
+                .then(() => user.id);
+            });
           await Promise.all(
             [...chains.keys()].map((chainId) =>
               allow.enqueue({
@@ -556,7 +555,7 @@ export default function hook({
             throw error;
           }
         } finally {
-          emit(redis, account, "kyc");
+          publish(referenceId, { ...credential, pandaId });
         }
       }
 
@@ -602,7 +601,7 @@ export default function hook({
       }
       if (credential.pandaId) {
         await enqueueAllow(credential);
-        if (account.success) emit(redis, account.output, "kyc");
+        publish(referenceId, credential);
         getActiveSpan()?.setAttribute(SEMANTIC_ATTRIBUTE_SENTRY_OP, "persona.inquiry.already-created");
         return c.json({ code: "already created" }, 200);
       }
@@ -665,7 +664,7 @@ export default function hook({
       if (risk) {
         getActiveSpan()?.setAttributes({ "exa.risk": risk.level, "exa.score": risk.customer?.score });
         if (risk.level === "very_high") {
-          if (account.success) emit(redis, account.output, "kyc");
+          publish(referenceId, credential);
           return c.json({ code: "very high risk" }, 200);
         }
       }
@@ -723,7 +722,7 @@ export default function hook({
           captureException(error, { level: "fatal", extra: { referenceId } });
         })
         .finally(() => {
-          if (account.success) emit(redis, account.output, "kyc");
+          publish(referenceId, { ...credential, pandaId: id });
         });
 
       return c.json({ id }, 200);
