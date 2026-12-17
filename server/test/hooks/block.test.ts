@@ -5203,6 +5203,97 @@ describe("pay", () => {
       });
     });
 
+    it("records the merchant category of the destination", async () => {
+      const categorized = "4e9c3f88-5c7b-4f6d-8ab1-8d0e1f2a3b4c";
+      onTestFinished(async () => {
+        await redis.del(`mcc:${categorized}`);
+      });
+      await redis.set(`mcc:${categorized}`, "5812", "EX", 60);
+      const { receipt, operation, withdraw, withdraws } = await payOnchain("block-pay-mcc", categorized);
+      vi.spyOn(manteca, "getSettlements").mockResolvedValue({ WALLET_ARG: [settlement] });
+      vi.spyOn(manteca, "getPaymentLock").mockResolvedValue({ ...lock, code: categorized });
+      vi.spyOn(persona, "getAccount").mockResolvedValue(basicAccount);
+      vi.spyOn(manteca, "executePayment").mockResolvedValue(synthetic);
+      const before = await list("block-pay-mcc", ["sent"]);
+
+      const response = await deliver(receipt, withdraw);
+
+      expect(response.status).toBe(200);
+      expect(captureException).not.toHaveBeenCalled();
+      expect(core.captureException).not.toHaveBeenCalled();
+      const createdAt = new Date(timestamp * 1000).toISOString();
+      await expect(read(operation.args.userOpHash).then((row) => row?.payload)).resolves.toStrictEqual({
+        type: "pay",
+        bodies: [
+          born(receipt, withdraws),
+          { ...projection, mcc: "5812", createdAt },
+          { synthetic: synthetic.id, createdAt },
+        ],
+      });
+      await expect(list("block-pay-mcc")).resolves.toStrictEqual([
+        payItem(operation.args.userOpHash, before, { ...merchant, merchant: { name: "Ricardo Fort", mcc: "5812" } }),
+      ]);
+    });
+
+    it("keeps one accepted body when a redelivery reads the merchant category", async () => {
+      const late = "6a0b51aa-7e9d-4b8f-8cd3-af2a3b4c5d6e";
+      onTestFinished(async () => {
+        await redis.del(`mcc:${late}`);
+      });
+      const error = new ServiceError("Manteca", 503, "unavailable");
+      const { receipt, operation, withdraw, withdraws } = await payOnchain("block-pay-mcc-late", late);
+      vi.spyOn(manteca, "getSettlements").mockResolvedValue({ WALLET_ARG: [settlement] });
+      vi.spyOn(manteca, "getPaymentLock").mockResolvedValue({ ...lock, code: late });
+      vi.spyOn(persona, "getAccount").mockResolvedValue(basicAccount);
+      const executePayment = vi
+        .spyOn(manteca, "executePayment")
+        .mockRejectedValueOnce(error)
+        .mockResolvedValueOnce(synthetic);
+
+      const delivered = await deliver(receipt, withdraw);
+      await redis.set(`mcc:${late}`, "5812", "EX", 60);
+      const redelivered = await deliver(receipt, withdraw);
+
+      expect(delivered.status).toBe(500);
+      expect(redelivered.status).toBe(200);
+      expect(executePayment).toHaveBeenCalledTimes(2);
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
+        tags: { userOpHash: operation.args.userOpHash },
+        level: "error",
+        contexts: { payment: { account: operation.args.sender, userOpHash: operation.args.userOpHash, code: late } },
+      });
+      expect(core.captureException).not.toHaveBeenCalled();
+      const createdAt = new Date(timestamp * 1000).toISOString();
+      await expect(read(operation.args.userOpHash).then((row) => row?.payload)).resolves.toStrictEqual({
+        type: "pay",
+        bodies: [born(receipt, withdraws), { ...projection, createdAt }, { synthetic: synthetic.id, createdAt }],
+      });
+    });
+
+    it("pays without merchant category when it can't be read", async () => {
+      const unread = "5fad4099-6d8c-4a7e-9bc2-9e1f2a3b4c5d";
+      const error = new Error("redis down");
+      const { receipt, operation, withdraw, withdraws } = await payOnchain("block-pay-mcc-unread", unread);
+      vi.spyOn(manteca, "getSettlements").mockResolvedValue({ WALLET_ARG: [settlement] });
+      vi.spyOn(manteca, "getPaymentLock").mockResolvedValue({ ...lock, code: unread });
+      vi.spyOn(persona, "getAccount").mockResolvedValue(basicAccount);
+      const executePayment = vi.spyOn(manteca, "executePayment").mockResolvedValue(synthetic);
+      vi.spyOn(redis, "get").mockImplementation((key) =>
+        key === `mcc:${unread}` ? Promise.reject(error) : Redis.prototype.get.call(redis, key),
+      );
+
+      const response = await deliver(receipt, withdraw);
+
+      expect(response.status).toBe(200);
+      expect(executePayment).toHaveBeenCalledExactlyOnceWith(unread, operation.args.userOpHash);
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(error, { level: "warning" });
+      const createdAt = new Date(timestamp * 1000).toISOString();
+      await expect(read(operation.args.userOpHash).then((row) => row?.payload)).resolves.toStrictEqual({
+        type: "pay",
+        bodies: [born(receipt, withdraws), { ...projection, createdAt }, { synthetic: synthetic.id, createdAt }],
+      });
+    });
+
     it("keeps only the withdraws of a payment in a currency without settlement", async () => {
       const { receipt, operation, withdraw, withdraws } = await payOnchain("block-pay-currency", code);
       vi.spyOn(manteca, "getSettlements").mockResolvedValue({ WALLET_ARG: [settlement] });
@@ -6510,6 +6601,7 @@ describe("pay", () => {
       });
       vi.mocked(publicClient.getTransactionReceipt).mockRestore();
       vi.spyOn(manteca, "lockPayment").mockResolvedValueOnce({ ...lock, code: recorded });
+      const getPaymentDestination = vi.spyOn(manteca, "getPaymentDestination").mockResolvedValueOnce({});
       vi.spyOn(manteca, "getSettlement").mockResolvedValueOnce(settlement);
       vi.spyOn(manteca, "getPaymentLock").mockResolvedValue({ ...lock, code: recorded });
       vi.spyOn(persona, "getAccount").mockResolvedValue(basicAccount);
@@ -6581,6 +6673,7 @@ describe("pay", () => {
       off?.();
 
       expect([locked.status, executed.status, webhook.status]).toStrictEqual([200, 200, 200]);
+      expect(getPaymentDestination).toHaveBeenCalledExactlyOnceWith("qr3");
       const spans = ended.map((span) => core.spanToJSON(span)).filter(({ trace_id }) => trace_id === traceId);
       const root = spans.find(({ op }) => op === "pay");
       expect(spans.find(({ description }) => description === "pay lock")).toMatchObject({

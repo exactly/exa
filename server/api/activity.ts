@@ -958,7 +958,7 @@ const Activity = array(
       transactionHash: string(),
       usdAmount: number(),
       operations: array(object({ ...Onchain, timestamp: optional(string()), mode: number() })),
-      merchant: optional(object({ name: string() })),
+      merchant: optional(object({ name: string(), mcc: optional(string()) })),
       amount: optional(number()),
       currency: optional(string()),
       rate: optional(number()),
@@ -1374,6 +1374,7 @@ const PayActivity = pipe(
         paymentAssetAmount: optional(pipe(string(), decimal())),
         paymentPrice: optional(pipe(string(), decimal())),
         paymentRecipientName: optional(string()),
+        mcc: optional(string()),
         refund: optional(picklist(withdrawStatuses)),
         status: optional(picklist(syntheticStatuses)),
         withdraws: optional(array(object({ id: string() }))),
@@ -1385,7 +1386,9 @@ const PayActivity = pipe(
     return {
       ids: bodies.flatMap(({ withdraws }) => withdraws?.map(({ id }) => id) ?? []),
       createdAt: bodies[0]?.createdAt,
-      merchant: latest.paymentRecipientName ? { name: latest.paymentRecipientName } : undefined,
+      merchant: latest.paymentRecipientName
+        ? { name: latest.paymentRecipientName, ...(latest.mcc !== undefined && { mcc: latest.mcc }) }
+        : undefined,
       amount: latest.paymentAssetAmount === undefined ? undefined : Number(latest.paymentAssetAmount),
       currency: latest.paymentAsset,
       rate: latest.paymentPrice === undefined ? undefined : Number(latest.paymentPrice),

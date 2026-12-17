@@ -427,11 +427,14 @@ export default function hook({
                         let account:
                           | PromiseSettledResult<Awaited<ReturnType<typeof persona.getAccount<"basic">>> | undefined>
                           | undefined;
+                        let mcc: PromiseSettledResult<null | string> | undefined;
                         if (args.success && code) {
-                          [lock, account] = await Promise.allSettled([
+                          [lock, account, mcc] = await Promise.allSettled([
                             manteca.getPaymentLock(code),
                             settlements && persona.getAccount(credential.id, "basic"),
+                            redis.get(`mcc:${code}`),
                           ]);
+                          if (mcc.status === "rejected") captureException(mcc.reason, { level: "warning" });
                           queued = await checks
                             .enqueue(
                               {
@@ -543,14 +546,14 @@ export default function hook({
                             report(error);
                           });
                         }
-                        function record(body: object) {
+                        function record(body: object, key = body) {
                           return database
                             .update(transactions)
                             .set(extend(body))
                             .where(
                               and(
                                 eq(transactions.id, args.userOpHash),
-                                sql`NOT ${transactions.payload}->'bodies' @> ${JSON.stringify([body])}::jsonb`,
+                                sql`NOT ${transactions.payload}->'bodies' @> ${JSON.stringify([key])}::jsonb`,
                               ),
                             );
                         }
@@ -601,17 +604,25 @@ export default function hook({
                               logs: events,
                               persona,
                               refund,
-                              accept: (accepted) =>
-                                write(
-                                  record({
-                                    paymentRecipientName: accepted.paymentRecipientName,
-                                    paymentRecipientLegalId: accepted.paymentRecipientLegalId,
-                                    paymentAssetAmount: accepted.paymentAssetAmount,
-                                    paymentAsset: accepted.paymentAsset,
-                                    paymentAgainstAmount: accepted.paymentAgainstAmount,
-                                    paymentPrice: accepted.paymentPrice,
-                                  }),
-                                ),
+                              accept: (accepted) => {
+                                const projection = {
+                                  paymentRecipientName: accepted.paymentRecipientName,
+                                  paymentRecipientLegalId: accepted.paymentRecipientLegalId,
+                                  paymentAssetAmount: accepted.paymentAssetAmount,
+                                  paymentAsset: accepted.paymentAsset,
+                                  paymentAgainstAmount: accepted.paymentAgainstAmount,
+                                  paymentPrice: accepted.paymentPrice,
+                                };
+                                return write(
+                                  record(
+                                    {
+                                      ...projection,
+                                      ...(mcc?.status === "fulfilled" && mcc.value && { mcc: mcc.value }),
+                                    },
+                                    projection,
+                                  ),
+                                );
+                              },
                               reject: (rejection) => record({ rejected: rejection }),
                             }),
                           )

@@ -2935,6 +2935,10 @@ describe("ramp api", () => {
       type: "QR3_PAYMENT",
     };
 
+    beforeEach(() => {
+      vi.spyOn(manteca, "getPaymentDestination").mockResolvedValue({});
+    });
+
     function post(locked: Awaited<ReturnType<typeof manteca.lockPayment>> = lock) {
       vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
       vi.spyOn(manteca, "lockPayment").mockResolvedValueOnce(locked);
@@ -3748,6 +3752,110 @@ describe("ramp api", () => {
         expect(lockPayment).toHaveBeenCalledOnce();
         expect(getMinimum).toHaveBeenCalledTimes(2);
         expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("keeps the merchant category of the destination for the payment", async () => {
+        const kept = "1b6f0c55-2f4e-4c3a-9d8e-5a7b8c9d0e1f";
+        onTestFinished(async () => {
+          await redis.del(`mcc:${kept}`);
+        });
+        vi.mocked(manteca.getPaymentDestination).mockResolvedValueOnce({ merchantCategory: { mcCode: "5812" } });
+
+        const response = await post({ ...lock, code: kept });
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual({
+          code: kept,
+          nonceKey: "0x65786100000000001b6f0c552f4e4c3a9d8e5a7b8c9d0e1f",
+          amount: "2.44921774",
+          expireAt: lock.expireAt,
+          recipient: "Ricardo Fort",
+          receiver: settlement,
+          asset: "ARS",
+          assetAmount: "1706.37",
+        });
+        expect(manteca.getPaymentDestination).toHaveBeenCalledExactlyOnceWith("qr3");
+        await vi.waitFor(() => expect(redis.get(`mcc:${kept}`)).resolves.toBe("5812"));
+        await expect(redis.ttl(`mcc:${kept}`)).resolves.toBeGreaterThan(0);
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("locks without merchant category when manteca can't read the destination", async () => {
+        const unread = "2c7a1d66-3a5f-4d4b-8e9f-6b8c9d0e1f2a";
+        const error = new Error("destination");
+        vi.mocked(manteca.getPaymentDestination).mockRejectedValueOnce(error);
+
+        const response = await post({ ...lock, code: unread });
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual({
+          code: unread,
+          nonceKey: "0x65786100000000002c7a1d663a5f4d4b8e9f6b8c9d0e1f2a",
+          amount: "2.44921774",
+          expireAt: lock.expireAt,
+          recipient: "Ricardo Fort",
+          receiver: settlement,
+          asset: "ARS",
+          assetAmount: "1706.37",
+        });
+        await expect(redis.get(`mcc:${unread}`)).resolves.toBeNull();
+        expect(captureException).toHaveBeenCalledExactlyOnceWith(error, { level: "warning" });
+      });
+
+      it("locks without waiting for the destination read", async () => {
+        vi.mocked(manteca.getPaymentDestination).mockReturnValueOnce(new Promise(() => undefined));
+
+        const response = await post();
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual({
+          code,
+          nonceKey: "0x65786100000000008d0f05d6fb174adc8003de9a0ec9c77a",
+          amount: "2.44921774",
+          expireAt: lock.expireAt,
+          recipient: "Ricardo Fort",
+          receiver: settlement,
+          asset: "ARS",
+          assetAmount: "1706.37",
+        });
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("reports a failed destination read on a lock without code", async () => {
+        const error = new Error("destination");
+        vi.mocked(manteca.getPaymentDestination).mockRejectedValueOnce(error);
+
+        const response = await post({ ...lock, code: undefined });
+
+        expect(response.status).toBe(206);
+        await expect(response.json()).resolves.toStrictEqual({
+          recipient: "Ricardo Fort",
+          asset: "ARS",
+          price: "696.70000000",
+        });
+        expect(captureException).toHaveBeenCalledExactlyOnceWith(error, { level: "warning" });
+      });
+
+      it("locks when the merchant category can't be kept", async () => {
+        const error = new Error("redis down");
+        vi.mocked(manteca.getPaymentDestination).mockResolvedValueOnce({ merchantCategory: { mcCode: "5812" } });
+        vi.spyOn(redis, "set").mockRejectedValueOnce(error);
+
+        const lost = "3d8b2e77-4b6a-4e5c-9fa0-7c9d0e1f2a3b";
+        const response = await post({ ...lock, code: lost });
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual({
+          code: lost,
+          nonceKey: "0x65786100000000003d8b2e774b6a4e5c9fa07c9d0e1f2a3b",
+          amount: "2.44921774",
+          expireAt: lock.expireAt,
+          recipient: "Ricardo Fort",
+          receiver: settlement,
+          asset: "ARS",
+          assetAmount: "1706.37",
+        });
+        await vi.waitFor(() => expect(captureException).toHaveBeenCalledExactlyOnceWith(error, { level: "error" }));
       });
 
       it("locks with the persona dni as sender", async () => {
@@ -5338,10 +5446,17 @@ describe("ramp api", () => {
           [409, [accepted]],
           [200, []],
         ])(
-          "answers %i with manteca calls to pay countries, lock, minimum and settlements only",
+          "answers %i with manteca calls to pay countries, lock, destination, minimum and settlements only",
           async (status, bodies) => {
             await save(bodies);
-            const calls = new Set(["getPayCountries", "lockPayment", "getMinimum", "getSettlements", "getSettlement"]);
+            const calls = new Set([
+              "getPayCountries",
+              "lockPayment",
+              "getPaymentDestination",
+              "getMinimum",
+              "getSettlements",
+              "getSettlement",
+            ]);
             const others = (Object.keys(manteca) as (keyof typeof manteca)[])
               .filter((key) => !calls.has(key))
               .map((key) => vi.spyOn(manteca, key));

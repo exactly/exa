@@ -1204,6 +1204,12 @@ A lock to the same recipient for the same \`assetAmount\` in \`asset\` as a paym
           });
           return locked;
         }
+        const category = manteca.getPaymentDestination(payment.pay).then(
+          ({ merchantCategory }) => merchantCategory?.mcCode,
+          (error: unknown) => {
+            captureException(error, { level: "warning" });
+          },
+        );
         try {
           let sender = document;
           const settled = await Promise.allSettled([
@@ -1263,6 +1269,12 @@ A lock to the same recipient for the same \`assetAmount\` in \`asset\` as a paym
           }
           if (read.status === "rejected") throw read.reason;
           const payments = read.value;
+          const code = lock.code;
+          category
+            .then(async (mcc) => {
+              if (mcc) await redis.set(`mcc:${code}`, mcc, "EX", 86_400);
+            })
+            .catch((error: unknown) => captureException(error, { level: "error" }));
           const [min, receiver] = await Promise.all([manteca.getMinimum(), manteca.getSettlement(asset)]);
           const pending = payments.find(({ id, payload }) => {
             const parsed = safeParse(PayBodies, payload);
