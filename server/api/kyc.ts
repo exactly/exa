@@ -141,6 +141,10 @@ export default function route({
     picklist(["basic", "bridge", "business", "cardLimit", "manteca", "panda-business", "pay"]),
     check((scope) => business || !isBusinessScope(scope), "business disabled"),
   );
+  const StatusScope = pipe(
+    picklist([...Scope.options, "panda"]),
+    check((scope) => business || !isBusinessScope(scope), "business disabled"),
+  );
   return new Hono()
     .get(
       "/",
@@ -157,6 +161,8 @@ The \`panda-business\` scope returns the state of the company application, and \
 The \`pay\` scope is the document that pays where the device is. Send the IANA time zone of the device in the \`time-zone\` header. It answers \`ok\` when the user already has one, \`not started\` when the user can add one, \`processing\` while it is in review, \`bad kyc\` when it was declined or failed too many times, \`no kyc\` before the user's kyc is approved, and \`not supported\` for a business account or where the user can't add one.
 
 The \`business\` and \`panda-business\` scopes need a business account, and answer \`not supported\` otherwise.
+
+The \`panda\` scope returns the state of the card issuer application of a personal account: \`ok\` once approved, \`denied\` when the issuer refuses it, with \`reason\` \`region\` when it does not serve the user's country and \`account\` otherwise, and \`processing\` while it decides.
         `,
         tags: ["KYC"],
         security: [{ credentialAuth: [] }],
@@ -169,6 +175,7 @@ The \`business\` and \`panda-business\` scopes need a business account, and answ
                   union([
                     object({ code: picklist(["ok", "legacy kyc"]) }),
                     object({ code: picklist(["ok", "processing"]), ...BusinessStatus.entries }),
+                    object({ code: literal("processing") }),
                   ]),
                 ),
               },
@@ -193,6 +200,7 @@ The \`business\` and \`panda-business\` scopes need a business account, and answ
                       ]),
                     }),
                     object({ code: literal("bad kyb"), ...BusinessStatus.entries }),
+                    object({ code: literal("denied"), reason: picklist(["account", "region"]) }),
                   ]),
                 ),
               },
@@ -212,7 +220,7 @@ The \`business\` and \`panda-business\` scopes need a business account, and answ
         "query",
         object({
           countryCode: optional(literal("true")),
-          scope: optional(Scope),
+          scope: optional(StatusScope),
         }),
         validatorHook(),
       ),
@@ -244,6 +252,28 @@ The \`business\` and \`panda-business\` scopes need a business account, and answ
         const account = parse(Address, credential.account);
         setUser({ id: account });
         setContext("exa", { credential });
+
+        if (scope === "panda") {
+          if (!credential.pandaId) return c.json({ code: "not started" }, 400);
+          const application = await panda.getApplicationStatus(credential.pandaId).catch((error: unknown) => {
+            if (error instanceof ServiceError && error.status === 404) return null;
+            throw error;
+          });
+          if (!application) return c.json({ code: "not started" }, 400);
+          setContext("panda", { reason: application.applicationReason, status: application.applicationStatus });
+          switch (application.applicationStatus) {
+            case "approved":
+              return c.json({ code: "ok" }, 200);
+            case "denied":
+            case "locked":
+            case "canceled": {
+              const reason = application.applicationReason?.includes("WRONG_USER_REGION") ? "region" : "account";
+              return c.json({ code: "denied", reason }, 400);
+            }
+            default:
+              return c.json({ code: "processing" }, 200);
+          }
+        }
 
         if (scope === "panda-business") {
           const application = await panda.getCompanyApplication(credentialId);
