@@ -31,6 +31,7 @@ declare const amount: string | undefined;
 declare const beneficiary: string | undefined;
 declare const count: string | undefined;
 declare const market: string | undefined;
+declare const manteca: string | undefined;
 declare const max: string | undefined;
 declare const output: { sent?: string };
 declare const receiver: string | undefined;
@@ -38,7 +39,7 @@ declare const receiver: string | undefined;
 if (!account || !isHex(account)) throw new Error("bad account");
 if (count !== undefined && !(Number.isSafeInteger(Number(count)) && Number(count) > 0)) throw new Error("bad count");
 if (receiver !== undefined && !isAddress(receiver)) throw new Error("bad receiver");
-if ((receiver ?? beneficiary) !== undefined && !amount && !max) throw new Error("bad amount");
+if ((receiver ?? beneficiary ?? manteca) !== undefined && !amount && !max) throw new Error("bad amount");
 
 const { plugin } = readContract({
   address: account,
@@ -71,8 +72,9 @@ const deposit = max
   : 0n;
 const accrual = max ? 86_400 : 0;
 anvil("anvil_mine", [1, Number(proposalDelay) + accrual]);
+const { timestamp } = anvil("eth_getBlockByNumber", ["latest", false]);
 const fromBlock = anvil("eth_blockNumber", []);
-block(account, proposals, proposalManager);
+block(account, proposals, proposalManager, Number(timestamp));
 
 const nonceSet = encodeEventTopics({
   abi: proposalManagerAbi,
@@ -99,7 +101,10 @@ for (const log of logs) {
   const decimals = readContract({ address: log.address, functionName: "decimals", abi: erc20Abi });
   activity(log.address, account, Number(BigInt(log.data)) / 10 ** decimals);
 }
-const to = receiver ?? (beneficiary && slice(keccak256(toBytes(JSON.stringify(JSON.parse(beneficiary)))), 12));
+const to =
+  receiver ??
+  (beneficiary && slice(keccak256(toBytes(JSON.stringify(JSON.parse(beneficiary)))), 12)) ??
+  (manteca && slice(keccak256(toBytes(`manteca:${account.slice(2)}`)), 12));
 if (to) {
   const received = anvil("eth_getLogs", [
     { address: usdcAddress, fromBlock, toBlock, topics: [transfer, null, pad(to)] },
@@ -107,7 +112,7 @@ if (to) {
   const withdrawn = formatUnits(received, 6);
   if (max ? received < deposit : withdrawn !== amount) {
     const expected = max ? `at least ${formatUnits(deposit, 6)}` : amount;
-    throw new Error(`expected ${expected} usdc to ${receiver ?? beneficiary}, got ${withdrawn}`);
+    throw new Error(`expected ${expected} usdc to ${receiver ?? beneficiary ?? to}, got ${withdrawn}`);
   }
   output.sent = withdrawn;
 }

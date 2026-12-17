@@ -71,13 +71,14 @@ export function block(
     unlock: bigint;
   }[],
   proposalManager: Address,
+  timestamp: number,
 ) {
   const payload = JSON.stringify({
     type: "GRAPHQL",
     event: {
       data: {
         block: {
-          timestamp: Math.floor(Date.now() / 1000),
+          timestamp,
           logs: proposals.map(({ nonce, market, proposalType, amount, data, unlock }) => ({
             topics: [
               "0x4cf7794d9c19185f7d95767c53e511e2e67ae50f68ece9c9079c6ae83403a3e7", // Proposed

@@ -1,0 +1,20 @@
+appId: ${APP_ID ?? "app.exactly"}
+---
+- tapOn: { text: Send, enabled: true }
+- tapOn: { text: Bank transfers, enabled: true }
+- tapOn: Pesos
+- tapOn: Enter a CBU/CVU or Alias
+- inputText: test.exa
+- hideKeyboard
+- tapOn: { text: Search account, enabled: true }
+- assertVisible: Account found
+- runFlow: { file: tapAria.yaml, env: { aria: USER TEST } }
+- runFlow: { file: tapAria.yaml, env: { aria: Amount } }
+- inputText: "1400"
+- tapOn: { text: Continue, enabled: true }
+- tapOn: { text: Send ARS, enabled: true }
+- assertVisible: Sent
+- runScript:
+    file: ../dist/hookProposals.js
+    env: { account: "${output.account}", amount: "1", manteca: "true" }
+- tapOn: Close
