@@ -33,10 +33,12 @@ import View from "../shared/View";
 import type { CardDetails as CardDetailsData, CardSecrets } from "../../utils/server";
 
 export default function CardDetails({
+  card: details,
   open,
   onClose,
   onOffboarded,
 }: {
+  card: CardDetailsData | undefined;
   onClose: () => void;
   onOffboarded: () => void;
   open: boolean;
@@ -44,7 +46,6 @@ export default function CardDetails({
   const theme = useThemeName();
   const { t } = useTranslation();
   const { data: alertShown } = useQuery({ queryKey: ["settings", "alertShown"] });
-  const { data: details } = useQuery<CardDetailsData>({ queryKey: ["card", "details"] });
   const { data, isPending, error } = useQuery<CardSecrets>({
     queryKey: ["card", "secrets", details?.cardId],
     enabled: open,

@@ -25,12 +25,14 @@ export default function CardContents({
   isCredit,
   disabled,
   frozen,
+  lastFour,
   revealing,
   productId,
 }: {
   disabled: boolean;
   frozen: boolean;
   isCredit: boolean;
+  lastFour?: string;
   productId?: string;
   revealing: boolean;
 }) {
@@ -105,6 +107,11 @@ export default function CardContents({
             </View>
           )}
         </AnimatePresence>
+        {lastFour && (
+          <Text color="white" mono footnote maxFontSizeMultiplier={1}>
+            {`•••• ${lastFour}`}
+          </Text>
+        )}
       </YStack>
       <XStack
         transition="default"

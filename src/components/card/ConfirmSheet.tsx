@@ -4,19 +4,30 @@ import { Pressable } from "react-native";
 
 import { YStack } from "tamagui";
 
-import { Snowflake } from "../../generated/icons/Snowflake";
 import ModalSheet from "../shared/ModalSheet";
 import Button from "../shared/StyledButton";
 import Text from "../shared/Text";
 
-export default function CardFreezeSheet({
+import type { Snowflake } from "../../generated/icons/Snowflake";
+
+export default function ConfirmSheet({
+  danger = false,
+  description,
+  icon: Icon,
+  label,
   onClose,
   onConfirm,
   open,
+  title,
 }: {
+  danger?: boolean;
+  description: string;
+  icon: typeof Snowflake;
+  label: string;
   onClose: () => void;
   onConfirm: () => void;
   open: boolean;
+  title: string;
 }) {
   const { t } = useTranslation();
   return (
@@ -24,17 +35,17 @@ export default function CardFreezeSheet({
       <YStack gap="s7" borderTopLeftRadius="r5" borderTopRightRadius="r5" backgroundColor="backgroundSoft">
         <YStack gap="s4" paddingTop="s5" paddingHorizontal="s5">
           <Text emphasized headline>
-            {t("Freeze your card?")}
+            {title}
           </Text>
           <Text subHeadline secondary>
-            {t("Your card will be temporarily paused. You can unfreeze it anytime.")}
+            {description}
           </Text>
         </YStack>
         <YStack gap="s4" paddingHorizontal="s4">
-          <Button primary onPress={onConfirm}>
-            <Button.Text>{t("Freeze card")}</Button.Text>
+          <Button primary={!danger} danger={danger} onPress={onConfirm}>
+            <Button.Text>{label}</Button.Text>
             <Button.Icon>
-              <Snowflake />
+              <Icon />
             </Button.Icon>
           </Button>
           <Pressable onPress={onClose}>

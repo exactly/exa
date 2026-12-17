@@ -78,7 +78,7 @@ export default function CardStatus({
     variables: optimisticCardStatus,
   } = useMutation({
     mutationKey: ["card", "status"],
-    mutationFn: setCardStatus,
+    mutationFn: (status: "ACTIVE" | "DELETED" | "FROZEN") => setCardStatus(status, card?.cardId),
     meta: { toast: () => [t("An error occurred. Please try again later."), { duration: 1000 }] },
     onError: (error) => {
       reportError(error);

@@ -16,7 +16,7 @@ import { Check } from "../../generated/icons/Check";
 import { X } from "../../generated/icons/X";
 import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
-import { setCardStatus } from "../../utils/server";
+import { setCardStatus, type CardDetails } from "../../utils/server";
 import IconButton from "../shared/IconButton";
 import ModalSheet from "../shared/ModalSheet";
 import SafeView from "../shared/SafeView";
@@ -40,7 +40,8 @@ export default function VisaSignatureSheet({ open, onClose }: { onClose: () => v
     isSuccess,
     reset,
   } = useMutation({
-    mutationFn: setCardStatus,
+    mutationFn: (status: "ACTIVE" | "DELETED" | "FROZEN") =>
+      setCardStatus(status, queryClient.getQueryData<CardDetails>(["card", "details"])?.cardId),
     onSuccess: async () => {
       await queryClient.resetQueries({ queryKey: ["card", "details"] });
       toast.success(t("Card upgraded successfully"), { duration: 1000 });

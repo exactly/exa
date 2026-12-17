@@ -429,6 +429,7 @@ export default function Home() {
             </AnimatedView>
           </View>
           <CardDetailsSheet
+            card={card}
             open={cardDetailsOpen}
             onClose={() => {
               setCardDetailsOpen(false);
