@@ -1,5 +1,6 @@
 import { createWebhook, deleteWebhook, getWebhooks, headerValidator } from "../mocks/alchemy";
 import "../mocks/auth";
+import setPayChains from "../mocks/manteca";
 import sendPushNotificationMock from "../mocks/onesignal";
 import * as segment from "../mocks/segment";
 import "../mocks/sentry";
@@ -85,6 +86,7 @@ import {
 
 import deriveAddress from "@exactly/common/deriveAddress";
 import chain, {
+  alchemyChains,
   auditorAbi,
   exaAccountFactoryAbi,
   exaAccountFactoryAddress,
@@ -124,6 +126,7 @@ import createBridge from "../../utils/ramps/bridge";
 import createManteca, {
   encodeNonceKey,
   entityOf,
+  payMarket,
   refundCurrencies,
   UnexpectedResponse,
   type OfframpSynthetic,
@@ -155,6 +158,7 @@ const bobAccount = deriveAddress(exaAccountFactoryAddress, { x: padHex(bob.accou
 const manteca = createManteca("manteca", "https://manteca.test");
 const persona = createPersona("persona", "https://persona.test");
 const settlement = parse(validation.Address, padHex("0x5e7", { size: 20 }));
+const baseChain = 1281;
 const pay = createPay(redis);
 const checks = new Queue<Check, void, "pay">("pay", { connection: bullmq });
 const results = new QueueEvents("pay", { connection: bullmq, lastEventId: await tip(bullmq, checks) });
@@ -295,6 +299,7 @@ describe("initialization", () => {
       if (!("graphql_query" in options)) throw new Error("missing query");
       expect(options).toStrictEqual({
         name: blockName,
+        network: chain.alchemyNetwork,
         webhook_type: "GRAPHQL",
         webhook_url: `${appOrigin}/hooks/block?query=${createHash("sha256").update(options.graphql_query.query).digest("hex")}`,
         graphql_query: { skip_empty_messages: true, query: options.graphql_query.query },
@@ -311,6 +316,53 @@ describe("initialization", () => {
     expect(withdrawals).toContain(`addresses: ${JSON.stringify([marketUSDCAddress])}`);
     expect(withdrawals).toContain(`"${withdrawTopic}" # Withdraw`);
     expect(withdrawals).not.toContain("# Proposed");
+  });
+
+  it("subscribes base withdrawals from the base usdc market at the block webhook url", async () => {
+    setPayChains([chain.id, baseChain]);
+    onTestFinished(() => setPayChains(undefined));
+    vi.mocked(createWebhook).mockClear();
+    await createBlockHook(defaults).ready;
+
+    const created = vi.mocked(createWebhook).mock.calls.map(([options]) => options);
+    const subscription = created.at(-1);
+    if (!subscription || !("graphql_query" in subscription)) throw new Error("missing query");
+    expect(created).toHaveLength(3);
+    expect(subscription).toStrictEqual({
+      name: blockName,
+      network: alchemyChains.get(baseChain)?.alchemyNetwork,
+      webhook_type: "GRAPHQL",
+      webhook_url: `${appOrigin}/hooks/block?chain=${baseChain}&query=${createHash("sha256").update(subscription.graphql_query.query).digest("hex")}`,
+      graphql_query: { skip_empty_messages: true, query: subscription.graphql_query.query },
+    });
+    expect(subscription.graphql_query.query).toContain(`addresses: ${JSON.stringify([payMarket(baseChain)])}`);
+    expect(subscription.graphql_query.query).toContain(`"${withdrawTopic}" # Withdraw`);
+  });
+
+  it("fails when the base network has no alchemy network", async () => {
+    setPayChains([chain.id, Number.MAX_SAFE_INTEGER]);
+    onTestFinished(() => setPayChains(undefined));
+
+    await expect(createBlockHook(defaults).ready).rejects.toThrow("missing alchemy network");
+  });
+
+  it("fails when the base subscription cannot be created", async () => {
+    setPayChains([chain.id, baseChain]);
+    onTestFinished(() => setPayChains(undefined));
+    const error = new Error("creation failed");
+    vi.mocked(createWebhook).mockClear();
+    vi.mocked(createWebhook)
+      .mockImplementationOnce(({ webhook_type, webhook_url }) =>
+        Promise.resolve({ ...existing, id: "proposals", signing_key: "proposals-key", webhook_type, webhook_url }),
+      )
+      .mockImplementationOnce(({ webhook_type, webhook_url }) =>
+        Promise.resolve({ ...existing, id: "withdrawals", signing_key: "withdrawals-key", webhook_type, webhook_url }),
+      )
+      .mockRejectedValueOnce(error);
+
+    await expect(createBlockHook(defaults).ready).rejects.toBe(error);
+    expect(createWebhook).toHaveBeenCalledTimes(3);
+    expect(headerValidator).toHaveBeenLastCalledWith(new Set(["block", "proposals-key", "withdrawals-key"]));
   });
 
   it("keeps named webhooks whose urls carry their query hashes and retires the others", async () => {
@@ -394,6 +446,40 @@ describe("validation", () => {
     const response = await appClient.index.$post(blockPayload);
 
     expect(response.status).toBe(200);
+  });
+
+  it("rejects blocks of an unknown network", async () => {
+    const response = await blockHook.app.request("/?chain=999", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(blockPayload.json),
+    });
+
+    expect(response.status).toBe(404);
+    await expect(response.json()).resolves.toStrictEqual({ code: "unknown network" });
+  });
+
+  it("reads the base settlements and ignores proposals on base blocks", async () => {
+    setPayChains([chain.id, baseChain]);
+    onTestFinished(() => setPayChains(undefined));
+    const findMany = vi.spyOn(database.query.credentials, "findMany");
+    const getSettlements = vi.spyOn(manteca, "getSettlements").mockResolvedValueOnce({});
+
+    const response = await blockHook.app.request(`/?chain=${baseChain}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(
+        withLogs([
+          { topics: [zeroHash], data: "0x", account: { address: proposalManagerAddress } },
+          withdrawLog({ receiver: settlement, owner: bobAccount }),
+        ]).json,
+        (_, value: unknown) => (typeof value === "bigint" ? String(value) : value),
+      ),
+    });
+
+    expect(response.status).toBe(200);
+    expect(getSettlements).toHaveBeenCalledExactlyOnceWith(baseChain);
+    expect(findMany).not.toHaveBeenCalled();
   });
 
   it("skips credentials lookup without proposals", async () => {

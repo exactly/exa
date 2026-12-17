@@ -1,7 +1,7 @@
 // cspell:ignore SEPA, SPEI, GABCDEFGHIJ
 import "../mocks/auth";
 import "../mocks/bridge";
-import "../mocks/manteca";
+import setPayChains from "../mocks/manteca";
 import "../mocks/persona";
 import * as sardine from "../mocks/sardine";
 import * as segment from "../mocks/segment";
@@ -36,8 +36,11 @@ import {
   http,
   InvalidParamsRpcError,
   isAddressEqual,
+  keccak256,
   padHex,
   parseAbi,
+  publicActions,
+  toBytes,
   zeroAddress,
   zeroHash,
   type HttpTransport,
@@ -50,6 +53,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished,
 
 import deriveAddress from "@exactly/common/deriveAddress";
 import chain, {
+  chains,
   exaAccountFactoryAbi,
   exaAccountFactoryAddress,
   exaPluginAbi,
@@ -77,9 +81,9 @@ import createPersona, {
   PANDA_TEMPLATE,
   PAY_TEMPLATE,
 } from "../../utils/persona";
-import publicClient from "../../utils/publicClient";
+import publicClient, { networkClient } from "../../utils/publicClient";
 import createBridge from "../../utils/ramps/bridge";
-import createManteca, { BalancesResponse, type OfframpSynthetic } from "../../utils/ramps/manteca";
+import createManteca, { BalancesResponse, payMarket, type OfframpSynthetic } from "../../utils/ramps/manteca";
 import redis from "../../utils/redis";
 import createSardine, { session } from "../../utils/sardine";
 import createSegment from "../../utils/segment";
@@ -6662,8 +6666,11 @@ describe("ramp api", () => {
           asset: "ARS",
           assetAmount: "1706.37",
         };
-        expect(buildUserOp).toHaveBeenCalledExactlyOnceWith("ramp-test", account, paying);
-        await expect(response.json()).resolves.toStrictEqual({ ...paying, userOp });
+        expect(buildUserOp).toHaveBeenCalledExactlyOnceWith("ramp-test", account, paying, chain.id);
+        await expect(response.json()).resolves.toStrictEqual({
+          ...paying,
+          operations: [{ chainId: chain.id, receiver: settlement, amount: paying.amount, userOp }],
+        });
         expect(captureException).not.toHaveBeenCalled();
       });
 
@@ -6680,10 +6687,227 @@ describe("ramp api", () => {
         );
 
         expect(response.status).toBe(200);
-        await expect(response.json()).resolves.not.toHaveProperty("userOp");
+        await expect(response.json()).resolves.not.toHaveProperty("operations");
         expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
           level: "error",
-          contexts: { pay: { code } },
+          contexts: { pay: { code, network: chain.id } },
+        });
+      });
+
+      describe("with base deposits", () => {
+        const baseChain = 1281;
+        const baseSettlement = parse(Address, padHex("0xba5e", { size: 20 }));
+        const baseOp = {
+          sender: account,
+          nonce: "0x65786100000000008d0f05d6fb174adc8003de9a0ec9c77a0000000000000000",
+          initCode: "0x",
+          callData: "0xba5e",
+          callGasLimit: "0x1",
+          verificationGasLimit: "0x2",
+          preVerificationGas: "0x3",
+          maxFeePerGas: "0x4",
+          maxPriorityFeePerGas: "0x5",
+          paymasterAndData: "0x9b",
+          signature: "0x",
+        } as const;
+        const homeOp = { ...baseOp, callData: "0xca1d", paymasterAndData: "0x9a" } as const;
+        const paying = {
+          code,
+          nonceKey: "0x65786100000000008d0f05d6fb174adc8003de9a0ec9c77a",
+          amount: "2.44921774",
+          expireAt: lock.expireAt,
+          recipient: "Ricardo Fort",
+          receiver: settlement,
+          asset: "ARS",
+          assetAmount: "1706.37",
+        };
+        const home = { chainId: chain.id, receiver: settlement, amount: paying.amount, userOp: homeOp };
+
+        beforeEach(() => {
+          setPayChains([chain.id, baseChain]);
+          onTestFinished(() => setPayChains(undefined));
+          vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
+          vi.spyOn(manteca, "lockPayment").mockResolvedValueOnce(lock);
+          vi.spyOn(manteca, "getSettlement").mockImplementation((_, chainId) =>
+            Promise.resolve(chainId === baseChain ? baseSettlement : settlement),
+          );
+          vi.mocked(buildUserOp).mockImplementation((_, __, ___, network) =>
+            Promise.resolve(network === baseChain ? baseOp : homeOp),
+          );
+        });
+
+        it("reports the base balance read failure and answers the lock without it", async () => {
+          const error = new Error("rpc down");
+          vi.spyOn(networkClient(baseChain), "readContract").mockRejectedValueOnce(error);
+
+          const response = await lockWithUserOp();
+
+          expect(response.status).toBe(200);
+          await expect(response.json()).resolves.toStrictEqual({ ...paying, operations: [home] });
+          expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
+            level: "error",
+            contexts: { pay: { code, network: baseChain } },
+          });
+        });
+
+        it("answers the lock without the base user operation when base deposits fall short", async () => {
+          const response = await lockWithUserOp();
+
+          expect(response.status).toBe(200);
+          await expect(response.json()).resolves.toStrictEqual({ ...paying, operations: [home] });
+          expect(buildUserOp).toHaveBeenCalledWith(
+            "ramp-test",
+            account,
+            { ...paying, receiver: baseSettlement },
+            baseChain,
+            expect.any(Promise),
+          );
+          await expect(vi.mocked(buildUserOp).mock.calls.find((call) => call[3] === baseChain)?.[4]).resolves.toBe(0n);
+          expect(captureException).not.toHaveBeenCalled();
+        });
+
+        it("ignores the base user operation failure when base deposits fall short", async () => {
+          vi.mocked(buildUserOp).mockImplementation((_, __, ___, network) =>
+            network === baseChain ? Promise.reject(new Error("paymaster")) : Promise.resolve(homeOp),
+          );
+
+          const response = await lockWithUserOp();
+
+          expect(response.status).toBe(200);
+          await expect(response.json()).resolves.toStrictEqual({ ...paying, operations: [home] });
+          expect(captureException).not.toHaveBeenCalled();
+        });
+
+        it("answers the lock without waiting for the base user operation when base deposits fall short", async () => {
+          vi.mocked(buildUserOp).mockImplementation((_, __, ___, network) =>
+            network === baseChain ? new Promise(() => undefined) : Promise.resolve(homeOp),
+          );
+
+          const response = await lockWithUserOp();
+
+          expect(response.status).toBe(200);
+          await expect(response.json()).resolves.toStrictEqual({ ...paying, operations: [home] });
+          expect(captureException).not.toHaveBeenCalled();
+        });
+
+        describe("once deposited", () => {
+          beforeAll(async () => {
+            const network = chains.get(baseChain);
+            if (!network?.smartAccount) throw new Error("missing base network");
+            const depositor = createWalletClient({
+              chain: network,
+              transport: http(),
+              account: privateKeyToAccount(keccak256(toBytes("api/ramp.test.ts"))),
+            }).extend(publicActions);
+            const firewall = await depositor.readContract({
+              address: network.auditor,
+              abi: firewallAbi,
+              functionName: "firewall",
+            });
+            for (const allowed of [depositor.account.address, account]) {
+              await depositor.waitForTransactionReceipt({
+                hash: await depositor.writeContract({
+                  address: firewall,
+                  abi: firewallAbi,
+                  functionName: "allow",
+                  args: [allowed, true],
+                }),
+              });
+            }
+            const market = payMarket(baseChain);
+            const usdc = await depositor.readContract({ address: market, abi: marketAbi, functionName: "asset" });
+            const assets = 10_000_000n;
+            await depositor.waitForTransactionReceipt({
+              hash: await depositor.writeContract({
+                address: usdc,
+                abi: mintAbi,
+                functionName: "mint",
+                args: [depositor.account.address, assets],
+              }),
+            });
+            await depositor.waitForTransactionReceipt({
+              hash: await depositor.writeContract({
+                address: usdc,
+                abi: erc20Abi,
+                functionName: "approve",
+                args: [market, assets],
+              }),
+            });
+            await depositor.waitForTransactionReceipt({
+              hash: await depositor.writeContract({
+                address: market,
+                abi: marketAbi,
+                functionName: "deposit",
+                args: [assets, account],
+              }),
+            });
+          });
+
+          it("answers the lock with the base user operation when base deposits cover it", async () => {
+            const response = await lockWithUserOp();
+
+            expect(response.status).toBe(200);
+            await expect(response.json()).resolves.toStrictEqual({
+              ...paying,
+              operations: [{ chainId: baseChain, receiver: baseSettlement, amount: paying.amount, userOp: baseOp }],
+            });
+            expect(buildUserOp).toHaveBeenCalledWith(
+              "ramp-test",
+              account,
+              { ...paying, receiver: baseSettlement },
+              baseChain,
+              expect.any(Promise),
+            );
+            await expect(vi.mocked(buildUserOp).mock.calls.find((call) => call[3] === baseChain)?.[4]).resolves.toBe(
+              await networkClient(baseChain).readContract({
+                address: payMarket(baseChain),
+                abi: marketAbi,
+                functionName: "maxWithdraw",
+                args: [account],
+              }),
+            );
+            expect(captureException).not.toHaveBeenCalled();
+          });
+
+          it("answers the base user operation without waiting for the home one", async () => {
+            vi.mocked(buildUserOp).mockImplementation((_, __, ___, network) =>
+              network === baseChain ? Promise.resolve(baseOp) : new Promise(() => undefined),
+            );
+
+            const response = await lockWithUserOp();
+
+            expect(response.status).toBe(200);
+            expect(captureException).not.toHaveBeenCalled();
+            await expect(response.json()).resolves.toStrictEqual({
+              ...paying,
+              operations: [{ chainId: baseChain, receiver: baseSettlement, amount: paying.amount, userOp: baseOp }],
+            });
+            await vi.waitFor(
+              () =>
+                expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("pay userOp timeout"), {
+                  level: "warning",
+                  fingerprint: ["pay userOp timeout"],
+                  contexts: { pay: { code, network: chain.id } },
+                }),
+              { timeout: 5000 },
+            );
+          });
+
+          it("reports the base user operation failure when base deposits cover it", async () => {
+            const error = new Error("paymaster");
+            vi.mocked(buildUserOp).mockImplementation((_, __, ___, network) =>
+              network === baseChain ? Promise.reject(error) : Promise.resolve(homeOp),
+            );
+
+            const response = await lockWithUserOp();
+
+            expect(response.status).toBe(200);
+            await expect(response.json()).resolves.toStrictEqual({ ...paying, operations: [home] });
+            expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
+              level: "error",
+              contexts: { pay: { code, network: baseChain } },
+            });
+          });
         });
       });
 
@@ -6708,7 +6932,7 @@ describe("ramp api", () => {
           expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("pay userOp timeout"), {
             level: "warning",
             fingerprint: ["pay userOp timeout"],
-            contexts: { pay: { code } },
+            contexts: { pay: { code, network: chain.id } },
           });
         } finally {
           vi.useRealTimers();
@@ -6739,9 +6963,12 @@ describe("ramp api", () => {
           fail?.(error);
 
           expect(response.status).toBe(200);
-          await expect(response.json()).resolves.not.toHaveProperty("userOp");
+          await expect(response.json()).resolves.not.toHaveProperty("operations");
           await vi.waitFor(() => expect(captureException).toHaveBeenCalledTimes(2));
-          expect(captureException).toHaveBeenLastCalledWith(error, { level: "error", contexts: { pay: { code } } });
+          expect(captureException).toHaveBeenLastCalledWith(error, {
+            level: "error",
+            contexts: { pay: { code, network: chain.id } },
+          });
         } finally {
           vi.useRealTimers();
         }
@@ -6762,11 +6989,11 @@ describe("ramp api", () => {
           );
 
           expect(response.status).toBe(200);
-          await expect(response.json()).resolves.not.toHaveProperty("userOp");
+          await expect(response.json()).resolves.not.toHaveProperty("operations");
           expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
             level: "warning",
             fingerprint: [message],
-            contexts: { pay: { code } },
+            contexts: { pay: { code, network: chain.id } },
           });
         },
       );
@@ -6782,7 +7009,7 @@ describe("ramp api", () => {
         );
 
         expect(response.status).toBe(200);
-        await expect(response.json()).resolves.not.toHaveProperty("userOp");
+        await expect(response.json()).resolves.not.toHaveProperty("operations");
         expect(buildUserOp).not.toHaveBeenCalled();
       });
 
@@ -10163,6 +10390,13 @@ const externalAccount = {
   ownerName: "John Doe",
 };
 
+function lockWithUserOp() {
+  return appClient.pay.$post(
+    { json: { pay: "qr3", userOp: true } },
+    { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Argentina/Buenos_Aires" } },
+  );
+}
+
 async function save(
   bodies: object[],
   createdAt = new Date(),
@@ -10408,3 +10642,9 @@ function screening() {
     .spyOn(bridge, "onboarding")
     .mockImplementation((_params, _database, _persona, screen) => screen().then(() => undefined));
 }
+
+const mintAbi = parseAbi(["function mint(address to, uint256 amount)"]);
+const firewallAbi = parseAbi([
+  "function firewall() view returns (address)",
+  "function allow(address account, bool allowed)",
+]);

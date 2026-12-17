@@ -44,6 +44,7 @@ import { entryPoint06Abi, entryPoint06Address } from "viem/account-abstraction";
 import { optimism, optimismSepolia } from "viem/chains";
 
 import chain, {
+  alchemyChains,
   auditorAbi,
   exaAccountFactoryAbi,
   exaPluginAbi,
@@ -69,7 +70,7 @@ import { blockName, headerValidator } from "../utils/alchemy";
 import ensClient from "../utils/ensClient";
 import { emit } from "../utils/events";
 import { inPayTrace, linked } from "../utils/payTrace";
-import publicClient from "../utils/publicClient";
+import publicClient, { networkClient } from "../utils/publicClient";
 import {
   decodeNonceKey,
   entityOf,
@@ -79,6 +80,8 @@ import {
   offrampOrder,
   offrampPrice,
   pay,
+  payChains,
+  payMarket,
   refundCurrencies,
   refundCurrency,
   UnexpectedResponse,
@@ -160,7 +163,23 @@ export default function hook({
         for (const message of messages) scheduleMessage(message);
       })
       .catch((error: unknown) => captureException(error)),
-    initializeAlchemy(alchemy, signingKeys),
+    initializeAlchemy(alchemy, signingKeys, chain.alchemyNetwork, [
+      proposalsQuery,
+      withdrawalsQuery(marketUSDCAddress),
+    ]).then((url) =>
+      Promise.all(
+        payChains
+          .filter((id) => id !== chain.id)
+          .map(async (id) => {
+            const network = alchemyChains.get(id)?.alchemyNetwork;
+            if (!network) throw new Error("missing alchemy network");
+            await initializeAlchemy(alchemy, signingKeys, network, [withdrawalsQuery(payMarket(id))], {
+              origin: url,
+              tag: `chain=${id}&`,
+            });
+          }),
+      ),
+    ),
   ]);
   const app = new Hono().post(
     "/",
@@ -195,6 +214,11 @@ export default function hook({
     ),
     async (c) => {
       getActiveSpan()?.setAttribute(SEMANTIC_ATTRIBUTE_SENTRY_OP, "alchemy.block");
+      const tagged = c.req.query("chain");
+      const network = tagged === undefined ? chain.id : Number(tagged);
+      if (!payChains.includes(network)) return c.json({ code: "unknown network" }, 404);
+      const usdc = payMarket(network);
+      const client = networkClient(network);
       const { number, timestamp, logs } = c.req.valid("json").event.data.block;
 
       if (logs.length === 0) {
@@ -203,15 +227,13 @@ export default function hook({
       }
 
       const outflows = logs
-        .filter(
-          ({ topics, account }) => topics[0] === withdrawTopic && isAddressEqual(account.address, marketUSDCAddress),
-        )
+        .filter(({ topics, account }) => topics[0] === withdrawTopic && isAddressEqual(account.address, usdc))
         .map(({ topics, data, transaction }) => ({
           transaction,
           ...decodeEventLog({ abi: marketAbi, eventName: "Withdraw", topics, data }),
         }));
       function settle() {
-        return (outflows.length > 0 ? manteca.getSettlements() : Promise.resolve({})).then(
+        return (outflows.length > 0 ? manteca.getSettlements(network) : Promise.resolve({})).then(
           (settlements: Record<string, [Address, ...Address[]]>) => ({
             failure: undefined,
             settlements,
@@ -231,7 +253,7 @@ export default function hook({
       }
       setContext("alchemy", await c.req.json());
 
-      const trusted = payments ? new Set<Address>() : await proposalEmitters();
+      const trusted = payments || network !== chain.id ? new Set<Address>() : await proposalEmitters();
       const proposalsBySignature = logs.reduce((accumulator, event) => {
         if (!trusted.has(event.account.address)) {
           debug("ignored log from %s", event.account.address);
@@ -360,7 +382,7 @@ export default function hook({
             new Set(settled.map(({ transaction }) => transaction?.hash)).values().map(async (hash) => {
               const payers = new Set<string>();
               if (hash) {
-                const receipt = await publicClient.getTransactionReceipt({ hash });
+                const receipt = await client.getTransactionReceipt({ hash });
                 const operations = parseEventLogs({
                   abi: entryPoint06Abi,
                   eventName: "UserOperationEvent",
@@ -385,8 +407,7 @@ export default function hook({
                     captureException(failure, { level: "error" });
                   }
                   const outgoing = parseEventLogs({ abi: marketAbi, eventName: "Withdraw", logs: events }).filter(
-                    ({ address, args: { owner } }) =>
-                      isAddressEqual(address, marketUSDCAddress) && isAddressEqual(owner, sender),
+                    ({ address, args: { owner } }) => isAddressEqual(address, usdc) && isAddressEqual(owner, sender),
                   );
                   const sent = outgoing.map(({ args: { receiver, assets } }) => ({
                     receiver: v.parse(Address, receiver),
@@ -550,7 +571,7 @@ export default function hook({
                             .some((settlement) => isAddressEqual(settlement, receiver)),
                         );
                         const included = withdrawn.map((withdraw) => ({
-                          id: `${chain.id}:${receipt.blockNumber}:${receipt.transactionIndex}:${withdraw.logIndex}`,
+                          id: `${network}:${receipt.blockNumber}:${receipt.transactionIndex}:${withdraw.logIndex}`,
                           assets: String(withdraw.args.assets),
                         }));
                         function write<T>(pending: PromiseLike<T>) {
@@ -615,6 +636,7 @@ export default function hook({
                               sender,
                               settlements,
                               logs: events,
+                              market: usdc,
                               persona,
                               refund,
                               accept: (accepted) =>
@@ -1456,7 +1478,9 @@ const proposalsQuery = logsQuery(
             "0x0c652a21d96e4efed065c3ef5961e4be681be99b95dd55126669ae9be95767e0" # Proposed (legacy)
             "${proposalNonceSetTopic}" # ProposalNonceSet`,
 );
-const withdrawalsQuery = logsQuery([marketUSDCAddress], `"${withdrawTopic}" # Withdraw`);
+function withdrawalsQuery(market: string) {
+  return logsQuery([market], `"${withdrawTopic}" # Withdraw`);
+}
 function logsQuery(addresses: string[], topics: string) {
   return `#graphql
 {
@@ -1485,21 +1509,27 @@ function logsQuery(addresses: string[], topics: string) {
   }
 }`;
 }
-async function initializeAlchemy(alchemy: ReturnType<typeof createAlchemy>, signingKeys: Set<string>) {
+async function initializeAlchemy(
+  alchemy: ReturnType<typeof createAlchemy>,
+  signingKeys: Set<string>,
+  network: string,
+  queries: string[],
+  { origin, tag = "" }: { origin?: string; tag?: string } = {},
+) {
   const hooks = await alchemy
     .getWebhooks()
     .then((webhooks) =>
       webhooks.filter(
-        ({ is_active, name, network, webhook_type }) =>
-          is_active && name === blockName && network === chain.alchemyNetwork && webhook_type === "GRAPHQL",
+        ({ is_active, name, network: listed, webhook_type }) =>
+          is_active && name === blockName && listed === network && webhook_type === "GRAPHQL",
       ),
     );
-  const [url] = hooks[0]?.webhook_url.split("?") ?? [];
+  const [url = origin] = hooks[0]?.webhook_url.split("?") ?? [];
   if (!url) throw new Error("missing block webhook");
   for (const { signing_key } of hooks) signingKeys.add(signing_key);
-  const subscriptions = [proposalsQuery, withdrawalsQuery].map((query) => ({
+  const subscriptions = queries.map((query) => ({
     query,
-    search: `?query=${createHash("sha256").update(query).digest("hex")}`,
+    search: `?${tag}query=${createHash("sha256").update(query).digest("hex")}`,
   }));
   const subscribed = (webhookUrl: string) => subscriptions.some(({ search }) => webhookUrl.endsWith(search));
   const created = await Promise.allSettled(
@@ -1508,6 +1538,7 @@ async function initializeAlchemy(alchemy: ReturnType<typeof createAlchemy>, sign
       .map(async ({ query, search }) => {
         const webhook = await alchemy.createWebhook({
           name: blockName,
+          network,
           webhook_type: "GRAPHQL",
           webhook_url: `${url}${search}`,
           graphql_query: { skip_empty_messages: true, query },
@@ -1530,7 +1561,7 @@ async function initializeAlchemy(alchemy: ReturnType<typeof createAlchemy>, sign
     );
     if (hooks.every(({ webhook_url }) => subscribed(webhook_url))) throw missing.reason;
     captureException(missing.reason, { level: "error" });
-    return;
+    return url;
   }
   const stale = hooks.filter(
     ({ webhook_url: current }, index) =>
@@ -1540,6 +1571,7 @@ async function initializeAlchemy(alchemy: ReturnType<typeof createAlchemy>, sign
   const results = await Promise.allSettled(stale.map(({ id }) => alchemy.deleteWebhook(id)));
   const failure = results.find((result): result is PromiseRejectedResult => result.status === "rejected");
   if (failure) captureException(failure.reason, { level: "warning" });
+  return url;
 }
 
 const Proposal = v.pipe(

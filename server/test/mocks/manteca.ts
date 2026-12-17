@@ -11,6 +11,7 @@ const mock = vi.hoisted(() => {
     return instance;
   }
   return {
+    payChains: undefined as number[] | undefined,
     set(value: Manteca) {
       instance = value;
     },
@@ -67,9 +68,16 @@ vi.mock("../../utils/ramps/manteca", async (importOriginal) => {
   const module = await importOriginal<typeof MantecaModule>();
   return {
     ...module,
+    get payChains() {
+      return mock.payChains ?? module.payChains;
+    },
     default: (...parameters: Parameters<typeof module.default>) => {
       mock.set(module.default(...parameters));
       return manteca;
     },
   };
 });
+
+export default function setPayChains(chainIds: number[] | undefined) {
+  mock.payChains = chainIds;
+}

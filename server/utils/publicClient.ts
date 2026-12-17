@@ -13,6 +13,12 @@ export const clients: ReadonlyMap<number, PublicClient> = new Map(
   [...chains.keys()].map((id) => [id, id === chain.id ? publicClient : alchemyClient(alchemyChains.get(id) as Chain)]),
 );
 
+export function networkClient(chainId: number) {
+  const client = chainId === chain.id ? publicClient : clients.get(chainId);
+  if (!client) throw new Error(`unknown network ${chainId}`);
+  return client;
+}
+
 export function alchemyClient<C extends Chain>(network: C) {
   const url = network.rpcUrls.alchemy?.http[0];
   if (!url) throw new Error("missing alchemy rpc url");

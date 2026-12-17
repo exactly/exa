@@ -1,6 +1,7 @@
 import "../expect";
 
 import "../mocks/auth";
+import setPayChains from "../mocks/manteca";
 import "../mocks/sentry";
 import { enableTracing } from "../mocks/traceClient";
 import { walletClient } from "../mocks/wallet";
@@ -3372,6 +3373,76 @@ describe.concurrent("authenticated", () => {
       const items = await list("bob", ["pay"]);
 
       expect(items.find(({ id }) => id === "bob-pay-unnamed-payment")).not.toHaveProperty("merchant");
+    });
+
+    describe("funded on base", () => {
+      const baseChain = 1281;
+      const hash = padHex("0xba5e", { size: 32 });
+      const sent = `${baseChain}:9:1:2`;
+
+      async function store(id: string, hashes: string[], withdraws: { assets?: string; id: string }[]) {
+        setPayChains([chain.id, baseChain]);
+        onTestFinished(async () => {
+          setPayChains(undefined);
+          await database.delete(transactions).where(eq(transactions.id, id));
+        });
+        await database.insert(transactions).values({
+          id,
+          credentialId: "bob",
+          hashes,
+          payload: { type: "pay", bodies: [{ withdraws, createdAt }, accepted] },
+        });
+      }
+
+      it("returns a payment funded on base from its recorded withdraws", async () => {
+        await store("bob-pay-base", [hash], [{ id: sent, assets: "5000000" }]);
+
+        const items = await list("bob", ["pay"]);
+
+        expect(items.find(({ id }) => id === "bob-pay-base")).toStrictEqual({
+          type: "pay",
+          id: "bob-pay-base",
+          timestamp: createdAt,
+          transactionHash: hash,
+          merchant: { name: "Ricardo Fort" },
+          amount: 1706.37,
+          currency: "ARS",
+          rate: 696.7,
+          usdAmount: 5,
+          operations: [{ id: sent, currency: "USDC", amount: 5, usdAmount: 5, transactionHash: hash, mode: 0 }],
+        });
+        await expect(list("bob", ["sent"])).resolves.not.toContainEqual(
+          expect.objectContaining({ id: "bob-pay-base" }),
+        );
+      });
+
+      it("leaves out recorded withdraws without assets", async () => {
+        await store("bob-pay-base-unpriced", [hash], [{ id: sent }]);
+
+        const items = await list("bob", ["pay"]);
+
+        expect(items.find(({ id }) => id === "bob-pay-base-unpriced")).toMatchObject({
+          usdAmount: 0,
+          operations: [],
+        });
+      });
+
+      it("leaves out a base payment without hashes", async () => {
+        await store("bob-pay-base-unsent", [], [{ id: sent, assets: "5000000" }]);
+
+        await expect(list("bob", ["pay"])).resolves.not.toContainEqual(
+          expect.objectContaining({ id: "bob-pay-base-unsent" }),
+        );
+      });
+
+      it("leaves out payments of other networks", async () => {
+        await store("bob-pay-base-off", [hash], [{ id: sent, assets: "5000000" }]);
+        setPayChains([chain.id, Number.MAX_SAFE_INTEGER]);
+
+        await expect(list("bob", ["pay"])).resolves.not.toContainEqual(
+          expect.objectContaining({ id: "bob-pay-base-off" }),
+        );
+      });
     });
 
     describe("without a stored payment", () => {

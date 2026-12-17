@@ -77,7 +77,7 @@ import { cards, credentials, transactions } from "../database/schema";
 import { collectors as cryptomateCollectors } from "../utils/cryptomate";
 import { declineKey, declineMessage, markup, collectors as pandaCollectors } from "../utils/panda";
 import publicClient from "../utils/publicClient";
-import { decodeNonceKey, syntheticStatuses, withdrawStatuses } from "../utils/ramps/manteca";
+import { decodeNonceKey, payChains, syntheticStatuses, withdrawStatuses } from "../utils/ramps/manteca";
 import Statement from "../utils/Statement";
 import traceClient, { type CallFrame } from "../utils/traceClient";
 import vValidator from "../utils/validator";
@@ -540,11 +540,12 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
       );
       const timestamps = new Map(blocks.map(({ number: block, timestamp }) => [block, timestamp]));
       const sends = new Map(withdraws.map((withdraw) => [withdraw.id, withdraw]));
-      const pays: (Omit<InferOutput<typeof PayActivity>, "ids"> & {
-        funding: (typeof withdraws)[number][];
+      const pays: (Omit<InferOutput<typeof PayActivity>, "withdraws"> & {
+        funding: (Omit<WithdrawActivity, "blockNumber" | "offramp" | "receiver" | "type"> & { blockNumber?: bigint })[];
         hash: string;
         id: string;
       })[] = [];
+      const usdc = market(marketUSDCAddress);
       for (const { id, hashes, payload } of credential.transactions) {
         if (is(OfframpRecord, payload)) continue;
         const pay = safeParse(PayActivity, payload);
@@ -555,16 +556,50 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
           });
           continue;
         }
-        const { ids, ...details } = pay.output;
-        if (ids.length > 0 && ids.every((sent) => !sent.startsWith(`${chain.id}:`))) continue;
+        const { withdraws: recorded, ...details } = pay.output;
+        const ids = recorded.map(({ id: sent }) => sent);
+        const [hash] = hashes;
+        if (ids.length > 0 && ids.every((sent) => !sent.startsWith(`${chain.id}:`))) {
+          if (
+            hash &&
+            !ignore("pay") &&
+            payChains.some((network) => ids.every((sent) => sent.startsWith(`${network}:`)))
+          ) {
+            const transactionHash = parse(Hash, hash);
+            const unit = 10 ** usdc.decimals;
+            pays.push({
+              ...details,
+              id,
+              hash,
+              funding: recorded.flatMap(({ id: sent, assets }) =>
+                assets === undefined
+                  ? []
+                  : [
+                      {
+                        id: sent,
+                        currency: usdc.symbol,
+                        amount: Number(assets) / unit,
+                        usdAmount: Number((BigInt(assets) * usdc.usdPrice) / WAD) / unit,
+                        transactionHash,
+                      },
+                    ],
+              ),
+            });
+          }
+          continue;
+        }
         const funding = ids.flatMap((sent) => {
           const send = sends.get(sent);
           return send && hashes.includes(send.transactionHash) ? [send] : [];
         });
-        const [hash] = hashes;
         if (ignore("pay") || !hash) continue;
         for (const send of funding) sends.delete(send.id);
-        pays.push({ ...details, id, hash, funding });
+        pays.push({
+          ...details,
+          id,
+          hash,
+          funding: funding.map(({ offramp: _, receiver: __, type: ___, ...send }) => send),
+        });
       }
       const stored = new Set(credential.transactions.map(({ id }) => id));
       const batched = new Set(
@@ -585,13 +620,13 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
           .toArray();
         if (funding.length === 0) continue;
         for (const send of funding) sends.delete(send.id);
-        const { ids: _, ...pending } = parse(PayActivity, { type: "pay", bodies: [] });
+        const { withdraws: _, ...pending } = parse(PayActivity, { type: "pay", bodies: [] });
         pays.push({
           ...pending,
           status: "COMPLETED",
           id: userOpHash,
           hash,
-          funding,
+          funding: funding.map(({ offramp: __, receiver: ___, type: ____, ...send }) => send),
         });
       }
       const purchases =
@@ -778,8 +813,8 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
           }),
         ),
         ...pays.map(({ createdAt, funding, hash, id, ...pay }) => {
-          const operations = funding.map(({ blockNumber, offramp: ___, receiver: _, type: __, ...send }) => {
-            const timestamp = timestamps.get(blockNumber);
+          const operations = funding.map(({ blockNumber, ...send }) => {
+            const timestamp = blockNumber === undefined ? undefined : timestamps.get(blockNumber);
             return {
               ...send,
               mode: 0 as const,
@@ -1440,14 +1475,14 @@ const PayActivity = pipe(
         paymentRecipientName: optional(string()),
         refund: optional(picklist(withdrawStatuses)),
         status: optional(picklist(syntheticStatuses)),
-        withdraws: optional(array(object({ id: string() }))),
+        withdraws: optional(array(object({ id: string(), assets: optional(pipe(string(), digits())) }))),
       }),
     ),
   }),
   transform(({ bodies }) => {
     const latest = bodies.reduce<(typeof bodies)[number]>((merged, body) => ({ ...merged, ...body }), {});
     return {
-      ids: bodies.flatMap(({ withdraws }) => withdraws?.map(({ id }) => id) ?? []),
+      withdraws: bodies.flatMap(({ withdraws }) => withdraws ?? []),
       createdAt: bodies[0]?.createdAt,
       merchant: latest.paymentRecipientName ? { name: latest.paymentRecipientName } : undefined,
       amount: latest.paymentAssetAmount === undefined ? undefined : Number(latest.paymentAssetAmount),
