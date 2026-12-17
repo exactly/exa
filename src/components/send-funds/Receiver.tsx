@@ -22,14 +22,12 @@ import ContactSheet from "./ContactSheet";
 import { ArrowLeft } from "../../generated/icons/ArrowLeft";
 import { ArrowRight } from "../../generated/icons/ArrowRight";
 import { ArrowUp } from "../../generated/icons/ArrowUp";
-import { Check } from "../../generated/icons/Check";
 import { Contact as ContactIcon } from "../../generated/icons/Contact";
 import { Pencil } from "../../generated/icons/Pencil";
 import { Plus } from "../../generated/icons/Plus";
 import { QrCode } from "../../generated/icons/QrCode";
 import { Search } from "../../generated/icons/Search";
 import { Settings } from "../../generated/icons/Settings";
-import { Wallet } from "../../generated/icons/Wallet";
 import { X } from "../../generated/icons/X";
 import ensOptions, { ensName } from "../../utils/ensOptions";
 import { chainTypeOf, lifiChainsOptions, receiverSchema } from "../../utils/lifi";
@@ -293,13 +291,13 @@ export default function ReceiverSelection() {
                       submit(target, chainType ?? ChainType.EVM, name);
                     }}
                   >
-                    <View padding="s3" borderRadius="r3" backgroundColor="backgroundMild">
-                      <Wallet size={20} color="uiNeutralPrimary" />
+                    <View borderRadius="r_0" overflow="hidden">
+                      <Blocky seed={target} />
                     </View>
                     <Text flex={1} subHeadline primary mono={!name} numberOfLines={1}>
                       {name ?? shortenHex(target, 6, 6)}
                     </Text>
-                    <Check size={16} color="uiSuccessSecondary" />
+                    <ArrowRight size={16} color="uiNeutralPrimary" />
                   </XStack>
                   {!savedContacts?.some(({ address }) => address === target) && (
                     <XStack
