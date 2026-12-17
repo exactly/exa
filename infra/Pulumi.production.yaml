@@ -12,4 +12,6 @@ config:
   exa:personaMinimum: 1
   exa:pokeMinimum: 1
   exa:sponsorMinimum: 1
+  exa:valkey: { nodeType: CUSTOM_PICO } # cspell:ignore pico
+  exa:valkeyStandby: true
   exa:whatsappPhoneNumberId: "1287864854409817"
