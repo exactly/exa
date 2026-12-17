@@ -14,6 +14,7 @@ import pt from "i18n-iso-countries/langs/pt.json";
 import { titleCase } from "title-case";
 
 import ActivityIcon from "./ActivityIcon";
+import offrampState from "./offrampState";
 import payState from "./payState";
 import isProcessing from "../../utils/isProcessing";
 import overcharge from "../../utils/overcharge";
@@ -39,12 +40,16 @@ export default function ActivityItem({
 }) {
   const { data: country } = useQuery({ queryKey: ["user", "country"] });
   const pay = item.type === "pay" ? payState(item) : undefined;
-  const declined = (item.type === "panda" && item.status === "declined") || pay === "failed";
+  const cashOut = item.type === "sent" ? item.offramp : undefined;
+  const offramp = cashOut && ({ currency: cashOut.currency, state: offrampState(cashOut) } as const);
+  const declined =
+    (item.type === "panda" && item.status === "declined") || pay === "failed" || offramp?.state === "failed";
   const refundFailed = pay === "refundFailed";
   const processing =
     (item.type === "panda" && !declined && country === "US" && isProcessing(item.timestamp)) ||
     pay === "processing" ||
-    pay === "refunding";
+    pay === "refunding" ||
+    offramp?.state === "processing";
   const refund = (item.type === "panda" && item.usdAmount < 0) || pay === "refunded";
   const {
     t,
@@ -71,7 +76,7 @@ export default function ActivityItem({
       backgroundColor="backgroundMild"
       {...stackProps}
     >
-      <ActivityIcon item={item} pay={pay} processing={processing} refund={refund} variant="row" />
+      <ActivityIcon item={item} offramp={offramp} pay={pay} processing={processing} refund={refund} variant="row" />
       <YStack flex={1} gap="s2">
         <XStack justifyContent="space-between" alignItems="center" gap="s4">
           <YStack gap="s2" flexShrink={1}>
@@ -92,7 +97,9 @@ export default function ActivityItem({
               }
             >
               {declined
-                ? t("Payment failed")
+                ? offramp
+                  ? t("Transfer failed")
+                  : t("Payment failed")
                 : refundFailed
                   ? t("Refund failed")
                   : refund
@@ -121,6 +128,7 @@ export default function ActivityItem({
               {item.type !== "card" &&
                 item.type !== "panda" &&
                 (!pay || pay === "completed") &&
+                (!offramp || offramp.state === "completed") &&
                 "timestamp" in item &&
                 format(item.timestamp, "yyyy-MM-dd")}
             </Text>
@@ -143,7 +151,16 @@ export default function ActivityItem({
                   })}`}
                 </Text>
               </XStack>
-              {"amount" in item && item.amount ? (
+              {cashOut?.amount ? (
+                <Text sensitive secondary caption textAlign="right">
+                  {cashOut.amount.toLocaleString(language, {
+                    style: "currency",
+                    currency: cashOut.currency,
+                    minimumFractionDigits: Number.isInteger(cashOut.amount) ? 0 : 2,
+                    maximumFractionDigits: 2,
+                  })}
+                </Text>
+              ) : "amount" in item && item.amount ? (
                 <Text sensitive secondary caption textAlign="right">
                   {`${"currency" in item && item.currency ? item.currency : ""} ${Math.abs(item.amount).toLocaleString(language, { minimumFractionDigits: 2, maximumFractionDigits: item.type === "pay" || ("currency" in item && item.currency === "USDC") ? 2 : 8 })}`}
                 </Text>
@@ -167,7 +184,7 @@ function getActivityTitle(item: Item, t: TFunction) {
       title = t("Received");
       break;
     case "sent":
-      title = t("Sent");
+      title = item.offramp ? t("Bank transfer") : t("Sent");
       break;
     case "repay":
       title = t("Debt payment");
