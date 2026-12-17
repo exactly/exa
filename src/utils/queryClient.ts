@@ -64,7 +64,9 @@ function versionAwareDeserialize(cache: string): PersistedClient {
   const persistedClient: PersistedClient = deserialize(cache);
   if (persistedClient.buster === release) return persistedClient;
   persistedClient.clientState.queries = persistedClient.clientState.queries.filter(
-    (query) => !INVALIDATE_ON_UPGRADE.has(query.queryKey[0] as string),
+    (query) =>
+      !INVALIDATE_ON_UPGRADE.has(query.queryKey[0] as string) ||
+      (query.queryKey[0] === "ramp" && query.queryKey[1] === "onboarding-intent"),
   );
   persistedClient.buster = release;
   return persistedClient;
@@ -251,6 +253,7 @@ queryClient.setQueryDefaults(["readContract", { functionName: "getExecutionFunct
   meta: { reportOnce: true },
 });
 queryClient.setQueryDefaults(["plugin", "proposalManager"], { meta: { reportOnce: true } });
+queryClient.setQueryDefaults(["ramp", "onboarding-intent"], { gcTime: Infinity, queryFn: skipToken });
 queryClient.setQueryDefaults(["settings", "sensitive"], {
   initialData: false,
   retry: false,
