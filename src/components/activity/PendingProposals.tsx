@@ -29,6 +29,7 @@ import { RefreshCw } from "../../generated/icons/RefreshCw";
 import { SearchSlash } from "../../generated/icons/SearchSlash";
 import { Shuffle } from "../../generated/icons/Shuffle";
 import { X } from "../../generated/icons/X";
+import { ensLabel, ensNameOptions } from "../../utils/ensOptions";
 import { presentArticle } from "../../utils/intercom";
 import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
@@ -252,6 +253,7 @@ function BridgeItem({ bridge, now }: { bridge: Tracked; now: number }) {
   const progress = progressOf(bridge, now);
   const dismissible = bridge.result !== undefined || bridge.state === "unconfirmed";
   const label = describe(bridge, now, t, name, language, hidden);
+  const { data: receiverName } = useQuery(ensNameOptions(bridge.receiver, bridge.toChain));
   const onDismiss = () => {
     dismiss(address, bridge.id);
   };
@@ -263,7 +265,7 @@ function BridgeItem({ bridge, now }: { bridge: Tracked; now: number }) {
       accessible
       aria-label={
         bridge.receiver
-          ? t("{{label}}, to {{receiver}}", { label, receiver: shortenHex(bridge.receiver, 4, 4) })
+          ? t("{{label}}, to {{receiver}}", { label, receiver: ensLabel(bridge.receiver, receiverName) })
           : label
       }
       {...(dismissible && {
@@ -296,11 +298,7 @@ function BridgeItem({ bridge, now }: { bridge: Tracked; now: number }) {
               →
             </Text>
             <ChainLogo chainId={bridge.toChain} size={size} />
-            {bridge.receiver && (
-              <Text footnote color="uiNeutralSecondary" numberOfLines={1} flexShrink={1}>
-                {shortenHex(bridge.receiver, 4, 4)}
-              </Text>
-            )}
+            {bridge.receiver && <ReceiverLabel address={bridge.receiver} name={receiverName} />}
           </XStack>
           {dismissible && (
             <IconButton
@@ -333,6 +331,8 @@ function ProposalItem({ chainId, proposal }: { chainId: number; proposal: Propos
       ? (proposal.amount * market.totalFloatingDepositAssets) / market.totalFloatingDepositShares
       : proposal.amount;
   const usdValue = market ? (amount * market.usdPrice) / BigInt(10 ** market.decimals) : 0n;
+  const receiver = decoded && "receiver" in decoded ? decoded.receiver : undefined;
+  const { data: receiverName } = useQuery(ensNameOptions(receiver, chainId));
 
   const renderMaturity = () => {
     if (!decoded) return null;
@@ -351,7 +351,6 @@ function ProposalItem({ chainId, proposal }: { chainId: number; proposal: Propos
         day: "numeric",
       })}`;
     }
-    if ("receiver" in decoded) return shortenHex(decoded.receiver, 5, 5);
     return null;
   };
 
@@ -381,10 +380,14 @@ function ProposalItem({ chainId, proposal }: { chainId: number; proposal: Propos
           <Text subHeadline maxFontSizeMultiplier={1} numberOfLines={1}>
             {label}
           </Text>
-          {maturityDisplay && (
+          {maturityDisplay ? (
             <Text footnote maxFontSizeMultiplier={1} color="uiNeutralSecondary" numberOfLines={1}>
               {maturityDisplay}
             </Text>
+          ) : (
+            receiver && (
+              <ReceiverLabel address={receiver} name={receiverName} start={5} end={5} maxFontSizeMultiplier={1} />
+            )
           )}
         </YStack>
         <YStack alignItems="flex-end">
@@ -404,6 +407,46 @@ function ProposalItem({ chainId, proposal }: { chainId: number; proposal: Propos
           ) : null}
         </YStack>
       </XStack>
+    </XStack>
+  );
+}
+
+function ReceiverLabel({
+  address,
+  name,
+  start,
+  end,
+  maxFontSizeMultiplier,
+}: {
+  address: string;
+  end?: number;
+  maxFontSizeMultiplier?: number;
+  name?: null | string;
+  start?: number;
+}) {
+  return (
+    <XStack alignItems="center" gap="s2" flexShrink={1}>
+      {name && (
+        <Text
+          footnote
+          emphasized
+          primary
+          numberOfLines={1}
+          flexShrink={1}
+          maxFontSizeMultiplier={maxFontSizeMultiplier}
+        >
+          {name}
+        </Text>
+      )}
+      <Text
+        footnote
+        color="uiNeutralSecondary"
+        numberOfLines={1}
+        flexShrink={0}
+        maxFontSizeMultiplier={maxFontSizeMultiplier}
+      >
+        {shortenHex(address, start, end)}
+      </Text>
     </XStack>
   );
 }
