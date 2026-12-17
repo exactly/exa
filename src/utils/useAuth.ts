@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AppState, Linking, Platform } from "react-native";
 
+import { getEnrolledLevelAsync, SecurityLevel } from "expo-local-authentication";
+
 import { toast } from "@tamagui/toast";
 
 import { useIsMutating, useMutation } from "@tanstack/react-query";
@@ -31,8 +33,8 @@ export default function useAuth(onSuccess?: (credential: Credential) => unknown)
   const [hybrid, setHybrid] = useState(false);
   const [brand, setBrand] = useState<string>();
   const [local, setLocal] = useState(false);
-  const cancelProvidersRef = useRef<() => void>(undefined);
-  useEffect(() => () => cancelProvidersRef.current?.(), []);
+  const cancelSettingsRef = useRef<() => void>(undefined);
+  useEffect(() => () => cancelSettingsRef.current?.(), []);
   const { mutateAsync: connectExa } = useConnect();
   const { mutateAsync: connectOwner } = useConnect({ config: ownerConfig });
   const { mutate, ...mutation } = useMutation({
@@ -57,10 +59,10 @@ export default function useAuth(onSuccess?: (credential: Credential) => unknown)
       return credential;
     },
     onMutate: () => {
-      cancelProvidersRef.current?.();
+      cancelSettingsRef.current?.();
     },
     onSuccess,
-    onError: (error: unknown, { method, register }) => {
+    onError: (error: unknown, { method, register }) =>
       handleError(
         error,
         (value) => {
@@ -77,15 +79,35 @@ export default function useAuth(onSuccess?: (credential: Credential) => unknown)
         },
         t,
         method === "siwe" || !register,
-      );
-    },
+      ),
   });
   function signIn(variables: Parameters<typeof mutate>[0]) {
     if (queryClient.isMutating({ mutationKey: ["auth"] }) > 0) return;
     mutate(variables);
   }
+  function openSettings(launch: () => Promise<void>) {
+    cancelSettingsRef.current?.();
+    const uncover = cover({ native: true });
+    let left = false;
+    const subscription = AppState.addEventListener("change", (state) => {
+      if (state === "background") left = true;
+      else if (state === "active" && left) retry(true);
+    });
+    function cancel() {
+      subscription.remove();
+      uncover();
+      if (cancelSettingsRef.current !== cancel) return;
+      cancelSettingsRef.current = undefined;
+    }
+    cancelSettingsRef.current = cancel;
+    launch().catch((error: unknown) => {
+      if (cancelSettingsRef.current !== cancel) return;
+      reportError(error);
+      retry();
+    });
+  }
   function retry(settings = false) {
-    cancelProvidersRef.current?.();
+    cancelSettingsRef.current?.();
     if (!mutation.variables) return;
     if (issue === "backup") track("Passkey Backup Retried", { hybrid, settings });
     signIn({ ...mutation.variables, hints: hybrid ? ["hybrid"] : undefined });
@@ -105,25 +127,14 @@ export default function useAuth(onSuccess?: (credential: Credential) => unknown)
         retry();
       },
       onProviders: () => {
-        cancelProvidersRef.current?.();
-        const uncover = cover({ native: true });
-        let left = false;
-        const subscription = AppState.addEventListener("change", (state) => {
-          if (state === "background") left = true;
-          else if (state === "active" && left) retry(true);
-        });
-        function cancel() {
-          subscription.remove();
-          uncover();
-          if (cancelProvidersRef.current !== cancel) return;
-          cancelProvidersRef.current = undefined;
-        }
-        cancelProvidersRef.current = cancel;
-        Linking.sendIntent("android.settings.SYNC_SETTINGS").catch((error: unknown) => {
-          if (cancelProvidersRef.current !== cancel) return;
-          reportError(error);
-          retry();
-        });
+        openSettings(() => Linking.sendIntent("android.settings.SYNC_SETTINGS"));
+      },
+      onLock: () => {
+        openSettings(() =>
+          Linking.sendIntent("android.app.action.SET_NEW_PASSWORD").catch(() =>
+            Linking.sendIntent("android.settings.SECURITY_SETTINGS"),
+          ),
+        );
       },
     },
     ...mutation,
@@ -133,7 +144,26 @@ export default function useAuth(onSuccess?: (credential: Credential) => unknown)
 
 export const isPasskeyEnabled = chain.id !== base.id || Object.hasOwn(tenants, origin);
 
-function handleError(error: unknown, onIssue: (issue: SignInIssue) => void, t: TFunction, auth: boolean) {
+function handleError(
+  error: unknown,
+  onIssue: (issue: SignInIssue) => void,
+  t: TFunction,
+  auth: boolean,
+  lock?: null | SecurityLevel,
+): Promise<void> | undefined {
+  if (
+    lock === undefined &&
+    error instanceof Error &&
+    error.message.startsWith("androidx.credentials.exceptions.domerrors.ConstraintError")
+  ) {
+    return getEnrolledLevelAsync().then(
+      (level) => handleError(error, onIssue, t, auth, level),
+      (lookupError: unknown) => {
+        reportError(lookupError);
+        return handleError(error, onIssue, t, auth, null);
+      },
+    );
+  }
   const passkey =
     error instanceof Error
       ? ("code" in error && error.code === "ERR_BIOMETRIC") || error.message.includes("Biometrics must be enabled")
@@ -143,10 +173,12 @@ function handleError(error: unknown, onIssue: (issue: SignInIssue) => void, t: T
           : ("code" in error && error.code === "ERR_PENDING_PASSKEY_REQUEST") ||
               error.message.includes("There is already a pending passkey request")
             ? "pending"
-            : undefined
+            : lock === SecurityLevel.NONE
+              ? "lock"
+              : undefined
       : undefined;
   if (passkey) {
-    if (!auth) reportError(error);
+    if (!auth) reportError(error, passkey === "lock" ? { level: "warning" } : undefined);
     queryClient.setQueryData(["method"], undefined);
     onIssue(passkey);
     return;
@@ -187,7 +219,16 @@ function handleError(error: unknown, onIssue: (issue: SignInIssue) => void, t: T
   reportError(error);
 }
 
-export type SignInIssue = "backup" | "biometrics" | "domain" | "passkey" | "pending" | "stolen" | "tenant" | "unlinked";
+export type SignInIssue =
+  | "backup"
+  | "biometrics"
+  | "domain"
+  | "lock"
+  | "passkey"
+  | "pending"
+  | "stolen"
+  | "tenant"
+  | "unlinked";
 
 const brands: Record<string, string> = {
   "584d4354-4150-2d30-3030-303030303032": "Xiaomi",

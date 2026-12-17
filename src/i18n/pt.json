@@ -1066,6 +1066,8 @@
   "Transferring...": "Transferindo...",
   "Turn {{currency}} transfers to onchain USDC": "Converta transferências de {{currency}} em USDC onchain",
   "Turn on Face ID": "Ative o Face ID",
+  "Set up a screen lock": "Configure um bloqueio de tela",
+  "Your passkey needs a screen lock to keep it safe. Open Settings and set up a PIN, pattern or password. Then come back and try again.": "Sua chave de acesso precisa de um bloqueio de tela para ficar protegida. Abra Configurações e configure um PIN, um padrão ou uma senha. Depois volte e tente novamente.",
   "Unable to fetch a bridge quote right now. Please adjust the amount or try again later.": "Não é possível obter uma cotação de bridge no momento. Ajuste o valor ou tente novamente mais tarde.",
   "We couldn’t estimate the network fee. Please adjust the amount or try again later.": "Não foi possível calcular a taxa de rede. Ajuste o valor ou tente novamente mais tarde.",
   "Unable to simulate a transfer right now. Please adjust the amount or try again later.": "Não é possível simular uma transferência no momento. Ajuste o valor ou tente novamente mais tarde.",

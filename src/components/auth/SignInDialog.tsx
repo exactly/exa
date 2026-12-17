@@ -23,6 +23,7 @@ export default function SignInDialog({
   local,
   open,
   onClose,
+  onLock,
   onProviders,
   onRetry,
 }: {
@@ -31,6 +32,7 @@ export default function SignInDialog({
   issue: SignInIssue;
   local: boolean;
   onClose: () => void;
+  onLock: () => void;
   onProviders: () => void;
   onRetry: () => void;
   open: boolean;
@@ -51,6 +53,25 @@ export default function SignInDialog({
             onPress: () => {
               onClose();
               Linking.openSettings().catch(reportError);
+            },
+          }}
+          onClose={onClose}
+        />
+      );
+    case "lock":
+      return (
+        <ErrorDialog
+          open={open}
+          title={t("Set up a screen lock")}
+          description={t(
+            "Your passkey needs a screen lock to keep it safe. Open Settings and set up a PIN, pattern or password. Then come back and try again.",
+          )}
+          action={{
+            icon: <Settings />,
+            label: t("Go to Settings"),
+            onPress: () => {
+              onClose();
+              onLock();
             },
           }}
           onClose={onClose}
