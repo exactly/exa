@@ -16,13 +16,15 @@ import Button from "../shared/StyledButton";
 import Text from "../shared/Text";
 import View from "../shared/View";
 
-import type { CardDetails, CardWithPIN } from "../../utils/server";
+import type { CardWithPIN } from "../../utils/server";
 
 export default function CardPIN({
+  cardId,
   open,
   onClose,
   onOffboarded,
 }: {
+  cardId: string | undefined;
   onClose: () => void;
   onOffboarded: () => void;
   open: boolean;
@@ -34,7 +36,7 @@ export default function CardPIN({
     error,
     refetch,
   } = useQuery<CardWithPIN>({
-    queryKey: ["card", "pin", useQuery<CardDetails>({ queryKey: ["card", "details"] }).data?.cardId],
+    queryKey: ["card", "pin", cardId],
     enabled: open,
   });
   const offboarded = open && isOffboarded(error);

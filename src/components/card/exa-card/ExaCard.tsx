@@ -3,61 +3,55 @@ import { Pressable } from "react-native";
 
 import { YStack } from "tamagui";
 
-import { useQuery } from "@tanstack/react-query";
-
 import { BASE_PRODUCT_ID, CLASSIC_PRODUCT_ID, PLATINUM_PRODUCT_ID } from "@exactly/common/panda";
 
 import CardContents from "./CardContents";
 import View from "../../shared/View";
 
-import type { CardDetails } from "../../../utils/server";
-
 export default function ExaCard({
   disabled = false,
-  revealing,
   frozen,
+  lastFour,
+  mode,
   onPress,
+  productId,
+  revealing,
 }: {
   disabled?: boolean;
   frozen: boolean;
+  lastFour?: string;
+  mode?: number;
   onPress?: () => void;
+  productId?: string;
   revealing: boolean;
 }) {
-  const { data: card } = useQuery<CardDetails>({ queryKey: ["card", "details"] });
-  const corporate = card?.productId === CLASSIC_PRODUCT_ID;
+  const corporate = productId === CLASSIC_PRODUCT_ID;
+  const background =
+    productId === PLATINUM_PRODUCT_ID
+      ? "black"
+      : productId === BASE_PRODUCT_ID
+        ? "baseBlue"
+        : corporate
+          ? "cardBusinessBackground"
+          : "cardBackground";
   return (
     <YStack width="100%" borderRadius="r4" borderWidth={0}>
       <Pressable onPress={onPress}>
         <View
           zIndex={3}
-          backgroundColor={
-            card?.productId === PLATINUM_PRODUCT_ID
-              ? "black"
-              : card?.productId === BASE_PRODUCT_ID
-                ? "baseBlue"
-                : corporate
-                  ? "cardBusinessBackground"
-                  : "cardBackground"
-          }
-          borderColor={
-            card?.productId === PLATINUM_PRODUCT_ID
-              ? "black"
-              : card?.productId === BASE_PRODUCT_ID
-                ? "baseBlue"
-                : corporate
-                  ? "cardBusinessBackground"
-                  : "cardBackground"
-          }
+          backgroundColor={background}
+          borderColor={background}
           borderRadius="r4"
           borderWidth={1}
           overflow="hidden"
         >
           <CardContents
-            isCredit={(card && card.mode > 0) ?? false}
+            isCredit={(mode ?? 0) > 0}
             disabled={disabled}
             frozen={frozen}
+            lastFour={lastFour}
             revealing={revealing}
-            productId={card?.productId}
+            productId={productId}
           />
         </View>
       </Pressable>

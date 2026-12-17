@@ -278,6 +278,14 @@ function retryUnlessOffboarded(failureCount: number, error: unknown) {
   return !isOffboarded(error) && failureCount < 3 && onlineManager.isOnline();
 }
 
+queryClient.setQueryDefaults(["cards"], {
+  meta: {
+    persist: (cards: Card[]) =>
+      cards.map(({ cardId, limit, mode, productId, status }) => ({ cardId, limit, mode, productId, status })),
+  },
+});
+export type Cards = NonNullable<CardDetails>[];
+
 queryClient.setQueryDefaults(["card", "details"], {
   async queryFn() {
     await auth();
@@ -289,9 +297,10 @@ queryClient.setQueryDefaults(["card", "details"], {
       throw new APIError("GET", response, code);
     }
     const live = await response.json().then((cards) => cards.filter(({ status }) => status !== "DELETED"));
+    queryClient.setQueryData<Cards>(["cards"], live);
     const card =
       live.find(({ cardId }) => cardId === queryClient.getQueryData<CardDetails>(["card", "details"])?.cardId) ??
-      live.sort(
+      live.toSorted(
         (a, b) =>
           Number(a.status === "FROZEN") - Number(b.status === "FROZEN") ||
           Number(a.type === "physical") - Number(b.type === "physical"),
@@ -379,8 +388,7 @@ export async function createCard() {
   return response.json();
 }
 
-export async function setCardStatus(status: "ACTIVE" | "DELETED" | "FROZEN") {
-  const cardId = queryClient.getQueryData<CardDetails>(["card", "details"])?.cardId;
+export async function setCardStatus(status: "ACTIVE" | "DELETED" | "FROZEN", cardId: string | undefined) {
   await auth();
   const response = await api.card.$patch({ json: { cardId, status } });
   if (response.ok) return response.json();
@@ -389,8 +397,7 @@ export async function setCardStatus(status: "ACTIVE" | "DELETED" | "FROZEN") {
   throw new APIError("PATCH", response, body.code);
 }
 
-async function setCardMode(mode: number) {
-  const cardId = queryClient.getQueryData<CardDetails>(["card", "details"])?.cardId;
+export async function setCardMode(mode: number, cardId: string | undefined) {
   await auth();
   const response = await api.card.$patch({ json: { cardId, mode } });
   if (response.ok) return response.json();
@@ -400,7 +407,7 @@ async function setCardMode(mode: number) {
 }
 export const cardModeMutationOptions = {
   mutationKey: ["card", "mode"] as const,
-  mutationFn: setCardMode,
+  mutationFn: (mode: number) => setCardMode(mode, queryClient.getQueryData<CardDetails>(["card", "details"])?.cardId),
 };
 queryClient.setMutationDefaults(cardModeMutationOptions.mutationKey, {
   ...cardModeMutationOptions,

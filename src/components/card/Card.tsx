@@ -6,7 +6,7 @@ import { selectionAsync } from "expo-haptics";
 import { useLocalSearchParams, useRouter } from "expo-router";
 
 import { toast } from "@tamagui/toast";
-import { ScrollView, Separator, Spinner, Square, XStack, YStack } from "tamagui";
+import { ScrollView, Separator, XStack, YStack } from "tamagui";
 
 import { startNewTrace } from "@sentry/browser";
 import { startInactiveSpan, startSpan, withActiveSpan, type Span } from "@sentry/react-native";
@@ -15,11 +15,12 @@ import { useBytecode } from "wagmi";
 
 import chain from "@exactly/common/generated/chain";
 
+import CardCarousel from "./CardCarousel";
 import CardDetails from "./CardDetails";
 import CardDisclaimer from "./CardDisclaimer";
-import CardFreezeSheet from "./CardFreezeSheet";
 import CardPIN from "./CardPIN";
-import ExaCard from "./exa-card/ExaCard";
+import ConfirmSheet from "./ConfirmSheet";
+import ManageSheet from "./ManageSheet";
 import SpendingLimits from "./SpendingLimits";
 import TimeoutSheet from "./TimeoutSheet";
 import Unavailable from "./Unavailable";
@@ -31,8 +32,9 @@ import { CreditCard } from "../../generated/icons/CreditCard";
 import { DollarSign } from "../../generated/icons/DollarSign";
 import { Eye } from "../../generated/icons/Eye";
 import { EyeOff } from "../../generated/icons/EyeOff";
-import { Hash } from "../../generated/icons/Hash";
+import { Settings } from "../../generated/icons/Settings";
 import { Snowflake } from "../../generated/icons/Snowflake";
+import { Trash2 } from "../../generated/icons/Trash2";
 import errorToast from "../../utils/errorToast";
 import { presentArticle } from "../../utils/intercom";
 import { refreshNetworks } from "../../utils/networkOptions";
@@ -46,6 +48,7 @@ import {
   setCardStatus,
   type CardActivity,
   type CardDetails as CardDetailsData,
+  type Cards,
   type CardSecrets,
   type KYCStatus,
 } from "../../utils/server";
@@ -67,7 +70,7 @@ import PluginUpgrade from "../shared/PluginUpgrade";
 import RefreshControl from "../shared/RefreshControl";
 import SafeView from "../shared/SafeView";
 import Skeleton from "../shared/Skeleton";
-import Switch from "../shared/Switch";
+import Button from "../shared/StyledButton";
 import Text from "../shared/Text";
 import View from "../shared/View";
 
@@ -87,6 +90,8 @@ export default function Card() {
   const [unavailableShown, setUnavailableShown] = useState(false);
   const [cardLimitShown, setCardLimitShown] = useState(false);
   const [freezeConfirmOpen, setFreezeConfirmOpen] = useState(false);
+  const [manageOpen, setManageOpen] = useState(false);
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [signal, setSignal] = useState(0);
 
   const { data: cardDetailsOpen } = useQuery<boolean>({ queryKey: ["card-details-open"] });
@@ -106,8 +111,16 @@ export default function Card() {
     isFetching: isFetchingCard,
     isPending: isCardPending,
   } = useQuery<CardDetailsData>({ queryKey: ["card", "details"], retry: false, gcTime: 0, staleTime: 0 });
+  const { data: cards } = useQuery<Cards>({ queryKey: ["cards"], enabled: false });
+  const [focusId, setFocusId] = useState<string>();
+  const listed = cardDetails
+    ? cards?.some(({ cardId }) => cardId === cardDetails.cardId)
+      ? cards.map((card) => (card.cardId === cardDetails.cardId ? cardDetails : card))
+      : [cardDetails]
+    : [];
+  const focused = listed.find(({ cardId }) => cardId === focusId) ?? cardDetails;
 
-  const { increase, limit, spent, pending, processing, period } = useCardLimit(cardDetails, !!cardDetails);
+  const { increase, limit, spent, pending, processing, period } = useCardLimit(focused, !!focused);
 
   const { address } = useAccount();
   const {
@@ -203,7 +216,7 @@ export default function Card() {
       try {
         const fetchSecrets = () =>
           queryClient.fetchQuery<CardSecrets>({
-            queryKey: ["card", "secrets", cardDetails?.cardId],
+            queryKey: ["card", "secrets", focused?.cardId],
             staleTime: 0,
             retry: false,
           });
@@ -309,7 +322,8 @@ export default function Card() {
     variables: optimisticCardStatus,
   } = useMutation({
     mutationKey: ["card", "status"],
-    mutationFn: setCardStatus,
+    mutationFn: ({ cardId, status }: { cardId: string; status: "ACTIVE" | "DELETED" | "FROZEN" }) =>
+      setCardStatus(status, cardId),
     meta: { toast: () => [t("An error occurred. Please try again later."), { duration: 1000 }] },
     onError: (error) => {
       reportError(error);
@@ -378,7 +392,10 @@ export default function Card() {
     },
   });
 
-  const displayStatus = isSettingCardStatus ? optimisticCardStatus : cardDetails?.status;
+  const displayStatus =
+    isSettingCardStatus && optimisticCardStatus.cardId === focused?.cardId
+      ? optimisticCardStatus.status
+      : focused?.status;
   return (
     <SafeView fullScreen tab backgroundColor="backgroundSoft">
       <View fullScreen backgroundColor="backgroundMild">
@@ -475,9 +492,15 @@ export default function Card() {
                   />
                 )}
                 <AnimatedView layout={LinearTransition} alignItems="center" gap="s4" width="100%">
-                  <ExaCard
+                  <CardCarousel
+                    cards={listed}
+                    selected={focused?.cardId}
                     revealing={isRevealing || isGeneratingCard || beginKYC.isPending}
                     frozen={displayStatus === "FROZEN"}
+                    locked={isSettingCardStatus}
+                    onSelect={({ cardId }) => {
+                      setFocusId(cardId);
+                    }}
                     onPress={() => {
                       if (isRevealBusy()) return;
                       if (isGeneratingCard) {
@@ -493,6 +516,44 @@ export default function Card() {
                       revealCard().catch(reportError);
                     }}
                   />
+                  {focused && (
+                    <XStack gap="s3" width="100%" justifyContent="center">
+                      <Action
+                        icon={CreditCard}
+                        label={t("Details")}
+                        onPress={() => {
+                          if (isRevealBusy()) return;
+                          selectionAsync().catch(reportError);
+                          revealCard().catch(reportError);
+                        }}
+                      />
+                      <Action
+                        icon={Snowflake}
+                        loading={isSettingCardStatus}
+                        label={displayStatus === "FROZEN" ? t("Unfreeze") : t("Freeze")}
+                        role="switch"
+                        aria-checked={displayStatus === "FROZEN"}
+                        aria-disabled={isFetchingCard || isSettingCardStatus}
+                        onPress={() => {
+                          if (isFetchingCard || queryClient.isMutating({ mutationKey: ["card", "status"] })) return;
+                          selectionAsync().catch(reportError);
+                          if (focused.status === "FROZEN") {
+                            changeCardStatus({ cardId: focused.cardId, status: "ACTIVE" });
+                            return;
+                          }
+                          setFreezeConfirmOpen(true);
+                        }}
+                      />
+                      <Action
+                        icon={Settings}
+                        label={t("Manage")}
+                        onPress={() => {
+                          selectionAsync().catch(reportError);
+                          setManageOpen(true);
+                        }}
+                      />
+                    </XStack>
+                  )}
                   <YStack
                     borderRadius="r3"
                     borderWidth={1}
@@ -500,70 +561,7 @@ export default function Card() {
                     width="100%"
                     paddingHorizontal="s4"
                   >
-                    <XStack
-                      alignItems="center"
-                      paddingVertical="s4"
-                      justifyContent="space-between"
-                      cursor="pointer"
-                      onPress={() => {
-                        if (isRevealBusy()) return;
-                        selectionAsync().catch(reportError);
-                        revealCard().catch(reportError);
-                      }}
-                    >
-                      <XStack gap="s3" justifyContent="flex-start" alignItems="center">
-                        <CreditCard size={24} color="interactiveBaseBrandDefault" fontWeight="bold" />
-                        <Text subHeadline color="uiNeutralPrimary">
-                          {t("Card details")}
-                        </Text>
-                      </XStack>
-                      <ChevronRight color="uiBrandSecondary" size={24} />
-                    </XStack>
-
-                    <Separator borderColor="borderNeutralSoft" />
-
-                    {cardDetails && (
-                      <>
-                        <XStack
-                          role="switch"
-                          aria-checked={displayStatus === "FROZEN"}
-                          aria-label={t("Freeze card")}
-                          aria-disabled={isFetchingCard || isSettingCardStatus}
-                          justifyContent="space-between"
-                          paddingVertical="s4"
-                          alignItems="center"
-                          cursor="pointer"
-                          onPress={() => {
-                            if (isFetchingCard || queryClient.isMutating({ mutationKey: ["card", "status"] })) return;
-                            selectionAsync().catch(reportError);
-                            if (cardDetails.status === "FROZEN") {
-                              changeCardStatus("ACTIVE");
-                              return;
-                            }
-                            setFreezeConfirmOpen(true);
-                          }}
-                        >
-                          <XStack alignItems="center" gap="s3">
-                            <Square size="s5">
-                              {isSettingCardStatus ? (
-                                <Spinner width="s5" color="interactiveBaseBrandDefault" alignSelf="flex-start" />
-                              ) : (
-                                <Snowflake size={24} color="interactiveBaseBrandDefault" fontWeight="bold" />
-                              )}
-                            </Square>
-                            <Text subHeadline color="uiNeutralPrimary">
-                              {t("Freeze card")}
-                            </Text>
-                          </XStack>
-                          <Switch checked={displayStatus === "FROZEN"}>
-                            <Switch.Thumb />
-                          </Switch>
-                        </XStack>
-                        <Separator borderColor="borderNeutralSoft" />
-                      </>
-                    )}
-
-                    {cardDetails && (
+                    {!cardDetails && (
                       <>
                         <XStack
                           alignItems="center"
@@ -571,18 +569,15 @@ export default function Card() {
                           justifyContent="space-between"
                           cursor="pointer"
                           onPress={() => {
+                            if (isRevealBusy()) return;
                             selectionAsync().catch(reportError);
-                            if (isOffboarded(cardError)) {
-                              setUnavailableShown(true);
-                              return;
-                            }
-                            setDisplayPIN(true);
+                            revealCard().catch(reportError);
                           }}
                         >
                           <XStack gap="s3" justifyContent="flex-start" alignItems="center">
-                            <Hash size={24} color="backgroundBrand" />
+                            <CreditCard size={24} color="interactiveBaseBrandDefault" fontWeight="bold" />
                             <Text subHeadline color="uiNeutralPrimary">
-                              {t("View PIN number")}
+                              {t("Card details")}
                             </Text>
                           </XStack>
                           <ChevronRight color="uiBrandSecondary" size={24} />
@@ -590,7 +585,6 @@ export default function Card() {
                         <Separator borderColor="borderNeutralSoft" />
                       </>
                     )}
-
                     <XStack
                       alignItems="center"
                       paddingVertical="s4"
@@ -678,6 +672,7 @@ export default function Card() {
           </View>
         </ScrollView>
         <CardDetails
+          card={focused}
           open={cardDetailsOpen ?? false}
           onClose={() => {
             queryClient.setQueryData(["card-details-open"], false);
@@ -700,6 +695,7 @@ export default function Card() {
           }}
         />
         <CardPIN
+          cardId={focused?.cardId}
           open={displayPIN}
           onClose={() => {
             setDisplayPIN(false);
@@ -732,15 +728,68 @@ export default function Card() {
             setVerificationFailureShown(false);
           }}
         />
-        <CardFreezeSheet
+        <ConfirmSheet
           open={freezeConfirmOpen}
+          title={t("Freeze your card?")}
+          description={t("Your card will be temporarily paused. You can unfreeze it anytime.")}
+          label={t("Freeze card")}
+          icon={Snowflake}
           onClose={() => {
             setFreezeConfirmOpen(false);
           }}
           onConfirm={() => {
             setFreezeConfirmOpen(false);
-            if (queryClient.isMutating({ mutationKey: ["card", "status"] })) return;
-            changeCardStatus("FROZEN");
+            if (!focused || queryClient.isMutating({ mutationKey: ["card", "status"] })) return;
+            changeCardStatus({ cardId: focused.cardId, status: "FROZEN" });
+          }}
+        />
+        <ManageSheet
+          open={manageOpen}
+          displayName={focused?.displayName}
+          lastFour={focused?.lastFour}
+          onClose={() => {
+            setManageOpen(false);
+          }}
+          onPIN={() => {
+            setManageOpen(false);
+            if (isOffboarded(cardError)) {
+              setUnavailableShown(true);
+              return;
+            }
+            setDisplayPIN(true);
+          }}
+          onDelete={() => {
+            setManageOpen(false);
+            setDeleteConfirmOpen(true);
+          }}
+        />
+        <ConfirmSheet
+          danger
+          open={deleteConfirmOpen}
+          title={t("Delete card?")}
+          description={
+            focused?.lastFour
+              ? t("This action can’t be undone. You are deleting card number •••• {{lastFour}}.", {
+                  lastFour: focused.lastFour,
+                })
+              : t("This action can’t be undone.")
+          }
+          label={t("Delete card")}
+          icon={Trash2}
+          onClose={() => {
+            setDeleteConfirmOpen(false);
+          }}
+          onConfirm={() => {
+            setDeleteConfirmOpen(false);
+            if (!focused || queryClient.isMutating({ mutationKey: ["card", "status"] })) return;
+            changeCardStatus(
+              { cardId: focused.cardId, status: "DELETED" },
+              {
+                onSuccess: () => {
+                  toast.success(t("Card deleted"), { duration: 1000 });
+                },
+              },
+            );
           }}
         />
         <Unavailable
@@ -766,5 +815,38 @@ export default function Card() {
         />
       </View>
     </SafeView>
+  );
+}
+
+function Action({
+  icon: Icon,
+  label,
+  ...properties
+}: {
+  "aria-checked"?: boolean;
+  "aria-disabled"?: boolean;
+  icon: typeof Settings;
+  label: string;
+  loading?: boolean;
+  onPress: () => void;
+  role?: "switch";
+}) {
+  return (
+    <Button.Column secondary flex={1} flexBasis={0} gap="s2" aria-label={label} {...properties}>
+      <Button
+        render="div"
+        accessible={false}
+        width="100%"
+        padding="s3_5"
+        justifyContent="center"
+        minHeight="auto"
+        aria-hidden
+      >
+        <Button.Icon>
+          <Icon />
+        </Button.Icon>
+      </Button>
+      <Button.Label color="uiNeutralPrimary">{label}</Button.Label>
+    </Button.Column>
   );
 }
