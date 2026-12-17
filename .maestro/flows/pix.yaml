@@ -67,6 +67,7 @@ env:
 - tapOn: { text: Send, enabled: true }
 - tapOn: { text: Bank transfers, enabled: true }
 - tapOn: Reals via PIX
+- runFlow: ../subflows/unverifiedPix.yaml
 - tapOn: TEST COMPANY
 - tapOn: "0.00"
 - inputText: "108"

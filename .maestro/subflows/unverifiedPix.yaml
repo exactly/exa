@@ -1,0 +1,37 @@
+appId: ${APP_ID ?? "app.exactly"}
+---
+- tapOn: Transfer to a new beneficiary
+- tapOn: Enter beneficiary's full name
+- inputText: Ana Lima
+- tapOn: Enter address
+- inputText: 1 Rua
+- pressKey: enter
+- tapOn: Enter city
+- inputText: Rio
+- pressKey: enter
+- swipe: { from: City, direction: UP }
+- tapOn: Select country
+- tapOn: Search
+- inputText: zil
+- pressKey: enter
+- tapOn: Brazil
+- tapOn: Continue
+- tapOn: Enter a key or paste a BR Code
+- inputText: ana@example.com
+- pressKey: enter
+- tapOn: Enter bank name
+- inputText: Bank
+- pressKey: enter
+- tapOn: Continue
+- tapOn: "0.00"
+- inputText: "5"
+- pressKey: enter
+- tapOn: { text: Continue, enabled: true }
+- assertVisible: Name not confirmed by the bank yet
+- runFlow: { file: tapAria.yaml, env: { aria: Back } }
+- assertVisible: How much do you want to send?
+- runFlow: { file: tapAria.yaml, env: { aria: Back } }
+- assertVisible: Beneficiary's account details
+- runFlow: { file: tapAria.yaml, env: { aria: Back } }
+- assertVisible: Enter beneficiary's details
+- runFlow: { file: tapAria.yaml, env: { aria: Back } }
