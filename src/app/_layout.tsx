@@ -253,6 +253,20 @@ init({
     }
     return event;
   },
+  beforeSendSpan: (span) => ({
+    ...span,
+    description: span.description && filterDestination(span.description),
+    data: Object.fromEntries(
+      Object.entries(span.data).map(([key, value]) => [
+        key,
+        typeof value === "string" ? filterDestination(value) : value,
+      ]),
+    ),
+  }),
+  beforeBreadcrumb: (breadcrumb) =>
+    typeof breadcrumb.data?.url === "string"
+      ? { ...breadcrumb, data: { ...breadcrumb.data, url: filterDestination(breadcrumb.data.url) } }
+      : breadcrumb,
   spotlight: (__DEV__ || e2e) && (!local || !!process.env.EXPO_PUBLIC_SENTRY_DSN),
 });
 const useServerFonts = isServer ? useFonts : () => undefined; // eslint-disable-line @eslint-react/no-unnecessary-use-prefix -- ssr conditional
@@ -476,4 +490,8 @@ function Navigator() {
       <WalletSwitchSheet />
     </>
   );
+}
+
+function filterDestination(value: string) {
+  return value.replaceAll(/([?&]key=)[^&#]*/g, "$1[Filtered]");
 }
