@@ -64,6 +64,7 @@ import {
   exchanges,
   extend,
   findOperation,
+  isVirtual,
   networks,
   noFunds,
   offramp,
@@ -78,6 +79,8 @@ import {
   transfer,
   UserOnboardingTasks,
   userStatuses,
+  virtualAccountId,
+  virtualAccountStatuses,
   withdrawable,
   withdrawStatuses,
 } from "../utils/ramps/manteca";
@@ -151,6 +154,19 @@ const Payload = variant("event", [
     ),
   }),
   object({ event: literal("USER_STATUS_UPDATE"), data: unknown() }),
+  object({
+    event: literal("USER_WALLET_STATUS_UPDATE"),
+    data: pipe(
+      object({
+        id: string(),
+        externalId: optional(string()),
+        exchange: string(),
+        status: string(),
+        platformStatus: optional(object({ WALLET: optional(string()) })),
+      }),
+      transform((user) => ({ ...user, userExternalId: user.externalId })),
+    ),
+  }),
   object({
     event: literal("WITHDRAW_STATUS_UPDATE"),
     data: object({
@@ -302,7 +318,10 @@ const Payload = variant("event", [
     }),
   }),
   object({ event: literal("VIRTUAL_ACCOUNT_DEPOSIT_DETECTED"), data: unknown() }),
-  object({ event: literal("VIRTUAL_ACCOUNT_STATUS_UPDATE"), data: unknown() }),
+  object({
+    event: literal("VIRTUAL_ACCOUNT_STATUS_UPDATE"),
+    data: object({ externalId: nullish(string()), status: string() }),
+  }),
   object({ event: literal("VIRTUAL_ACCOUNT_WITHDRAW_STATUS"), data: unknown() }),
   object({
     event: literal("VIRTUAL_ACCOUNT_TRANSFER_STATUS"),
@@ -590,11 +609,38 @@ export default function hook({
         return c.json({ code: "ok" }, 200);
       }
 
-      if (
-        payload.event === "VIRTUAL_ACCOUNT_DEPOSIT_DETECTED" ||
-        payload.event === "VIRTUAL_ACCOUNT_STATUS_UPDATE" ||
-        payload.event === "VIRTUAL_ACCOUNT_WITHDRAW_STATUS"
-      ) {
+      if (payload.event === "VIRTUAL_ACCOUNT_DEPOSIT_DETECTED" || payload.event === "VIRTUAL_ACCOUNT_WITHDRAW_STATUS") {
+        return c.json({ code: "ok" }, 200);
+      }
+
+      if (payload.event === "VIRTUAL_ACCOUNT_STATUS_UPDATE") {
+        const { externalId, status } = payload.data;
+        if (!externalId) return c.json({ code: "ok" }, 200);
+        const [id = "", currency = ""] = externalId.split("-");
+        const owner = safeParse(Address, `0x${id}`);
+        if (!owner.success || !isVirtual(currency)) {
+          captureException(new Error("unknown virtual account"), {
+            level: "warning",
+            contexts: { details: { externalId, status } },
+          });
+          return c.json({ code: "unknown virtual account" }, 200);
+        }
+        setUser({ id: owner.output });
+        switch (classify("virtual account", virtualAccountStatuses, status, "UNKNOWN")) {
+          case "ACTIVE":
+            activated(owner.output, externalId);
+            break;
+          case "FAILED":
+          case "INACTIVE":
+            captureEvent({
+              message: "MantecaVirtualAccountUnavailable",
+              level: "error",
+              tags: { status },
+              contexts: { details: { currency } },
+            });
+            break;
+        }
+        emit(redis, owner.output, "ramp");
         return c.json({ code: "ok" }, 200);
       }
 
@@ -1226,7 +1272,10 @@ export default function hook({
         return c.json({ code: "ok" }, 200);
       }
 
-      if (payload.event === "USER_CRIPTO_STATUS_UPDATE" && payload.data.userExternalId === undefined) {
+      if (
+        (payload.event === "USER_CRIPTO_STATUS_UPDATE" || payload.event === "USER_WALLET_STATUS_UPDATE") &&
+        payload.data.userExternalId === undefined
+      ) {
         captureException(new Error("invalid account address"), {
           level: "error",
           contexts: { details: { event: payload.event, ...payload.data } },
@@ -1438,6 +1487,23 @@ export default function hook({
             });
           }
           return c.json({ code: "ok" }, 200);
+        case "USER_WALLET_STATUS_UPDATE": {
+          const { exchange, platformStatus, status } = payload.data;
+          if (classify("wallet platform", userStatuses, platformStatus?.WALLET ?? status, "UNKNOWN") !== "ACTIVE") {
+            return c.json({ code: "ok" }, 200);
+          }
+          const known = classify("exchange", exchanges, exchange, "UNKNOWN");
+          if (known === "UNKNOWN") return c.json({ code: "ok" }, 200);
+          for (const currency of currenciesByExchange[known].filter(isVirtual)) {
+            const virtual = await manteca.assignVirtualAccount(account, currency).catch((error: unknown) => {
+              if (!(error instanceof Error && error.message === "owner conflict")) throw error;
+              captureException(error, { level: "error", contexts: { details: { currency } } });
+            });
+            if (virtual?.status === "ACTIVE") activated(account, virtualAccountId(account, currency));
+          }
+          emit(redis, account, "ramp");
+          return c.json({ code: "ok" }, 200);
+        }
         case "USER_ONBOARDING_UPDATE":
         case "USER_CRIPTO_STATUS_UPDATE": {
           if (payload.event === "USER_ONBOARDING_UPDATE") {
@@ -1472,7 +1538,7 @@ export default function hook({
             properties: { provider: "manteca", source: credential.source },
           });
           const exchange = classify("exchange", exchanges, user.exchange, "UNKNOWN");
-          if (exchange !== "UNKNOWN" && currenciesByExchange[exchange].length > 0) {
+          if (exchange !== "UNKNOWN" && currenciesByExchange[exchange].some((currency) => !isVirtual(currency))) {
             onesignal
               .sendPushNotification({
                 userId: credential.account,
@@ -1488,6 +1554,17 @@ export default function hook({
     },
   );
   return { app, ready: Promise.resolve() };
+
+  function activated(owner: Address, externalId: string) {
+    onesignal
+      .sendPushNotification({
+        userId: owner,
+        headings: t("Fiat onramp activated"),
+        contents: t("Your fiat onramp account has been activated"),
+        idempotencyKey: v5(`https://exact.ly/manteca-account/${externalId}/active`, v5.URL),
+      })
+      .catch((error: unknown) => captureException(error, { level: "error" }));
+  }
 
   function paying(c: object) {
     return Promise.resolve(checks.get(c)).then(
