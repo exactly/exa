@@ -7,12 +7,14 @@ appId: ${APP_ID ?? "app.exactly"}
 - runScript: { file: ../dist/downgradePlugin.js, env: { account: "${output.account}" } }
 - runScript: { file: ../dist/installPlugin.js, env: { account: "${output.account}" } }
 - runFlow: { file: tapAria.yaml, env: { aria: Card } }
+- assertVisible: My Exa Card
 - assertVisible: Upgrade account now
 - runFlow: { file: tapAria.yaml, env: { aria: Home } }
 - runFlow:
     file: send.yaml
     env: { asset: USDC, network: Anvil, to: "0x000000000000000000000000000000000000dEaD", amount: "${max ? 'max' : '69'}" }
 - runFlow: { file: tapAria.yaml, env: { aria: Card } }
+- assertVisible: My Exa Card
 - tapOn: Upgrade account now
 - runFlow: sign.yaml
 - runScript: { file: ../dist/awaitUpgrade.js, env: { account: "${output.account}" } }
