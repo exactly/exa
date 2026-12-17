@@ -4,8 +4,10 @@ import { AppState } from "react-native";
 import { useIsFetching } from "@tanstack/react-query";
 
 import queryClient from "./queryClient";
+import useWalletMismatch from "./useWalletMismatch";
 
 export default function useConceal(open: boolean, onClose: () => void) {
+  const { mismatch } = useWalletMismatch();
   const signing = useIsFetching({ queryKey: ["auth"] }) > 0;
   const conceal = useEffectEvent(() => {
     onClose();
@@ -14,6 +16,10 @@ export default function useConceal(open: boolean, onClose: () => void) {
   });
   useEffect(() => {
     if (!open) return;
+    if (mismatch) {
+      conceal();
+      return;
+    }
     if (signing) return;
     if (
       AppState.currentState === "background" &&
@@ -30,5 +36,5 @@ export default function useConceal(open: boolean, onClose: () => void) {
     return () => {
       subscription.remove();
     };
-  }, [open, signing]);
+  }, [open, mismatch, signing]);
 }
