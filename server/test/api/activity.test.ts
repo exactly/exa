@@ -3071,6 +3071,41 @@ describe.concurrent("authenticated", () => {
     });
   });
 
+  describe("stablecoin prices", { concurrent: false }, () => {
+    it("values stablecoin sends at one dollar and repays at the market price", async () => {
+      const readContract = publicClient.readContract.bind(publicClient);
+      vi.spyOn(publicClient, "readContract").mockImplementation((async (
+        parameters: Parameters<typeof readContract>[0],
+      ) => {
+        const result: unknown = await readContract(parameters);
+        return parameters.functionName === "markets" && Array.isArray(result)
+          ? (result as { symbol: string; usdPrice: bigint }[]).map((market) =>
+              market.symbol === "USDC" ? { ...market, usdPrice: parseEther("0.98") } : market,
+            )
+          : result;
+      }) as typeof publicClient.readContract);
+
+      const items = await Promise.all(
+        (["received", "sent", "repay"] as const).map(async (include) => {
+          const response = await appClient.index.$get(
+            { query: { include } },
+            { headers: { "test-credential-id": "bob" } },
+          );
+          expect(response.status).toBe(200);
+          return (await response.json()) as { amount: number; currency: string; type: string; usdAmount: number }[];
+        }),
+      ).then((lists) => lists.flat().filter(({ currency }) => currency === "USDC"));
+
+      const repays = items.filter(({ type }) => type === "repay");
+      const moved = items.filter(({ type }) => type === "received" || type === "sent");
+      expect(repays.length).toBeGreaterThan(0);
+      expect(moved.some(({ type }) => type === "received")).toBe(true);
+      expect(moved.some(({ type }) => type === "sent")).toBe(true);
+      for (const { amount, usdAmount } of moved) expect(usdAmount).toBeCloseTo(amount);
+      for (const { amount, usdAmount } of repays) expect(usdAmount).toBeCloseTo(amount * 0.98);
+    });
+  });
+
   describe("swapped", { concurrent: false }, () => {
     it("returns weth withdraws executed after weth swaps in the same batch", async () => {
       const { returns } = JSON.parse(
