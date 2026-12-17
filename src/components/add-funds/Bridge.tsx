@@ -567,7 +567,7 @@ export default function Bridge() {
       );
     },
     enabled: bridgeQuoteEnabled,
-    refetchInterval: 15_000,
+    refetchInterval: ({ state }) => (state.data === null ? false : 15_000),
     meta: { warnError: () => true },
   });
 

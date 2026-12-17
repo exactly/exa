@@ -342,7 +342,8 @@ export default function Confirm() {
       !!receiver &&
       !blocked &&
       !unverified,
-    refetchInterval: ({ state }) => (state.error && classify(state.error) !== "quote" ? false : quoteValidity / 3),
+    refetchInterval: ({ state }) =>
+      state.data === null || (state.error && classify(state.error) !== "quote") ? false : quoteValidity / 3,
     retry: false,
     meta: { dropError: () => true },
   });

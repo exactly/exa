@@ -570,7 +570,8 @@ export default function Swaps() {
       }
     },
     enabled: enableSimulations && !tokenModalOpen && !!account && !!fromToken && !!toToken && !!fromAmount,
-    refetchInterval: ({ state }) => (state.error && classify(state.error) !== "quote" ? false : 20_000),
+    refetchInterval: ({ state }) =>
+      state.data === null || (state.error && classify(state.error) !== "quote") ? false : 20_000,
     retry: false,
     staleTime: 10_000,
     meta: { dropError: () => true },
