@@ -574,7 +574,8 @@ export default async function createAccountClient({ credentialId, factory, x, y,
               if (sent) return sent;
             }
             const operation = suffix ? concatHex([await account.encodeBatchExecute(uo), suffix]) : uo;
-            const overrides = nonceKey === undefined ? undefined : { nonce: nonceKey << 64n };
+            const overrides =
+              nonceKey === undefined ? undefined : { nonce: nonceKey << 64n, callGasLimit: { multiplier: 1.2 } };
             if (deadline === undefined) {
               const { hash } = await client.sendUserOperation({ uo: operation, overrides });
               return { id: concat([hash, numberToHex(chain.id, { size: 32 }), UO_MAGIC_ID]) };
@@ -645,7 +646,11 @@ export default async function createAccountClient({ credentialId, factory, x, y,
                 chainId: numberToHex(targetChainId),
                 data: await client.buildUserOperation({
                   uo: dataSuffix ? concatHex([await account.encodeBatchExecute(uo), dataSuffix]) : uo,
-                  overrides: { nonce: hexToBigInt(capabilities.nonceKey) << 64n, maxFeePerGas: { multiplier: 2 } },
+                  overrides: {
+                    nonce: hexToBigInt(capabilities.nonceKey) << 64n,
+                    maxFeePerGas: { multiplier: 2 },
+                    callGasLimit: { multiplier: 1.2 },
+                  },
                 }),
                 type: "user-operation-v060",
               };
