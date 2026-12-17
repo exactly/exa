@@ -662,7 +662,7 @@ export function classify(error: unknown) {
       };
       status?: number;
     };
-    if (message === nativeFeeRoute) return "route";
+    if (message === nativeFeeRoute || (message !== undefined && routeMismatches.has(message))) return "route";
     if (responseBody?.code === 1002) {
       const { failed, filteredOut } = responseBody.errors ?? {};
       return failed?.some(({ subpaths }) =>
@@ -1088,6 +1088,13 @@ const QuoteEstimate = object({
   ),
   gasCosts: optional(array(object({ amount: pipe(string(), digits()), amountUSD: pipe(string(), decimal()) }))),
 });
+
+const routeMismatches = new Set([
+  "approval address mismatch",
+  "route target mismatch",
+  "route amount mismatch",
+  "route value mismatch",
+]);
 
 const nonzeroApprovals = new Set<Address>(["0xB8c77482e45F1F44dE1745F52C74426C631bDD52"]);
 

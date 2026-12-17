@@ -32,7 +32,7 @@ import { balancesOptions, getRoute, getRouteFrom, quoteValidity, RouteMismatchEr
 import { network } from "../../utils/networkOptions";
 import paidFee from "../../utils/paidFee";
 import { format } from "../../utils/precision";
-import queryClient from "../../utils/queryClient";
+import queryClient, { retry } from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import useAccount from "../../utils/useAccount";
 import useAsset from "../../utils/useAsset";
@@ -229,7 +229,8 @@ export default function Repay() {
       enableSimulations &&
       (externalAsset ? !!externalAssetAvailable : !!repayMarketAvailable) &&
       (mode === "crossRepay" || mode === "external"),
-    refetchInterval: 20_000,
+    retry: (failureCount, error) => !(error instanceof RouteMismatchError) && retry(failureCount, error),
+    refetchInterval: ({ state }) => (state.error instanceof RouteMismatchError ? false : 20_000),
     placeholderData: keepPreviousData,
     meta: { dropError: (error) => error instanceof RouteMismatchError },
   });

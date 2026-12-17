@@ -131,15 +131,17 @@ const queryClient = new (class extends QueryClient {
     queries: {
       networkMode: "always",
       refetchOnReconnect: true,
-      retry: (failureCount, error) => {
-        if (classifyError(error).network !== undefined && !(error instanceof NetworkError)) ping().catch(reportError);
-        return failureCount < 3 && onlineManager.isOnline();
-      },
+      retry,
       queryKeyHashFn: hashFn,
       structuralSharing,
     },
   },
 });
+
+export function retry(failureCount: number, error: Error) {
+  if (classifyError(error).network !== undefined && !(error instanceof NetworkError)) ping().catch(reportError);
+  return failureCount < 3 && onlineManager.isOnline();
+}
 
 export const hydrated =
   typeof window === "undefined"
