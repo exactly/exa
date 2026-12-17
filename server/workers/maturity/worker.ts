@@ -6,6 +6,7 @@ import {
   spanToBaggageHeader,
   spanToTraceHeader,
   startSpan,
+  withIsolationScope,
 } from "@sentry/node";
 import { Queue, Worker, type Job } from "bullmq";
 import { v5 } from "uuid";
@@ -119,9 +120,11 @@ function processJob<T extends { sentryBaggage?: string; sentryTrace?: string }, 
       ),
     );
   }
-  return job.data.sentryTrace || job.data.sentryBaggage
-    ? continueTrace({ sentryTrace: job.data.sentryTrace, baggage: job.data.sentryBaggage }, callback)
-    : callback();
+  return withIsolationScope(() =>
+    job.data.sentryTrace || job.data.sentryBaggage
+      ? continueTrace({ sentryTrace: job.data.sentryTrace, baggage: job.data.sentryBaggage }, callback)
+      : callback(),
+  );
 }
 
 function createWorker({

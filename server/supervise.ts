@@ -109,7 +109,7 @@ export function disabled() {
       pipe(
         optional(string(), ""),
         transform((value) => value.split(",").filter(Boolean)),
-        array(picklist(["business", "pax"], "unknown module")),
+        array(picklist(["business", "maturity", "pax"], "unknown module")),
       ),
       env.DISABLED_MODULES,
     ),
