@@ -77,7 +77,7 @@ export default function useBusiness(poll = false) {
     tosLink:
       providers.data?.bridge.status === "NOT_STARTED" &&
       "tosLink" in providers.data.bridge &&
-      providers.data.bridge.tosLink.startsWith("https://")
+      providers.data.bridge.tosLink?.startsWith("https://")
         ? providers.data.bridge.tosLink
         : undefined,
     kycLink:

@@ -103,9 +103,9 @@ export default function AddFunds() {
     (providers.bridge.status === "CONTACT_SUPPORT" ||
       Object.values(providers).some(
         (p) =>
-          p.onramp.currencies.some((item) => typeof item === "string") ||
-          ("kycCurrencies" in p && !!p.kycCurrencies?.onramp.length) ||
-          ("reviewCurrencies" in p && !!p.reviewCurrencies?.onramp.length),
+          p.on.currencies.some((item) => typeof item === "string") ||
+          ("kycCurrencies" in p && !!p.kycCurrencies?.on?.length) ||
+          ("reviewCurrencies" in p && !!p.reviewCurrencies?.on?.length),
       ));
   if (type === "crypto") return <Redirect href="/add-funds/assets" />;
   return (
@@ -215,10 +215,9 @@ export default function AddFunds() {
                       </YStack>
                     );
                   }
-                  const fiatCurrencies = provider.onramp.currencies.filter((item) => typeof item === "string");
-                  const kycCurrencies = "kycCurrencies" in provider ? (provider.kycCurrencies?.onramp ?? []) : [];
-                  const reviewCurrencies =
-                    "reviewCurrencies" in provider ? (provider.reviewCurrencies?.onramp ?? []) : [];
+                  const fiatCurrencies = provider.on.currencies.filter((item) => typeof item === "string");
+                  const kycCurrencies = "kycCurrencies" in provider ? (provider.kycCurrencies?.on ?? []) : [];
+                  const reviewCurrencies = "reviewCurrencies" in provider ? (provider.reviewCurrencies?.on ?? []) : [];
                   if (fiatCurrencies.length === 0 && kycCurrencies.length === 0 && reviewCurrencies.length === 0) {
                     return null;
                   }
