@@ -11,15 +11,6 @@ appId: ${APP_ID ?? "app.exactly"}
 - tapOn: Freeze card
 - assertVisible: Freeze your card?
 - tapOn: Cancel
-- tapOn: View PIN number
-- tapOn: Hide PIN
-- assertVisible: { text: '\*', above: Show PIN }
-- tapOn: Show PIN
-- assertVisible: { text: '\d', above: Hide PIN }
-- tapOn: Close
-- tapOn: Weekly spending limit
-- tapOn: Close
-- assertNotVisible: Spending limits
 - runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Hide sensitive } }
 - runFlow:
     when: { true: "${maestro.platform != 'web'}" }
@@ -42,6 +33,16 @@ appId: ${APP_ID ?? "app.exactly"}
       - assertVisible:
           text: \$[\s\d,.\xa0]+
           above: Available balance
+- runFlow: { file: scrollTo.yaml, env: { element: View PIN number, center: true } }
+- tapOn: View PIN number
+- tapOn: Hide PIN
+- assertVisible: { text: '\*', above: Show PIN }
+- tapOn: Show PIN
+- assertVisible: { text: '\d', above: Hide PIN }
+- tapOn: Close
+- tapOn: Weekly spending limit
+- tapOn: Close
+- assertNotVisible: Spending limits
 - tapOn: Freeze card
 - tapOn: { text: Freeze card, below: "Freeze your card?" }
 - assertNotVisible: "Freeze your card?"
