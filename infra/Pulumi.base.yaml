@@ -9,3 +9,5 @@ config:
   exa:pandaSources: [34.59.253.55, 34.67.3.60, 35.202.8.202]
   exa:personaMinimum: 1
   exa:pokeMinimum: 1
+  exa:valkey: production
+  exa:valkeyStandby: true
