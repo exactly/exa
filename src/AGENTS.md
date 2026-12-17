@@ -39,7 +39,7 @@
 
 ## transactions
 
-- **owner calls**: every call the owner's wallet sends itself goes through `sendOwnerCalls` (`src/utils/accountClient.ts`). it tries `wallet_sendCalls` and, only with `experimental_fallback`, falls back to one transaction per call, each after the previous one succeeded. it never sends again after a failed send (a lost response can hide a broadcast) and appends only the `dataSuffix` a call brings: a `dataSuffix` capability is dropped on fallback.
+- **owner calls**: every call the owner's wallet sends itself goes through `sendOwnerCalls` (`src/utils/accountClient.ts`). it tries `wallet_sendCalls` and, only with `experimental_fallback`, falls back to one transaction per call, each after the previous one succeeded. it never signs or sends a new transaction after a failed send (a lost response can hide a broadcast): when the wallet's node doesn't answer, it rebroadcasts the same signed bytes through the app's node, and it returns the hash when that node accepts them or either node knows it. it appends only the `dataSuffix` a call brings: a `dataSuffix` capability is dropped on fallback.
 
 ## styling (tamagui)
 

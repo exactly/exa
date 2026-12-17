@@ -43,6 +43,7 @@ import {
   getCallsStatus,
   getConnection,
   getConnectorClient,
+  getPublicClient,
   sendCalls,
   sendTransaction,
   signMessage,
@@ -60,16 +61,25 @@ import {
   encodeFunctionData,
   encodePacked,
   erc20Abi,
+  FeeCapTooHighError,
+  FeeCapTooLowError,
   getAddress,
   hashMessage,
   hexToBigInt,
   hexToBytes,
   hexToNumber,
   HttpRequestError,
+  InsufficientFundsError,
+  InternalRpcError,
+  IntrinsicGasTooHighError,
+  IntrinsicGasTooLowError,
   isHex,
+  keccak256,
   maxUint256,
   MethodNotFoundRpcError,
   MethodNotSupportedRpcError,
+  NonceMaxValueError,
+  NonceTooHighError,
   numberToHex,
   parseTransaction,
   RpcRequestError,
@@ -78,10 +88,14 @@ import {
   sliceHex,
   stringToHex,
   TimeoutError,
+  TipAboveFeeCapError,
+  TransactionTypeNotSupportedError,
   trim,
   UnknownRpcError,
   UnsupportedChainIdError,
   UnsupportedProviderMethodError,
+  withRetry,
+  withTimeout,
   zeroAddress,
   type Address,
   type Call,
@@ -96,6 +110,7 @@ import {
   sendRawTransaction,
   signTransaction,
   getCallsStatus as viemGetCallsStatus,
+  getTransaction as viemGetTransaction,
   sendCalls as viemSendCalls,
 } from "viem/actions";
 import { getBytecodeQueryOptions, hashFn } from "wagmi/query";
@@ -1081,7 +1096,66 @@ export async function sendOwnerCalls({ chainId = chain.id, experimental_fallback
           const { r, s, v, ...transaction } = parseTransaction(signed); // eslint-disable-line @typescript-eslint/no-deprecated -- legacy transactions sign with v
           if (r && s && v !== undefined) serializedTransaction = serializeTransaction(transaction, { r, s, v });
         } catch {} // eslint-disable-line no-empty -- chain specific transaction types go out as the wallet signed them
-        return sendRawTransaction(client, { serializedTransaction });
+        return sendRawTransaction(client, { serializedTransaction }).catch(async (error: unknown) => {
+          if (classifyError(error).walletRejected) throw error;
+          if (
+            error instanceof BaseError &&
+            (error.walk(
+              (cause) =>
+                cause instanceof MethodNotFoundRpcError ||
+                cause instanceof MethodNotSupportedRpcError ||
+                cause instanceof UnsupportedProviderMethodError,
+            ) ||
+              [
+                FeeCapTooHighError,
+                FeeCapTooLowError,
+                InsufficientFundsError,
+                IntrinsicGasTooHighError,
+                IntrinsicGasTooLowError,
+                NonceMaxValueError,
+                NonceTooHighError,
+                TipAboveFeeCapError,
+                TransactionTypeNotSupportedError,
+              ].some(({ nodeMessage }) => nodeMessage.test(error.message.toLowerCase())))
+          ) {
+            throw error;
+          }
+          const sent = keccak256(serializedTransaction);
+          const node = getPublicClient(ownerConfig, { chainId });
+          if (
+            !node ||
+            (!(
+              (!(error instanceof BaseError) ||
+                !!error.walk(
+                  (cause) =>
+                    cause instanceof HttpRequestError ||
+                    cause instanceof TimeoutError ||
+                    cause instanceof UnknownRpcError ||
+                    cause instanceof InternalRpcError,
+                )) &&
+              (await sendRawTransaction(node, { serializedTransaction }).then(
+                () => true,
+                () => false,
+              ))
+            ) &&
+              !(await withRetry(
+                async () => {
+                  const [wallet, known] = await Promise.allSettled([
+                    withTimeout(() => viemGetTransaction(client, { hash: sent }), { timeout: 5000 }),
+                    withTimeout(() => viemGetTransaction(node, { hash: sent }), { timeout: 5000 }),
+                  ]);
+                  if (wallet.status === "rejected" && known.status === "rejected") throw known.reason;
+                },
+                { retryCount: 4, delay: ({ count }) => 1000 * 2 ** count },
+              ).then(
+                () => true,
+                () => false,
+              )))
+          ) {
+            throw error;
+          }
+          return sent;
+        });
       },
       (error: unknown) => {
         if (classifyError(error).walletRejected) throw error;
