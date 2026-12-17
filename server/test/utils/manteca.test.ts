@@ -1157,19 +1157,21 @@ describe("manteca utils", () => {
     });
 
     it("returns CONTACT_SUPPORT when user has failed required tasks", async () => {
-      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-        mockFetchResponse({
-          ...mockOnboardingUser,
-          onboarding: {
-            EMAIL_VALIDATION: { required: true, status: "COMPLETED" },
-            IDENTITY_VALIDATION: { required: true, status: "FAILED", rejectionReason: "document unreadable" },
-          },
-        }),
-      );
+      const onboarding = {
+        EMAIL_VALIDATION: { required: true, status: "COMPLETED" },
+        IDENTITY_VALIDATION: { required: true, status: "FAILED", rejectionReason: "document unreadable" },
+      };
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchResponse({ ...mockOnboardingUser, onboarding }));
 
-      const result = await manteca.getProvider(account, "AR");
-
-      expect(result.status).toBe("CONTACT_SUPPORT");
+      await expect(manteca.getProvider(account, "AR")).resolves.toStrictEqual({
+        onramp: { currencies: ["ARS", "USD"] },
+        status: "CONTACT_SUPPORT",
+      });
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("manteca onboarding failed"), {
+        level: "warning",
+        fingerprint: ["{{ default }}", "manteca onboarding failed"],
+        contexts: { onboarding },
+      });
     });
 
     it("prioritizes CONTACT_SUPPORT over pending required tasks", async () => {
@@ -1186,6 +1188,16 @@ describe("manteca utils", () => {
       const result = await manteca.getProvider(account, "AR");
 
       expect(result.status).toBe("CONTACT_SUPPORT");
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("manteca onboarding failed"), {
+        level: "warning",
+        fingerprint: ["{{ default }}", "manteca onboarding failed"],
+        contexts: {
+          onboarding: {
+            TYC_ACCEPTANCE: { required: true, status: "PENDING" },
+            IDENTITY_VALIDATION: { required: true, status: "FAILED" },
+          },
+        },
+      });
     });
 
     it("ignores failed tasks that are not required", async () => {
@@ -1202,6 +1214,7 @@ describe("manteca utils", () => {
       const result = await manteca.getProvider(account, "AR");
 
       expect(result.status).toBe("ONBOARDING");
+      expect(captureException).not.toHaveBeenCalled();
     });
 
     it("returns ONBOARDING when user has no pending required tasks", async () => {
@@ -1255,9 +1268,9 @@ describe("manteca utils", () => {
         onramp: { currencies: ["ARS", "USD"] },
         status: "NOT_STARTED",
       });
-      expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("has pending tasks"), {
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("manteca onboarding incomplete"), {
         level: "warning",
-        fingerprint: ["{{ default }}", "has pending tasks"],
+        fingerprint: ["{{ default }}", "manteca onboarding incomplete"],
         contexts: { onboarding },
       });
     });
@@ -1278,9 +1291,9 @@ describe("manteca utils", () => {
         onramp: { currencies: ["ARS", "USD"] },
         status: "CONTACT_SUPPORT",
       });
-      expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("has expired tasks"), {
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("manteca onboarding expired"), {
         level: "warning",
-        fingerprint: ["{{ default }}", "has expired tasks"],
+        fingerprint: ["{{ default }}", "manteca onboarding expired"],
         contexts: { onboarding },
       });
     });
@@ -1314,9 +1327,9 @@ describe("manteca utils", () => {
         onramp: { currencies: ["ARS", "USD"] },
         status: "CONTACT_SUPPORT",
       });
-      expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("has pending documentation"), {
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("manteca documentation pending"), {
         level: "warning",
-        fingerprint: ["{{ default }}", "has pending documentation"],
+        fingerprint: ["{{ default }}", "manteca documentation pending"],
         contexts: { onboarding },
       });
     });
@@ -1381,9 +1394,9 @@ describe("manteca utils", () => {
         onramp: { currencies: ["ARS", "USD"] },
         status: "ONBOARDING",
       });
-      expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("has waiting tasks"), {
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("manteca onboarding stuck"), {
         level: "warning",
-        fingerprint: ["{{ default }}", "has waiting tasks"],
+        fingerprint: ["{{ default }}", "manteca onboarding stuck"],
         contexts: { onboarding },
       });
     });

@@ -423,9 +423,9 @@ export default function manteca(key: string, url: string) {
     }
     const hasFailedTasks = tasks.some((task) => task.required && task.status === "FAILED");
     if (hasFailedTasks) {
-      captureException(new Error("has failed tasks"), {
+      captureException(new Error("manteca onboarding failed"), {
         level: "warning",
-        fingerprint: ["{{ default }}", "has failed tasks"],
+        fingerprint: ["{{ default }}", "manteca onboarding failed"],
         contexts: { onboarding: mantecaUser.onboarding },
       });
       return { onramp: { currencies }, status: "CONTACT_SUPPORT" as const };
@@ -434,9 +434,9 @@ export default function manteca(key: string, url: string) {
       typeof UserOnboardingTasks
     >)[]);
     if (tasks.some((task) => task.required && task.status === "EXPIRED" && !repeatable.has(task.step))) {
-      captureException(new Error("has expired tasks"), {
+      captureException(new Error("manteca onboarding expired"), {
         level: "warning",
-        fingerprint: ["{{ default }}", "has expired tasks"],
+        fingerprint: ["{{ default }}", "manteca onboarding expired"],
         contexts: { onboarding: mantecaUser.onboarding },
       });
       return { onramp: { currencies }, status: "CONTACT_SUPPORT" as const };
@@ -446,9 +446,9 @@ export default function manteca(key: string, url: string) {
       "PEP_DOCUMENTATION_VALIDATION",
     ] satisfies (keyof InferOutput<typeof UserOnboardingTasks>)[]);
     if (tasks.some((task) => task.required && task.status === "PENDING" && documentation.has(task.step))) {
-      captureException(new Error("has pending documentation"), {
+      captureException(new Error("manteca documentation pending"), {
         level: "warning",
-        fingerprint: ["{{ default }}", "has pending documentation"],
+        fingerprint: ["{{ default }}", "manteca documentation pending"],
         contexts: { onboarding: mantecaUser.onboarding },
       });
       return { onramp: { currencies }, status: "CONTACT_SUPPORT" as const };
@@ -457,9 +457,9 @@ export default function manteca(key: string, url: string) {
       (task) => task.required && (task.status === "PENDING" || task.status === "EXPIRED") && repeatable.has(task.step),
     );
     if (hasPendingTasks) {
-      captureException(new Error("has pending tasks"), {
+      captureException(new Error("manteca onboarding incomplete"), {
         level: "warning",
-        fingerprint: ["{{ default }}", "has pending tasks"],
+        fingerprint: ["{{ default }}", "manteca onboarding incomplete"],
         contexts: { onboarding: mantecaUser.onboarding },
       });
       return { onramp: { currencies }, status: "NOT_STARTED" as const };
@@ -468,9 +468,9 @@ export default function manteca(key: string, url: string) {
       !tasks.some((task) => task.status === "IN_PROGRESS") &&
       tasks.some((task) => task.required && task.status === "PENDING")
     ) {
-      captureException(new Error("has waiting tasks"), {
+      captureException(new Error("manteca onboarding stuck"), {
         level: "warning",
-        fingerprint: ["{{ default }}", "has waiting tasks"],
+        fingerprint: ["{{ default }}", "manteca onboarding stuck"],
         contexts: { onboarding: mantecaUser.onboarding },
       });
     }
