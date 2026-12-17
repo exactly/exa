@@ -1,7 +1,7 @@
 export default define({
   common: ["sentry-dsn"],
   crema: ["redis-address", "redis-password", "redis-username"],
-  features: ["business", "pax"],
+  features: ["business", "maturity", "pax"],
   services: {
     api: {
       concurrency: 1000,

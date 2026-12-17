@@ -5,6 +5,6 @@ config:
   exa:apiMinimum: 1
   exa:appOrigins: https://business.exactly.app
   exa:blockMinimum: 1
-  exa:disabled: [bridge, chat, manteca, panda, pax, pay]
+  exa:disabled: [bridge, chat, manteca, maturity, panda, pax, pay]
   exa:personaMinimum: 1
   exa:pokeMinimum: 1
