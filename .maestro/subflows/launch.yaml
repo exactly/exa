@@ -9,9 +9,16 @@ appId: ${APP_ID ?? "app.exactly"}
 - runFlow:
     when: { true: "${method === 'brave'}" }
     file: brave.yaml
-- launchApp: { clearState: true, permissions: { all: deny, camera: allow } }
+- launchApp:
+    appId: '${(APP_ID ?? "app.exactly") + (ref && maestro.platform == "web" ? "/?ref=" + ref : "")}'
+    clearState: true
+    permissions: { all: deny, camera: allow }
 - runFlow: hideDevtools.yaml
 - runFlow: signIn.yaml
 - runFlow: dismissNotifications.yaml
 - assertVisible: ${landing ?? "Good (morning|afternoon|evening)!"}
 - runFlow: { when: { true: "${!landing}" }, file: getAccount.yaml }
+- runFlow:
+    when: { true: "${!!ref && maestro.platform == 'web'}" }
+    commands:
+      - assertTrue: '${JSON.parse(http.get("http://localhost:3000/e2e/credential?account=" + output.account).body).source == "ref:" + ref}'
