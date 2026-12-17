@@ -1,0 +1,21 @@
+appId: ${APP_ID ?? "app.exactly"}
+---
+- tapOn: { text: Send, enabled: true }
+- tapOn: { text: Bank transfers, enabled: true }
+- tapOn: Pesos
+- tapOn: Enter a CBU/CVU or Alias
+- inputText: test.exa
+- hideKeyboard
+- tapOn: { text: Search account, enabled: true }
+- assertVisible: Account found
+- tapOn: USER TEST.*
+- runFlow: { file: tapAria.yaml, env: { aria: Amount } }
+- inputText: "4200"
+- tapOn: { text: Continue, enabled: true }
+- tapOn: { text: Send ARS, enabled: true }
+- runFlow: sign.yaml
+- assertVisible: Sent
+- runScript:
+    file: ../dist/offrampSettled.js
+    env: { account: "${output.account}", amount: "3", receiver: "0x00000000000000000000000000000000000005e8" }
+- tapOn: Close
