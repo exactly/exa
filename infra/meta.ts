@@ -164,10 +164,15 @@ const selected = await automation.LocalWorkspace.selectStack(
         new projects.IAMCustomRole(
           `${project}-crema-scaler`,
           {
-            permissions: ["run.operations.get", "run.workerpools.get", "run.workerpools.update"],
+            permissions: ["run.workerpools.get", "run.workerpools.update"],
             roleId: "cremaScaler",
             title: "crema scaler",
           },
+          { dependsOn: service, provider },
+        );
+        const operations = new projects.IAMCustomRole(
+          `${project}-crema-operations`,
+          { permissions: ["run.operations.get"], roleId: "cremaOperations", title: "crema operations" },
           { dependsOn: service, provider },
         );
         const secretAccess = new projects.IAMCustomRole(
@@ -325,6 +330,11 @@ const selected = await automation.LocalWorkspace.selectStack(
               project,
               role: "roles/parametermanager.parameterViewer",
             },
+            { provider },
+          );
+          new projects.IAMMember(
+            `${stack.name}-crema-operations`,
+            { member: cremaMember, project, role: operations.name },
             { provider },
           );
           for (const name of Object.keys(stack.services)) {
