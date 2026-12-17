@@ -2,8 +2,6 @@ import React, { useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { Pressable } from "react-native";
 
-import { setStringAsync } from "expo-clipboard";
-
 import { toast } from "@tamagui/toast";
 import { ScrollView, useThemeName, XStack, YStack } from "tamagui";
 
@@ -20,6 +18,7 @@ import VisaLogoDark from "../../assets/images/visa-logo-dark.svg";
 import VisaLogoLight from "../../assets/images/visa-logo-light.svg";
 import VisaLogoSignature from "../../assets/images/visa-logo-signature.svg";
 import { Copy } from "../../generated/icons/Copy";
+import { copy } from "../../utils/clipboard";
 import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import { isOffboarded } from "../../utils/server";
@@ -134,7 +133,7 @@ export default function CardDetails({
                         size={16}
                         color={card.productId === PLATINUM_PRODUCT_ID ? "uiNeutralInversePrimary" : "white"}
                         onPress={() => {
-                          setStringAsync(card.pan ?? "")
+                          copy(card.pan ?? "")
                             .then(() => {
                               toast.success(t("Card number copied!"), { duration: 1000 });
                             })
