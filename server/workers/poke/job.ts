@@ -7,6 +7,7 @@ export type Job = {
   account: Address;
   assets?: Address[];
   chainId: number;
+  credit?: true;
   delayedAt?: number;
   factory: Address;
   origin: "activity" | "allow";
