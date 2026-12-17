@@ -86,24 +86,7 @@ async function start(dump = false) {
   if (env.NODE_ENV === "e2e") {
     for (const instance of instances) {
       instance.on("stderr", (message) => stderr.write(message));
-      instance.on("stdout", (message) => {
-        if (
-          !message.startsWith("eth_blockNumber") &&
-          !message.startsWith("eth_call") &&
-          !message.startsWith("eth_chainId") &&
-          !message.startsWith("eth_feeHistory") &&
-          !message.startsWith("eth_gasPrice") &&
-          !message.startsWith("eth_getAccount") &&
-          !message.startsWith("eth_getAccountInfo") &&
-          !message.startsWith("eth_getFilterChanges") &&
-          !message.startsWith("eth_getBlockByNumber") &&
-          !message.startsWith("eth_getCode") &&
-          !message.startsWith("eth_getStorageAt") &&
-          !message.startsWith("eth_getTransactionReceipt")
-        ) {
-          stdout.write(message);
-        }
-      });
+      instance.on("stdout", (message) => stdout.write(message));
     }
   }
 
