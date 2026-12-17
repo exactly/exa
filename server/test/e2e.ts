@@ -335,7 +335,7 @@ describe("e2e", () => {
           app.route("/e2e/updates", updates(root));
           app.get("/e2e/credential", async (c) => {
             const credential = await database.query.credentials.findFirst({
-              columns: { id: true },
+              columns: { id: true, source: true },
               where: eq(credentials.account, c.req.query("account") ?? ""),
             });
             return credential ? c.json(credential) : c.json({ code: "no credential" }, 404);
