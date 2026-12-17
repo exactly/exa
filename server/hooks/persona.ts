@@ -645,6 +645,14 @@ export default function hook({
         getActiveSpan()?.setAttribute(SEMANTIC_ATTRIBUTE_SENTRY_OP, "persona.inquiry.no-credential");
         return c.json({ code: "no credential" }, 200);
       }
+      if (tenant(credential.salt) === "business") {
+        captureMessage("personal inquiry on business credential", {
+          level: "warning",
+          contexts: { credential: { referenceId } },
+        });
+        getActiveSpan()?.setAttribute(SEMANTIC_ATTRIBUTE_SENTRY_OP, "persona.inquiry.business");
+        return c.json({ code: "not personal" }, 200);
+      }
       setUser({ id: credential.account });
       const completed = Date.parse(attributes.completedAt ?? "");
       const decisioned = Date.parse(attributes.decisionedAt ?? "");
