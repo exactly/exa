@@ -334,9 +334,8 @@ export default function Swaps() {
     () => candidates.filter((token) => held.has(`${token.chainId}:${token.address}`)),
     [candidates, held],
   );
-  const tabs =
-    !restricted &&
-    (isLifiLoading || isChainsLoading || isBaseLoading || candidates.some((token) => isStock(allowlists, token)));
+  const hasStocks = candidates.some((token) => isStock(allowlists, token));
+  const tabs = !restricted && (isLifiLoading || isChainsLoading || isBaseLoading || hasStocks);
   const stocks =
     tabs && (mode ? mode === "stocks" : toToken ? isStock(allowlists, toToken.token) : filter === "stocks");
   useEffect(() => {
@@ -1344,6 +1343,10 @@ export default function Swaps() {
             <Text secondary footnote textAlign="center">
               {t("Deposit assets to start swapping.")}
             </Text>
+          </YStack>
+        ) : tabs && !hasStocks ? (
+          <YStack flex={1} justifyContent="center" alignItems="center" padding="s4">
+            <Spinner size="large" color="uiBrandSecondary" />
           </YStack>
         ) : (
           <>
