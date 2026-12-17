@@ -1373,6 +1373,60 @@ describe("bridge hook", () => {
     expect(captureException).not.toHaveBeenCalled();
   });
 
+  it("reports a payout in the currency it pays out", async () => {
+    vi.spyOn(segment, "track").mockReturnValue();
+    const payload = {
+      ...transferProcessed,
+      event_object: {
+        ...transferProcessed.event_object,
+        destination: { ...transferProcessed.event_object.destination, currency: "eur" },
+        receipt: { initial_amount: "3", final_amount: "2.55" },
+      },
+    };
+    const response = await appClient.index.$post({
+      header: { "x-webhook-signature": createSignature(payload) },
+      json: payload as never,
+    });
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith({
+      userId: account,
+      headings: t("Withdraw completed"),
+      contents: t("{{amount}} {{asset}} withdrawn", { amount: f("2.55"), asset: "EUR" }),
+      idempotencyKey: v5("https://exact.ly/bridge-transfer/tr_123/payment_processed", v5.URL),
+      topic: "bridge-transfer/tr_123",
+    });
+    expect(segment.track).toHaveBeenCalledExactlyOnceWith({
+      userId: account,
+      event: "Offramp",
+      properties: { currency: "eur", amount: 2.55, provider: "bridge", source: null, usdcAmount: 3 },
+    });
+    expect(sardineCustomer).toHaveBeenCalledExactlyOnceWith({
+      flow: {
+        id: v5("https://exact.ly/sardine/bridge-offramp/tr_123", v5.URL),
+        name: "bridge offramp",
+        type: "transaction",
+      },
+      sessionKey: v5("https://exact.ly/sardine/bridge-offramp/tr_123", v5.URL),
+      checkpoints: ["aml"],
+      customer: { id: "bridge-test" },
+      transaction: {
+        id: "tr_123",
+        actionType: "sell",
+        amount: 3,
+        currencyCode: "USD",
+        sentAmount: 3,
+        sentCurrencyCode: "USD",
+        receivedAmount: 2.55,
+        receivedCurrencyCode: "EUR",
+        itemCategory: "USDC",
+        paymentMethod: { type: "crypto", crypto: { assetSymbol: "USDC", address: account } },
+      },
+    });
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
   it("notifies on transfer funds_received without tracking", async () => {
     vi.spyOn(segment, "track").mockReturnValue();
     const sendPushNotification = sendPushNotificationMock;
@@ -1768,7 +1822,7 @@ const transferProcessed = {
     on_behalf_of: "bridgeCustomerId",
     state: "payment_processed",
     currency: "usd",
-    destination: { payment_rail: "ach", external_account_id: "ext_123" },
+    destination: { payment_rail: "ach", currency: "usd", external_account_id: "ext_123" },
     receipt: { initial_amount: "3", final_amount: "2.97" },
   },
 };
@@ -1780,7 +1834,7 @@ const transferFundsReceived = {
     on_behalf_of: "bridgeCustomerId",
     state: "funds_received",
     currency: "usd",
-    destination: { payment_rail: "ach", external_account_id: "ext_123" },
+    destination: { payment_rail: "ach", currency: "usd", external_account_id: "ext_123" },
   },
 };
 

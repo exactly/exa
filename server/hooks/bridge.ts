@@ -179,7 +179,7 @@ export default function hook({
           event_type: literal("transfer.updated.status_transitioned"),
           event_object: object({
             currency: picklist(bridgeCurrencies),
-            destination: object({ external_account_id: nullish(string()) }),
+            destination: object({ currency: string(), external_account_id: nullish(string()) }),
             id: string(),
             on_behalf_of: string(),
             receipt: optional(object({ initial_amount: string(), final_amount: string() })),
@@ -504,7 +504,7 @@ export default function hook({
                   headings: t("Withdraw completed"),
                   contents: t("{{amount}} {{asset}} withdrawn", {
                     amount: f(payload.event_object.receipt.final_amount),
-                    asset: payload.event_object.currency.toUpperCase(),
+                    asset: payload.event_object.destination.currency.toUpperCase(),
                   }),
                   idempotencyKey: v5(
                     `https://exact.ly/bridge-transfer/${payload.event_object.id}/payment_processed`,
@@ -522,7 +522,7 @@ export default function hook({
                     usdc: Number(payload.event_object.receipt.initial_amount),
                     fiat: {
                       amount: Number(payload.event_object.receipt.final_amount),
-                      currency: payload.event_object.currency,
+                      currency: payload.event_object.destination.currency,
                     },
                   }),
                 )
@@ -531,7 +531,7 @@ export default function hook({
                 userId: account,
                 event: "Offramp",
                 properties: {
-                  currency: payload.event_object.currency,
+                  currency: payload.event_object.destination.currency,
                   amount: Number(payload.event_object.receipt.final_amount),
                   provider: "bridge",
                   source: credential.source,
