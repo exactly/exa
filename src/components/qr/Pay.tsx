@@ -8,6 +8,7 @@ import { Redirect, useFocusEffect, useLocalSearchParams, useRouter } from "expo-
 import { getTokens, XStack, YStack, type TamaguiElement } from "tamagui";
 
 import { getEntryPoint } from "@aa-sdk/core";
+import { continueTrace, getTraceData } from "@sentry/browser";
 import { timestampInSeconds } from "@sentry/core";
 import { startInactiveSpan, type Span } from "@sentry/react-native";
 import { skipToken, useQuery } from "@tanstack/react-query";
@@ -47,7 +48,6 @@ import errorToast from "../../utils/errorToast";
 import { returnAfterFunding } from "../../utils/fundingExit";
 import { present } from "../../utils/intercom";
 import parseAmount from "../../utils/parseAmount";
-import { startPaySpan } from "../../utils/payTrace";
 import publicClient from "../../utils/publicClient";
 import queryClient from "../../utils/queryClient";
 import reportError, { classifyError } from "../../utils/reportError";
@@ -1273,6 +1273,26 @@ async function traced<T>(
   } finally {
     span.end();
   }
+}
+
+function startPaySpan(nonceKey: Hex, options: Omit<Parameters<typeof startInactiveSpan>[0], "parentSpan">) {
+  const traceId = nonceKey.slice(-32).toLowerCase();
+  const spanId = traceId.slice(16);
+  return continueTrace(
+    {
+      sentryTrace: `${traceId}-${spanId}-1`,
+      baggage: [
+        ...(getTraceData().baggage ?? "")
+          .split(",")
+          .filter((entry) => entry && !/^sentry-(?:trace_id|sampled|sample_rate|sample_rand|transaction)=/.test(entry)),
+        `sentry-trace_id=${traceId}`,
+        "sentry-sampled=true",
+        "sentry-sample_rate=1",
+        `sentry-sample_rand=${Number.parseInt(spanId.slice(3), 16) / 2 ** 52}`,
+      ].join(","),
+    },
+    () => startInactiveSpan({ ...options, parentSpan: null, forceTransaction: true }),
+  );
 }
 
 function withdraw(assets: bigint, receiver: Address, owner: Address) {

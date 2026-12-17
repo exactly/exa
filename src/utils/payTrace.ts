@@ -1,27 +1,5 @@
-import { continueTrace, getTraceData } from "@sentry/browser";
+import { getTraceData } from "@sentry/browser";
 import { startInactiveSpan, type Span } from "@sentry/react-native";
-
-import type { Hex } from "@exactly/common/validation";
-
-export function startPaySpan(nonceKey: Hex, options: Omit<Parameters<typeof startInactiveSpan>[0], "parentSpan">) {
-  const traceId = nonceKey.slice(-32).toLowerCase();
-  const spanId = traceId.slice(16);
-  return continueTrace(
-    {
-      sentryTrace: `${traceId}-${spanId}-1`,
-      baggage: [
-        ...(getTraceData().baggage ?? "")
-          .split(",")
-          .filter((entry) => entry && !/^sentry-(?:trace_id|sampled|sample_rate|sample_rand|transaction)=/.test(entry)),
-        `sentry-trace_id=${traceId}`,
-        "sentry-sampled=true",
-        "sentry-sample_rate=1",
-        `sentry-sample_rand=${Number.parseInt(spanId.slice(3), 16) / 2 ** 52}`,
-      ].join(","),
-    },
-    () => startInactiveSpan({ ...options, parentSpan: null, forceTransaction: true }),
-  );
-}
 
 export async function traceRequest<T>(
   parent: Span | undefined,
