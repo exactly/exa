@@ -1,4 +1,5 @@
 {
+  "Check the recipient and try again": "Revisá el destinatario e intentá de nuevo",
   "{{asset}} on {{chain}} can’t be used with your Exa Card. Once it arrives, swap it in-app to a collateral asset.": "{{asset}} en {{chain}} no puede usarse con tu Exa Card. Cuando llegue, hacé swap en la app a un activo en garantía.",
   "{{asset}} on {{chain}} won’t count toward payments, collateral or yield until you swap it to a collateral asset.": "{{asset}} en {{chain}} no contará para pagos, garantía ni rendimiento hasta que hagás swap a un activo en garantía.",
   "{{asset}} on {{network}} won’t count toward payments, collateral or yield until you bridge it to {{chain}} and swap it to a collateral asset.": "{{asset}} en {{network}} no contará para pagos, garantía ni rendimiento hasta que hagás bridge a {{chain}} y swap a un activo en garantía.",

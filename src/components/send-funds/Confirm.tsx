@@ -133,10 +133,19 @@ export default function Confirm() {
   const payChain = typeof fromChain === "string" ? Number(fromChain) : chain.id;
   const destinationChain = typeof toChain === "string" ? Number(toChain) : chain.id;
   const requestedAmount = typeof amount === "string" && /^\d+$/.test(amount) ? BigInt(amount) : 0n;
-  const { data: resolved } = useQuery(ensOptions(name, destinationChain));
+  const {
+    data: resolved,
+    isLoading: isResolving,
+    isError: isResolveError,
+    isFetching: isResolveFetching,
+    refetch: refetchResolved,
+  } = useQuery(ensOptions(name, destinationChain));
   const remote = useMemo(() => (destinationChain === chain.id ? [] : [destinationChain]), [destinationChain]);
   const { unsupported, isLoading: isGateLoading } = useDestinations(receiverParameter, remote);
   const blocked = unsupported.length > 0;
+  const unverified =
+    !!name &&
+    (isResolveError || (resolved !== undefined && !(resolved && receiverHex && isAddressEqual(resolved, receiverHex))));
   const ens = name && resolved === receiverHex ? name : "";
 
   const { data: balances } = useQuery(balancesOptions(address));
@@ -328,7 +337,8 @@ export default function Confirm() {
       !!destinationAddress &&
       fromAmount > 0n &&
       !!receiver &&
-      !blocked,
+      !blocked &&
+      !unverified,
     refetchInterval: ({ state }) => (state.error && classify(state.error) !== "quote" ? false : quoteValidity / 3),
     retry: false,
     meta: { dropError: () => true },
@@ -702,7 +712,18 @@ export default function Confirm() {
   const fillStyle = useAnimatedStyle(() => ({ width: `${hold.value * 100}%` }));
 
   const sendReady = useMemo(() => {
-    if (fromAmount <= 0n || !destination || insufficientGas || quoteExpired || isGateLoading || blocked) return false;
+    if (
+      fromAmount <= 0n ||
+      !destination ||
+      insufficientGas ||
+      quoteExpired ||
+      isGateLoading ||
+      isResolving ||
+      blocked ||
+      unverified
+    ) {
+      return false;
+    }
     const estimated = !!transferEstimate && !isTransferEstimateStale && networkCost !== undefined;
     const gasReady = sponsored || estimated;
     if (routed) return !!route && (market ? !!bridgePropose && gasReady : !!payUnderlying && estimated);
@@ -718,6 +739,7 @@ export default function Confirm() {
     insufficientGas,
     isGateLoading,
     isNativeTransfer,
+    isResolving,
     isTransferEstimateStale,
     market,
     networkCost,
@@ -729,6 +751,7 @@ export default function Confirm() {
     sponsored,
     erc20TransferSimulation,
     transferEstimate,
+    unverified,
   ]);
 
   const hash = receipt?.transactionHash;
@@ -958,22 +981,24 @@ export default function Confirm() {
   const failure =
     blocked && !isGateLoading
       ? "route"
-      : routeError && !transient
-        ? classify(routeError)
-        : prepareError
-          ? stalled
-            ? undefined
-            : (reverted ??
-              (routed && tool && !outage && !estimateFailed
-                ? denied.length < 3 && !denied.includes(tool)
-                  ? undefined
-                  : "route"
-                : queued
-                  ? "queued"
-                  : "prepare"))
-          : destinationFailure
-            ? "quote"
-            : undefined;
+      : unverified
+        ? "ens"
+        : routeError && !transient
+          ? classify(routeError)
+          : prepareError
+            ? stalled
+              ? undefined
+              : (reverted ??
+                (routed && tool && !outage && !estimateFailed
+                  ? denied.length < 3 && !denied.includes(tool)
+                    ? undefined
+                    : "route"
+                  : queued
+                    ? "queued"
+                    : "prepare"))
+            : destinationFailure
+              ? "quote"
+              : undefined;
   const highFee = feePercent !== undefined && feePercent > 3;
   const shortfall = deficit
     ? t(
@@ -1365,6 +1390,7 @@ export default function Confirm() {
                 disabled={!sendable}
                 loading={
                   isGateLoading ||
+                  isResolving ||
                   (routed
                     ? route
                       ? !market && !transferEstimate && isTransferEstimating
@@ -1444,7 +1470,9 @@ export default function Confirm() {
                                 ? t("You have a pending request")
                                 : failure === "prepare"
                                   ? t("We couldn’t prepare this transfer")
-                                  : t("We can’t get a quote right now")}
+                                  : failure === "ens"
+                                    ? t("We couldn’t confirm {{name}} on {{network}}", { name, network: networkName })
+                                    : t("We can’t get a quote right now")}
                     </Text>
                     <Text body secondary textAlign="center">
                       {failure === "asset"
@@ -1457,21 +1485,25 @@ export default function Confirm() {
                               ? t("Try sending a smaller amount")
                               : failure === "queued"
                                 ? t("Wait for it to be processed before sending again")
-                                : t("Try again in a moment")}
+                                : failure === "ens" && !isResolveError
+                                  ? t("Check the recipient and try again")
+                                  : t("Try again in a moment")}
                     </Text>
                   </YStack>
                   <Button
                     primary
                     loading={
-                      failure !== "asset" &&
-                      failure !== "balance" &&
-                      failure !== "route" &&
-                      failure !== "liquidity" &&
-                      (isRouteFetching ||
-                        isTokensFetching ||
-                        isErc20TransferSimulating ||
-                        isWrapFetching ||
-                        isTransferEstimating)
+                      failure === "ens"
+                        ? isResolveFetching
+                        : failure !== "asset" &&
+                          failure !== "balance" &&
+                          failure !== "route" &&
+                          failure !== "liquidity" &&
+                          (isRouteFetching ||
+                            isTokensFetching ||
+                            isErc20TransferSimulating ||
+                            isWrapFetching ||
+                            isTransferEstimating)
                     }
                     onPress={() => {
                       switch (failure) {
@@ -1512,6 +1544,10 @@ export default function Confirm() {
                             ).catch(reportError);
                           }
                           break;
+                        case "ens":
+                          if (isResolveError) refetchResolved().catch(reportError);
+                          else router.dismissTo("/send-funds/receiver");
+                          break;
                         default:
                           (destinationFailure ? refetchTokens() : refetchRoute()).catch(reportError);
                       }
@@ -1522,7 +1558,9 @@ export default function Confirm() {
                         ? t("Change send asset")
                         : failure === "liquidity"
                           ? t("Change send amount")
-                          : t("Try again")}
+                          : failure === "ens" && !isResolveError
+                            ? t("Change recipient")
+                            : t("Try again")}
                     </Button.Text>
                     <Button.Icon>
                       <ArrowRight size={20} />
