@@ -5,7 +5,7 @@ config:
   exa:apiMinimum: 1
   exa:blockMinimum: 1
   exa:bridgeMinimum: 1
-  exa:disabled: [business, chat, panda, pax, pay]
+  exa:disabled: [business, chat, maturity, panda, pax, pay]
   exa:domain: web.exactly.app
   exa:mantecaMinimum: 1
   exa:personaMinimum: 1
