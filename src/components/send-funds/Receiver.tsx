@@ -9,7 +9,7 @@ import { AnimatePresence, getTokens, ScrollView, Spinner, XStack, YStack, type T
 
 import { ChainType } from "@lifi/sdk";
 import { useForm, useStore } from "@tanstack/react-form";
-import { useQuery } from "@tanstack/react-query";
+import { useQueries, useQuery } from "@tanstack/react-query";
 import { safeParse } from "valibot";
 
 import chain from "@exactly/common/generated/chain";
@@ -29,7 +29,7 @@ import { QrCode } from "../../generated/icons/QrCode";
 import { Search } from "../../generated/icons/Search";
 import { Settings } from "../../generated/icons/Settings";
 import { X } from "../../generated/icons/X";
-import ensOptions, { ensName } from "../../utils/ensOptions";
+import ensOptions, { ensLabel, ensName, ensNameOptions } from "../../utils/ensOptions";
 import { chainTypeOf, lifiChainsOptions, receiverSchema } from "../../utils/lifi";
 import queryClient from "../../utils/queryClient";
 import useDraft from "../../utils/useDraft";
@@ -90,6 +90,18 @@ export default function ReceiverSelection() {
   const parsed = chainType && safeParse(receiverSchema(chainType), value);
   const target = resolved ?? (parsed?.success ? parsed.output : undefined);
   const ready = name ? !!resolved : !!chainType && !incompatible;
+  const { data: reverse } = useQuery(ensNameOptions(name ? undefined : target, chain.id));
+  const label = name ?? reverse;
+  const unnamed = [
+    ...new Set(
+      [...(savedContacts ?? []), ...(recentContacts ?? [])].filter(({ ens }) => !ens).map(({ address }) => address),
+    ),
+  ];
+  const reverseNames = useQueries({
+    queries: unnamed.map((address) => ensNameOptions(address, chain.id)),
+    combine: (results) => new Map(results.map(({ data }, index) => [unnamed[index], data])),
+  });
+  const contactName = (contact: Contact) => contact.ens || reverseNames.get(contact.address);
 
   function submit(to: string, type: ChainType, ens?: string) {
     const preset = safeParse(Address, asset);
@@ -286,7 +298,7 @@ export default function ReceiverSelection() {
                     cursor="pointer"
                     opacity="press:0.7"
                     role="button"
-                    aria-label={name ?? target}
+                    aria-label={ensLabel(target, label)}
                     onPress={() => {
                       submit(target, chainType ?? ChainType.EVM, name);
                     }}
@@ -294,9 +306,7 @@ export default function ReceiverSelection() {
                     <View borderRadius="r_0" overflow="hidden">
                       <Blocky seed={target} />
                     </View>
-                    <Text flex={1} subHeadline primary mono={!name} numberOfLines={1}>
-                      {name ?? shortenHex(target, 6, 6)}
-                    </Text>
+                    <RecipientName address={target} name={label} flex={1} />
                     <ArrowRight size={16} color="uiNeutralPrimary" />
                   </XStack>
                   {!savedContacts?.some(({ address }) => address === target) && (
@@ -377,7 +387,7 @@ export default function ReceiverSelection() {
                               cursor="pointer"
                               opacity="press:0.7"
                               role="button"
-                              aria-label={contact.ens || contact.address}
+                              aria-label={ensLabel(contact.address, contactName(contact))}
                               onPress={() => {
                                 const type = contact.chainType ?? ChainType.EVM;
                                 if (type !== ChainType.EVM && !advanced) setAdvanced(true);
@@ -413,9 +423,7 @@ export default function ReceiverSelection() {
                                 )}
                               </View>
                               <YStack gap="s2" flex={1}>
-                                <Text subHeadline primary>
-                                  {contact.ens || shortenHex(contact.address, 6, 6)}
-                                </Text>
+                                <RecipientName address={contact.address} name={contactName(contact)} />
                                 {!!contact.date && (
                                   <Text caption secondary numberOfLines={1}>
                                     {t("Sent on {{date}}", {
@@ -539,3 +547,20 @@ export default function ReceiverSelection() {
 }
 
 type Contact = { address: string; chainType?: ChainType; date?: number; ens: string };
+
+function RecipientName({ address, flex, name }: { address: string; flex?: number; name?: null | string }) {
+  return name ? (
+    <YStack flex={flex} gap="s1">
+      <Text subHeadline emphasized primary numberOfLines={1}>
+        {name}
+      </Text>
+      <Text caption secondary mono numberOfLines={1}>
+        {shortenHex(address, 4, 4)}
+      </Text>
+    </YStack>
+  ) : (
+    <Text flex={flex} subHeadline primary mono numberOfLines={1}>
+      {shortenHex(address, 6, 6)}
+    </Text>
+  );
+}
