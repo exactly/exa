@@ -14,6 +14,7 @@ import { CancelledError, useMutation, useQuery } from "@tanstack/react-query";
 import { useBytecode } from "wagmi";
 
 import chain from "@exactly/common/generated/chain";
+import { PLATINUM_PRODUCT_ID } from "@exactly/common/panda";
 
 import CardCarousel from "./CardCarousel";
 import CardDetails from "./CardDetails";
@@ -32,6 +33,7 @@ import { CreditCard } from "../../generated/icons/CreditCard";
 import { DollarSign } from "../../generated/icons/DollarSign";
 import { Eye } from "../../generated/icons/Eye";
 import { EyeOff } from "../../generated/icons/EyeOff";
+import { Plus } from "../../generated/icons/Plus";
 import { Settings } from "../../generated/icons/Settings";
 import { Snowflake } from "../../generated/icons/Snowflake";
 import { Trash2 } from "../../generated/icons/Trash2";
@@ -80,7 +82,7 @@ export default function Card() {
   const business = useIsBusiness();
   const [displayPIN, setDisplayPIN] = useState(false);
   const router = useRouter();
-  const { activate } = useLocalSearchParams();
+  const { activate, focus } = useLocalSearchParams();
   const {
     t,
     i18n: { language },
@@ -113,6 +115,10 @@ export default function Card() {
   } = useQuery<CardDetailsData>({ queryKey: ["card", "details"], retry: false, gcTime: 0, staleTime: 0 });
   const { data: cards } = useQuery<Cards>({ queryKey: ["cards"], enabled: false });
   const [focusId, setFocusId] = useState<string>();
+  if (typeof focus === "string" && focus !== focusId) setFocusId(focus);
+  useEffect(() => {
+    if (focus) router.setParams({ focus: undefined });
+  }, [focus, router]);
   const listed = cardDetails
     ? cards?.some(({ cardId }) => cardId === cardDetails.cardId)
       ? cards.map((card) => (card.cardId === cardDetails.cardId ? cardDetails : card))
@@ -415,6 +421,24 @@ export default function Card() {
                     {t("My Exa Card")}
                   </Text>
                   <View display="flex" flexDirection="row" alignItems="center" gap="s4">
+                    {cardDetails &&
+                      !business &&
+                      !(cards ?? [cardDetails]).some(({ productId }) => productId === PLATINUM_PRODUCT_ID) && (
+                        <XStack
+                          role="button"
+                          alignItems="center"
+                          gap="s2"
+                          cursor="pointer"
+                          onPress={() => {
+                            router.push("/new-card");
+                          }}
+                        >
+                          <Text footnote emphasized color="interactiveBaseBrandDefault">
+                            {t("Add new card")}
+                          </Text>
+                          <Plus size={16} color="interactiveBaseBrandDefault" />
+                        </XStack>
+                      )}
                     <IconButton
                       icon={hidden ? EyeOff : Eye}
                       color="uiNeutralSecondary"
