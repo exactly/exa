@@ -2,6 +2,7 @@ import { queryOptions, skipToken } from "@tanstack/react-query";
 import { readContract } from "@wagmi/core/actions";
 import { getContractAddress, isAddress, zeroAddress, zeroHash } from "viem";
 
+import dollars from "@exactly/common/dollars";
 import {
   allowlists,
   appPreviewerAbi,
@@ -9,6 +10,7 @@ import {
   appPreviewerDeployedCode,
   chains,
 } from "@exactly/common/generated/chain";
+import { WAD } from "@exactly/lib";
 
 import { lifiTokensOptions } from "./lifi";
 import queryClient from "./queryClient";
@@ -73,6 +75,7 @@ export default function networkOptions(account: Address | undefined, chainId: nu
               markets: protocol.markets.map(({ market, isFrozen, nonCollateral, balance }) => ({
                 ...market,
                 balance,
+                displayPrice: dollars.has(market.symbol.slice(3)) ? WAD : market.usdPrice,
                 isCollateral: market.isCollateral && !nonCollateral,
                 isFrozen,
                 nonCollateral,
