@@ -40,6 +40,7 @@ describe("statement rendering", () => {
       ],
       maturity: 1_768_435_200,
       payments: [],
+      pays: [],
     };
     const pdf = await renderToBuffer(Statement(statement));
     expect(pdf.byteLength).toBeGreaterThan(0);
@@ -79,6 +80,7 @@ describe("statement rendering", () => {
       ],
       maturity: 1_768_435_200,
       payments: [{ id: "repay-1", amount: 100, positionAmount: 100, timestamp: "2025-12-19T11:35:11.030Z" }],
+      pays: [],
     };
     const pdf = await renderToBuffer(Statement(statement));
     expect(pdf.byteLength).toBeGreaterThan(0);
@@ -113,6 +115,7 @@ describe("statement rendering", () => {
         ],
         maturity: 1_768_435_200,
         payments: [{ id: "repay-1", amount: 100, positionAmount: 100, timestamp: "2025-12-21T02:00:00.000Z" }],
+        pays: [],
         timeZone: "America/Argentina/Buenos_Aires",
       }),
     );
@@ -125,12 +128,54 @@ describe("statement rendering", () => {
     expect(text).not.toContain("Jan 15, 2026");
   });
 
+  it("renders account purchases in installments", async () => {
+    const statement = {
+      account: "0x92bD...e82BA8",
+      cards: [
+        {
+          id: "card-1",
+          lastFour: "1234",
+          purchases: [
+            {
+              id: "purchase-1",
+              description: "grocery store",
+              installments: [{ amount: 50, current: 1, total: 1 }],
+              timestamp: "2025-12-19T11:35:11.030Z",
+            },
+          ],
+        },
+      ],
+      maturity: 1_768_435_200,
+      payments: [],
+      pays: [
+        {
+          id: "pay-1",
+          description: "Ricardo Fort",
+          installments: [{ amount: 40.5, current: 2, total: 3 }],
+          timestamp: "2025-12-20T10:00:00.000Z",
+        },
+      ],
+    };
+    const pdf = await renderToBuffer(Statement(statement));
+    expect(pdf.byteLength).toBeGreaterThan(0);
+    await writeFile(path.join(directory, `statement-pays-${Date.now()}.pdf`), new Uint8Array(pdf)); // eslint-disable-line security/detect-non-literal-fs-filename -- test artifact
+    const text = collectText(Statement(statement));
+    expect(text).toContain("Card **** 1234 purchases");
+    expect(text).toContain("Account purchases");
+    expect(text).toContain("Ricardo Fort");
+    expect(text).toContain("2 of 3");
+    expect(text).toContain("$40.50");
+    expect(text).toContain("Total spent on account purchases");
+    expect(text).toContain("$90.50");
+  });
+
   it("renders with empty data", async () => {
     const statement = {
       account: "0x92bD...e82BA8",
       cards: [],
       maturity: 1_768_435_200,
       payments: [],
+      pays: [],
     };
     const pdf = await renderToBuffer(Statement(statement));
     expect(pdf.byteLength).toBeGreaterThan(0);
@@ -175,6 +220,7 @@ describe("statement rendering", () => {
       ],
       maturity: 1_768_435_200,
       payments: [{ id: "repay-1", amount: 25, positionAmount: 25, timestamp: "2025-12-20T10:00:00.000Z" }],
+      pays: [],
     };
     const pdf = await renderToBuffer(Statement(statement));
     expect(pdf.byteLength).toBeGreaterThan(0);
@@ -215,6 +261,7 @@ describe("statement rendering", () => {
       ],
       maturity: 1_768_435_200,
       payments: [{ id: "repay-1", amount: 100, positionAmount: 105.82, timestamp: "2025-12-19T11:35:11.030Z" }],
+      pays: [],
     };
     const pdf = await renderToBuffer(Statement(statement));
     expect(pdf.byteLength).toBeGreaterThan(0);
@@ -244,6 +291,7 @@ describe("statement rendering", () => {
       ],
       maturity: 1_768_435_200,
       payments: [{ id: "repay-1", amount: 102.31, positionAmount: 100, timestamp: "2025-12-19T11:35:11.030Z" }],
+      pays: [],
     };
     const pdf = await renderToBuffer(Statement(statement));
     expect(pdf.byteLength).toBeGreaterThan(0);
@@ -273,6 +321,7 @@ describe("statement rendering", () => {
       ],
       maturity: 1_768_435_200,
       payments: [{ id: "repay-1", amount: 100, positionAmount: 100, timestamp: "2025-12-19T11:35:11.030Z" }],
+      pays: [],
     };
     const pdf = await renderToBuffer(Statement(statement));
     await writeFile(path.join(directory, `statement-no-chip-${Date.now()}.pdf`), new Uint8Array(pdf)); // eslint-disable-line security/detect-non-literal-fs-filename -- test artifact

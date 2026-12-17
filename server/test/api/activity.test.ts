@@ -21,6 +21,7 @@ import {
   erc20Abi,
   hexToBigInt,
   http,
+  maxUint256,
   padHex,
   parseAbi,
   parseEther,
@@ -57,6 +58,7 @@ import chain, {
 } from "@exactly/common/generated/chain";
 import ProposalType from "@exactly/common/ProposalType";
 import { Address } from "@exactly/common/validation";
+import { MATURITY_INTERVAL } from "@exactly/lib";
 import deploy from "@exactly/plugin/deploy.json";
 
 import route, { CreditActivity, DebitActivity, InstallmentsActivity, PandaActivity } from "../../api/activity";
@@ -3646,6 +3648,437 @@ describe.concurrent("authenticated", () => {
         const items = await list(owner.account.address, ["pay"]);
 
         expect(items).toStrictEqual([expect.objectContaining({ id, merchant: { name: "Ricardo Fort" } })]);
+        expect(captureException).not.toHaveBeenCalled();
+      });
+    });
+    describe("borrowed in installments", () => {
+      const owner = createWalletClient({
+        chain,
+        transport: http(),
+        account: privateKeyToAccount(generatePrivateKey()),
+      });
+      const borrower = deriveAddress(exaAccountFactoryAddress, { x: padHex(owner.account.address), y: zeroHash });
+      const settlement = padHex("0x5e7", { size: 20 });
+      const installmentsRouterAbi = parseAbi([
+        "function borrow(address market, uint256 firstMaturity, uint256[] amounts, uint256 maxRepay, address receiver)",
+      ]);
+      let first: bigint;
+      let lent: Awaited<ReturnType<typeof operate>>;
+      let borrowed: Awaited<ReturnType<typeof operate>>;
+      async function operate(code: string, calls: { data: Hex; target: Hex; value: bigint }[]) {
+        const userOperation = {
+          sender: borrower,
+          nonce: payNonce(code),
+          initCode: "0x",
+          callData: encodeFunctionData({
+            abi: upgradeableModularAccountAbi,
+            functionName: "executeBatch",
+            args: [calls],
+          }),
+          callGasLimit: 3_000_000n,
+          verificationGasLimit: 1_000_000n,
+          preVerificationGas: 100_000n,
+          maxFeePerGas: 1_000_000_000n,
+          maxPriorityFeePerGas: 1_000_000n,
+          paymasterAndData: "0x",
+          signature: "0x",
+        } as const;
+        const receipt = await anvilClient.waitForTransactionReceipt({
+          hash: await owner.writeContract({
+            address: entryPoint06Address,
+            abi: entryPoint06Abi,
+            functionName: "handleOps",
+            gas: 6_666_666n,
+            args: [
+              [
+                {
+                  ...userOperation,
+                  signature: encodePacked(
+                    ["uint8", "bytes"],
+                    [
+                      0,
+                      await owner.signMessage({
+                        message: {
+                          raw: getUserOperationHash({
+                            chainId: chain.id,
+                            entryPointAddress: entryPoint06Address,
+                            entryPointVersion: "0.6",
+                            userOperation,
+                          }),
+                        },
+                      }),
+                    ],
+                  ),
+                },
+              ],
+              owner.account.address,
+            ],
+          }),
+        });
+        const [operation] = parseEventLogs({
+          abi: entryPoint06Abi,
+          eventName: "UserOperationEvent",
+          logs: receipt.logs,
+        });
+        const borrows = parseEventLogs({ abi: marketAbi, eventName: "BorrowAtMaturity", logs: receipt.logs });
+        expect(operation?.args.success).toBe(true);
+        const { timestamp } = await publicClient.getBlock({ blockNumber: receipt.blockNumber });
+        return { receipt, borrows, userOpHash: operation?.args.userOpHash, timestamp };
+      }
+      function installment({ args: { maturity, assets, fee } }: (typeof lent.borrows)[number]) {
+        return {
+          amount: Number(assets + fee) / 1e6,
+          maturity: Number(maturity),
+          fee: Number(fee) / 1e6,
+          rate: expect.any(Number) as number,
+        };
+      }
+
+      beforeAll(async () => {
+        await Promise.all([
+          anvilClient.setBalance({ address: owner.account.address, value: 10n ** 24n }),
+          anvilClient.setBalance({ address: borrower, value: 10n ** 18n }),
+          database.insert(credentials).values({
+            id: owner.account.address,
+            publicKey: new Uint8Array(),
+            account: borrower,
+            factory: exaAccountFactoryAddress,
+          }),
+        ]);
+        await anvilClient.waitForTransactionReceipt({
+          hash: await owner.writeContract({
+            address: exaAccountFactoryAddress,
+            abi: exaAccountFactoryAbi,
+            functionName: "createAccount",
+            args: [0n, [{ x: hexToBigInt(owner.account.address), y: 0n }]],
+          }),
+        });
+        await anvilClient.waitForTransactionReceipt({
+          hash: await owner.writeContract({
+            address: borrower,
+            abi: upgradeableModularAccountAbi,
+            functionName: "executeBatch",
+            gas: 1_000_000n,
+            args: [
+              [
+                {
+                  target: usdcAddress,
+                  value: 0n,
+                  data: encodeFunctionData({
+                    abi: parseAbi(["function mint(address, uint256)"]),
+                    functionName: "mint",
+                    args: [borrower, 10_000_000n],
+                  }),
+                },
+                {
+                  target: usdcAddress,
+                  value: 0n,
+                  data: encodeFunctionData({
+                    abi: erc20Abi,
+                    functionName: "approve",
+                    args: [marketUSDCAddress, 10_000_000n],
+                  }),
+                },
+                {
+                  target: marketUSDCAddress,
+                  value: 0n,
+                  data: encodeFunctionData({ abi: marketAbi, functionName: "deposit", args: [10_000_000n, borrower] }),
+                },
+              ],
+            ],
+          }),
+        });
+        const [router, { timestamp }] = await Promise.all([
+          publicClient.readContract({
+            address: exaPluginAddress,
+            abi: exaPluginAbi,
+            functionName: "INSTALLMENTS_ROUTER",
+          }),
+          publicClient.getBlock(),
+        ]);
+        first = (timestamp / BigInt(MATURITY_INTERVAL) + 1n) * BigInt(MATURITY_INTERVAL);
+        lent = await operate("4c7e2a19-5d3b-4f8e-a1c6-9b0d2e7f3a58", [
+          {
+            target: marketUSDCAddress,
+            value: 0n,
+            data: encodeFunctionData({
+              abi: marketAbi,
+              functionName: "borrowAtMaturity",
+              args: [first, 1_000_000n, maxUint256, settlement, borrower],
+            }),
+          },
+        ]);
+        borrowed = await operate("9e1b6d40-2a7c-4e93-8f5d-3c0a1b2d4e6f", [
+          {
+            target: marketUSDCAddress,
+            value: 0n,
+            data: encodeFunctionData({ abi: marketAbi, functionName: "approve", args: [router, maxUint256] }),
+          },
+          {
+            target: router,
+            value: 0n,
+            data: encodeFunctionData({
+              abi: installmentsRouterAbi,
+              functionName: "borrow",
+              args: [marketUSDCAddress, first, [500_000n, 500_000n], maxUint256, settlement],
+            }),
+          },
+        ]);
+      });
+
+      it("returns a pay borrowed in installments with its installments", async () => {
+        const items = await list(owner.account.address, ["pay"]);
+
+        const [one, two] = borrowed.borrows;
+        if (!one || !two) throw new Error("missing borrows");
+        expect(items).toContainEqual({
+          type: "pay",
+          id: borrowed.userOpHash,
+          status: "COMPLETED",
+          timestamp: new Date(Number(borrowed.timestamp) * 1000).toISOString(),
+          transactionHash: borrowed.receipt.transactionHash,
+          usdAmount: 1,
+          operations: [
+            {
+              id: `${chain.id}:${one.blockNumber}:${one.transactionIndex}:${one.logIndex}`,
+              currency: "USDC",
+              amount: 1,
+              usdAmount: 1,
+              transactionHash: borrowed.receipt.transactionHash,
+              timestamp: new Date(Number(borrowed.timestamp) * 1000).toISOString(),
+              mode: 2,
+              borrow: {
+                fee: Number(one.args.fee + two.args.fee) / 1e6,
+                rate: expect.any(Number) as number,
+                installments: [
+                  { ...installment(one), current: 1 },
+                  { ...installment(two), current: 2 },
+                ],
+              },
+            },
+          ],
+        });
+        expect(two.args.maturity).toBe(first + BigInt(MATURITY_INTERVAL));
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("returns a stored pay borrowed in one maturity", async () => {
+        const [loan] = lent.borrows;
+        if (!loan || !lent.userOpHash) throw new Error("missing borrow");
+        const id = lent.userOpHash;
+        onTestFinished(async () => {
+          await database.delete(transactions).where(eq(transactions.id, id));
+        });
+        await database.insert(transactions).values({
+          id,
+          credentialId: owner.account.address,
+          hashes: [lent.receipt.transactionHash],
+          payload: {
+            type: "pay",
+            bodies: [
+              {
+                withdraws: [
+                  {
+                    id: `${chain.id}:${loan.blockNumber}:${loan.transactionIndex}:${loan.logIndex}`,
+                    assets: "1000000",
+                  },
+                ],
+                createdAt,
+              },
+              accepted,
+            ],
+          },
+        });
+
+        const items = await list(owner.account.address, ["pay"]);
+
+        expect(items).toContainEqual(
+          expect.objectContaining({
+            id,
+            merchant: { name: "Ricardo Fort" },
+            usdAmount: 1,
+            operations: [expect.objectContaining({ mode: 1, amount: 1, borrow: installment(loan) }) as unknown],
+          }),
+        );
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("limits pays to the maturity of their installments", async () => {
+        const later = first + BigInt(MATURITY_INTERVAL);
+        async function listed(due: bigint) {
+          const response = await appClient.index.$get(
+            { query: { include: ["pay"], maturity: String(due) } },
+            { headers: { "test-credential-id": owner.account.address } },
+          );
+          expect(response.status).toBe(200);
+          return (await response.json()) as Item[];
+        }
+        const [one, two] = borrowed.borrows;
+        const [loan] = lent.borrows;
+        const id = lent.userOpHash;
+        if (!one || !two || !loan || !id) throw new Error("missing borrows");
+        const head = `${chain.id}:${one.blockNumber}:${one.transactionIndex}:${one.logIndex}`;
+        function trimmed(log: (typeof borrowed.borrows)[number], current: number) {
+          const usdAmount = Number(log.args.assets) / 1e6;
+          return {
+            type: "pay",
+            id: borrowed.userOpHash,
+            status: "COMPLETED",
+            timestamp: new Date(Number(borrowed.timestamp) * 1000).toISOString(),
+            transactionHash: borrowed.receipt.transactionHash,
+            usdAmount,
+            operations: [
+              {
+                id: head,
+                currency: "USDC",
+                amount: usdAmount,
+                usdAmount,
+                transactionHash: borrowed.receipt.transactionHash,
+                timestamp: new Date(Number(borrowed.timestamp) * 1000).toISOString(),
+                mode: 2,
+                borrow: {
+                  fee: Number(log.args.fee) / 1e6,
+                  rate: expect.any(Number) as number,
+                  installments: [{ ...installment(log), current }],
+                },
+              },
+            ],
+          };
+        }
+
+        await expect(listed(later)).resolves.toStrictEqual([trimmed(two, 2)]);
+        onTestFinished(async () => {
+          await database.delete(transactions).where(eq(transactions.id, id));
+        });
+        await database.insert(transactions).values({
+          id,
+          credentialId: owner.account.address,
+          hashes: [lent.receipt.transactionHash],
+          payload: {
+            type: "pay",
+            bodies: [
+              {
+                withdraws: [
+                  {
+                    id: `${chain.id}:${loan.blockNumber}:${loan.transactionIndex}:${loan.logIndex}`,
+                    assets: "1000000",
+                  },
+                ],
+                createdAt,
+              },
+            ],
+          },
+        });
+        await expect(listed(later)).resolves.toStrictEqual([trimmed(two, 2)]);
+        await expect(listed(first)).resolves.toStrictEqual(
+          expect.arrayContaining([
+            trimmed(one, 1),
+            expect.objectContaining({
+              id,
+              usdAmount: 1,
+              operations: [expect.objectContaining({ mode: 1, amount: 1, borrow: installment(loan) })],
+            }),
+          ]),
+        );
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("scales the local amount of a pay to the installments of the maturity", async () => {
+        const later = first + BigInt(MATURITY_INTERVAL);
+        const [one, two] = borrowed.borrows;
+        const id = borrowed.userOpHash;
+        if (!one || !two || !id) throw new Error("missing borrows");
+        onTestFinished(async () => {
+          await database.delete(transactions).where(eq(transactions.id, id));
+        });
+        await database.insert(transactions).values({
+          id,
+          credentialId: owner.account.address,
+          hashes: [borrowed.receipt.transactionHash],
+          payload: {
+            type: "pay",
+            bodies: [
+              {
+                withdraws: [one, two].map((log) => ({
+                  id: `${chain.id}:${log.blockNumber}:${log.transactionIndex}:${log.logIndex}`,
+                  assets: String(log.args.assets),
+                })),
+                paymentAsset: "ARS",
+                paymentAssetAmount: "3000",
+                createdAt,
+              },
+            ],
+          },
+        });
+        const response = await appClient.index.$get(
+          { query: { include: ["pay"], maturity: String(later) } },
+          { headers: { "test-credential-id": owner.account.address } },
+        );
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual([
+          expect.objectContaining({
+            id,
+            currency: "ARS",
+            amount: (3000 * Number(two.args.assets)) / Number(one.args.assets + two.args.assets),
+            usdAmount: Number(two.args.assets) / 1e6,
+          }),
+        ]);
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("lists pays in installments in the statement", async () => {
+        const id = lent.userOpHash;
+        const [loan] = lent.borrows;
+        if (!id || !loan) throw new Error("missing borrow");
+        onTestFinished(async () => {
+          await database.delete(transactions).where(eq(transactions.id, id));
+        });
+        await database.insert(transactions).values({
+          id,
+          credentialId: owner.account.address,
+          hashes: [lent.receipt.transactionHash],
+          payload: {
+            type: "pay",
+            bodies: [
+              {
+                withdraws: [
+                  {
+                    id: `${chain.id}:${loan.blockNumber}:${loan.transactionIndex}:${loan.logIndex}`,
+                    assets: "1000000",
+                  },
+                ],
+                createdAt,
+              },
+              accepted,
+            ],
+          },
+        });
+        vi.mocked(Statement).mockClear();
+
+        const response = await appClient.index.$get(
+          { query: { maturity: String(first) } },
+          { headers: { "test-credential-id": owner.account.address, accept: "application/pdf" } },
+        );
+
+        expect(response.status).toBe(200);
+        expect(response.headers.get("content-type")).toBe("application/pdf");
+        const [one] = borrowed.borrows;
+        if (!one) throw new Error("missing borrow");
+        expect(vi.mocked(Statement).mock.calls[0]?.[0].pays).toStrictEqual([
+          {
+            id: borrowed.userOpHash,
+            timestamp: new Date(Number(borrowed.timestamp) * 1000).toISOString(),
+            description: "Account purchase",
+            installments: [{ amount: Number(one.args.assets + one.args.fee) / 1e6, current: 1, total: 2 }],
+          },
+          {
+            id,
+            timestamp: new Date(Number(lent.timestamp) * 1000).toISOString(),
+            description: "Ricardo Fort",
+            installments: [{ amount: Number(loan.args.assets + loan.args.fee) / 1e6, current: 1, total: 1 }],
+          },
+        ]);
         expect(captureException).not.toHaveBeenCalled();
       });
     });
