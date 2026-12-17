@@ -27,6 +27,7 @@ env:
 - inputText: "0x000000000000000000000000000000000000dEaD"
 - hideKeyboard
 - tapOn: Continue
+- runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Switch amount currency } }
 - runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Amount } }
 - inputText: "100"
 - tapOn: Review

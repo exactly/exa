@@ -1021,7 +1021,7 @@ export default function Confirm() {
                     fromChain,
                     toChain,
                     toToken,
-                    ...((display === undefined ? kind === "token" : display === "token") && { mode: "token" }),
+                    ...((display === undefined ? kind === "usd" : display === "usd") && { mode: "usd" }),
                   },
                 });
               }}

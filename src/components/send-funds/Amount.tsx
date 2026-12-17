@@ -79,7 +79,7 @@ export default function Amount() {
   const inputRef = useRef<null | TamaguiElement>(null);
   const restored = useDraft("send-funds/amount", (): Entry => entry);
   const [entry, setEntry] = useState(restored ?? empty);
-  const mode = display === "token" ? "token" : "usd";
+  const mode = display === "usd" ? "usd" : "token";
   const [room, setRoom] = useState(0);
   const [digits, setDigits] = useState(0);
   const [unit, setUnit] = useState(0);
@@ -442,7 +442,7 @@ export default function Amount() {
                 opacity="press:0.7"
                 onPress={() => {
                   selectionAsync().catch(reportError);
-                  router.setParams({ mode: mode === "usd" ? "token" : undefined });
+                  router.setParams({ mode: mode === "token" ? "usd" : undefined });
                 }}
               >
                 <ArrowDownUp size={20} color="interactiveBaseBrandDefault" />
@@ -733,7 +733,7 @@ function formatAmount(value: bigint, decimals: number, digits: number) {
   return result;
 }
 
-const empty: Entry = { mode: "usd", text: "" };
+const empty: Entry = { mode: "token", text: "" };
 
 type Entry = { mode: "max" | "token" | "usd"; text: string; typed?: boolean };
 

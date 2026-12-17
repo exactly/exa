@@ -83,12 +83,13 @@ onFlowComplete:
     commands:
       - runFlow: { file: tapAria.yaml, env: { aria: "^${asset} on .+$" } }
 - runFlow:
-    when: { true: "${!!outage}" }
+    when: { true: "${!!usd}" }
     commands: [{ runFlow: { file: tapAria.yaml, env: { aria: Switch amount currency } } }]
 - runFlow: { file: tapAria.yaml, env: { aria: Amount } }
 - runFlow:
     when: { true: "${!pay}" }
     commands:
+      - assertVisible: "\\$0\\.00"
       - inputText: "009999"
       - assertVisible: "9999"
       - assertVisible: Insufficient balance. Try a different amount.
