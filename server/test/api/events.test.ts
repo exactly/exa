@@ -127,7 +127,7 @@ describe("events api", () => {
   });
 
   it("ends the stream when the session expires", async () => {
-    const stream = await open(Date.now() + 100);
+    const stream = await open({ expires: Date.now() + 100 });
     await expect(stream.next()).resolves.toBe("event: ready\ndata: \n\n");
 
     await expect(stream.next()).resolves.toBeUndefined();
@@ -150,6 +150,93 @@ describe("events api", () => {
     vi.advanceTimersByTime(1);
     await expect(stream.next()).resolves.toBeUndefined();
     expect(random).toHaveBeenCalled();
+  });
+
+  it("ends the earlier stream of the same client", async () => {
+    const earlier = await open({ client: "events-client" });
+    await expect(earlier.next()).resolves.toBe("event: ready\ndata: \n\n");
+    const elsewhere = await open({ client: "events-elsewhere" });
+    await expect(elsewhere.next()).resolves.toBe("event: ready\ndata: \n\n");
+    const unnamed = await open();
+    await expect(unnamed.next()).resolves.toBe("event: ready\ndata: \n\n");
+
+    const later = await open({ client: "events-client" });
+    await expect(later.next()).resolves.toBe("event: ready\ndata: \n\n");
+
+    await expect(earlier.next()).resolves.toBeUndefined();
+    emit(redis, account, "card");
+    await expect(later.next()).resolves.toBe("event: card\ndata: \n\n");
+    await expect(elsewhere.next()).resolves.toBe("event: card\ndata: \n\n");
+    await expect(unnamed.next()).resolves.toBe("event: card\ndata: \n\n");
+    await later.close();
+    const reopened = await open({ client: "events-client" });
+    await expect(reopened.next()).resolves.toBe("event: ready\ndata: \n\n");
+    emit(redis, account, "kyc");
+    await expect(reopened.next()).resolves.toBe("event: kyc\ndata: \n\n");
+    await expect(elsewhere.next()).resolves.toBe("event: kyc\ndata: \n\n");
+    await Promise.all([reopened.close(), elsewhere.close(), unnamed.close()]);
+  });
+
+  it("ends a stream whose lookup finishes after a newer one of the same client opened", async () => {
+    const findFirst = database.query.credentials.findFirst.bind(database.query.credentials);
+    let unlock: (() => void) | undefined;
+    const gate = new Promise<void>((resolve) => {
+      unlock = resolve;
+    });
+    const lookup = vi
+      .spyOn(database.query.credentials, "findFirst")
+      .mockImplementationOnce((config) => gate.then(() => findFirst(config)) as never);
+    const stale = app.request("/?client=events-race", { headers: { "test-credential-id": "events-test" } });
+    await vi.waitFor(() => expect(lookup).toHaveBeenCalledOnce());
+
+    const later = await open({ client: "events-race" });
+    await expect(later.next()).resolves.toBe("event: ready\ndata: \n\n");
+    unlock?.();
+    const response = await stale;
+
+    expect(response.status).toBe(200);
+    await expect(response.text()).resolves.toBe("");
+    emit(redis, account, "ramp");
+    await expect(later.next()).resolves.toBe("event: ramp\ndata: \n\n");
+    await later.close();
+  });
+
+  it("answers no credential to a request with a client", async () => {
+    const missing = await app.request("/?client=events-missing", {
+      headers: { "test-credential-id": "events-missing" },
+    });
+    expect(missing.status).toBe(500);
+    await expect(missing.json()).resolves.toStrictEqual({ code: "no credential" });
+  });
+
+  it("opens a client after a request of it failed its lookup", async () => {
+    const error = new Error("database down");
+    vi.spyOn(database.query.credentials, "findFirst").mockReturnValueOnce(Promise.reject(error) as never);
+
+    const failed = await app.request("/?client=events-failed", { headers: { "test-credential-id": "events-test" } });
+
+    expect(failed.status).toBe(500);
+    const stream = await open({ client: "events-failed" });
+    await expect(stream.next()).resolves.toBe("event: ready\ndata: \n\n");
+    await stream.close();
+  });
+
+  it.each([
+    ["empty", "", "client must not be empty"],
+    ["long", "a".repeat(65), "client must be at most 64 characters"],
+  ])("returns 400 for an %s client", async (_, client, message) => {
+    const response = await app.request(`/?client=${client}`, { headers: { "test-credential-id": "events-test" } });
+
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toStrictEqual({
+      code: "bad request",
+      legacy: "bad request",
+      message: [message],
+    });
+    expect(captureException).toHaveBeenCalledWith(new Error("bad request"), {
+      fingerprint: ["{{ default }}", "bad request"],
+      contexts: { validation: expect.objectContaining({ success: false }) as unknown },
+    });
   });
 
   it("sends a ready event after the subscriber reconnects", async () => {
@@ -221,9 +308,9 @@ describe("events api", () => {
   });
 });
 
-async function open(expires?: number) {
+async function open({ client, expires }: { client?: string; expires?: number } = {}) {
   const controller = new AbortController();
-  const response = await app.request("/", {
+  const response = await app.request(client === undefined ? "/" : `/?client=${client}`, {
     headers: {
       "test-credential-id": "events-test",
       ...(expires === undefined ? {} : { "test-credential-expires": String(expires) }),
