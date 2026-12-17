@@ -7075,7 +7075,7 @@ describe("bridge utils", () => {
       });
     });
 
-    it("returns the validated owner of a pix account", async () => {
+    it("returns the validated bank and drops an empty owner on update", async () => {
       vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
         fetchResponse({
           ...externalAccountResponse("brl"),
