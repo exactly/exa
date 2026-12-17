@@ -28,11 +28,11 @@ import { ChevronRight } from "../../generated/icons/ChevronRight";
 import { Coins } from "../../generated/icons/Coins";
 import { RefreshCw } from "../../generated/icons/RefreshCw";
 import { estimateCalls } from "../../utils/accountClient";
-import { balancesOptions, getRoute, getRouteFrom, quoteValidity } from "../../utils/lifi";
+import { balancesOptions, classify, getRoute, getRouteFrom, quoteValidity } from "../../utils/lifi";
 import { network } from "../../utils/networkOptions";
 import paidFee from "../../utils/paidFee";
 import { format } from "../../utils/precision";
-import queryClient from "../../utils/queryClient";
+import queryClient, { retry } from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import useAccount from "../../utils/useAccount";
 import useAsset from "../../utils/useAsset";
@@ -289,7 +289,8 @@ export default function Repay() {
       }
     },
     enabled: enableSimulations && !!maxRepay && (mode === "crossRepay" || mode === "external") && positionAssets > 0n,
-    refetchInterval: 20_000,
+    retry: (failureCount, error) => classify(error) === "quote" && retry(failureCount, error),
+    refetchInterval: ({ state }) => (state.error && classify(state.error) !== "quote" ? false : 20_000),
   });
 
   const [now, setNow] = useState(Date.now);
@@ -313,6 +314,10 @@ export default function Repay() {
             data: encodeFunctionData({ abi: erc20Abi, functionName: "approve", args: [swapper, route.fromAmount] }),
           },
           { to: swapper, data: route.data },
+          {
+            to: selectedAsset.address,
+            data: encodeFunctionData({ abi: erc20Abi, functionName: "approve", args: [swapper, 0n] }),
+          },
           {
             to: usdc,
             data: encodeFunctionData({ abi: erc20Abi, functionName: "approve", args: [marketUSDC, maxRepay] }),
