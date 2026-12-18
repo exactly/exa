@@ -1211,11 +1211,12 @@ class UnsentError extends Error {}
 
 class MissingOperationError extends Error {}
 
-type Prepared = { operation: NonNullable<Extract<Lock, { code: string }>["userOp"]> };
+type Prepared = { operation: NonNullable<Extract<Lock, { code: string }>["operations"]>[number]["userOp"] };
 const tried = new Set<string>();
 const relocked = new Set<string>();
 
-function served({ code, userOp }: Extract<Lock, { code: string }>) {
+function served({ code, amount, operations: [entry, ...rest] = [] }: Extract<Lock, { code: string }>) {
+  const userOp = rest.length === 0 && entry?.chainId === chain.id && entry.amount === amount ? entry.userOp : undefined;
   return userOp && !tried.has(code) && isSponsored(userOp) && isUsable(userOp, null, Date.now() + 30_000)
     ? ({ operation: userOp } satisfies Prepared)
     : undefined;
