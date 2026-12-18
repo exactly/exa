@@ -838,25 +838,23 @@ export async function lockPayment(pay: string, amount?: string, parent?: Span) {
 }
 
 export async function getPayQuotes(currencies: Awaited<ReturnType<typeof getPayAvailability>>["currencies"]) {
-  const results = await Promise.allSettled(
-    currencies.map(async (currency) => ({
-      currency,
-      response: await getRampQuote({ provider: "manteca", currency, direction: "pay" }),
-    })),
+  const response = await traceRequest(undefined, `GET ${api.ramp.quote.$url().href}`, "http.client", (headers) =>
+    api.ramp.quote.$get({ query: {} }, { headers }),
   );
-  const [first] = results;
-  if (first?.status === "rejected" && results.every(({ status }) => status === "rejected")) throw first.reason;
+  if (!response.ok) {
+    const { code } = await response.json();
+    throw new APIError("GET", response, code);
+  }
+  const prices = await response.json();
+  if (isRampQuote(prices)) throw new Error("unexpected quote");
   return {
     rates: Object.fromEntries(
-      results.flatMap((result) =>
-        result.status === "fulfilled" ? [[result.value.currency, result.value.response.quote?.sell] as const] : [],
-      ),
+      currencies.flatMap((currency) => {
+        const price = prices[currency];
+        return price ? [[currency, price.sell] as const] : [];
+      }),
     ),
-    min: results
-      .map((result) =>
-        result.status === "fulfilled" && "min" in result.value.response ? result.value.response.min : undefined,
-      )
-      .find((min) => min !== undefined),
+    min: Object.values(prices).find(({ min }) => min !== undefined)?.min,
   };
 }
 
