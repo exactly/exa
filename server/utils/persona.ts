@@ -8,6 +8,7 @@ import {
   boolean,
   fallback,
   flatten,
+  integer,
   is,
   literal,
   looseObject,
@@ -23,6 +24,7 @@ import {
   safeParse,
   string,
   transform,
+  union,
   unknown,
   ValiError,
   type BaseIssue,
@@ -59,6 +61,7 @@ export default function persona(key: string, url: string) {
     evaluateAccount,
     getAccount,
     getAccounts,
+    getCardLimitCase,
     getCardLimitStatus,
     getDocument,
     getDocumentForBridge,
@@ -325,6 +328,9 @@ export default function persona(key: string, url: string) {
     );
     return inquiries[0];
   }
+  function getCardLimitCase(caseId: string) {
+    return request(CardLimitCase, `/cases/${caseId}`, undefined, "GET", 3000);
+  }
   function getInquiryById(inquiryId: string) {
     return request(
       object({ data: object({ attributes: object({ "reference-id": string(), note: nullish(string()) }) }) }),
@@ -580,6 +586,33 @@ const UnknownAccount = object({
   ),
 });
 export type UnknownAccountOutput = InferOutput<typeof UnknownAccount>;
+
+const CardLimitValue = object({ value: nullable(pipe(number(), integer(), minValue(1))) });
+
+const CardLimitCase = pipe(
+  object({
+    data: object({
+      attributes: object({
+        status: picklist(["Approved", "Declined", "Open", "Pending"]),
+        fields: union([
+          pipe(
+            looseObject({ card_limit_usd: CardLimitValue }),
+            transform(({ card_limit_usd }) => card_limit_usd),
+          ),
+          pipe(
+            looseObject({ "card-limit-usd": CardLimitValue }),
+            transform((fields) => fields["card-limit-usd"]),
+          ),
+          pipe(
+            looseObject({ cardLimitUsd: CardLimitValue }),
+            transform(({ cardLimitUsd }) => cardLimitUsd),
+          ),
+        ]),
+      }),
+    }),
+  }),
+  transform(({ data: { attributes } }) => ({ status: attributes.status, limitUsd: attributes.fields.value })),
+);
 
 const CardLimitAccount = object({
   id: string(),

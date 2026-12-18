@@ -404,8 +404,20 @@ export default function hook({
       if (payload.template === "cardLimit") {
         getActiveSpan()?.setAttribute(SEMANTIC_ATTRIBUTE_SENTRY_OP, "persona.case.card-limit");
         if (payload.data.attributes.status !== "Approved") return c.json({ code: "ok" }, 200);
-        const limitUsd = payload.data.attributes.fields.cardLimitUsd?.value;
-        if (limitUsd == null) return c.json({ code: "no limit" }, 200);
+        const eventLimitUsd = payload.data.attributes.fields.cardLimitUsd?.value;
+        if (eventLimitUsd == null) return c.json({ code: "no limit" }, 200);
+        const current = await persona.getCardLimitCase(payload.data.id).catch((error: unknown) => {
+          captureException(error, { level: "error", contexts: { cardLimitCase: { caseId: payload.data.id } } });
+        });
+        if (current && current.status !== "Approved") return c.json({ code: "ok" }, 200);
+        const limitUsd = current ? current.limitUsd : eventLimitUsd;
+        if (limitUsd == null) {
+          captureMessage("approved card limit case without limit", {
+            level: "warning",
+            contexts: { cardLimitCase: { caseId: payload.data.id } },
+          });
+          return c.json({ code: "no limit" }, 200);
+        }
         const inquiryId = payload.data.relationships.inquiries.data[0]?.id;
         if (!inquiryId) return c.json({ code: "no inquiry" }, 200);
         const { "reference-id": referenceId, note } = await persona
