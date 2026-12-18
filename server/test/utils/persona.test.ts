@@ -330,6 +330,40 @@ describe("getInquiry", () => {
   });
 });
 
+describe("getCardLimitCase", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it.each(["card_limit_usd", "card-limit-usd", "cardLimitUsd"])("reads the limit from %s", async (key) => {
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(Response.json(cardLimitCase({ [key]: { type: "integer", value: 1000 } })));
+
+    await expect(persona.getCardLimitCase("case-1")).resolves.toStrictEqual({ status: "Approved", limitUsd: 1000 });
+    expect(fetchSpy).toHaveBeenCalledExactlyOnceWith(
+      "https://persona.test/cases/case-1",
+      expect.objectContaining({ method: "GET" }),
+    );
+  });
+
+  it("reads a case without a limit", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      Response.json(cardLimitCase({ card_limit_usd: { type: "integer", value: null } })),
+    );
+
+    await expect(persona.getCardLimitCase("case-1")).resolves.toStrictEqual({ status: "Approved", limitUsd: null });
+  });
+
+  it.each([
+    ["a fractional limit", { card_limit_usd: { type: "integer", value: 1000.5 } }, "Approved"],
+    ["no limit field", { other_field: { type: "integer", value: 1000 } }, "Approved"],
+    ["an unknown status", { card_limit_usd: { type: "integer", value: 1000 } }, "approved"],
+  ])("rejects a case with %s", async (_, fields, status) => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json(cardLimitCase(fields, status)));
+
+    await expect(persona.getCardLimitCase("case-1")).rejects.toBeInstanceOf(ValiError);
+  });
+});
+
 describe("getLatestInquiry", () => {
   afterEach(() => vi.restoreAllMocks());
 
@@ -2526,3 +2560,7 @@ const accountWithIdAndPpDocuments = {
     },
   ],
 };
+
+function cardLimitCase(fields: Record<string, unknown>, status = "Approved") {
+  return { data: { id: "case-1", type: "case", attributes: { status, fields } } };
+}
