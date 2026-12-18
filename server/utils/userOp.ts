@@ -1,4 +1,3 @@
-// cspell:ignore rundler
 import { object, parse, type InferOutput } from "valibot";
 import {
   BaseError,
@@ -105,7 +104,7 @@ export default async function buildUserOp(
       params: [{ ...operation, ...ZERO_GAS }, entryPoint06Address, chainId, context],
     }).then((result) => parse(Sponsorship, result)),
     publicClient.getBlock({ blockTag: "latest" }),
-    request({ method: "rundler_maxPriorityFeePerGas" }).then((result) => parse(HexSchema, result)),
+    request({ method: "rundler_maxPriorityFeePerGas" }).then((result) => parse(HexSchema, result)), // cspell:ignore rundler
   ]);
   if (!code || code === "0x") throw new Error("pay userOp undeployed");
   if (sequence !== key << 64n) throw new Error("pay userOp nonce used");
@@ -182,7 +181,7 @@ type Schema = [
     ReturnType: InferOutput<typeof Sponsorship>;
   },
   {
-    Method: "rundler_maxPriorityFeePerGas";
+    Method: "rundler_maxPriorityFeePerGas"; // cspell:ignore rundler
     Parameters?: undefined;
     ReturnType: Hex;
   },

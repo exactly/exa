@@ -1,4 +1,3 @@
-// cspell:ignore rundler
 import {
   concatHex,
   encodeFunctionData,
@@ -49,7 +48,7 @@ describe("build user op", () => {
   beforeEach(() => {
     request = mockRequest({
       pm_getPaymasterStubData: { paymasterAndData: "0xaa" },
-      rundler_maxPriorityFeePerGas: "0xa",
+      rundler_maxPriorityFeePerGas: "0xa", // cspell:ignore rundler
       eth_estimateUserOperationGas: {
         callGasLimit: numberToHex(645_944),
         verificationGasLimit: "0x20",
@@ -105,7 +104,7 @@ describe("build user op", () => {
     const calls = sponsorCalls();
     expect(calls.map(({ method }) => method)).toStrictEqual([
       "pm_getPaymasterStubData",
-      "rundler_maxPriorityFeePerGas",
+      "rundler_maxPriorityFeePerGas", // cspell:ignore rundler
       "eth_estimateUserOperationGas",
       "pm_getPaymasterData",
     ]);
@@ -147,7 +146,7 @@ describe("build user op", () => {
     await expect(buildUserOp("passkey", undeployed, lock)).rejects.toThrow(new Error("pay userOp undeployed"));
     expect(sponsorCalls().map(({ method }) => method)).toStrictEqual([
       "pm_getPaymasterStubData",
-      "rundler_maxPriorityFeePerGas",
+      "rundler_maxPriorityFeePerGas", // cspell:ignore rundler
     ]);
   });
 
@@ -169,7 +168,7 @@ describe("build user op", () => {
     );
     expect(sponsorCalls().map(({ method }) => method)).toStrictEqual([
       "pm_getPaymasterStubData",
-      "rundler_maxPriorityFeePerGas",
+      "rundler_maxPriorityFeePerGas", // cspell:ignore rundler
     ]);
   });
 
@@ -206,6 +205,18 @@ describe("build user op", () => {
     expect(sponsorCalls().map(({ method }) => method)).not.toContain("eth_estimateUserOperationGas");
   });
 
+  it("rethrows a shortfall check that fails for another reason", async () => {
+    const failure = new Error("auditor unavailable");
+    const readContract = publicClient.readContract.bind(publicClient);
+    vi.spyOn(publicClient, "readContract").mockImplementation(((parameters: Parameters<typeof readContract>[0]) =>
+      parameters.functionName === "checkShortfall"
+        ? Promise.reject(failure)
+        : readContract(parameters)) as typeof publicClient.readContract);
+
+    await expect(buildUserOp("passkey", account, lock)).rejects.toBe(failure);
+    expect(sponsorCalls().map(({ method }) => method)).not.toContain("eth_estimateUserOperationGas");
+  });
+
   it("rejects an operation whose estimate reverts", async () => {
     const reverted = new RpcRequestError({
       body: {},
@@ -214,7 +225,7 @@ describe("build user op", () => {
     });
     request = mockRequest({
       pm_getPaymasterStubData: { paymasterAndData: "0xaa" },
-      rundler_maxPriorityFeePerGas: "0xa",
+      rundler_maxPriorityFeePerGas: "0xa", // cspell:ignore rundler
       eth_estimateUserOperationGas: reverted,
       pm_getPaymasterData: { paymasterAndData: "0xbb" },
     });
@@ -233,7 +244,7 @@ describe("build user op", () => {
     });
     request = mockRequest({
       pm_getPaymasterStubData: { paymasterAndData: "0xaa" },
-      rundler_maxPriorityFeePerGas: "0xa",
+      rundler_maxPriorityFeePerGas: "0xa", // cspell:ignore rundler
       eth_estimateUserOperationGas: failure,
     });
 
@@ -248,7 +259,7 @@ describe("build user op", () => {
     });
     request = mockRequest({
       pm_getPaymasterStubData: { paymasterAndData: "0xaa" },
-      rundler_maxPriorityFeePerGas: "0xa",
+      rundler_maxPriorityFeePerGas: "0xa", // cspell:ignore rundler
       eth_estimateUserOperationGas: { callGasLimit: "0x10", verificationGasLimit: "0x20", preVerificationGas: "0x30" },
       pm_getPaymasterData: refused,
     });
@@ -265,7 +276,7 @@ describe("build user op", () => {
 
 const SPONSOR_METHODS = new Set([
   "pm_getPaymasterStubData",
-  "rundler_maxPriorityFeePerGas",
+  "rundler_maxPriorityFeePerGas", // cspell:ignore rundler
   "eth_estimateUserOperationGas",
   "pm_getPaymasterData",
 ]);
