@@ -411,8 +411,8 @@ export default function hook({
       if (payload.template === "cardLimit") {
         getActiveSpan()?.setAttribute(SEMANTIC_ATTRIBUTE_SENTRY_OP, "persona.case.card-limit");
         if (payload.data.attributes.status !== "Approved") return c.json({ code: "ok" }, 200);
-        const limitUsd = payload.data.attributes.fields.cardLimitUsd?.value;
-        if (limitUsd == null) return c.json({ code: "no limit" }, 200);
+        const eventLimitUsd = payload.data.attributes.fields.cardLimitUsd?.value;
+        if (eventLimitUsd == null) return c.json({ code: "no limit" }, 200);
         const inquiryId = payload.data.relationships.inquiries.data[0]?.id;
         if (!inquiryId) return c.json({ code: "no inquiry" }, 200);
         const { "reference-id": referenceId, note } = await persona
@@ -433,6 +433,37 @@ export default function hook({
           if (note && note !== domain) return c.json({ code: "other domain" }, 200);
           captureException(new Error("no credential"), { level: "error", contexts: { credential: { referenceId } } });
           return c.json({ code: "ok" }, 200);
+        }
+        const cases = await persona.getCardLimitCases(referenceId);
+        const current = cases.find(({ id }) => id === payload.data.id)?.attributes;
+        if (current && current.status !== "Approved") {
+          captureMessage("card limit case no longer approved", {
+            level: "warning",
+            contexts: { cardLimitCase: { caseId: payload.data.id } },
+          });
+          return c.json({ code: "ok" }, 200);
+        }
+        if (!current?.fields["card-limit-usd"]) {
+          captureException(new Error(current ? "invalid card limit" : "card limit case not listed"), {
+            level: "error",
+            contexts: { cardLimitCase: { caseId: payload.data.id } },
+          });
+        }
+        const latest = cases
+          .filter(({ attributes }) => attributes.status === "Approved")
+          .map(({ id, attributes: { fields, ...attributes } }) => ({
+            decidedAt: Date.parse(attributes["resolved-at"] ?? attributes["created-at"]),
+            limitUsd: (fields["card-limit-usd"] ?? { value: id === payload.data.id ? eventLimitUsd : null }).value,
+          }))
+          .filter(({ limitUsd }) => limitUsd)
+          .toSorted((a, b) => b.decidedAt - a.decidedAt)[0];
+        const limitUsd = current ? latest?.limitUsd : eventLimitUsd;
+        if (limitUsd == null) {
+          captureMessage("approved card limit case without limit", {
+            level: "warning",
+            contexts: { cardLimitCase: { caseId: payload.data.id } },
+          });
+          return c.json({ code: "no limit" }, 200);
         }
         await persona.updateCardLimit(referenceId, limitUsd).catch((error: unknown) => {
           captureException(error, {

@@ -1178,6 +1178,10 @@ describe("card limit case", () => {
     ]);
   });
 
+  beforeEach(() => {
+    vi.spyOn(persona, "getCardLimitCases").mockResolvedValue([cardLimitCase()]);
+  });
+
   afterEach(async () => {
     vi.resetAllMocks();
     await database.delete(cards).where(eq(cards.credentialId, referenceId));
@@ -1202,6 +1206,7 @@ describe("card limit case", () => {
 
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    expect(persona.getCardLimitCases).toHaveBeenCalledExactlyOnceWith(referenceId);
     expect(persona.updateCardLimit).toHaveBeenCalledExactlyOnceWith(referenceId, 20_000);
     expect(panda.updateCard).toHaveBeenCalledExactlyOnceWith({
       id: "case-card",
@@ -1366,6 +1371,7 @@ describe("card limit case", () => {
 
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    expect(persona.getCardLimitCases).not.toHaveBeenCalled();
     expect(panda.updateCard).not.toHaveBeenCalled();
     expect(captureException).not.toHaveBeenCalled();
   });
@@ -1375,6 +1381,7 @@ describe("card limit case", () => {
 
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toStrictEqual({ code: "no limit" });
+    expect(persona.getCardLimitCases).not.toHaveBeenCalled();
     expect(panda.updateCard).not.toHaveBeenCalled();
     expect(captureException).not.toHaveBeenCalled();
   });
@@ -1384,6 +1391,7 @@ describe("card limit case", () => {
 
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toStrictEqual({ code: "no limit" });
+    expect(persona.getCardLimitCases).not.toHaveBeenCalled();
     expect(panda.updateCard).not.toHaveBeenCalled();
     expect(captureException).not.toHaveBeenCalled();
   });
@@ -1479,6 +1487,175 @@ describe("card limit case", () => {
     expect(response.status).toBe(500);
     expect(updateCardLimit).not.toHaveBeenCalled();
     expect(panda.updateCard).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["the current limit of the case", [cardLimitCase({ limitUsd: 1000 })], 1000],
+    [
+      "the limit of a later approved case",
+      [
+        cardLimitCase({ id: "case_later", limitUsd: 1000, resolvedAt: "2026-12-03T00:00:00.000Z" }),
+        cardLimitCase({ resolvedAt: "2026-12-02T00:00:00.000Z" }),
+      ],
+      1000,
+    ],
+    [
+      "the limit of the case approved last, not created last",
+      [
+        cardLimitCase({ id: "case_later", limitUsd: 1000, createdAt: "2026-12-02T00:00:00.000Z" }),
+        cardLimitCase({ resolvedAt: "2026-12-04T00:00:00.000Z" }),
+      ],
+      20_000,
+    ],
+    [
+      "the creation time of a case without resolution time",
+      [
+        cardLimitCase(),
+        cardLimitCase({ id: "case_later", limitUsd: 1000, createdAt: "2026-12-04T00:00:00.000Z", resolvedAt: null }),
+      ],
+      1000,
+    ],
+    [
+      "its own limit when later cases are not approved or have no limit",
+      [
+        cardLimitCase({
+          id: "case_open",
+          limitUsd: 1000,
+          status: "Open",
+          createdAt: "2026-12-05T00:00:00.000Z",
+          resolvedAt: null,
+        }),
+        cardLimitCase({ id: "case_empty", limitUsd: null, resolvedAt: "2026-12-04T00:00:00.000Z" }),
+        cardLimitCase({
+          id: "case_missing",
+          fields: { "card-limit-usd": null },
+          resolvedAt: "2026-12-04T00:00:00.000Z",
+        }),
+        cardLimitCase(),
+      ],
+      20_000,
+    ],
+  ])("applies %s", async (_, cases, limitUsd) => {
+    await database.update(credentials).set({ pandaId: "pandaId" }).where(eq(credentials.id, referenceId));
+    await database
+      .insert(cards)
+      .values([{ id: "case-card", credentialId: referenceId, tenant: "OP", lastFour: "1234" }]);
+    vi.spyOn(persona, "getInquiryById").mockResolvedValueOnce({
+      data: { attributes: { "reference-id": referenceId } },
+    });
+    vi.spyOn(persona, "getCardLimitCases").mockResolvedValueOnce(cases);
+    vi.spyOn(persona, "updateCardLimit").mockResolvedValueOnce(cardLimitUpdateResponse);
+    vi.spyOn(panda, "updateCard").mockResolvedValueOnce(cardUpdateResponse);
+    const response = await postCase(casePayload({ status: "Approved", cardLimitUsd: 20_000 }));
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    expect(persona.updateCardLimit).toHaveBeenCalledExactlyOnceWith(referenceId, limitUsd);
+    expect(panda.updateCard).toHaveBeenCalledExactlyOnceWith({
+      id: "case-card",
+      limit: { amount: limitUsd * 100, frequency: "per7DayPeriod" },
+    });
+    expect(captureException).not.toHaveBeenCalled();
+    expect(captureMessage).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["with a limit", cardLimitCase({ status: "Open" })],
+    ["without a valid limit", cardLimitCase({ status: "Declined", fields: { "card-limit-usd": null } })],
+  ])("skips a case that is no longer approved %s", async (_, current) => {
+    vi.spyOn(persona, "getInquiryById").mockResolvedValueOnce({
+      data: { attributes: { "reference-id": referenceId } },
+    });
+    vi.spyOn(persona, "getCardLimitCases").mockResolvedValueOnce([current, cardLimitCase({ id: "case_earlier" })]);
+    const updateCardLimit = vi.spyOn(persona, "updateCardLimit");
+    const response = await postCase(casePayload({ status: "Approved", cardLimitUsd: 20_000 }));
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    expect(updateCardLimit).not.toHaveBeenCalled();
+    expect(panda.updateCard).not.toHaveBeenCalled();
+    expect(captureException).not.toHaveBeenCalled();
+    expect(captureMessage).toHaveBeenCalledExactlyOnceWith("card limit case no longer approved", {
+      level: "warning",
+      contexts: { cardLimitCase: { caseId: "case_abc123" } },
+    });
+  });
+
+  it("returns no limit when no approved case has a limit", async () => {
+    vi.spyOn(persona, "getInquiryById").mockResolvedValueOnce({
+      data: { attributes: { "reference-id": referenceId } },
+    });
+    vi.spyOn(persona, "getCardLimitCases").mockResolvedValueOnce([cardLimitCase({ limitUsd: null })]);
+    const updateCardLimit = vi.spyOn(persona, "updateCardLimit");
+    const response = await postCase(casePayload({ status: "Approved", cardLimitUsd: 20_000 }));
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ code: "no limit" });
+    expect(updateCardLimit).not.toHaveBeenCalled();
+    expect(panda.updateCard).not.toHaveBeenCalled();
+    expect(captureException).not.toHaveBeenCalled();
+    expect(captureMessage).toHaveBeenCalledExactlyOnceWith("approved card limit case without limit", {
+      level: "warning",
+      contexts: { cardLimitCase: { caseId: "case_abc123" } },
+    });
+  });
+
+  it("returns 500 when the case list fails", async () => {
+    vi.spyOn(persona, "getInquiryById").mockResolvedValueOnce({
+      data: { attributes: { "reference-id": referenceId } },
+    });
+    vi.spyOn(persona, "getCardLimitCases").mockRejectedValueOnce(new Error("persona api error"));
+    const updateCardLimit = vi.spyOn(persona, "updateCardLimit");
+    const response = await postCase(casePayload({ status: "Approved", cardLimitUsd: 20_000 }));
+
+    expect(response.status).toBe(500);
+    expect(updateCardLimit).not.toHaveBeenCalled();
+    expect(panda.updateCard).not.toHaveBeenCalled();
+    expect(captureException).not.toHaveBeenCalled();
+    expect(captureMessage).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [
+      "the event limit when the case is not listed",
+      [cardLimitCase({ id: "case_other", limitUsd: 1000 })],
+      20_000,
+      "card limit case not listed",
+    ],
+    [
+      "the event limit when the case has no valid limit",
+      [
+        cardLimitCase({ fields: { "card-limit-usd": null } }),
+        cardLimitCase({ id: "case_earlier", limitUsd: 1000, resolvedAt: "2026-12-01T00:00:00.000Z" }),
+      ],
+      20_000,
+      "invalid card limit",
+    ],
+    [
+      "a later limit when the case has no valid limit",
+      [
+        cardLimitCase({ fields: { "card-limit-usd": null } }),
+        cardLimitCase({ id: "case_later", limitUsd: 1000, resolvedAt: "2026-12-04T00:00:00.000Z" }),
+      ],
+      1000,
+      "invalid card limit",
+    ],
+  ])("reports and applies %s", async (_, cases, limitUsd, message) => {
+    vi.spyOn(persona, "getInquiryById").mockResolvedValueOnce({
+      data: { attributes: { "reference-id": referenceId } },
+    });
+    vi.spyOn(persona, "getCardLimitCases").mockResolvedValueOnce(cases);
+    vi.spyOn(persona, "updateCardLimit").mockResolvedValueOnce(cardLimitUpdateResponse);
+    const response = await postCase(casePayload({ status: "Approved", cardLimitUsd: 20_000 }));
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    expect(persona.updateCardLimit).toHaveBeenCalledExactlyOnceWith(referenceId, limitUsd);
+    expect(captureException).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ message }), {
+      level: "error",
+      contexts: { cardLimitCase: { caseId: "case_abc123" } },
+    });
+    expect(captureMessage).not.toHaveBeenCalled();
   });
 });
 
@@ -2279,6 +2456,31 @@ describe("ignored card limit inquiry template", () => {
   });
 });
 
+function cardLimitCase({
+  id = "case_abc123",
+  status = "Approved",
+  createdAt = "2026-12-01T00:00:00.000Z",
+  resolvedAt = "2026-12-02T00:00:00.000Z",
+  limitUsd = 20_000,
+  fields = { "card-limit-usd": { value: limitUsd } },
+}: {
+  createdAt?: string;
+  fields?: { "card-limit-usd"?: null | { value: null | number } };
+  id?: string;
+  limitUsd?: null | number;
+  resolvedAt?: null | string;
+  status?: "Approved" | "Declined" | "Open" | "Pending";
+} = {}) {
+  return {
+    id,
+    attributes: {
+      status,
+      "created-at": createdAt,
+      "resolved-at": resolvedAt,
+      fields,
+    },
+  };
+}
 function casePayload({
   status,
   cardLimitUsd,

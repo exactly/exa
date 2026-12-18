@@ -8,7 +8,9 @@ import {
   boolean,
   fallback,
   flatten,
+  integer,
   is,
+  isoTimestamp,
   literal,
   looseObject,
   minValue,
@@ -59,6 +61,7 @@ export default function persona(key: string, url: string) {
     evaluateAccount,
     getAccount,
     getAccounts,
+    getCardLimitCases,
     getCardLimitStatus,
     getDocument,
     getDocumentForBridge,
@@ -325,6 +328,16 @@ export default function persona(key: string, url: string) {
     );
     return inquiries[0];
   }
+  async function getCardLimitCases(referenceId: string) {
+    const { data } = await request(
+      CardLimitCases,
+      `/cases?page[size]=100&filter[reference-id]=${referenceId}&filter[case-template-id]=${CARD_LIMIT_CASE_TEMPLATE}`,
+      undefined,
+      "GET",
+      3000,
+    );
+    return data;
+  }
   function getInquiryById(inquiryId: string) {
     return request(
       object({ data: object({ attributes: object({ "reference-id": string(), note: nullish(string()) }) }) }),
@@ -580,6 +593,25 @@ const UnknownAccount = object({
   ),
 });
 export type UnknownAccountOutput = InferOutput<typeof UnknownAccount>;
+
+const CardLimitCases = object({
+  data: array(
+    object({
+      id: string(),
+      attributes: object({
+        status: string(),
+        "created-at": pipe(string(), isoTimestamp()),
+        "resolved-at": nullish(pipe(string(), isoTimestamp())),
+        fields: object({
+          "card-limit-usd": fallback(
+            nullish(object({ value: nullable(pipe(number(), integer(), minValue(1))) })),
+            null,
+          ),
+        }),
+      }),
+    }),
+  ),
+});
 
 const CardLimitAccount = object({
   id: string(),

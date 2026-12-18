@@ -24,6 +24,8 @@ const mock = vi.hoisted(() => {
       getAccount: <T extends Parameters<Persona["getAccount"]>[1]>(referenceId: string, scope: T) =>
         current().getAccount(referenceId, scope),
       getAccounts: (...parameters: Parameters<Persona["getAccounts"]>) => current().getAccounts(...parameters),
+      getCardLimitCases: (...parameters: Parameters<Persona["getCardLimitCases"]>) =>
+        current().getCardLimitCases(...parameters),
       getCardLimitStatus: (...parameters: Parameters<Persona["getCardLimitStatus"]>) =>
         current().getCardLimitStatus(...parameters),
       getDocument: (...parameters: Parameters<Persona["getDocument"]>) => current().getDocument(...parameters),

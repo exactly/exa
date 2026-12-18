@@ -14,6 +14,7 @@ import appOrigin from "../../utils/appOrigin";
 import createPersona, {
   BridgeAccount,
   BUSINESS_TEMPLATE,
+  CARD_LIMIT_CASE_TEMPLATE,
   CARD_LIMIT_TEMPLATE,
   getAllowedMantecaIds,
   headerValidator,
@@ -327,6 +328,55 @@ describe("getInquiry", () => {
     expect(fetchSpy.mock.calls[1]?.[0]).toBe(
       `https://persona.test/inquiries?page[size]=1&filter[reference-id]=reference-id&filter[inquiry-template-id]=${PANDA_TEMPLATE}`,
     );
+  });
+});
+
+describe("getCardLimitCases", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("lists the card limit cases of the reference id", async () => {
+    const cases = [
+      cardLimitCase({ fields: { "card-limit-usd": { value: 1000 } } }),
+      cardLimitCase({ fields: { "card-limit-usd": { value: null } }, status: "Open", "resolved-at": null }),
+      cardLimitCase({ fields: {}, status: "Declined" }),
+    ];
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json({ data: cases }));
+
+    await expect(persona.getCardLimitCases("reference-id")).resolves.toStrictEqual([
+      ...cases.slice(0, 2),
+      cardLimitCase({ fields: { "card-limit-usd": null }, status: "Declined" }),
+    ]);
+    expect(fetchSpy).toHaveBeenCalledExactlyOnceWith(
+      `https://persona.test/cases?page[size]=100&filter[reference-id]=reference-id&filter[case-template-id]=${CARD_LIMIT_CASE_TEMPLATE}`,
+      expect.objectContaining({ method: "GET" }),
+    );
+    expect(setContext).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["a fractional", 1000.5],
+    ["a zero", 0],
+    ["a text", "1000"],
+  ])("lists a case with %s limit without the limit", async (_, value) => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      Response.json({ data: [cardLimitCase({ fields: { "card-limit-usd": { value } }, status: "Closed" })] }),
+    );
+
+    await expect(persona.getCardLimitCases("reference-id")).resolves.toStrictEqual([
+      cardLimitCase({ fields: { "card-limit-usd": null }, status: "Closed" }),
+    ]);
+    expect(setContext).not.toHaveBeenCalled();
+  });
+
+  it("rejects a case with a bad decision time", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      Response.json({ data: [cardLimitCase({ "resolved-at": "yesterday" })] }),
+    );
+
+    await expect(persona.getCardLimitCases("reference-id")).rejects.toBeInstanceOf(ValiError);
+    expect(setContext).toHaveBeenCalledExactlyOnceWith("validation", {
+      flatten: { nested: { "data.0.attributes.resolved-at": ['Invalid timestamp: Received "yesterday"'] } },
+    });
   });
 });
 
@@ -2559,3 +2609,16 @@ const accountWithIdAndPpDocuments = {
     },
   ],
 };
+
+function cardLimitCase(attributes: Record<string, unknown>) {
+  return {
+    id: "case-1",
+    attributes: {
+      status: "Approved",
+      "created-at": "2026-12-01T00:00:00.000Z",
+      "resolved-at": "2026-12-02T00:00:00.000Z",
+      fields: { "card-limit-usd": { value: 1000 } },
+      ...attributes,
+    },
+  };
+}
