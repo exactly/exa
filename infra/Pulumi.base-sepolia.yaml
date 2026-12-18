@@ -8,5 +8,4 @@ config:
   exa:disabled: [chat, manteca, maturity, panda, pax, pay]
   exa:environment: sandbox
   exa:valkey: sandbox
-  exa:valkeyStandby: true
   exa:whatsappPhoneNumberId: "1284591438064923"
