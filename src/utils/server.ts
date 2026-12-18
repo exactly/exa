@@ -801,7 +801,7 @@ export async function startPayDocument() {
 }
 
 export async function getRampQuote(
-  query: NonNullable<Parameters<typeof api.ramp.quote.$get>[0]>["query"],
+  query: NonNullable<Parameters<typeof api.ramp.quote.$get>[0]>["query"] & { currency: string },
   parent?: Span,
 ) {
   await auth();
@@ -812,7 +812,13 @@ export async function getRampQuote(
     const { code } = await response.json();
     throw new APIError("GET", response, code);
   }
-  return response.json();
+  const quote = await response.json();
+  if (!isRampQuote(quote)) throw new Error("unexpected pay prices");
+  return quote;
+}
+
+function isRampQuote<T extends object>(quote: T): quote is Extract<T, { depositInfo: unknown[] }> {
+  return "depositInfo" in quote && Array.isArray(quote.depositInfo);
 }
 
 export async function lockPayment(pay: string, amount?: string, parent?: Span) {
