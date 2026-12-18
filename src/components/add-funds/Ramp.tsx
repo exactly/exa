@@ -93,10 +93,8 @@ export default function Ramp() {
     queryFn: () =>
       getRampQuote(
         typedProvider === "bridge"
-          ? ({ provider: "bridge", currency: typedCurrency, direction: "onramp" } as Parameters<typeof getRampQuote>[0])
-          : ({ provider: "manteca", currency: typedCurrency, direction: "onramp" } as Parameters<
-              typeof getRampQuote
-            >[0]),
+          ? ({ provider: "bridge", currency: typedCurrency, direction: "on" } as Parameters<typeof getRampQuote>[0])
+          : ({ provider: "manteca", currency: typedCurrency, direction: "on" } as Parameters<typeof getRampQuote>[0]),
         traceRef.current?.isRecording() ? traceRef.current : undefined,
       ),
     enabled: !!typedCurrency && !!typedProvider,

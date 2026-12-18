@@ -76,9 +76,7 @@ export default function AddCrypto() {
   const { data, isError, isFetching, refetch } = useQuery({
     queryKey: ["ramp", "quote", "bridge", currency, network],
     queryFn: () =>
-      getRampQuote({ provider: "bridge", currency, network, direction: "onramp" } as Parameters<
-        typeof getRampQuote
-      >[0]),
+      getRampQuote({ provider: "bridge", currency, network, direction: "on" } as Parameters<typeof getRampQuote>[0]),
     enabled: isBridge,
     retry: false,
     staleTime: 10_000,
