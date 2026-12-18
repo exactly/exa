@@ -44,7 +44,7 @@ import useAllowlists from "../../utils/useAllowlists";
 import { useWithdrawableDeposits } from "../../utils/useDeposits";
 import useDraft from "../../utils/useDraft";
 import useIsBusiness from "../../utils/useIsBusiness";
-import usePortfolio from "../../utils/usePortfolio";
+import usePortfolio, { type PortfolioAsset } from "../../utils/usePortfolio";
 import AmountInput from "../shared/AmountInput";
 import AssetLogo from "../shared/AssetLogo";
 import IconButton from "../shared/IconButton";
@@ -149,24 +149,32 @@ export default function Amount() {
     [advanced, allAssets, allowlists, deployedChains, destinationChain, payOverride, reach],
   );
 
-  const pay = useMemo(
-    () =>
-      payOverride
-        ? candidates.find(
-            (item) =>
-              (item.type === "external" ? item.address : item.market) === payOverride &&
-              item.chainId === payChainParameter,
-          )
-        : undefined,
-    [candidates, payOverride, payChainParameter],
-  );
+  const pay = useMemo(() => {
+    const picked = payOverride ? { asset: payOverride, chain: payChainParameter } : entry.pick;
+    if (picked) {
+      return candidates.find(
+        (item) =>
+          (item.type === "external" ? item.address : item.market) === picked.asset && item.chainId === picked.chain,
+      );
+    }
+    if (!destinationToken) return;
+    const held = candidates.filter((item) => item.usdValue > 0);
+    return (
+      held.find(
+        (item) =>
+          item.chainId === destinationChain &&
+          deliveredToken(item).toLowerCase() === destinationToken.address.toLowerCase(),
+      ) ??
+      held.find((item) => item.symbol.replace(/^WETH$/, "ETH") === destinationToken.symbol.replace(/^WETH$/, "ETH")) ??
+      held[0]
+    );
+  }, [candidates, destinationChain, destinationToken, entry.pick, payOverride, payChainParameter]);
 
   const payChain = pay?.chainId ?? chain.id;
   const { data: payMarkets } = useQuery({ ...networkOptions(address, payChain), select: ({ markets }) => markets });
   const paySymbol = pay?.symbol;
   const payDecimals = pay?.decimals ?? 18;
-  const payUnderlying = pay && (pay.type === "external" ? pay.address : pay.asset);
-  const payDelivered = pay?.type === "protocol" && pay.market === marketWETH(payChain) ? zeroAddress : payUnderlying;
+  const payDelivered = pay && deliveredToken(pay);
   const direct =
     !!payDelivered &&
     destinationChain === payChain &&
@@ -290,9 +298,19 @@ export default function Amount() {
   const color = exceeds ? "uiErrorSecondary" : amount > 0n ? "uiNeutralPrimary" : "uiNeutralPlaceholder";
   const size = room && digits ? Math.min(56, Math.max(20, Math.floor((probe * room * 0.9) / (digits + unit)))) : 56;
 
+  const pick =
+    entry.pick ??
+    (pay && !payOverride
+      ? { asset: pay.type === "external" ? pay.address : pay.market, chain: pay.chainId }
+      : undefined);
+
   function change(text: string) {
     if (text.replace(".", "").length > 30) return;
-    setEntry(maxText !== "0" && text === maxText ? { mode: "max", text: "", typed: true } : { mode, text });
+    setEntry(
+      maxText !== "0" && text === maxText
+        ? { mode: "max", pick, text: "", typed: true }
+        : { mode, pick: text ? pick : undefined, text },
+    );
   }
 
   function proceed() {
@@ -526,7 +544,7 @@ export default function Amount() {
                         })}
                         onPress={() => {
                           selectionAsync().catch(reportError);
-                          setEntry({ mode: "max", text: "" });
+                          setEntry({ mode: "max", pick, text: "" });
                         }}
                       >
                         <View
@@ -728,6 +746,11 @@ export default function Amount() {
 
 const probe = 12;
 
+function deliveredToken(item: PortfolioAsset) {
+  if (item.type === "external") return item.address;
+  return item.market === marketWETH(item.chainId) ? zeroAddress : item.asset;
+}
+
 function formatAmount(value: bigint, decimals: number, digits: number) {
   const [whole = "0", part = ""] = formatUnits(value, decimals).split(".");
   let result = `${whole}.${part.slice(0, digits)}`;
@@ -737,7 +760,7 @@ function formatAmount(value: bigint, decimals: number, digits: number) {
 
 const empty: Entry = { mode: "token", text: "" };
 
-type Entry = { mode: "max" | "token" | "usd"; text: string; typed?: boolean };
+type Entry = { mode: "max" | "token" | "usd"; pick?: { asset: string; chain: number }; text: string; typed?: boolean };
 
 type PriceErrors = WeakMap<WeakKey, [dataUpdatedAt: number, errorUpdateCount: number]>;
 
