@@ -53,6 +53,7 @@ import fundingExit from "../../utils/fundingExit";
 import {
   balancesOptions,
   bridgeSlippage,
+  classify,
   gasReserveBuffer,
   getBridgeSources,
   getRouteFrom,
@@ -61,6 +62,7 @@ import {
   lifiTokensOptions,
   quoteValidity,
   routeCalls,
+  RouteMismatchError,
   tokenAmountsToBalances,
   tokenCorrelation,
   type RouteFrom,
@@ -70,7 +72,7 @@ import networkOptions from "../../utils/networkOptions";
 import openBrowser from "../../utils/openBrowser";
 import parseAmount from "../../utils/parseAmount";
 import { display, format } from "../../utils/precision";
-import queryClient from "../../utils/queryClient";
+import queryClient, { retry } from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import useAccount from "../../utils/useAccount";
 import useAllowlists from "../../utils/useAllowlists";
@@ -567,8 +569,9 @@ export default function Bridge() {
       );
     },
     enabled: bridgeQuoteEnabled,
-    refetchInterval: 15_000,
-    meta: { warnError: () => true },
+    retry: (failureCount, error) => classify(error) === "quote" && retry(failureCount, error),
+    refetchInterval: ({ state }) => (state.error && classify(state.error) !== "quote" ? false : 15_000),
+    meta: { dropError: (error) => error instanceof RouteMismatchError, warnError: () => true },
   });
 
   const quote = bridgeQuote && !bridgeQuoteError ? bridgeQuote : undefined;
@@ -844,9 +847,10 @@ export default function Bridge() {
           return false;
         }
         setBridgeStatus(t("Submitting bridge transaction..."));
-        const calls = routeCalls(from, requiresApproval ? (currentAllowance ?? 0n) : maxUint256);
         const forceAtomic = is(object({ atomic: object({ status: literal("supported") }) }), sourceCapabilities);
-        const sent = await startSpan({ name: "wallet.send", op: "wallet.send", parentSpan: root }, () =>
+        const allowed = requiresApproval ? (currentAllowance ?? 0n) : maxUint256;
+        const calls = routeCalls(from, allowed, isExaSender || forceAtomic);
+        const sent = await startSpan({ name: "wallet.send", op: "wallet.send", parentSpan: root }, async () =>
           isExaSender
             ? sendCallsTx({
                 chainId: source.chain,
@@ -857,13 +861,15 @@ export default function Bridge() {
                   retry: () => setBridgeStatus(t("Retrying bridge transaction...")),
                 },
               })
-            : sendOwnerCalls({
+            : ((forceAtomic
+                ? await sendOwnerCalls({ account: senderAddress, chainId: source.chain, forceAtomic, calls })
+                : undefined) ??
+              sendOwnerCalls({
                 account: senderAddress,
                 chainId: source.chain,
-                forceAtomic,
                 experimental_fallback: true,
-                calls,
-              }),
+                calls: forceAtomic ? routeCalls(from, allowed, false) : calls,
+              })),
         );
         const tracked = destinationToken && {
           amount: from.toAmount,

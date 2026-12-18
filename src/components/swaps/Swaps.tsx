@@ -68,6 +68,7 @@ import {
   quoteValidity,
   restrictedCountries,
   routeCalls,
+  RouteMismatchError,
   statusOptions,
 } from "../../utils/lifi";
 import networkOptions from "../../utils/networkOptions";
@@ -560,12 +561,14 @@ export default function Swaps() {
         return quote;
       } catch (error: unknown) {
         step("swap.quote", queryKey, started, error);
-        withActiveSpan(traceRef.current ?? null, () =>
-          reportError(error, {
-            level: "warning",
-            extra: { lifi: (error as { cause?: { responseBody?: unknown } }).cause?.responseBody },
-          }),
-        );
+        if (!(error instanceof RouteMismatchError)) {
+          withActiveSpan(traceRef.current ?? null, () =>
+            reportError(error, {
+              level: "warning",
+              extra: { lifi: (error as { cause?: { responseBody?: unknown } }).cause?.responseBody },
+            }),
+          );
+        }
         throw error;
       }
     },

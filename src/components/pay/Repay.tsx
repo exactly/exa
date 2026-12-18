@@ -28,11 +28,11 @@ import { ChevronRight } from "../../generated/icons/ChevronRight";
 import { Coins } from "../../generated/icons/Coins";
 import { RefreshCw } from "../../generated/icons/RefreshCw";
 import { estimateCalls } from "../../utils/accountClient";
-import { balancesOptions, getRoute, getRouteFrom, quoteValidity } from "../../utils/lifi";
+import { balancesOptions, getRoute, getRouteFrom, quoteValidity, RouteMismatchError } from "../../utils/lifi";
 import { network } from "../../utils/networkOptions";
 import paidFee from "../../utils/paidFee";
 import { format } from "../../utils/precision";
-import queryClient from "../../utils/queryClient";
+import queryClient, { retry } from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import useAccount from "../../utils/useAccount";
 import useAsset from "../../utils/useAsset";
@@ -229,8 +229,10 @@ export default function Repay() {
       enableSimulations &&
       (externalAsset ? !!externalAssetAvailable : !!repayMarketAvailable) &&
       (mode === "crossRepay" || mode === "external"),
-    refetchInterval: 20_000,
+    retry: (failureCount, error) => !(error instanceof RouteMismatchError) && retry(failureCount, error),
+    refetchInterval: ({ state }) => (state.error instanceof RouteMismatchError ? false : 20_000),
     placeholderData: keepPreviousData,
+    meta: { dropError: (error) => error instanceof RouteMismatchError },
   });
 
   const availableForRepayment = useMemo(() => ((routeFrom?.toAmount ?? 0n) * 97n) / 100n, [routeFrom?.toAmount]);

@@ -62,9 +62,11 @@ import {
   classify,
   getRouteFrom,
   lifiChainsOptions,
+  lifiContract,
   lifiTokensOptions,
   quoteValidity,
   routeCalls,
+  RouteMismatchError,
   statsOptions,
   statusOptions,
   trackable,
@@ -323,10 +325,12 @@ export default function Confirm() {
           destinationChain === payChain ? Object.fromEntries(denied.map((tool) => [tool, true])) : undefined,
         nativeless: !!market, // cspell:ignore nativeless
       }).catch((error: unknown) => {
-        reportError(error, {
-          level: "warning",
-          extra: { lifi: (error as { cause?: { responseBody?: unknown } }).cause?.responseBody },
-        });
+        if (!(error instanceof RouteMismatchError)) {
+          reportError(error, {
+            level: "warning",
+            extra: { lifi: (error as { cause?: { responseBody?: unknown } }).cause?.responseBody },
+          });
+        }
         throw error;
       });
     },
@@ -389,10 +393,8 @@ export default function Confirm() {
   } = useQuery({
     queryKey: ["lifi", "wrapper", payChain],
     queryFn: async () => {
-      const networks = await queryClient.ensureQueryData(lifiChainsOptions);
-      const { diamondAddress } = networks.find((item) => item.id === payChain) ?? {};
-      if (!diamondAddress) throw new Error(`unsupported chain ${payChain}`);
-      const diamond = getAddress(diamondAddress);
+      const diamond = lifiContract(payChain);
+      if (!diamond) throw new Error(`unsupported chain ${payChain}`);
       const wrapper = await readContract(exa, {
         address: diamond,
         chainId: payChain,
