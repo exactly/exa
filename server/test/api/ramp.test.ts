@@ -5061,6 +5061,17 @@ describe("ramp api", () => {
       type: "QR3_PAYMENT",
     };
 
+    function lockPix() {
+      vi.spyOn(persona, "getAccount").mockResolvedValueOnce(foreignPassportAccount);
+      vi.spyOn(manteca, "lockPayment").mockResolvedValueOnce({
+        ...lock,
+        paymentAsset: "BRL",
+        sender: { legalId: "P1234567", exchange: null },
+      });
+      vi.spyOn(manteca, "getMinimum").mockResolvedValueOnce("0.1");
+      return appClient.pay.$post({ json: { pay: "pix" } }, { headers: { "test-credential-id": "ramp-test" } });
+    }
+
     function post(locked: Awaited<ReturnType<typeof manteca.lockPayment>> = lock) {
       vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
       vi.spyOn(manteca, "lockPayment").mockResolvedValueOnce(locked);
@@ -6409,6 +6420,23 @@ describe("ramp api", () => {
       });
 
       it("locks a pix with the cpf of a brazilian license, then with the passport", async () => {
+        await database.insert(transactions).values({
+          id: "pay-relied",
+          credentialId: "ramp-test",
+          hashes: [],
+          payload: {
+            type: "pay",
+            bodies: [
+              { createdAt: "2026-12-18T01:00:00.000Z", paymentAsset: "BRL" },
+              { synthetic: "synthetic-relied" },
+              { status: "COMPLETED" },
+            ],
+          },
+        });
+        onTestFinished(async () => {
+          await database.delete(transactions).where(eq(transactions.id, "pay-relied"));
+        });
+        const uploadRelianceProof = vi.spyOn(manteca, "uploadRelianceProof");
         vi.spyOn(persona, "getAccount").mockResolvedValueOnce({
           ...basicAccount,
           attributes: {
@@ -6463,6 +6491,7 @@ describe("ramp api", () => {
           assetAmount: "1706.37",
         });
         expect(getDocument).toHaveBeenCalledExactlyOnceWith("doc_cnh");
+        expect(uploadRelianceProof).not.toHaveBeenCalled();
         expect(lockPayment).toHaveBeenCalledTimes(2);
         expect(lockPayment).toHaveBeenNthCalledWith(1, {
           paymentDestination: "pix",
@@ -7037,6 +7066,75 @@ describe("ramp api", () => {
         expect(captureException).not.toHaveBeenCalled();
       });
 
+      describe("reliance proof", () => {
+        it("uploads on a payer's first brl lock when the only brl pay is older than the proof", async () => {
+          await database.insert(transactions).values({
+            id: "pay-before-reliance",
+            credentialId: "ramp-test",
+            hashes: [],
+            payload: {
+              type: "pay",
+              bodies: [
+                { createdAt: "2026-12-01T00:00:00.000Z", paymentAsset: "BRL" },
+                { synthetic: "synthetic-before" },
+                { status: "COMPLETED" },
+              ],
+            },
+          });
+          onTestFinished(async () => {
+            await database.delete(transactions).where(eq(transactions.id, "pay-before-reliance"));
+          });
+          vi.spyOn(manteca, "getSettlement").mockResolvedValueOnce(settlement);
+          vi.spyOn(persona, "getInquiry").mockResolvedValue({
+            id: "inq_kyc",
+            type: "inquiry",
+            attributes: { status: "approved", "reference-id": "ramp-test" },
+          } as Awaited<ReturnType<typeof persona.getInquiry>>);
+          const uploadRelianceProof = vi.spyOn(manteca, "uploadRelianceProof").mockResolvedValueOnce();
+
+          const response = await lockPix();
+
+          expect(response.status).toBe(200);
+          expect(uploadRelianceProof).toHaveBeenCalledExactlyOnceWith("P1234567", "inq_kyc.pdf", expect.any(Function));
+        });
+
+        it.each([
+          [
+            "a manteca refusal",
+            new ServiceError("Manteca", 403, "{}", "Permissions", "Company has no such permission."),
+          ],
+          ["a persona failure", new ServiceError("Persona", 500, "{}")],
+        ])("fails the lock on %s", async (_, error) => {
+          vi.spyOn(persona, "getInquiry").mockResolvedValue({
+            id: "inq_kyc",
+            type: "inquiry",
+            attributes: { status: "approved", "reference-id": "ramp-test" },
+          } as Awaited<ReturnType<typeof persona.getInquiry>>);
+          const uploadRelianceProof = vi.spyOn(manteca, "uploadRelianceProof").mockRejectedValueOnce(error);
+          vi.spyOn(manteca, "getSettlement").mockResolvedValueOnce(settlement);
+
+          const response = await lockPix();
+
+          expect(response.status).toBe(500);
+          expect(uploadRelianceProof).toHaveBeenCalledExactlyOnceWith("P1234567", "inq_kyc.pdf", expect.any(Function));
+        });
+
+        it("fails the lock without an approved kyc inquiry", async () => {
+          const getInquiry = vi.spyOn(persona, "getInquiry").mockResolvedValue({
+            id: "inq_kyc",
+            type: "inquiry",
+            attributes: { status: "declined", "reference-id": "ramp-test" },
+          } as Awaited<ReturnType<typeof persona.getInquiry>>);
+          const uploadRelianceProof = vi.spyOn(manteca, "uploadRelianceProof");
+
+          const response = await lockPix();
+
+          expect(response.status).toBe(500);
+          expect(getInquiry).toHaveBeenCalledTimes(2);
+          expect(uploadRelianceProof).not.toHaveBeenCalled();
+        });
+      });
+
       it("locks again with a document that fits the country of the destination too", async () => {
         const number = "AAA123456";
         vi.spyOn(manteca, "getPayCountries").mockResolvedValue(["AR", "BR", "PE"]);
@@ -7081,6 +7179,18 @@ describe("ramp api", () => {
           });
         vi.spyOn(manteca, "getMinimum").mockResolvedValueOnce("0.1");
         vi.spyOn(manteca, "getSettlement").mockResolvedValueOnce(settlement);
+        const proof = new TextEncoder().encode("%PDF").buffer;
+        vi.spyOn(persona, "getInquiry").mockResolvedValue({
+          id: "inq_kyc",
+          type: "inquiry",
+          attributes: { status: "approved", "reference-id": "ramp-test" },
+        } as Awaited<ReturnType<typeof persona.getInquiry>>);
+        const printInquiry = vi.spyOn(persona, "printInquiry").mockResolvedValueOnce(proof);
+        const uploadRelianceProof = vi
+          .spyOn(manteca, "uploadRelianceProof")
+          .mockImplementationOnce(async (_id, _name, print) => {
+            await print();
+          });
 
         const response = await appClient.pay.$post(
           { json: { pay: "pix" } },
@@ -7098,6 +7208,8 @@ describe("ramp api", () => {
           asset: "BRL",
           assetAmount: "1706.37",
         });
+        expect(uploadRelianceProof).toHaveBeenCalledExactlyOnceWith(number, "inq_kyc.pdf", expect.any(Function));
+        expect(printInquiry).toHaveBeenCalledExactlyOnceWith("inq_kyc");
         expect(setAttributes).toHaveBeenNthCalledWith(3, { "pay.relock": "00000000-0000-4000-8000-000000000000" }); // cspell:ignore relock
         expect(lockPayment).toHaveBeenCalledTimes(2);
         expect(lockPayment).toHaveBeenNthCalledWith(1, {

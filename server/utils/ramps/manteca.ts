@@ -55,7 +55,7 @@ import parsePay from "@exactly/common/pay";
 import { Address, type Hash } from "@exactly/common/validation";
 
 import { transactions } from "../../database/schema";
-import { isMissingOrNull, mantecaCountries } from "../persona";
+import { CRYPTOMATE_TEMPLATE, isMissingOrNull, mantecaCountries, PANDA_TEMPLATE } from "../persona";
 import publicClient from "../publicClient";
 import ServiceError from "../ServiceError";
 
@@ -108,6 +108,7 @@ export default function manteca(key: string, url: string) {
     refundPayment,
     topUp,
     uploadIdentityFile,
+    uploadRelianceProof,
     withdrawBalance,
     withdrawOrder,
   };
@@ -1016,6 +1017,33 @@ export default function manteca(key: string, url: string) {
       },
     );
   }
+  async function uploadRelianceProof(userAnyId: string, fileName: string, print: () => Promise<ArrayBuffer>) {
+    await withRetry(
+      async () => {
+        const { url: presignedURL } = await request(
+          UploadIdentityFileResponse,
+          "/crypto/v2/onboarding-actions/upload-reliance-proof",
+          {},
+          { userAnyId, fileName },
+          "POST",
+          10_000,
+        );
+        const upload = await fetch(presignedURL, {
+          method: "PUT",
+          headers: { "content-type": "application/pdf" },
+          body: await print(),
+          signal: AbortSignal.timeout(30_000),
+        });
+        if (!upload.ok) throw new ServiceError("Manteca", upload.status, await upload.text(), "RelianceProofUpload");
+      },
+      {
+        delay: 1000,
+        retryCount: 2,
+        shouldRetry: ({ error }) =>
+          !(error instanceof ServiceError && error.status < 500 && error.name !== "MantecaRelianceProofUpload"),
+      },
+    );
+  }
   async function withdrawBalance(
     userNumberId: string,
     asset: string,
@@ -1492,6 +1520,40 @@ export function payerAddress({
 }: InferOutput<typeof AccountBasicFields>["address"]["value"]) {
   const apartment = unit?.trim();
   return { street: street.trim(), ...(apartment ? { apartment } : {}), locality, province, postalCode };
+}
+
+export const relianceSince = "2026-12-18T00:00:00.000Z";
+
+export async function relianceProof(
+  ramp: Pick<ReturnType<typeof manteca>, "uploadRelianceProof">,
+  persona: Pick<ReturnType<typeof createPersona>, "getInquiry" | "printInquiry">,
+  credentialId: string,
+  documents: readonly { value: InferOutput<typeof IdentityDocument> }[],
+  sender: { legalId: string },
+) {
+  const inquiries = await Promise.allSettled(
+    [PANDA_TEMPLATE, CRYPTOMATE_TEMPLATE].map((template) => persona.getInquiry(credentialId, template)),
+  );
+  const inquiryId = inquiries
+    .map((read) => (read.status === "fulfilled" && read.value?.attributes.status === "approved" ? read.value.id : ""))
+    .find(Boolean);
+  if (!inquiryId) {
+    const failed = inquiries.find((read) => read.status === "rejected");
+    throw failed ? failed.reason : new Error("no kyc inquiry");
+  }
+  let proof: Promise<ArrayBuffer> | undefined;
+  const print = () =>
+    (proof ??= persona.printInquiry(inquiryId).catch((error: unknown) => {
+      proof = undefined;
+      throw error;
+    }));
+  const [sent, ...others] = await Promise.allSettled(
+    [
+      ...new Set([sender.legalId, ...documents.flatMap((document) => payDocument([document], "BR")?.legalId ?? [])]),
+    ].map((userAnyId) => ramp.uploadRelianceProof(userAnyId, `${inquiryId}.pdf`, print)),
+  );
+  if (sent?.status === "rejected") throw sent.reason;
+  for (const other of others) if (other.status === "rejected") captureException(other.reason, { level: "warning" });
 }
 
 export function payDocument(
