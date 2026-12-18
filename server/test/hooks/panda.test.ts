@@ -4650,7 +4650,7 @@ describe("card operations", () => {
       it("over-captures the difference when the created write failed", async () => {
         const hold = 25;
         const capture = 30;
-        const authorizedAt = new Date().toISOString();
+        const authorizedAt = failedAt();
 
         const cardId = "over-capture-missing";
         await database
@@ -9856,7 +9856,7 @@ function failTransactionWrites(times: number, code = "08006") {
 }
 
 async function failCreated(cardId: string, amount: number) {
-  const authorizedAt = new Date().toISOString();
+  const authorizedAt = failedAt();
   await database.insert(cards).values([{ id: cardId, credentialId: "cred", tenant: "OP", lastFour: "9999", mode: 0 }]);
   const json = {
     ...authorization.json,
@@ -9873,6 +9873,11 @@ async function failCreated(cardId: string, amount: number) {
   expect(response.status).toBe(569);
   await expect(database.query.transactions.findFirst({ where: eq(transactions.id, cardId) })).resolves.toBeUndefined();
   return { json, authorizedAt };
+}
+
+let past = Math.floor(Date.now() / 1000);
+function failedAt() {
+  return new Date((past -= 3600) * 1000).toISOString();
 }
 
 async function collections(amount: bigint, authorizedAt: string) {
