@@ -115,7 +115,7 @@ export default define({
     },
     credit: { secrets: ["onesignal-api-key", "postgres-url"], shared: ["redis-url"] },
     hook: { secrets: ["panda-api-key", "postgres-url"], shared: ["panda-api-url", "redis-url"] },
-    pay: { secrets: ["manteca-api-key"], shared: ["manteca-api-url", "redis-url"] },
+    pay: { secrets: ["manteca-api-key", "onesignal-api-key"], shared: ["manteca-api-url", "redis-url"] },
     poke: {
       secrets: ["onesignal-api-key", "segment-write-key"],
       shared: ["redis-url"],
