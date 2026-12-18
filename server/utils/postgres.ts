@@ -10,7 +10,14 @@ import type { SecretManagerServiceClient } from "@google-cloud/secret-manager";
 
 const connector = new Connector();
 
-export default function postgres(name: string, secrets: SecretManagerServiceClient) {
+export default async function postgres(name: string, secrets: SecretManagerServiceClient) {
+  const url = await secret(`${name}-postgres-url`, secrets).catch((error: unknown) => {
+    if (!env.DATABASE_INSTANCE || !retired(error)) throw error;
+  });
+  return typeof url === "string" ? new Pool({ connectionString: url }) : primary(name, secrets);
+}
+
+export function primary(name: string, secrets: SecretManagerServiceClient) {
   return connect(env.DATABASE_INSTANCE, "exa", name, secrets);
 }
 
@@ -48,4 +55,8 @@ async function connect(
     max: 5,
     user: env.DATABASE_USER,
   });
+}
+
+function retired(error: unknown) {
+  return error instanceof Error && "code" in error && (error.code === 5 || error.code === 9);
 }
