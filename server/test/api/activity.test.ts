@@ -6,11 +6,13 @@ import { walletClient } from "../mocks/wallet";
 
 import { captureException, setUser } from "@sentry/node";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/node-postgres";
 import { testClient } from "hono/testing";
 import assert from "node:assert";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { Pool } from "pg";
 import { parse, safeParse, type InferOutput } from "valibot";
 import {
   concatHex,
@@ -93,6 +95,7 @@ import route, {
 } from "../../api/activity";
 import database, { cards, credentials, transactions } from "../../database";
 import * as indexer from "../../database/indexer";
+import * as schema from "../../database/schema";
 import authenticate from "../../middleware/auth";
 import { collectors, signIssuerOp } from "../../utils/panda";
 import publicClient, { clients } from "../../utils/publicClient";
@@ -218,6 +221,32 @@ describe("validation", () => {
     );
 
     expect(response.status).toBe(200);
+  });
+
+  it("reads the indexer only through views", async () => {
+    const queries = { database: [] as string[], views: [] as string[] };
+    const client = (name: keyof typeof queries) =>
+      drizzle({
+        client: new Pool(database.$client.options),
+        logger: { logQuery: (query) => queries[name].push(query) },
+        schema,
+      });
+    const server = client("database");
+    const views = client("views");
+    onTestFinished(async () => {
+      await Promise.all([server.$client.end(), views.$client.end()]);
+    });
+
+    const response = await testClient(route({ auth: authenticate(""), database: server, views })).index.$get(
+      undefined,
+      { headers: { "test-credential-id": "bob" } },
+    );
+
+    expect(response.status).toBe(200);
+    expect(queries.database).toContainEqual(expect.stringContaining('from "credentials"'));
+    expect(queries.database.filter((query) => query.includes('"indexer".'))).toStrictEqual([]);
+    expect(queries.views).toContainEqual(expect.stringContaining('from "indexer"."markets"'));
+    expect(queries.views.filter((query) => !query.includes('"indexer".'))).toStrictEqual([]);
   });
 });
 

@@ -61,6 +61,8 @@ export default async function setup() {
       process.stdout.write = () => true;
       await Promise.all([
         pushSchema(schema, db as never).then(({ apply }) => apply()),
+        postgres.createDatabase("exa"),
+        postgres.createDatabase("indexer"),
         Promise.race([waitOn({ resources: ["tcp:localhost:8545"], timeout: 120_000 }), postgresExited]),
       ]);
       await rm(startupLogs, { recursive: true, force: true });
