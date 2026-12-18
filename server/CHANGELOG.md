@@ -1,5 +1,37 @@
 # @exactly/server
 
+## 0.27.0
+
+### Minor Changes
+
+- [#2554](https://github.com/exactly/exa/pull/2554) [`4012e77`](https://github.com/exactly/exa/commit/4012e77b65a65757e35aa4c24ebfc70d7e73d10c) Thanks [@pikonha](https://github.com/pikonha)! - ✨ pay manteca offramp to recipient key
+
+- [#2721](https://github.com/exactly/exa/pull/2721) [`7af621c`](https://github.com/exactly/exa/commit/7af621cbd5f5fb05e57481ed5fc683a69893c83a) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ✨ return every pay quote by default
+
+- [#2712](https://github.com/exactly/exa/pull/2712) [`698dd1b`](https://github.com/exactly/exa/commit/698dd1b80a03aded41e4d5243b26fcb0b393b185) Thanks [@pikonha](https://github.com/pikonha)! - ✨ offer manteca offramp in brl and cop
+
+- [#2721](https://github.com/exactly/exa/pull/2721) [`c2d140c`](https://github.com/exactly/exa/commit/c2d140c87ad4d25309003f70b83e9d6b23ccc24c) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ✨ name quote prices buy and sell
+
+- [#2554](https://github.com/exactly/exa/pull/2554) [`237e30e`](https://github.com/exactly/exa/commit/237e30ed6d99d31d11d72b373583f219639616ba) Thanks [@pikonha](https://github.com/pikonha)! - ✨ name quotes by direction
+
+- [#2554](https://github.com/exactly/exa/pull/2554) [`e3fd601`](https://github.com/exactly/exa/commit/e3fd601ff922e678ac08737306af047f8f964a0c) Thanks [@pikonha](https://github.com/pikonha)! - ✨ list manteca offramp currencies
+
+- [#2554](https://github.com/exactly/exa/pull/2554) [`61b0bd5`](https://github.com/exactly/exa/commit/61b0bd54ac5ecea673ceb1115db873b4bcc8bb52) Thanks [@pikonha](https://github.com/pikonha)! - ✨ look up manteca offramp recipient
+
+- [#2554](https://github.com/exactly/exa/pull/2554) [`2d42718`](https://github.com/exactly/exa/commit/2d427180a12ac51793c015f5c4630f5097f20453) Thanks [@pikonha](https://github.com/pikonha)! - ✨ accept onramp and offramp directions
+
+- [#2554](https://github.com/exactly/exa/pull/2554) [`df7d6cf`](https://github.com/exactly/exa/commit/df7d6cfbfbb808c11466cd672c909c58d3a81f6c) Thanks [@pikonha](https://github.com/pikonha)! - ✨ quote manteca offramp minimum
+
+### Patch Changes
+
+- [#2705](https://github.com/exactly/exa/pull/2705) [`4676bef`](https://github.com/exactly/exa/commit/4676befb1c7066f8282a2929b085b58cf521ff96) Thanks [@patitonar](https://github.com/patitonar)! - 🛂 reject business kyc from personal accounts
+
+- [#2711](https://github.com/exactly/exa/pull/2711) [`8a49219`](https://github.com/exactly/exa/commit/8a49219b27935733afcdb4d13674dbe5d1e5dcd3) Thanks [@pikonha](https://github.com/pikonha)! - 🥅 map missing manteca pay permission
+
+- [#2554](https://github.com/exactly/exa/pull/2554) [`000daec`](https://github.com/exactly/exa/commit/000daec8eb44c210c44110eb1711dba3018fdd64) Thanks [@pikonha](https://github.com/pikonha)! - 🔒️ keep offramp key out of sentry
+
+- [#2705](https://github.com/exactly/exa/pull/2705) [`7253725`](https://github.com/exactly/exa/commit/72537255a2f08f575acd172f7f07c6c7ee7726d2) Thanks [@patitonar](https://github.com/patitonar)! - 🐛 skip bridge pairing without customer type
+
 ## 0.26.0
 
 ### Minor Changes

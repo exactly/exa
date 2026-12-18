@@ -1,5 +1,11 @@
 # @exactly/infra
 
+## 0.6.10
+
+### Patch Changes
+
+- [#2721](https://github.com/exactly/exa/pull/2721) [`5700f09`](https://github.com/exactly/exa/commit/5700f098ede651bbaf75b3a3b2036f516fa04b00) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🧱 remove pay quote rate limit
+
 ## 0.6.9
 
 ### Patch Changes

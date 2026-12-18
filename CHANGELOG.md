@@ -1,5 +1,48 @@
 # @exactly/mobile
 
+## 1.2.93
+
+### Patch Changes
+
+- [#2708](https://github.com/exactly/exa/pull/2708) [`9d7b930`](https://github.com/exactly/exa/commit/9d7b93088018f1e293b300fb588cdacd6629eac5) Thanks [@patitonar](https://github.com/patitonar)! - 🔒️ clear copied card number
+
+- [#2704](https://github.com/exactly/exa/pull/2704) [`a8bd7eb`](https://github.com/exactly/exa/commit/a8bd7eb6b7c0dabbab04ebfb3161d1c4fce73d79) Thanks [@patitonar](https://github.com/patitonar)! - 🔒️ clear account queries after sign-out
+
+- [#2554](https://github.com/exactly/exa/pull/2554) [`7287d5e`](https://github.com/exactly/exa/commit/7287d5eb3aef61a4e91256f1bb88914eda331cc7) Thanks [@pikonha](https://github.com/pikonha)! - ♻️ ask ramp quotes with on and off directions
+
+- [#2721](https://github.com/exactly/exa/pull/2721) [`c387bf5`](https://github.com/exactly/exa/commit/c387bf555abd1689ba474d7b1cfce3ec5c8c700e) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ⚡️ fetch every pay price in one request
+
+- [#2718](https://github.com/exactly/exa/pull/2718) [`ef455ee`](https://github.com/exactly/exa/commit/ef455ee45b8f6da8a9cf0cf081f0959ff856e85c) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🚸 fit each input to its content
+
+- [#2704](https://github.com/exactly/exa/pull/2704) [`796d7ac`](https://github.com/exactly/exa/commit/796d7ac3ca4eb62f027094c6bfe68507b8842481) Thanks [@patitonar](https://github.com/patitonar)! - 🔒️ keep contacts per account
+
+- [#2708](https://github.com/exactly/exa/pull/2708) [`c3d5876`](https://github.com/exactly/exa/commit/c3d587657e10626f15ab881686725d5f2840fd65) Thanks [@patitonar](https://github.com/patitonar)! - 🔒️ hide card secrets on wallet change
+
+- [#2704](https://github.com/exactly/exa/pull/2704) [`52210e6`](https://github.com/exactly/exa/commit/52210e6dc8b09c10432ee17bce4f8842bcfea6b5) Thanks [@patitonar](https://github.com/patitonar)! - 🔒️ bind owner wallet prompts to sender
+
+- [#2704](https://github.com/exactly/exa/pull/2704) [`a4afe94`](https://github.com/exactly/exa/commit/a4afe941632e010c519c20d6e4785af2da2155b5) Thanks [@patitonar](https://github.com/patitonar)! - 🔒️ drop onboarding answers after account change
+
+- [#2708](https://github.com/exactly/exa/pull/2708) [`577f403`](https://github.com/exactly/exa/commit/577f40353560e2372385fed8e52279c4670d2845) Thanks [@patitonar](https://github.com/patitonar)! - 🔒️ hide card secrets in background
+
+- [#2711](https://github.com/exactly/exa/pull/2711) [`bbabc8f`](https://github.com/exactly/exa/commit/bbabc8f772a15b985c3cdd0ef7e9d451d48256a4) Thanks [@pikonha](https://github.com/pikonha)! - 🥅 report pay country refusals as warnings
+
+- [#2478](https://github.com/exactly/exa/pull/2478) [`f5532e1`](https://github.com/exactly/exa/commit/f5532e1da0e040a6754e01acfd3756db88069f1a) Thanks [@franm91](https://github.com/franm91)! - 🐛 treat status zero as network error
+
+- [#2727](https://github.com/exactly/exa/pull/2727) [`d716f98`](https://github.com/exactly/exa/commit/d716f985cc0407b1d22e29d1d19d06073dd76029) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🚸 explain unreachable passkey service
+
+- [#2554](https://github.com/exactly/exa/pull/2554) [`1cc3fd8`](https://github.com/exactly/exa/commit/1cc3fd8174aec366ff259bc668650a31a5b3da8a) Thanks [@pikonha](https://github.com/pikonha)! - 🦺 check ramp quote names
+
+- [#2721](https://github.com/exactly/exa/pull/2721) [`cd627d0`](https://github.com/exactly/exa/commit/cd627d0762110f22c011440489fdecd0c6af0272) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ♻️ read quote buy and sell
+
+- [#2704](https://github.com/exactly/exa/pull/2704) [`69eb16a`](https://github.com/exactly/exa/commit/69eb16ad33d4206531922472ffabe5ff6f9ff331) Thanks [@patitonar](https://github.com/patitonar)! - 🔒️ cancel persona inquiry on logout
+
+- [#2721](https://github.com/exactly/exa/pull/2721) [`be38a4d`](https://github.com/exactly/exa/commit/be38a4d40c5edd40e3e155c7b4d32f631f752ddb) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🦺 check ramp quote response shape
+
+- [#2722](https://github.com/exactly/exa/pull/2722) [`4bd2ec7`](https://github.com/exactly/exa/commit/4bd2ec7b59c8686ab22c3e9842ed4ebb0c25bd87) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🚸 preselect asset on send
+
+- Updated dependencies [[`4012e77`](https://github.com/exactly/exa/commit/4012e77b65a65757e35aa4c24ebfc70d7e73d10c), [`4676bef`](https://github.com/exactly/exa/commit/4676befb1c7066f8282a2929b085b58cf521ff96), [`7af621c`](https://github.com/exactly/exa/commit/7af621cbd5f5fb05e57481ed5fc683a69893c83a), [`698dd1b`](https://github.com/exactly/exa/commit/698dd1b80a03aded41e4d5243b26fcb0b393b185), [`8a49219`](https://github.com/exactly/exa/commit/8a49219b27935733afcdb4d13674dbe5d1e5dcd3), [`c2d140c`](https://github.com/exactly/exa/commit/c2d140c87ad4d25309003f70b83e9d6b23ccc24c), [`237e30e`](https://github.com/exactly/exa/commit/237e30ed6d99d31d11d72b373583f219639616ba), [`000daec`](https://github.com/exactly/exa/commit/000daec8eb44c210c44110eb1711dba3018fdd64), [`e3fd601`](https://github.com/exactly/exa/commit/e3fd601ff922e678ac08737306af047f8f964a0c), [`7253725`](https://github.com/exactly/exa/commit/72537255a2f08f575acd172f7f07c6c7ee7726d2), [`61b0bd5`](https://github.com/exactly/exa/commit/61b0bd54ac5ecea673ceb1115db873b4bcc8bb52), [`2d42718`](https://github.com/exactly/exa/commit/2d427180a12ac51793c015f5c4630f5097f20453), [`df7d6cf`](https://github.com/exactly/exa/commit/df7d6cfbfbb808c11466cd672c909c58d3a81f6c)]:
+  - @exactly/server@0.27.0
+
 ## 1.2.92
 
 ### Patch Changes
