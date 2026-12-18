@@ -743,7 +743,9 @@ export async function getRampProviders(countryCode?: string, redirectURL?: strin
     const { code } = await response.json();
     throw new APIError("GET", response, code);
   }
-  return response.json();
+  return response.json() as Promise<
+    Extract<Awaited<ReturnType<typeof response.json>>, { manteca: { onramp: unknown } }>
+  >;
 }
 export type RampProviders = Awaited<ReturnType<typeof getRampProviders>>;
 queryClient.setQueryDefaults(["ramp", "providers"], {
