@@ -289,8 +289,8 @@ async function getCard(sessionid?: string) {
     throw new APIError("GET", response, code);
   }
   const card = await response.json();
-  if (card.mode > 0) queryClient.setQueryData(["settings", "installments"], card.mode);
   if (queryClient.getQueryData<Credential>(["credential"])?.credentialId === credentialId) {
+    if (card.mode > 0) queryClient.setQueryData(["settings", "installments"], card.mode);
     queryClient.setQueryData(["user", "name"], card.displayName.split(" ")[0]);
   }
   return card;
@@ -390,13 +390,19 @@ queryClient.setMutationDefaults(cardModeMutationOptions.mutationKey, {
     await queryClient.cancelQueries({ queryKey: ["card", "details"] });
     const previous = queryClient.getQueryData(["card", "details"]);
     queryClient.setQueryData(["card", "details"], (old: CardDetails) => (old ? { ...old, mode: newMode } : old));
-    return { previous };
+    return { previous, credentialId: queryClient.getQueryData<Credential>(["credential"])?.credentialId };
   },
   onError: (error, _, context) => {
-    if (context?.previous) queryClient.setQueryData(["card", "details"], context.previous);
+    if (
+      context?.previous &&
+      queryClient.getQueryData<Credential>(["credential"])?.credentialId === context.credentialId
+    ) {
+      queryClient.setQueryData(["card", "details"], context.previous);
+    }
     reportError(error);
   },
-  onSettled: async (data) => {
+  onSettled: async (data, _error, _variables, context) => {
+    if (queryClient.getQueryData<Credential>(["credential"])?.credentialId !== context?.credentialId) return;
     await queryClient.invalidateQueries({ queryKey: ["card", "details"] });
     if (data && "mode" in data && data.mode > 0) queryClient.setQueryData(["settings", "installments"], data.mode);
   },
@@ -433,6 +439,7 @@ export async function getKYCStatus(
   parent?: Span,
 ) {
   await auth();
+  const credentialId = queryClient.getQueryData<Credential>(["credential"])?.credentialId;
   const query: InferRequestType<typeof api.kyc.$get>["query"] = {
     scope,
     countryCode: includeCountryCode ? "true" : undefined,
@@ -444,7 +451,7 @@ export async function getKYCStatus(
     const { code } = await response.json();
     throw new APIError("GET", response, code);
   }
-  if (includeCountryCode) {
+  if (includeCountryCode && queryClient.getQueryData<Credential>(["credential"])?.credentialId === credentialId) {
     const country = response.headers.get("User-Country");
     if (country) queryClient.setQueryData(["user", "country"], country);
   }

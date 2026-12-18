@@ -181,10 +181,6 @@ export default function Home() {
       toast.success(mode === 0 ? t("Pay Now selected") : t("Installments selected", { count: mode }));
     },
     meta: { toast: () => [t("Failed to update pay mode")] },
-    onError: (error, _, context: undefined | { previous?: CardDetails }) => {
-      if (context?.previous) queryClient.setQueryData(["card", "details"], context.previous);
-      reportError(error);
-    },
   });
 
   function changeMode(selected: number) {

@@ -35,7 +35,7 @@ import {
   setContext,
   wrap,
 } from "@sentry/react-native";
-import { IsRestoringProvider, QueryClientProvider, useQuery } from "@tanstack/react-query";
+import { IsRestoringProvider, QueryClientProvider, useQuery, type Query } from "@tanstack/react-query";
 import { getConnection, reconnect } from "@wagmi/core";
 import { proxy } from "comlink";
 import { use as configI18n } from "i18next";
@@ -359,6 +359,10 @@ export default wrap(function RootLayout() {
   );
 });
 
+function unused(query: Query) {
+  return query.getObserversCount() === 0 && (query.queryKey[0] !== "auth" || query.state.fetchStatus === "idle");
+}
+
 function Navigator() {
   const { data: credential, isLoading, isFetched } = useQuery<Credential>({ queryKey: ["credential"] });
   const { data: isMiniApp } = useQuery({ queryKey: ["is-miniapp"] });
@@ -375,11 +379,7 @@ function Navigator() {
   const router = useRouter();
   useEffect(() => {
     if (!authenticated) {
-      if (authenticatedRef.current)
-        queryClient.removeQueries({
-          predicate: (query) =>
-            query.getObserversCount() === 0 && (query.queryKey[0] !== "auth" || query.state.fetchStatus === "idle"),
-        });
+      if (authenticatedRef.current) queryClient.removeQueries({ predicate: unused });
       authenticatedRef.current = false;
       if (!signedRef.current && href.split(/[/#]/)[1])
         queryClient.setQueryData<string>(["deeplink"], (previous) => previous ?? href);
@@ -393,6 +393,13 @@ function Navigator() {
     authenticatedRef.current = true;
     signedRef.current = true;
   }, [authenticated, href, router]);
+  useEffect(() => {
+    if (authenticated || !signedRef.current) return;
+    const cache = queryClient.getQueryCache();
+    return cache.subscribe(({ type, query }) => {
+      if (type === "observerRemoved" && !queryClient.getQueryData(["credential"]) && unused(query)) cache.remove(query); // eslint-disable-line @typescript-eslint/no-unsafe-argument -- cache events carry untyped queries
+    });
+  }, [authenticated]);
   useEffect(() => {
     if (support === undefined) consumedRef.current = undefined;
     else if (support !== consumedRef.current) pendingRef.current = support;
