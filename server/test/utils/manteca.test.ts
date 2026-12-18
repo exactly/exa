@@ -362,8 +362,8 @@ describe("manteca utils", () => {
       const result = await createManteca("manteca", "https://manteca.test").getQuote("USDC_ARS");
 
       expect(result).toEqual({
-        buyRate: "1000.00",
-        sellRate: "990.00",
+        buy: "1000.00",
+        sell: "990.00",
       });
     });
 
@@ -408,17 +408,17 @@ describe("manteca utils", () => {
       await expect(
         Promise.all([quotes.getQuote("USDC_ARS"), quotes.getQuote("USDC_ARS"), quotes.getQuote("USDC_BRL")]),
       ).resolves.toStrictEqual([
-        { buyRate: "1000.00", sellRate: "990.00" },
-        { buyRate: "1000.00", sellRate: "990.00" },
-        { buyRate: "5.52", sellRate: "5.41" },
+        { buy: "1000.00", sell: "990.00" },
+        { buy: "1000.00", sell: "990.00" },
+        { buy: "5.52", sell: "5.41" },
       ]);
       vi.setSystemTime(59_999);
       const cached = await quotes.getQuote("USDC_ARS");
-      expect(cached).toStrictEqual({ buyRate: "1000.00", sellRate: "990.00" });
+      expect(cached).toStrictEqual({ buy: "1000.00", sell: "990.00" });
       expect(quoteExpiry(cached ?? {})).toBe(60_000);
       expect(fetchSpy).toHaveBeenCalledTimes(2);
       vi.setSystemTime(60_000);
-      await expect(quotes.getQuote("USDC_ARS")).resolves.toStrictEqual({ buyRate: "1010.00", sellRate: "1000.00" });
+      await expect(quotes.getQuote("USDC_ARS")).resolves.toStrictEqual({ buy: "1010.00", sell: "1000.00" });
       expect(fetchSpy).toHaveBeenCalledTimes(3);
       expect(captureException).not.toHaveBeenCalled();
       vi.useRealTimers();
@@ -427,7 +427,7 @@ describe("manteca utils", () => {
     it("gives a quote from elsewhere a minute", () => {
       vi.useFakeTimers({ toFake: ["Date"] });
       vi.setSystemTime(1000);
-      expect(quoteExpiry({ buyRate: "1", sellRate: "1" })).toBe(61_000);
+      expect(quoteExpiry({ buy: "1", sell: "1" })).toBe(61_000);
       vi.useRealTimers();
     });
 
@@ -447,7 +447,7 @@ describe("manteca utils", () => {
       await expect(quotes.getQuote("USDC_ARS")).resolves.toBeUndefined();
       expect(fetchSpy).toHaveBeenCalledOnce();
       vi.setSystemTime(10_000);
-      await expect(quotes.getQuote("USDC_ARS")).resolves.toStrictEqual({ buyRate: "1000.00", sellRate: "990.00" });
+      await expect(quotes.getQuote("USDC_ARS")).resolves.toStrictEqual({ buy: "1000.00", sell: "990.00" });
       expect(fetchSpy).toHaveBeenCalledTimes(2);
       expect(captureException).toHaveBeenCalledExactlyOnceWith(expect.any(ServiceError), { level: "error" });
       vi.useRealTimers();
@@ -467,10 +467,10 @@ describe("manteca utils", () => {
 
       const expired = quotes.getQuote("USDC_ARS");
       vi.setSystemTime(60_000);
-      await expect(quotes.getQuote("USDC_ARS")).resolves.toStrictEqual({ buyRate: "1010.00", sellRate: "1000.00" });
+      await expect(quotes.getQuote("USDC_ARS")).resolves.toStrictEqual({ buy: "1010.00", sell: "1000.00" });
       reject(new Error("network"));
       await expect(expired).resolves.toBeUndefined();
-      await expect(quotes.getQuote("USDC_ARS")).resolves.toStrictEqual({ buyRate: "1010.00", sellRate: "1000.00" });
+      await expect(quotes.getQuote("USDC_ARS")).resolves.toStrictEqual({ buy: "1010.00", sell: "1000.00" });
       expect(fetchSpy).toHaveBeenCalledTimes(2);
       expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("network"), { level: "error" });
       vi.useRealTimers();

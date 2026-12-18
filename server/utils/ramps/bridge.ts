@@ -1215,7 +1215,7 @@ export default function bridge(key: string, url: string) {
     };
   }
   async function getQuote(from: "USD", to: (typeof quoteCurrencies)[number]) {
-    if (["USDC", "USD"].includes(to)) return { buyRate: "1.0", sellRate: "1.0" };
+    if (["USDC", "USD"].includes(to)) return { buy: "1.0", sell: "1.0" };
     const quote = await request(
       Quote,
       `/exchange_rates?from=${currencyToBridge[from]}&to=${currencyToBridge[to]}`,
@@ -1227,7 +1227,7 @@ export default function bridge(key: string, url: string) {
       captureException(error, { level: "error" });
     });
     if (!quote) return;
-    return { buyRate: quote.buy_rate, sellRate: quote.sell_rate };
+    return { buy: quote.buy_rate, sell: quote.sell_rate };
   }
   async function getStaticTemplates(customerId: string) {
     const path = `/customers/${customerId}/transfers/static_templates` as const;
