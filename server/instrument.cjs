@@ -94,7 +94,13 @@ const config = {
     {
       name: "RequestBody",
       processEvent: (event) => {
-        if (event.request && event.sdkProcessingMetadata?.ignoreRequestBody) delete event.request.data;
+        if (!event.request) return event;
+        if (event.sdkProcessingMetadata?.ignoreRequestBody) delete event.request.data;
+        const to = rampTo(event.request.url);
+        if (event.request.url) event.request.url = clean(event.request.url, to);
+        if (typeof event.request.query_string === "string") {
+          event.request.query_string = clean(event.request.query_string, to);
+        }
         return event;
       },
     },
@@ -105,8 +111,9 @@ const config = {
     return breadcrumb;
   },
   beforeSendSpan: (span) => {
-    scrub(span.data);
-    if (span.description) span.description = clean(span.description);
+    const to = rampTo(span.description) || Object.values(span.data).some(rampTo);
+    scrub(span.data, to);
+    if (span.description) span.description = clean(span.description, to);
     return span;
   },
   beforeSend: (event, hint) => {
@@ -211,18 +218,30 @@ function omitAbi(object) {
   );
 }
 
-/** @param {Record<string, unknown>} data */
-function scrub(data) {
+/**
+ * @param {Record<string, unknown>} data
+ * @param {boolean} [to] whether the data belongs to a request to `/ramp/to`
+ */
+function scrub(data, to = Object.values(data).some(rampTo)) {
   for (const [key, value] of Object.entries(data)) {
-    if (typeof value === "string") data[key] = clean(value);
+    if (typeof value === "string") data[key] = clean(value, to);
   }
 }
 
-/** @param {string} value */
-function clean(value) {
-  return value
+/**
+ * @param {string} value
+ * @param {boolean} to whether the value belongs to a request to `/ramp/to`, the only route with a `key` to filter
+ */
+function clean(value, to) {
+  const filtered = value
     .replaceAll(/(email=)[^&#]*/g, "$1[Filtered]")
     .replaceAll(/(withdraw-destination\/)[^/?#]*/g, "$1[Filtered]");
+  return to ? filtered.replaceAll(/((?:^|[?&])(?:k|%6b)(?:e|%65)(?:y|%79)=)[^&#]*/gi, "$1[Filtered]") : filtered;
+}
+
+/** @param {unknown} value */
+function rampTo(value) {
+  return typeof value === "string" && /\/ramp\/to(?:[?#]|$)/.test(value);
 }
 
 /**

@@ -78,6 +78,73 @@ describe("instrument", () => {
     });
   });
 
+  it("filters the offramp key out of spans and breadcrumbs", () => {
+    expect(
+      config.beforeSendSpan?.({
+        description: "GET https://exa.test/api/ramp/to?currency=ARS&key=alias.mp&a=1#top",
+        data: {
+          "url.full": "https://exa.test/api/ramp/to?currency=ARS&key=alias.mp&a=1#top",
+          "url.path": "/api/ramp/to",
+          "url.query": "?key=0000003100000000000000",
+        },
+      } as never),
+    ).toStrictEqual({
+      description: "GET https://exa.test/api/ramp/to?currency=ARS&key=[Filtered]&a=1#top",
+      data: {
+        "url.full": "https://exa.test/api/ramp/to?currency=ARS&key=[Filtered]&a=1#top",
+        "url.path": "/api/ramp/to",
+        "url.query": "?key=[Filtered]",
+      },
+    });
+    expect(
+      config.beforeBreadcrumb?.({
+        category: "http",
+        data: { url: "https://exa.test/api/ramp/to", "http.query": "?a=1&key=alias.mp" },
+      }),
+    ).toStrictEqual({
+      category: "http",
+      data: { url: "https://exa.test/api/ramp/to", "http.query": "?a=1&key=[Filtered]" },
+    });
+    expect(
+      config.beforeBreadcrumb?.({
+        category: "http",
+        data: { url: "https://exa.test/api/ramp/to", "http.query": "?a=1&%6Bey=alias.mp" },
+      }),
+    ).toStrictEqual({
+      category: "http",
+      data: { url: "https://exa.test/api/ramp/to", "http.query": "?a=1&%6Bey=[Filtered]" },
+    });
+  });
+
+  it("keeps the key of other routes in spans and breadcrumbs", () => {
+    expect(
+      config.beforeSendSpan?.({
+        description: "GET https://exa.test/api/ramp/token?key=abc",
+        data: {
+          "url.full": "https://exa.test/api/ramp/token?key=abc",
+          "url.path": "/api/ramp/token",
+          "url.query": "?key=abc",
+        },
+      } as never),
+    ).toStrictEqual({
+      description: "GET https://exa.test/api/ramp/token?key=abc",
+      data: {
+        "url.full": "https://exa.test/api/ramp/token?key=abc",
+        "url.path": "/api/ramp/token",
+        "url.query": "?key=abc",
+      },
+    });
+    expect(
+      config.beforeBreadcrumb?.({
+        category: "http",
+        data: { url: "https://api.test/v1/items", "http.query": "?a=1&key=abc" },
+      }),
+    ).toStrictEqual({
+      category: "http",
+      data: { url: "https://api.test/v1/items", "http.query": "?a=1&key=abc" },
+    });
+  });
+
   it("titles failed queries by their database cause", () => {
     const cause = new Error('column "salt" does not exist');
     const error = new DrizzleQueryError("select salt from credentials", [], cause);
@@ -656,6 +723,36 @@ describe("instrument", () => {
       expect(process({ sdkProcessingMetadata, message: "log" })).toStrictEqual({
         sdkProcessingMetadata,
         message: "log",
+      });
+    });
+
+    it("filters the offramp key out of the request", () => {
+      expect(
+        process({
+          type: "transaction",
+          request: {
+            url: "https://exa.test/api/ramp/to?currency=ARS&key=alias.mp&a=1",
+            query_string: "currency=ARS&key=alias.mp&a=1",
+          },
+        }),
+      ).toStrictEqual({
+        type: "transaction",
+        request: {
+          url: "https://exa.test/api/ramp/to?currency=ARS&key=[Filtered]&a=1",
+          query_string: "currency=ARS&key=[Filtered]&a=1",
+        },
+      });
+    });
+
+    it("keeps the key of other requests", () => {
+      expect(
+        process({
+          type: "transaction",
+          request: { url: "https://exa.test/api/other?key=abc", query_string: "key=abc" },
+        }),
+      ).toStrictEqual({
+        type: "transaction",
+        request: { url: "https://exa.test/api/other?key=abc", query_string: "key=abc" },
       });
     });
 
