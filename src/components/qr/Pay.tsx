@@ -240,7 +240,10 @@ export default function Pay() {
         if (unsent && cancelled) tried.delete(target.code);
       }
       queryClient.removeQueries({ queryKey: ["ramp", "pay", "prepare"] });
-      if (unsent && !cancelled) refresh().catch(reportError);
+      if (unsent && !cancelled) {
+        relocked.add(code);
+        refresh().catch(reportError);
+      }
       if (error instanceof ExpiredError || reportError(unsent ? error.cause : error).authKnown) payment.reset();
       else if (unsent) {
         payment.reset();
@@ -348,7 +351,7 @@ export default function Pay() {
     const previous = queryClient.getQueryData<Prepared>(prepareKeyOf(locked));
     if (previous) {
       const baseFee = await queryClient.fetchQuery(baseFeeOptions).catch(() => null);
-      if (isUsable(previous.operation, baseFee, Date.now() + 30_000)) return previous;
+      if (isUsable(previous.operation, baseFee)) return previous;
       tried.add(locked.code);
       refresh().catch(reportError);
       throw new MissingOperationError("user operation outdated");
@@ -1217,7 +1220,7 @@ const relocked = new Set<string>();
 
 function served({ code, amount, operations: [entry, ...rest] = [] }: Extract<Lock, { code: string }>) {
   const userOp = rest.length === 0 && entry?.chainId === chain.id && entry.amount === amount ? entry.userOp : undefined;
-  return userOp && !tried.has(code) && isSponsored(userOp) && isUsable(userOp, null, Date.now() + 30_000)
+  return userOp && !tried.has(code) && isSponsored(userOp) && isUsable(userOp, null)
     ? ({ operation: userOp } satisfies Prepared)
     : undefined;
 }
