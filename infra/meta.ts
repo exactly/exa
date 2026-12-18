@@ -550,13 +550,19 @@ const selected = await automation.LocalWorkspace.selectStack(
               }
             }
             for (const role of ["roles/cloudsql.client", "roles/cloudsql.instanceUser"]) {
-              for (const { account, id } of users) {
+              for (const { account, id, ...roles } of users) {
+                const kinds = (["database", "indexer"] as const).filter((kind) => roles[kind]);
+                if (kinds.length === 0) continue;
                 new projects.IAMMember(
                   `${id}-${role.slice(role.indexOf(".") + 1)}`,
                   {
                     condition: {
-                      expression: `resource.name.startsWith("projects/${project}/instances/${stack.name}-")`,
-                      title: `${stack.name} databases`,
+                      expression: kinds
+                        .map(
+                          (kind) => `resource.name.startsWith("projects/${project}/instances/${stack.name}-${kind}")`,
+                        )
+                        .join(" || "),
+                      title: `${stack.name} ${kinds.join(" and ")}`,
                     },
                     member: interpolate`serviceAccount:${account.email}`,
                     project,
