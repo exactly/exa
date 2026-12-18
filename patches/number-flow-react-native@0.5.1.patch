@@ -1,0 +1,149 @@
+diff --git a/src/native/DigitSlot.tsx b/src/native/DigitSlot.tsx
+index 98c33d6ff2c86ebe9ed6259c9035929cca85d5e5..ff46d3dbf7b96108657e532c376ab43f8d3b61b3 100644
+--- a/src/native/DigitSlot.tsx
++++ b/src/native/DigitSlot.tsx
+@@ -1,5 +1,5 @@
+ import React, { useLayoutEffect, useMemo, useRef, useState } from "react";
+-import { StyleSheet, Text, type TextStyle } from "react-native";
++import { Platform, StyleSheet, Text, type TextStyle } from "react-native";
+ import Animated, {
+   makeMutable,
+   type SharedValue,
+@@ -34,6 +34,8 @@ const STRIP_PAD = 2;
+  */
+ const PER_DIGIT_FADE = MaskedView === null;
+ 
++export const UNCLIPPED = PER_DIGIT_FADE && Platform.OS !== "web";
++
+ const EMPTY_OPACITIES: SharedValue<number>[] = [];
+ 
+ /**
+@@ -102,6 +104,40 @@ const FadingStripDigit = React.memo(
+ 
+ FadingStripDigit.displayName = "FadingStripDigit";
+ 
++function wheelOffset(digit: number, position: number, count: number): number {
++  "worklet";
++  const offset = (((digit - position) % count) + count) % count;
++  return Math.max(-1, Math.min(1, offset > count / 2 ? offset - count : offset));
++}
++
++const UnclippedDigit = React.memo(
++  ({
++    digitString,
++    top,
++    textStyle,
++    offsetValue,
++    lineHeight,
++  }: StripDigitProps & { offsetValue: SharedValue<number>; lineHeight: number }) => {
++    const userOpacity = typeof textStyle.opacity === "number" ? textStyle.opacity : 1;
++
++    const animatedStyle = useAnimatedStyle(
++      () => ({
++        opacity: Math.min(1, Math.max(0, (0.75 - Math.abs(offsetValue.value)) / 0.5)) * userOpacity,
++        transform: [{ translateY: offsetValue.value * lineHeight }],
++      }),
++      [offsetValue, userOpacity, lineHeight],
++    );
++
++    return (
++      <Animated.Text style={[styles.digitText, textStyle, { top }, animatedStyle]}>
++        {digitString}
++      </Animated.Text>
++    );
++  },
++);
++
++UnclippedDigit.displayName = "UnclippedDigit";
++
+ interface DigitSlotProps {
+   metrics: GlyphMetrics;
+   digitValue: number;
+@@ -196,12 +232,19 @@ export const DigitSlot = React.memo(
+      */
+     const [stripY] = useState(() =>
+       makeMutable(
+-        -normalizeWheelPosition(initialDigit, resolvedDigitCount) * effectiveLH + effectiveMaskTop,
++        UNCLIPPED
++          ? effectiveMaskTop
++          : -normalizeWheelPosition(initialDigit, resolvedDigitCount) * effectiveLH +
++              effectiveMaskTop,
+       ),
+     );
+ 
+     const [digitOpacities] = useState(() =>
+-      PER_DIGIT_FADE
++      UNCLIPPED
++        ? Array.from({ length: resolvedDigitCount }, (_, digit) =>
++            makeMutable(wheelOffset(digit, initialDigit, resolvedDigitCount)),
++          )
++        : PER_DIGIT_FADE
+         ? Array.from({ length: stripLength }, (_, i) => {
+             const offset = i - STRIP_PAD - normalizeWheelPosition(initialDigit, resolvedDigitCount);
+             const clamped = Math.max(-1.5, Math.min(1.5, offset));
+@@ -216,6 +259,15 @@ export const DigitSlot = React.memo(
+       () => currentDigitSV.value - animDelta.value,
+       (c) => {
+         const position = normalizeWheelPosition(c, resolvedDigitCount);
++
++        if (UNCLIPPED) {
++          for (let digit = 0; digit < resolvedDigitCount; digit++) {
++            const offset = wheelOffset(digit, position, resolvedDigitCount);
++            if (digitOpacities[digit].value !== offset) digitOpacities[digit].value = offset;
++          }
++          return;
++        }
++
+         stripY.value = -position * effectiveLH + effectiveMaskTop;
+ 
+         if (!PER_DIGIT_FADE) return;
+@@ -316,7 +368,18 @@ export const DigitSlot = React.memo(
+ 
+     const digitElements = useMemo(
+       () =>
+-        Array.from({ length: stripLength }, (_, i) => {
++        UNCLIPPED
++          ? Array.from({ length: resolvedDigitCount }, (_, digit) => (
++              <UnclippedDigit
++                digitString={resolvedDigitStrings[digit]}
++                key={digit}
++                lineHeight={effectiveLH}
++                offsetValue={digitOpacities[digit]}
++                textStyle={effectiveTextStyle}
++                top={STRIP_PAD * effectiveLH}
++              />
++            ))
++          : Array.from({ length: stripLength }, (_, i) => {
+           const digitString =
+             resolvedDigitStrings[wheelStripDigit(i, STRIP_PAD, resolvedDigitCount)];
+           const top = i * effectiveLH;
+@@ -363,7 +426,7 @@ DigitSlot.displayName = "DigitSlot";
+ const styles = StyleSheet.create({
+   slotClip: {
+     position: "absolute",
+-    overflow: "hidden",
++    overflow: UNCLIPPED ? "visible" : "hidden",
+   },
+   strip: {
+     position: "absolute",
+diff --git a/src/native/NumberFlow.tsx b/src/native/NumberFlow.tsx
+index 9a9c932b67656b1dff0a5a06e58c7ccfdb2ce5e5..5989e8d4f9bd55fd62fa7f1129b68eb27fe16a6d 100644
+--- a/src/native/NumberFlow.tsx
++++ b/src/native/NumberFlow.tsx
+@@ -11,6 +11,7 @@ import { useNumberFormatting } from "../core/useNumberFormatting";
+ import { useShallowStableStyle } from "../core/useShallowStableStyle";
+ import { getDigitCount } from "../core/utils";
+ import { warnOnce } from "../core/warnings";
++import { UNCLIPPED } from "./DigitSlot";
+ import { GradientMask } from "./GradientMask";
+ import { renderSlots } from "./renderSlots";
+ import type { NumberFlowProps, NumberFlowStyle } from "./types";
+@@ -267,7 +268,7 @@ export const NumberFlow = ({
+           marginTop: -expansionTop,
+           marginBottom: -expansionBottom,
+           position: "relative",
+-          overflow: "hidden",
++          overflow: UNCLIPPED ? "visible" : "hidden",
+         },
+         animatedWidthStyle,
+       ]}
