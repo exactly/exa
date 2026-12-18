@@ -34,6 +34,8 @@ import ServiceError from "../../utils/ServiceError";
 import type * as viem from "viem";
 
 const chainMock = vi.hoisted(() => ({ id: 10 }));
+const chainsMock = vi.hoisted(() => new Map<number, { auditor: `0x${string}`; marketUSDC: `0x${string}` }>());
+const networkClientMock = vi.hoisted(() => vi.fn());
 
 vi.mock("viem", async (importOriginal) => {
   const original = await importOriginal<typeof viem>();
@@ -50,10 +52,13 @@ vi.mock("@sentry/core", { spy: true });
 
 vi.mock("@exactly/common/generated/chain", () => ({
   default: chainMock,
+  chains: chainsMock,
+  auditorAddress: "0x000000000000000000000000000000000000a0d1",
   isBase: false,
+  marketUSDCAddress: "0x000000000000000000000000000000000000a5d1",
 }));
 
-vi.mock("../../utils/publicClient", () => ({ default: {} }));
+vi.mock("../../utils/publicClient", () => ({ default: {}, networkClient: networkClientMock }));
 
 const persona = createPersona("persona", "https://persona.test");
 const ramp = createManteca("manteca", "https://manteca.test");
@@ -5351,3 +5356,79 @@ function withDocuments(documents: ReturnType<typeof document>[], tin?: null | st
 function fetchURL(input: Parameters<typeof fetch>[0]) {
   return new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
 }
+
+describe("pay networks", () => {
+  afterEach(() => {
+    chainsMock.clear();
+    chainMock.id = optimism.id;
+    vi.resetModules();
+  });
+
+  it("pays only on the home network without base", async () => {
+    const { payAuditor, payChains, payMarket } = await import("../../utils/ramps/manteca");
+
+    expect(payChains).toStrictEqual([optimism.id]);
+    expect(payMarket(optimism.id)).toBe("0x000000000000000000000000000000000000a5d1");
+    expect(payAuditor(optimism.id)).toBe("0x000000000000000000000000000000000000a0d1");
+    expect(() => payMarket(base.id)).toThrow("unknown pay network");
+    expect(() => payAuditor(base.id)).toThrow("unknown pay network");
+  });
+
+  it("pays on base when the build has it", async () => {
+    chainsMock.set(base.id, {
+      auditor: "0x000000000000000000000000000000000000ba0d",
+      marketUSDC: "0x000000000000000000000000000000000000ba5e",
+    });
+    vi.resetModules();
+    const { payAuditor, payChains, payMarket } = await import("../../utils/ramps/manteca");
+
+    expect(payChains).toStrictEqual([optimism.id, base.id]);
+    expect(payMarket(base.id)).toBe("0x000000000000000000000000000000000000ba5e");
+    expect(payAuditor(base.id)).toBe("0x000000000000000000000000000000000000ba0d");
+  });
+
+  it("pays only on base when the build is base", async () => {
+    chainMock.id = base.id;
+    chainsMock.set(base.id, {
+      auditor: "0x000000000000000000000000000000000000ba0d",
+      marketUSDC: "0x000000000000000000000000000000000000ba5e",
+    });
+    vi.resetModules();
+    const { payChains } = await import("../../utils/ramps/manteca");
+
+    expect(payChains).toStrictEqual([base.id]);
+  });
+
+  it("finds an operation on one network without waiting for the other", async () => {
+    chainsMock.set(base.id, {
+      auditor: "0x000000000000000000000000000000000000ba0d",
+      marketUSDC: "0x000000000000000000000000000000000000ba5e",
+    });
+    vi.resetModules();
+    const hash = padHex("0xa", { size: 32 });
+    networkClientMock.mockImplementation((chainId: number) => ({
+      request: () =>
+        chainId === base.id
+          ? new Promise<never>(() => undefined)
+          : Promise.resolve({ success: true, userOpHash: hash }),
+    }));
+    const { findOperation } = await import("../../utils/ramps/manteca");
+
+    await expect(findOperation(hash)).resolves.toStrictEqual({ success: true, userOpHash: hash, chainId: optimism.id });
+  });
+
+  it("rejects when no network has the operation and one fails", async () => {
+    chainsMock.set(base.id, {
+      auditor: "0x000000000000000000000000000000000000ba0d",
+      marketUSDC: "0x000000000000000000000000000000000000ba5e",
+    });
+    vi.resetModules();
+    const failure = new Error("base down");
+    networkClientMock.mockImplementation((chainId: number) => ({
+      request: () => (chainId === base.id ? Promise.reject(failure) : Promise.resolve(null)),
+    }));
+    const { findOperation } = await import("../../utils/ramps/manteca");
+
+    await expect(findOperation(padHex("0xa", { size: 32 }))).rejects.toBe(failure);
+  });
+});

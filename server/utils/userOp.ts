@@ -17,24 +17,22 @@ import { entryPoint06Abi, entryPoint06Address } from "viem/account-abstraction";
 
 import alchemyGasPolicyId from "@exactly/common/alchemyGasPolicyId";
 import { dataSuffix } from "@exactly/common/attribution";
-import chain, {
-  auditorAbi,
-  auditorAddress,
-  marketAbi,
-  marketUSDCAddress,
-  upgradeableModularAccountAbi,
-} from "@exactly/common/generated/chain";
+import { auditorAbi, marketAbi, upgradeableModularAccountAbi } from "@exactly/common/generated/chain";
 import { LONGEST_SIGNATURE, SPONSOR_SIGNATURE } from "@exactly/common/userOp";
 import { Address, Hex as HexSchema } from "@exactly/common/validation";
 
-import publicClient from "./publicClient";
+import { networkClient } from "./publicClient";
+import { payAuditor, payMarket } from "./ramps/manteca";
 
 export default async function buildUserOp(
   credentialId: string,
   account: ViemAddress,
   { amount, nonceKey, receiver }: { amount: string; nonceKey: Hex; receiver: ViemAddress },
+  network: number,
+  withdrawable?: Promise<bigint>,
 ) {
-  const request = publicClient.request as unknown as EIP1193RequestFn<Schema>;
+  const client = networkClient(network);
+  const request = client.request as unknown as EIP1193RequestFn<Schema>;
   const key = BigInt(nonceKey);
   const assets = (parseUnits(amount, 8) + 99n) / 100n;
   const callData = encodeFunctionData({
@@ -43,7 +41,7 @@ export default async function buildUserOp(
     args: [
       [
         {
-          target: marketUSDCAddress,
+          target: payMarket(network),
           value: 0n,
           data: encodeFunctionData({
             abi: marketAbi,
@@ -62,27 +60,28 @@ export default async function buildUserOp(
     signature: LONGEST_SIGNATURE,
   };
   const context = { policyId: alchemyGasPolicyId };
-  const chainId = numberToHex(chain.id);
-  const [code, sequence, withdrawable, liquid, stub, block, priority] = await Promise.all([
-    publicClient.getCode({ address: account }),
-    publicClient.readContract({
+  const chainId = numberToHex(network);
+  const [code, sequence, balance, liquid, stub, block, priority] = await Promise.all([
+    client.getCode({ address: account }),
+    client.readContract({
       address: entryPoint06Address,
       abi: entryPoint06Abi,
       functionName: "getNonce",
       args: [account, key],
     }),
-    publicClient.readContract({
-      address: marketUSDCAddress,
-      abi: marketAbi,
-      functionName: "maxWithdraw",
-      args: [account],
-    }),
-    publicClient
+    withdrawable ??
+      client.readContract({
+        address: payMarket(network),
+        abi: marketAbi,
+        functionName: "maxWithdraw",
+        args: [account],
+      }),
+    client
       .readContract({
-        address: auditorAddress,
+        address: payAuditor(network),
         abi: auditorAbi,
         functionName: "checkShortfall",
-        args: [marketUSDCAddress, account, assets],
+        args: [payMarket(network), account, assets],
       })
       .then(
         () => true,
@@ -104,12 +103,12 @@ export default async function buildUserOp(
       method: "pm_getPaymasterStubData",
       params: [{ ...operation, ...ZERO_GAS }, entryPoint06Address, chainId, context],
     }).then((result) => parse(Sponsorship, result)),
-    publicClient.getBlock({ blockTag: "latest" }),
+    client.getBlock({ blockTag: "latest" }),
     request({ method: "rundler_maxPriorityFeePerGas" }).then((result) => parse(HexSchema, result)),
   ]);
   if (!code || code === "0x") throw new Error("pay userOp undeployed");
   if (sequence !== key << 64n) throw new Error("pay userOp nonce used");
-  if (withdrawable < assets || !liquid) throw new Error("pay userOp insufficient");
+  if (balance < assets || !liquid) throw new Error("pay userOp insufficient");
   if (block.baseFeePerGas === null) throw new Error("pay userOp no base fee");
   const priced = {
     ...operation,

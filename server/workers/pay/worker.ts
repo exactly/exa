@@ -13,14 +13,22 @@ import { DelayedError, UnrecoverableError } from "bullmq";
 import * as v from "valibot";
 import { formatUnits, isAddressEqual, parseEventLogs, parseUnits } from "viem";
 
-import { marketAbi, marketUSDCAddress } from "@exactly/common/generated/chain";
+import { marketAbi } from "@exactly/common/generated/chain";
 import { Address, Hash } from "@exactly/common/validation";
 
 import { attempts, getPayment, inWindow, name, summarize, type Job } from "./job";
 import { own } from "../../supervise";
 import { emit } from "../../utils/events";
 import { sendPayRoot } from "../../utils/payTrace";
-import { decodeNonceKey, entityOf, findOperation, payCurrencies, refundCurrency } from "../../utils/ramps/manteca";
+import {
+  decodeNonceKey,
+  entityOf,
+  findOperation,
+  payChains,
+  payCurrencies,
+  payMarket,
+  refundCurrency,
+} from "../../utils/ramps/manteca";
 import createWorker from "../worker";
 
 import type createManteca from "../../utils/ramps/manteca";
@@ -36,6 +44,17 @@ export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: Re
       synthetic?: Awaited<ReturnType<typeof manteca.getSynthetic>>;
     }
   >();
+  async function paySettlements() {
+    const lists = await Promise.all(payChains.map((network) => manteca.getSettlements(network)));
+    return Object.fromEntries(
+      Map.groupBy(
+        lists.flatMap((list) => Object.entries(list)),
+        ([entity]) => entity,
+      )
+        .entries()
+        .map(([entity, group]) => [entity, group.flatMap(([, addresses]) => addresses)]),
+    );
+  }
   function publish(job: BullJob<Job>, result?: string) {
     const userOpHash = v.parse(v.pipe(v.string(), v.toLowerCase(), Hash), job.id);
     const { synthetic } = job.data;
@@ -174,7 +193,7 @@ export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: Re
         const sent = job.data.amount === undefined ? job.data.withdraws : undefined;
         const listed =
           sent &&
-          (await manteca.getSettlements().catch(async (error: unknown) => {
+          (await paySettlements().catch(async (error: unknown) => {
             if (lock && payment) await job.updateData({ ...job.data, payment });
             throw error;
           }));
@@ -232,10 +251,10 @@ export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: Re
       const withdraws = parseEventLogs({ abi: marketAbi, eventName: "Withdraw", logs: operation.logs })
         .filter(
           ({ address, args: { owner } }) =>
-            isAddressEqual(address, marketUSDCAddress) && isAddressEqual(owner, account),
+            isAddressEqual(address, payMarket(operation.chainId)) && isAddressEqual(owner, account),
         )
         .map(({ args: { receiver, assets } }) => ({ receiver: v.parse(Address, receiver), assets }));
-      const settlements = await manteca.getSettlements();
+      const settlements = await manteca.getSettlements(operation.chainId);
       const currency = refundCurrency(withdraws, settlements, job.data.payment?.currency);
       const refundable = currency ? settlements[entityOf(currency)] : undefined;
       const foreign = new Set(Object.values(settlements).flatMap((listed) => (listed === refundable ? [] : listed)));

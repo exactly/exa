@@ -51,13 +51,13 @@ import {
 import { getUserOperationReceipt, UserOperationReceiptNotFoundError } from "viem/account-abstraction";
 import { base, baseSepolia, optimism, optimismSepolia } from "viem/chains";
 
-import chain, { marketAbi, marketUSDCAddress } from "@exactly/common/generated/chain";
+import chain, { auditorAddress, chains, marketAbi, marketUSDCAddress } from "@exactly/common/generated/chain";
 import parsePay from "@exactly/common/pay";
 import { Address, type Hash } from "@exactly/common/validation";
 
 import { transactions } from "../../database/schema";
 import { isMissingOrNull, mantecaCountries } from "../persona";
-import publicClient from "../publicClient";
+import { networkClient } from "../publicClient";
 import ServiceError from "../ServiceError";
 
 import type * as schema from "../../database/schema";
@@ -646,13 +646,13 @@ export default function manteca(key: string, url: string) {
     quotes.set(coinPair, entry);
     return await entry.response;
   }
-  async function getSettlement(currency: string) {
-    const { [entityOf(currency)]: settlements } = await getSettlements();
+  async function getSettlement(currency: string, chainId: number = chain.id) {
+    const { [entityOf(currency)]: settlements } = await getSettlements(chainId);
     if (!settlements) throw new Error("missing settlement");
     return settlements[0];
   }
-  async function getSettlements() {
-    const find = await getAddresses();
+  async function getSettlements(chainId: number = chain.id) {
+    const find = await getAddresses(chainId);
     return Object.fromEntries(
       entities.flatMap((entity) => {
         const [first, ...others] = find("SETTLEMENT", entity);
@@ -660,7 +660,7 @@ export default function manteca(key: string, url: string) {
       }),
     );
   }
-  async function getAddresses() {
+  async function getAddresses(chainId: number = chain.id) {
     if (!company || Date.now() >= company.expiry) {
       const previous = company?.response;
       company = {
@@ -683,7 +683,7 @@ export default function manteca(key: string, url: string) {
     const {
       value: { banking },
     } = await company.response;
-    const network = supportedChains[chain.id];
+    const network = supportedChains[chainId];
     return (kind: "SETTLEMENT", entity: string) =>
       banking.addresses
         .filter(
@@ -1276,6 +1276,20 @@ const supportedChains: Record<number, (typeof networks)[number] | undefined> = {
   [optimism.id]: "OPTIMISM",
   [optimismSepolia.id]: "OPTIMISM",
 } as const;
+
+export const payChains = [chain.id, ...[base.id, baseSepolia.id].filter((id) => id !== chain.id && chains.has(id))];
+
+export function payMarket(chainId: number) {
+  const market = chainId === chain.id ? marketUSDCAddress : chains.get(chainId)?.marketUSDC;
+  if (!market) throw new Error("unknown pay network");
+  return market;
+}
+
+export function payAuditor(chainId: number) {
+  const auditor = chainId === chain.id ? auditorAddress : chains.get(chainId)?.auditor;
+  if (!auditor) throw new Error("unknown pay network");
+  return auditor;
+}
 
 export const withdrawStatuses = ["PENDING", "EXECUTED", "CANCELLED"] as const;
 export const Withdraw = object({
@@ -1985,6 +1999,7 @@ export async function pay(
     success,
     lock: settled,
     logs,
+    market,
     persona,
     refund,
     settlements,
@@ -1995,6 +2010,7 @@ export async function pay(
     accept: (lock: InferOutput<typeof PaymentLockResponse>) => Promise<unknown>;
     lock: PromiseSettledResult<InferOutput<typeof PaymentLockResponse> | null | undefined> | undefined;
     logs: Log[];
+    market: `0x${string}`;
     nonce: bigint;
     persona: Pick<ReturnType<typeof createPersona>, "getDocument">;
     refund: boolean;
@@ -2018,7 +2034,7 @@ export async function pay(
   }
   const withdraws = parseEventLogs({ abi: marketAbi, eventName: "Withdraw", logs }).filter(
     ({ address, args }) =>
-      isAddressEqual(address, marketUSDCAddress) &&
+      isAddressEqual(address, market) &&
       isAddressEqual(args.owner, sender) &&
       Object.values(settlements)
         .flat()
@@ -2164,10 +2180,26 @@ export function extend(body: object) {
 
 export async function findOperation(hash: string | undefined) {
   if (!hash || !isHash(hash)) return;
-  return await getUserOperationReceipt(publicClient, { hash }).catch((error: unknown) => {
-    if (error instanceof UserOperationReceiptNotFoundError || error instanceof InvalidParamsRpcError) return;
-    throw error;
-  });
+  const lookups = payChains.map((chainId) =>
+    getUserOperationReceipt(networkClient(chainId), { hash }).then(
+      (operation) => ({ ...operation, chainId }),
+      (error: unknown) => {
+        if (error instanceof UserOperationReceiptNotFoundError || error instanceof InvalidParamsRpcError) return;
+        throw error;
+      },
+    ),
+  );
+  const found = await Promise.any(
+    lookups.map(async (lookup) => {
+      const operation = await lookup;
+      if (!operation) throw new Error("pay operation not found");
+      return operation;
+    }),
+  ).catch(() => undefined);
+  if (found) return found;
+  const results = await Promise.allSettled(lookups);
+  const failure = results.find((result) => result.status === "rejected");
+  if (failure) throw failure.reason;
 }
 
 export function classify<const T extends string, const F extends string>(

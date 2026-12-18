@@ -18,7 +18,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 
 import { dataSuffix } from "@exactly/common/attribution";
 import deriveAddress from "@exactly/common/deriveAddress";
-import {
+import chain, {
   auditorAbi,
   auditorAddress,
   exaAccountFactoryAbi,
@@ -65,7 +65,7 @@ describe("build user op", () => {
 
   it("builds a sponsored user operation with an empty signature and a call gas margin", async () => {
     const getBlock = vi.spyOn(publicClient, "getBlock");
-    const operation = await buildUserOp("passkey", account, lock);
+    const operation = await buildUserOp("passkey", account, lock, chain.id);
     const block = (await getBlock.mock.results[0]?.value) as Awaited<ReturnType<typeof publicClient.getBlock>>;
     const baseFee = block.baseFeePerGas;
     if (baseFee === null) throw new Error("no base fee");
@@ -133,7 +133,7 @@ describe("build user op", () => {
   });
 
   it("keeps the estimated verification gas for an ethereum owner", async () => {
-    await expect(buildUserOp(privateKeyToAddress(padHex("0xbee")), account, lock)).resolves.toMatchObject({
+    await expect(buildUserOp(privateKeyToAddress(padHex("0xbee")), account, lock, chain.id)).resolves.toMatchObject({
       verificationGasLimit: "0x20",
     });
   });
@@ -144,7 +144,9 @@ describe("build user op", () => {
       y: zeroHash,
     });
 
-    await expect(buildUserOp("passkey", undeployed, lock)).rejects.toThrow(new Error("pay userOp undeployed"));
+    await expect(buildUserOp("passkey", undeployed, lock, chain.id)).rejects.toThrow(
+      new Error("pay userOp undeployed"),
+    );
     expect(sponsorCalls().map(({ method }) => method)).toStrictEqual([
       "pm_getPaymasterStubData",
       "rundler_maxPriorityFeePerGas",
@@ -164,7 +166,7 @@ describe("build user op", () => {
       }),
     );
 
-    await expect(buildUserOp("passkey", account, { ...lock, nonceKey: used })).rejects.toThrow(
+    await expect(buildUserOp("passkey", account, { ...lock, nonceKey: used }, chain.id)).rejects.toThrow(
       new Error("pay userOp nonce used"),
     );
     expect(sponsorCalls().map(({ method }) => method)).toStrictEqual([
@@ -174,16 +176,31 @@ describe("build user op", () => {
   });
 
   it("rejects a lock the account can't cover", async () => {
-    await expect(buildUserOp("passkey", account, { ...lock, amount: "10.01" })).rejects.toThrow(
+    await expect(buildUserOp("passkey", account, { ...lock, amount: "10.01" }, chain.id)).rejects.toThrow(
       new Error("pay userOp insufficient"),
     );
     expect(sponsorCalls().map(({ method }) => method)).not.toContain("eth_estimateUserOperationGas");
   });
 
+  it("checks the supplied withdrawable balance instead of reading it", async () => {
+    const readContract = vi.spyOn(publicClient, "readContract");
+
+    await expect(buildUserOp("passkey", account, lock, chain.id, Promise.resolve(0n))).rejects.toThrow(
+      new Error("pay userOp insufficient"),
+    );
+    expect(readContract.mock.calls.map(([{ functionName }]) => functionName)).not.toContain("maxWithdraw");
+  });
+
+  it("rethrows a failed supplied withdrawable balance", async () => {
+    const failure = new Error("balance unavailable");
+
+    await expect(buildUserOp("passkey", account, lock, chain.id, Promise.reject(failure))).rejects.toBe(failure);
+  });
+
   it("builds for an account whose debt still allows the withdraw", async () => {
     const borrower = await indebted(1_000_000n);
 
-    await expect(buildUserOp("passkey", borrower, { ...lock, amount: "3" })).resolves.toMatchObject({
+    await expect(buildUserOp("passkey", borrower, { ...lock, amount: "3" }, chain.id)).resolves.toMatchObject({
       sender: borrower,
       signature: "0x",
     });
@@ -192,7 +209,7 @@ describe("build user op", () => {
   it("rejects a lock that the account's debt keeps from withdrawing", async () => {
     const borrower = await indebted(6_000_000n);
 
-    await expect(buildUserOp("passkey", borrower, { ...lock, amount: "3" })).rejects.toThrow(
+    await expect(buildUserOp("passkey", borrower, { ...lock, amount: "3" }, chain.id)).rejects.toThrow(
       new Error("pay userOp insufficient"),
     );
     expect(sponsorCalls().map(({ method }) => method)).not.toContain("eth_estimateUserOperationGas");
@@ -202,7 +219,7 @@ describe("build user op", () => {
     const failure = new Error("block unavailable");
     vi.spyOn(publicClient, "getBlock").mockRejectedValueOnce(failure);
 
-    await expect(buildUserOp("passkey", account, lock)).rejects.toBe(failure);
+    await expect(buildUserOp("passkey", account, lock, chain.id)).rejects.toBe(failure);
     expect(sponsorCalls().map(({ method }) => method)).not.toContain("eth_estimateUserOperationGas");
   });
 
@@ -219,7 +236,7 @@ describe("build user op", () => {
       pm_getPaymasterData: { paymasterAndData: "0xbb" },
     });
 
-    await expect(buildUserOp("passkey", account, lock)).rejects.toThrow(
+    await expect(buildUserOp("passkey", account, lock, chain.id)).rejects.toThrow(
       new Error("pay userOp reverted", { cause: reverted }),
     );
     expect(sponsorCalls().map(({ method }) => method)).not.toContain("pm_getPaymasterData");
@@ -237,7 +254,7 @@ describe("build user op", () => {
       eth_estimateUserOperationGas: failure,
     });
 
-    await expect(buildUserOp("passkey", account, lock)).rejects.toBe(failure);
+    await expect(buildUserOp("passkey", account, lock, chain.id)).rejects.toBe(failure);
   });
 
   it("rethrows a sponsorship the policy refuses", async () => {
@@ -253,7 +270,7 @@ describe("build user op", () => {
       pm_getPaymasterData: refused,
     });
 
-    await expect(buildUserOp("passkey", account, lock)).rejects.toBe(refused);
+    await expect(buildUserOp("passkey", account, lock, chain.id)).rejects.toBe(refused);
   });
 
   function sponsorCalls() {

@@ -27,6 +27,7 @@ import {
   minLength,
   never,
   nonEmpty,
+  number,
   object,
   objectWithRest,
   optional,
@@ -83,7 +84,7 @@ import {
   PAY_TEMPLATE,
   syncing,
 } from "../utils/persona";
-import publicClient from "../utils/publicClient";
+import publicClient, { networkClient } from "../utils/publicClient";
 import {
   evmNetworks,
   ExternalAccount,
@@ -106,10 +107,12 @@ import {
   offrampOrder,
   offrampPrice,
   offramps,
+  payChains,
   payCountry,
   payCurrencies,
   payDocument,
   payerDocuments,
+  payMarket,
   payStep,
   quoteExpiry,
   taxCountries,
@@ -158,6 +161,33 @@ export default function route({
   sardine: ReturnType<typeof createSardine>;
   segment: ReturnType<typeof createSegment>;
 }) {
+  function payUserOp<T>(code: string, network: number, build: () => Promise<T>) {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    return Promise.race([
+      startSpan(
+        { name: "pay userOp", op: "pay.userOp", attributes: { "pay.code": code, "pay.chain": network } },
+        build,
+      ).catch((error: unknown): undefined => {
+        const known = error instanceof Error && MISSES.has(error.message) ? error.message : undefined;
+        captureException(error, {
+          level: known ? "warning" : "error",
+          fingerprint: known ? [known] : undefined,
+          contexts: { pay: { code, network } },
+        });
+      }),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(() => {
+          captureException(new Error("pay userOp timeout"), {
+            level: "warning",
+            fingerprint: ["pay userOp timeout"],
+            contexts: { pay: { code, network } },
+          });
+          resolve();
+        }, USER_OP_TIMEOUT);
+      }),
+    ]).finally(() => clearTimeout(timer));
+  }
+
   function getBasicAccount(credentialId: string) {
     return persona.getAccount(credentialId, "basic").catch((error: unknown): undefined => {
       if (error instanceof ValiError && error.issues.every((issue: BaseIssue<unknown>) => isMissingOrNull(issue))) {
@@ -1710,7 +1740,7 @@ Lock the payment to the merchant destination \`pay\` for the authenticated user,
 
 Send the \`amount\` in the currency of the destination when the destination has none. Without it, such a destination returns \`206\` with the recipient, the currency of the destination as \`asset\` and the price of one USDC in it as \`price\`, when manteca quotes it. A destination in a country where manteca has payments disabled returns \`400\` with \`unsupported currency\`. A destination whose amount the merchant hasn't entered yet returns \`400\` with \`missing amount\` until it does, and an expired one \`400\` with \`expired pay\`. A merchant manteca blocks returns \`400\` with \`merchant blocked\`, and an amount above manteca's maximum \`400\` with \`amount too high\`. When manteca can't decode destinations for a while, it returns \`503\` with \`pay unavailable\`, so the app can try again.
 
-The locked payment charges \`amount\` USDC for \`assetAmount\` in \`asset\`, the currency of the destination. Pay the lock with a user operation that withdraws at least \`amount\` USDC to \`receiver\` before \`expireAt\`, using \`nonceKey\` as the key of its nonce. The server executes the payment once the withdraw is onchain. With \`userOp\` set to \`true\` in the body, the lock carries that user operation in \`userOp\`, sponsored and ready to sign with an empty \`signature\`: sign its hash, set the signature and send it before its sponsorship expires. Without \`userOp\`, the server couldn't prepare one in time, its failure is reported, and the client locks again or prepares the operation itself.
+The locked payment charges \`amount\` USDC for \`assetAmount\` in \`asset\`, the currency of the destination. Pay the lock with a user operation that withdraws at least \`amount\` USDC to \`receiver\` before \`expireAt\`, using \`nonceKey\` as the key of its nonce. The server executes the payment once the withdraw is onchain. With \`userOp\` set to \`true\` in the body, the lock carries \`operations\`, the user operations that pay it together. Each one withdraws its \`amount\` USDC to its \`receiver\` on the network in its \`chainId\`, sponsored and ready to sign with an empty \`signature\`: sign each hash, set its signature and send it on its network before its sponsorship expires. Today the list holds a single operation for the whole \`amount\`, on Base when the account's USDC deposits there cover it, and on the server's network otherwise. Without \`operations\`, the server couldn't prepare one in time, its failure is reported, and the client locks again or prepares the operation itself.
 
 A lock whose \`amount\` is below the minimum order returns \`400\` with \`invalid order size\`, since its payment could never execute. When the minimum order is unavailable, it returns \`503\` with \`no quote\`.
 
@@ -1823,6 +1853,16 @@ A lock to the same recipient for the same \`assetAmount\` in \`asset\` as a paym
           activeSpan?.setAttributes({ "pay.exit": "not supported" });
           return c.json({ code: "not supported" }, 400);
         }
+        const payer = parse(Address, credential.account);
+        const funded = (payment.userOp ? payChains.filter((network) => network !== chain.id) : []).map((network) => ({
+          network,
+          balance: networkClient(network)
+            .readContract({ address: payMarket(network), abi: marketAbi, functionName: "maxWithdraw", args: [payer] })
+            .then(
+              (assets) => ({ assets }),
+              (error: unknown) => ({ error }),
+            ),
+        }));
 
         if (!country) {
           activeSpan?.setAttributes({ "pay.exit": "not available" });
@@ -2011,32 +2051,44 @@ A lock to the same recipient for the same \`assetAmount\` in \`asset\` as a paym
             asset,
             assetAmount: lock.paymentAssetAmount,
           };
-          let timer: ReturnType<typeof setTimeout> | undefined;
-          const userOp = payment.userOp
-            ? ((await Promise.race([
-                startSpan({ name: "pay userOp", op: "pay.userOp", attributes: { "pay.code": lock.code } }, () =>
-                  buildUserOp(credentialId, parse(Address, credential.account), paying),
-                ).catch((error: unknown): undefined => {
-                  const known = error instanceof Error && MISSES.has(error.message) ? error.message : undefined;
-                  captureException(error, {
-                    level: known ? "warning" : "error",
-                    fingerprint: known ? [known] : undefined,
-                    contexts: { pay: { code: lock.code } },
-                  });
-                }),
-                new Promise<void>((resolve) => {
-                  timer = setTimeout(() => {
-                    captureException(new Error("pay userOp timeout"), {
-                      level: "warning",
-                      fingerprint: ["pay userOp timeout"],
-                      contexts: { pay: { code: lock.code } },
-                    });
-                    resolve();
-                  }, USER_OP_TIMEOUT);
-                }),
-              ]).finally(() => clearTimeout(timer))) ?? undefined)
+          const operation = payment.userOp
+            ? await [
+                ...funded.map(({ network, balance }) =>
+                  payUserOp(paying.code, network, async () => {
+                    const settlement = await manteca.getSettlement(asset, network);
+                    const building = buildUserOp(
+                      credentialId,
+                      payer,
+                      { ...paying, receiver: settlement },
+                      network,
+                      balance.then((deposited) => {
+                        if ("error" in deposited) throw deposited.error;
+                        return deposited.assets;
+                      }),
+                    ).then(
+                      (userOp) => ({ userOp }),
+                      (error: unknown) => ({ error }),
+                    );
+                    const deposited = await balance;
+                    if ("error" in deposited) throw deposited.error;
+                    if (deposited.assets < (parseUnits(paying.amount, 8) + 99n) / 100n) return;
+                    const built = await building;
+                    if ("error" in built) throw built.error;
+                    return { chainId: network, receiver: settlement, amount: paying.amount, userOp: built.userOp };
+                  }),
+                ),
+                payUserOp(paying.code, chain.id, async () => ({
+                  chainId: chain.id,
+                  receiver,
+                  amount: paying.amount,
+                  userOp: await buildUserOp(credentialId, payer, paying, chain.id),
+                })),
+              ].reduce((found, plan) => found.then((picked) => picked ?? plan))
             : undefined;
-          return c.json({ ...paying, userOp } satisfies InferOutput<typeof PayLock>, 200);
+          return c.json(
+            { ...paying, operations: operation ? [operation] : undefined } satisfies InferOutput<typeof PayLock>,
+            200,
+          );
         } catch (error) {
           if (
             error instanceof Error &&
@@ -2135,7 +2187,7 @@ Returns the synthetic of the payment once the server executed it, or \`FAILED\` 
         if (!code) return c.json({ code: "payment not found" }, 404);
         const payment = await getPayment(manteca, (id) => pay.getJob(id), {
           timestamp: () =>
-            publicClient
+            networkClient(operation.chainId)
               .getBlock({ blockNumber: operation.receipt.blockNumber })
               .then((block) => Number(block.timestamp)),
           code,
@@ -2630,7 +2682,7 @@ const PayLock = object({
   receiver: Address,
   asset: payCurrencies,
   assetAmount: string(),
-  userOp: optional(UserOp),
+  operations: optional(array(object({ chainId: number(), receiver: Address, amount: string(), userOp: UserOp }))),
 });
 
 const USER_OP_TIMEOUT = 2000;
