@@ -816,7 +816,9 @@ export async function getRampQuote(
   }
   const quote = await response.json();
   if (!isRampQuote(quote)) throw new Error("unexpected pay prices");
-  return quote;
+  const { quote: price, ...rest } = quote;
+  if (price && !("buy" in price)) throw new Error("unexpected quote names");
+  return { ...rest, quote: price };
 }
 
 export async function lockPayment(pay: string, amount?: string, parent?: Span) {
