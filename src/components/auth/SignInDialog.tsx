@@ -5,6 +5,7 @@ import { Linking, Platform } from "react-native";
 import rpId, { domains } from "@exactly/common/rpId";
 import tenants from "@exactly/common/tenants";
 
+import ScreenLockDialog from "./ScreenLockDialog";
 import { ExternalLink } from "../../generated/icons/ExternalLink";
 import { RefreshCw } from "../../generated/icons/RefreshCw";
 import { Settings } from "../../generated/icons/Settings";
@@ -59,24 +60,7 @@ export default function SignInDialog({
         />
       );
     case "lock":
-      return (
-        <ErrorDialog
-          open={open}
-          title={t("Set up a screen lock")}
-          description={t(
-            "Your passkey needs a screen lock to keep it safe. Open Settings and set up a PIN, pattern or password. Then come back and try again.",
-          )}
-          action={{
-            icon: <Settings />,
-            label: t("Go to Settings"),
-            onPress: () => {
-              onClose();
-              onLock();
-            },
-          }}
-          onClose={onClose}
-        />
-      );
+      return <ScreenLockDialog open={open} onClose={onClose} onLock={onLock} />;
     case "stolen":
       return (
         <ErrorDialog
