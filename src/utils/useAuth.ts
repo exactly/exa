@@ -173,9 +173,11 @@ function handleError(
           : ("code" in error && error.code === "ERR_PENDING_PASSKEY_REQUEST") ||
               error.message.includes("There is already a pending passkey request")
             ? "pending"
-            : lock === SecurityLevel.NONE
-              ? "lock"
-              : undefined
+            : error.message === "Error connecting to Web Authentication service."
+              ? "unavailable"
+              : lock === SecurityLevel.NONE
+                ? "lock"
+                : undefined
       : undefined;
   if (passkey) {
     if (!auth) reportError(error, passkey === "lock" ? { level: "warning" } : undefined);
@@ -228,6 +230,7 @@ export type SignInIssue =
   | "pending"
   | "stolen"
   | "tenant"
+  | "unavailable"
   | "unlinked";
 
 const brands: Record<string, string> = {

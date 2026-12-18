@@ -140,6 +140,31 @@ export default function SignInDialog({
           }}
         />
       );
+    case "unavailable":
+      return (
+        <ErrorDialog
+          open={open}
+          title={t("Passkeys aren’t available right now")}
+          description={t(
+            "Your browser couldn’t reach the service that keeps your passkeys. Close and reopen your browser, then try again. If you opened Exa from a link inside another app, open it in your browser instead.",
+          )}
+          action={{
+            icon: <RefreshCw />,
+            label: t("Try again"),
+            onPress: () => {
+              onClose();
+              onRetry();
+            },
+          }}
+          onClose={onClose}
+          onContact={() => {
+            onClose();
+            loginUnidentified()
+              .then(() => newMessage(t("I can’t sign in. My browser can’t reach my passkeys.")))
+              .catch(reportError);
+          }}
+        />
+      );
     case "backup":
       return (
         <ErrorDialog

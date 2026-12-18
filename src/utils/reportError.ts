@@ -186,6 +186,7 @@ function classify({ code, endpoint, message, name, reason, revert, rpc, status }
     walletRejected ||
     bundleCancelled ||
     message === "invalid operation" ||
+    message === "Error connecting to Web Authentication service." ||
     message === "wallet reconnection timeout";
   const hostObject = message !== undefined && missingHostObject.test(message);
   const knownInfo = network !== undefined || hostObject;
