@@ -25,7 +25,7 @@ import { getTokens, useTheme, XStack, YStack } from "tamagui";
 import { useQuery } from "@tanstack/react-query";
 
 import TabBarContext from "../../../components/context/TabBarContext";
-import { availabilityOptions, flag } from "../../../components/qr/RateSheet";
+import { availabilityOptions } from "../../../components/qr/RateSheet";
 import AnimatedView from "../../../components/shared/AnimatedView";
 import StatusIndicator from "../../../components/shared/StatusIndicator";
 import Text from "../../../components/shared/Text";
@@ -238,15 +238,6 @@ export default function HomeLayout() {
       };
     },
   );
-  const flagsStyle = useAnimatedStyle(
-    /* istanbul ignore next */ () => {
-      const progress = interpolate(reveal.value * 570, [60, 510], [0, 1], "clamp");
-      return {
-        opacity: Easing.ease(progress),
-        transform: [{ translateY: reduced ? 0 : 10 * (1 - Easing.bezierFn(0.7, 0, 0.3, 1)(progress)) }],
-      };
-    },
-  );
   const arrowStyle = useAnimatedStyle(
     /* istanbul ignore next */ () => {
       const progress = interpolate(reveal.value * 570, [120, 570], [0, 1], "clamp");
@@ -385,7 +376,7 @@ export default function HomeLayout() {
                     bottom="s0"
                     overflow="hidden"
                     borderRadius="r_0"
-                    backgroundColor="backgroundMild"
+                    backgroundColor="backgroundSoft"
                     cursor="pointer"
                     onPress={openPay}
                     style={pillStyle}
@@ -427,15 +418,12 @@ export default function HomeLayout() {
                     </AnimatedView>
                     <XStack flex={1} gap="s3" alignItems="center" justifyContent="center">
                       <AnimatedView style={textStyle}>
-                        <Text footnote emphasized color="uiNeutralPrimary">
-                          {t("Pay with QR in")}
+                        <Text headline emphasized color="uiNeutralPrimary">
+                          {t("Pay with QR")}
                         </Text>
                       </AnimatedView>
-                      <AnimatedView style={flagsStyle}>
-                        <Text footnote>{pay?.currencies.map((currency) => flag(currency)).join("")}</Text>
-                      </AnimatedView>
                       <AnimatedView style={arrowStyle}>
-                        <ArrowRight size={20} color="interactiveBaseBrandDefault" />
+                        <ArrowRight size={getTokens().iconSize.lg.val} color="interactiveBaseBrandDefault" />
                       </AnimatedView>
                     </XStack>
                   </AnimatedView>
