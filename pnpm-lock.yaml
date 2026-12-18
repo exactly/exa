@@ -499,6 +499,9 @@ importers:
       expo-constants:
         specifier: ~55.0.9
         version: 55.0.9(expo@55.0.9)(react-native@0.83.4(@babel/core@7.29.0)(@types/react@19.2.14)(bufferutil@4.1.0)(react@19.2.0)(utf-8-validate@5.0.10))(typescript@5.9.3)
+      expo-file-system:
+        specifier: ~55.0.12
+        version: 55.0.12(expo@55.0.9)(react-native@0.83.4(@babel/core@7.29.0)(@types/react@19.2.14)(bufferutil@4.1.0)(react@19.2.0)(utf-8-validate@5.0.10))
       expo-font:
         specifier: ~55.0.4
         version: 55.0.4(expo@55.0.9)(react-native@0.83.4(@babel/core@7.29.0)(@types/react@19.2.14)(bufferutil@4.1.0)(react@19.2.0)(utf-8-validate@5.0.10))(react@19.2.0)
@@ -550,6 +553,9 @@ importers:
       i18next:
         specifier: 'catalog:'
         version: 26.7.2(typescript@5.9.3)
+      idb-keyval:
+        specifier: ^6.3.0
+        version: 6.3.0
       iso-3166:
         specifier: ^4.4.0
         version: 4.4.0
@@ -679,7 +685,7 @@ importers:
         version: 23.2.1(@babel/traverse@7.29.8)(nx@23.2.1(patch_hash=c172c800349b5ff79a768314f5b352739f68bb2d5a5199160e72e7f5fc90cb6c))
       '@spotlightjs/spotlight':
         specifier: ^4.12.1
-        version: 4.12.1(@opentelemetry/core@2.12.0(@opentelemetry/api@1.9.1))(@opentelemetry/exporter-trace-otlp-http@0.223.0(@opentelemetry/api@1.9.1))(hono-rate-limiter@0.5.3(hono@4.13.18(patch_hash=efa460b1475e30391ad273397f29bf9f0207662815e122b696b4abe5b1f09035))(unstorage@1.17.6(ioredis@5.11.1)))
+        version: 4.12.1(@opentelemetry/core@2.12.0(@opentelemetry/api@1.9.1))(@opentelemetry/exporter-trace-otlp-http@0.223.0(@opentelemetry/api@1.9.1))(hono-rate-limiter@0.5.3(hono@4.13.18(patch_hash=efa460b1475e30391ad273397f29bf9f0207662815e122b696b4abe5b1f09035))(unstorage@1.17.6(idb-keyval@6.3.0)(ioredis@5.11.1)))
       '@svgr/core':
         specifier: ^8.1.0
         version: 8.1.0(typescript@5.9.3)
@@ -742,7 +748,7 @@ importers:
         version: 3.15.0
       hono-rate-limiter:
         specifier: ^0.5.3
-        version: 0.5.3(hono@4.13.18(patch_hash=efa460b1475e30391ad273397f29bf9f0207662815e122b696b4abe5b1f09035))(unstorage@1.17.6(ioredis@5.11.1))
+        version: 0.5.3(hono@4.13.18(patch_hash=efa460b1475e30391ad273397f29bf9f0207662815e122b696b4abe5b1f09035))(unstorage@1.17.6(idb-keyval@6.3.0)(ioredis@5.11.1))
       lucide-static:
         specifier: 1.89.0
         version: 1.89.0
@@ -981,7 +987,7 @@ importers:
     devDependencies:
       '@astrojs/starlight':
         specifier: ^0.42.11
-        version: 0.42.11(astro@7.4.11(@types/node@25.5.0)(esbuild@0.28.1)(ioredis@5.11.1)(terser@5.51.4)(tsx@4.22.4)(yaml@2.9.1))(typescript@5.9.3)
+        version: 0.42.11(astro@7.4.11(@types/node@25.5.0)(esbuild@0.28.1)(idb-keyval@6.3.0)(ioredis@5.11.1)(terser@5.51.4)(tsx@4.22.4)(yaml@2.9.1))(typescript@5.9.3)
       '@eslint/markdown':
         specifier: ^8.0.3
         version: 8.0.3
@@ -993,10 +999,10 @@ importers:
         version: link:../server
       astro:
         specifier: ^7.4.11
-        version: 7.4.11(@types/node@25.5.0)(esbuild@0.28.1)(ioredis@5.11.1)(terser@5.51.4)(tsx@4.22.4)(yaml@2.9.1)
+        version: 7.4.11(@types/node@25.5.0)(esbuild@0.28.1)(idb-keyval@6.3.0)(ioredis@5.11.1)(terser@5.51.4)(tsx@4.22.4)(yaml@2.9.1)
       astro-mermaid:
         specifier: ^2.1.0
-        version: 2.1.0(astro@7.4.11(@types/node@25.5.0)(esbuild@0.28.1)(ioredis@5.11.1)(terser@5.51.4)(tsx@4.22.4)(yaml@2.9.1))(mermaid@11.16.1)
+        version: 2.1.0(astro@7.4.11(@types/node@25.5.0)(esbuild@0.28.1)(idb-keyval@6.3.0)(ioredis@5.11.1)(terser@5.51.4)(tsx@4.22.4)(yaml@2.9.1))(mermaid@11.16.1)
       eslint:
         specifier: 'catalog:'
         version: 9.39.4
@@ -1014,7 +1020,7 @@ importers:
         version: 12.1.3
       starlight-openapi:
         specifier: ^0.26.0
-        version: 0.26.0(@astrojs/markdown-satteri@0.4.9)(@astrojs/starlight@0.42.11(astro@7.4.11(@types/node@25.5.0)(esbuild@0.28.1)(ioredis@5.11.1)(terser@5.51.4)(tsx@4.22.4)(yaml@2.9.1))(typescript@5.9.3))(astro@7.4.11(@types/node@25.5.0)(esbuild@0.28.1)(ioredis@5.11.1)(terser@5.51.4)(tsx@4.22.4)(yaml@2.9.1))(openapi-types@12.1.3)
+        version: 0.26.0(@astrojs/markdown-satteri@0.4.9)(@astrojs/starlight@0.42.11(astro@7.4.11(@types/node@25.5.0)(esbuild@0.28.1)(idb-keyval@6.3.0)(ioredis@5.11.1)(terser@5.51.4)(tsx@4.22.4)(yaml@2.9.1))(typescript@5.9.3))(astro@7.4.11(@types/node@25.5.0)(esbuild@0.28.1)(idb-keyval@6.3.0)(ioredis@5.11.1)(terser@5.51.4)(tsx@4.22.4)(yaml@2.9.1))(openapi-types@12.1.3)
       typescript:
         specifier: 'catalog:'
         version: 5.9.3
@@ -11318,6 +11324,9 @@ packages:
     resolution: {integrity: sha512-IKXpvIzjnC9XTAUbVBcMfGS0EPaIXtW6v+zr+RRp+hqULEpo0owZax6wyRwPOJbWbzjYspQwusTsfVr0ifh4uQ==}
     engines: {node: '>=0.10.0'}
 
+  idb-keyval@6.3.0:
+    resolution: {integrity: sha512-um+2dgAWmYsu615EXpWVwSmapJhON0G43t3Ka/EVaohzPQXSMqKEqeDK/oIW3Ow+BXaF2PvSc+oBTFp793A5Ow==}
+
   ieee754@1.2.1:
     resolution: {integrity: sha512-dcyqhDvX1C46lXZcVqCpK+FtMRQVdIMN6/Df5js2zouUsqG7I6sFxitIC+7KYK29KdXOLHdu9zL4sFnoVQnqaA==}
 
@@ -15990,11 +15999,11 @@ snapshots:
       github-slugger: 2.0.0
       satteri: 0.11.7
 
-  '@astrojs/mdx@8.1.5(astro@7.4.11(@types/node@25.5.0)(esbuild@0.28.1)(ioredis@5.11.1)(terser@5.51.4)(tsx@4.22.4)(yaml@2.9.1))':
+  '@astrojs/mdx@8.1.5(astro@7.4.11(@types/node@25.5.0)(esbuild@0.28.1)(idb-keyval@6.3.0)(ioredis@5.11.1)(terser@5.51.4)(tsx@4.22.4)(yaml@2.9.1))':
     dependencies:
       '@astrojs/internal-helpers': 0.13.2
       '@astrojs/markdown-satteri': 0.4.9
-      astro: 7.4.11(@types/node@25.5.0)(esbuild@0.28.1)(ioredis@5.11.1)(terser@5.51.4)(tsx@4.22.4)(yaml@2.9.1)
+      astro: 7.4.11(@types/node@25.5.0)(esbuild@0.28.1)(idb-keyval@6.3.0)(ioredis@5.11.1)(terser@5.51.4)(tsx@4.22.4)(yaml@2.9.1)
       es-module-lexer: 3.0.4
 
   '@astrojs/prism@4.1.2':
@@ -16011,16 +16020,16 @@ snapshots:
       sitemap: 9.0.1
       zod: 4.6.7
 
-  '@astrojs/starlight@0.42.11(astro@7.4.11(@types/node@25.5.0)(esbuild@0.28.1)(ioredis@5.11.1)(terser@5.51.4)(tsx@4.22.4)(yaml@2.9.1))(typescript@5.9.3)':
+  '@astrojs/starlight@0.42.11(astro@7.4.11(@types/node@25.5.0)(esbuild@0.28.1)(idb-keyval@6.3.0)(ioredis@5.11.1)(terser@5.51.4)(tsx@4.22.4)(yaml@2.9.1))(typescript@5.9.3)':
     dependencies:
       '@astrojs/markdown-satteri': 0.4.9
-      '@astrojs/mdx': 8.1.5(astro@7.4.11(@types/node@25.5.0)(esbuild@0.28.1)(ioredis@5.11.1)(terser@5.51.4)(tsx@4.22.4)(yaml@2.9.1))
+      '@astrojs/mdx': 8.1.5(astro@7.4.11(@types/node@25.5.0)(esbuild@0.28.1)(idb-keyval@6.3.0)(ioredis@5.11.1)(terser@5.51.4)(tsx@4.22.4)(yaml@2.9.1))
       '@astrojs/sitemap': 3.7.4
       '@pagefind/default-ui': 1.4.0
       '@types/hast': 3.0.5
       '@types/mdast': 4.0.4
-      astro: 7.4.11(@types/node@25.5.0)(esbuild@0.28.1)(ioredis@5.11.1)(terser@5.51.4)(tsx@4.22.4)(yaml@2.9.1)
-      astro-expressive-code: 0.44.0(astro@7.4.11(@types/node@25.5.0)(esbuild@0.28.1)(ioredis@5.11.1)(terser@5.51.4)(tsx@4.22.4)(yaml@2.9.1))
+      astro: 7.4.11(@types/node@25.5.0)(esbuild@0.28.1)(idb-keyval@6.3.0)(ioredis@5.11.1)(terser@5.51.4)(tsx@4.22.4)(yaml@2.9.1)
+      astro-expressive-code: 0.44.0(astro@7.4.11(@types/node@25.5.0)(esbuild@0.28.1)(idb-keyval@6.3.0)(ioredis@5.11.1)(terser@5.51.4)(tsx@4.22.4)(yaml@2.9.1))
       bcp-47: 2.1.0
       hast-util-format: 1.1.0
       hast-util-select: 6.0.4
@@ -19278,11 +19287,11 @@ snapshots:
 
   '@hexagon/base64@1.1.28': {}
 
-  '@hono/mcp@0.2.4(@modelcontextprotocol/sdk@1.32.1)(hono-rate-limiter@0.5.3(hono@4.13.18(patch_hash=efa460b1475e30391ad273397f29bf9f0207662815e122b696b4abe5b1f09035))(unstorage@1.17.6(ioredis@5.11.1)))(hono@4.13.18(patch_hash=efa460b1475e30391ad273397f29bf9f0207662815e122b696b4abe5b1f09035))(zod@4.6.7)':
+  '@hono/mcp@0.2.4(@modelcontextprotocol/sdk@1.32.1)(hono-rate-limiter@0.5.3(hono@4.13.18(patch_hash=efa460b1475e30391ad273397f29bf9f0207662815e122b696b4abe5b1f09035))(unstorage@1.17.6(idb-keyval@6.3.0)(ioredis@5.11.1)))(hono@4.13.18(patch_hash=efa460b1475e30391ad273397f29bf9f0207662815e122b696b4abe5b1f09035))(zod@4.6.7)':
     dependencies:
       '@modelcontextprotocol/sdk': 1.32.1
       hono: 4.13.18(patch_hash=efa460b1475e30391ad273397f29bf9f0207662815e122b696b4abe5b1f09035)
-      hono-rate-limiter: 0.5.3(hono@4.13.18(patch_hash=efa460b1475e30391ad273397f29bf9f0207662815e122b696b4abe5b1f09035))(unstorage@1.17.6(ioredis@5.11.1))
+      hono-rate-limiter: 0.5.3(hono@4.13.18(patch_hash=efa460b1475e30391ad273397f29bf9f0207662815e122b696b4abe5b1f09035))(unstorage@1.17.6(idb-keyval@6.3.0)(ioredis@5.11.1))
       pkce-challenge: 5.0.1
       zod: 4.6.7
 
@@ -22005,9 +22014,9 @@ snapshots:
 
   '@solidity-parser/parser@0.20.2': {}
 
-  '@spotlightjs/spotlight@4.12.1(@opentelemetry/core@2.12.0(@opentelemetry/api@1.9.1))(@opentelemetry/exporter-trace-otlp-http@0.223.0(@opentelemetry/api@1.9.1))(hono-rate-limiter@0.5.3(hono@4.13.18(patch_hash=efa460b1475e30391ad273397f29bf9f0207662815e122b696b4abe5b1f09035))(unstorage@1.17.6(ioredis@5.11.1)))':
+  '@spotlightjs/spotlight@4.12.1(@opentelemetry/core@2.12.0(@opentelemetry/api@1.9.1))(@opentelemetry/exporter-trace-otlp-http@0.223.0(@opentelemetry/api@1.9.1))(hono-rate-limiter@0.5.3(hono@4.13.18(patch_hash=efa460b1475e30391ad273397f29bf9f0207662815e122b696b4abe5b1f09035))(unstorage@1.17.6(idb-keyval@6.3.0)(ioredis@5.11.1)))':
     dependencies:
-      '@hono/mcp': 0.2.4(@modelcontextprotocol/sdk@1.32.1)(hono-rate-limiter@0.5.3(hono@4.13.18(patch_hash=efa460b1475e30391ad273397f29bf9f0207662815e122b696b4abe5b1f09035))(unstorage@1.17.6(ioredis@5.11.1)))(hono@4.13.18(patch_hash=efa460b1475e30391ad273397f29bf9f0207662815e122b696b4abe5b1f09035))(zod@4.6.7)
+      '@hono/mcp': 0.2.4(@modelcontextprotocol/sdk@1.32.1)(hono-rate-limiter@0.5.3(hono@4.13.18(patch_hash=efa460b1475e30391ad273397f29bf9f0207662815e122b696b4abe5b1f09035))(unstorage@1.17.6(idb-keyval@6.3.0)(ioredis@5.11.1)))(hono@4.13.18(patch_hash=efa460b1475e30391ad273397f29bf9f0207662815e122b696b4abe5b1f09035))(zod@4.6.7)
       '@hono/node-server': 2.1.7(hono@4.13.18(patch_hash=efa460b1475e30391ad273397f29bf9f0207662815e122b696b4abe5b1f09035))
       '@jridgewell/trace-mapping': 0.3.31
       '@modelcontextprotocol/sdk': 1.32.1
@@ -25405,21 +25414,21 @@ snapshots:
       is-glob: 4.0.3
       semver: 7.8.6
 
-  astro-expressive-code@0.44.0(astro@7.4.11(@types/node@25.5.0)(esbuild@0.28.1)(ioredis@5.11.1)(terser@5.51.4)(tsx@4.22.4)(yaml@2.9.1)):
+  astro-expressive-code@0.44.0(astro@7.4.11(@types/node@25.5.0)(esbuild@0.28.1)(idb-keyval@6.3.0)(ioredis@5.11.1)(terser@5.51.4)(tsx@4.22.4)(yaml@2.9.1)):
     dependencies:
-      astro: 7.4.11(@types/node@25.5.0)(esbuild@0.28.1)(ioredis@5.11.1)(terser@5.51.4)(tsx@4.22.4)(yaml@2.9.1)
+      astro: 7.4.11(@types/node@25.5.0)(esbuild@0.28.1)(idb-keyval@6.3.0)(ioredis@5.11.1)(terser@5.51.4)(tsx@4.22.4)(yaml@2.9.1)
       rehype-expressive-code: 0.44.0
       url-extras: 0.1.0
 
-  astro-mermaid@2.1.0(astro@7.4.11(@types/node@25.5.0)(esbuild@0.28.1)(ioredis@5.11.1)(terser@5.51.4)(tsx@4.22.4)(yaml@2.9.1))(mermaid@11.16.1):
+  astro-mermaid@2.1.0(astro@7.4.11(@types/node@25.5.0)(esbuild@0.28.1)(idb-keyval@6.3.0)(ioredis@5.11.1)(terser@5.51.4)(tsx@4.22.4)(yaml@2.9.1))(mermaid@11.16.1):
     dependencies:
-      astro: 7.4.11(@types/node@25.5.0)(esbuild@0.28.1)(ioredis@5.11.1)(terser@5.51.4)(tsx@4.22.4)(yaml@2.9.1)
+      astro: 7.4.11(@types/node@25.5.0)(esbuild@0.28.1)(idb-keyval@6.3.0)(ioredis@5.11.1)(terser@5.51.4)(tsx@4.22.4)(yaml@2.9.1)
       import-meta-resolve: 4.2.0
       mdast-util-to-string: 4.0.0
       mermaid: 11.16.1
       unist-util-visit: 5.1.0
 
-  astro@7.4.11(@types/node@25.5.0)(esbuild@0.28.1)(ioredis@5.11.1)(terser@5.51.4)(tsx@4.22.4)(yaml@2.9.1):
+  astro@7.4.11(@types/node@25.5.0)(esbuild@0.28.1)(idb-keyval@6.3.0)(ioredis@5.11.1)(terser@5.51.4)(tsx@4.22.4)(yaml@2.9.1):
     dependencies:
       '@astrojs/compiler-rs': 0.5.2
       '@astrojs/internal-helpers': 0.13.2
@@ -25467,7 +25476,7 @@ snapshots:
       tinyps: 0.5.2
       ultrahtml: 1.7.0
       unifont: 1.0.3
-      unstorage: 1.17.6(ioredis@5.11.1)
+      unstorage: 1.17.6(idb-keyval@6.3.0)(ioredis@5.11.1)
       verkit: 0.5.0
       vite: 8.3.8(@types/node@25.5.0)(esbuild@0.28.1)(terser@5.51.4)(tsx@4.22.4)(yaml@2.9.1)
       vitefu: 1.1.3(vite@8.3.8(@types/node@25.5.0)(esbuild@0.28.1)(terser@5.51.4)(tsx@4.22.4)(yaml@2.9.1))
@@ -29100,11 +29109,11 @@ snapshots:
       - zod-openapi
       - zod-to-json-schema
 
-  hono-rate-limiter@0.5.3(hono@4.13.18(patch_hash=efa460b1475e30391ad273397f29bf9f0207662815e122b696b4abe5b1f09035))(unstorage@1.17.6(ioredis@5.11.1)):
+  hono-rate-limiter@0.5.3(hono@4.13.18(patch_hash=efa460b1475e30391ad273397f29bf9f0207662815e122b696b4abe5b1f09035))(unstorage@1.17.6(idb-keyval@6.3.0)(ioredis@5.11.1)):
     dependencies:
       hono: 4.13.18(patch_hash=efa460b1475e30391ad273397f29bf9f0207662815e122b696b4abe5b1f09035)
     optionalDependencies:
-      unstorage: 1.17.6(ioredis@5.11.1)
+      unstorage: 1.17.6(idb-keyval@6.3.0)(ioredis@5.11.1)
 
   hono@4.13.18(patch_hash=efa460b1475e30391ad273397f29bf9f0207662815e122b696b4abe5b1f09035): {}
 
@@ -29212,6 +29221,8 @@ snapshots:
   iconv-lite@0.7.3:
     dependencies:
       safer-buffer: 2.1.2
+
+  idb-keyval@6.3.0: {}
 
   ieee754@1.2.1: {}
 
@@ -33309,12 +33320,12 @@ snapshots:
 
   standard-as-callback@2.1.0: {}
 
-  starlight-openapi@0.26.0(@astrojs/markdown-satteri@0.4.9)(@astrojs/starlight@0.42.11(astro@7.4.11(@types/node@25.5.0)(esbuild@0.28.1)(ioredis@5.11.1)(terser@5.51.4)(tsx@4.22.4)(yaml@2.9.1))(typescript@5.9.3))(astro@7.4.11(@types/node@25.5.0)(esbuild@0.28.1)(ioredis@5.11.1)(terser@5.51.4)(tsx@4.22.4)(yaml@2.9.1))(openapi-types@12.1.3):
+  starlight-openapi@0.26.0(@astrojs/markdown-satteri@0.4.9)(@astrojs/starlight@0.42.11(astro@7.4.11(@types/node@25.5.0)(esbuild@0.28.1)(idb-keyval@6.3.0)(ioredis@5.11.1)(terser@5.51.4)(tsx@4.22.4)(yaml@2.9.1))(typescript@5.9.3))(astro@7.4.11(@types/node@25.5.0)(esbuild@0.28.1)(idb-keyval@6.3.0)(ioredis@5.11.1)(terser@5.51.4)(tsx@4.22.4)(yaml@2.9.1))(openapi-types@12.1.3):
     dependencies:
       '@astrojs/markdown-satteri': 0.4.9
-      '@astrojs/starlight': 0.42.11(astro@7.4.11(@types/node@25.5.0)(esbuild@0.28.1)(ioredis@5.11.1)(terser@5.51.4)(tsx@4.22.4)(yaml@2.9.1))(typescript@5.9.3)
+      '@astrojs/starlight': 0.42.11(astro@7.4.11(@types/node@25.5.0)(esbuild@0.28.1)(idb-keyval@6.3.0)(ioredis@5.11.1)(terser@5.51.4)(tsx@4.22.4)(yaml@2.9.1))(typescript@5.9.3)
       '@readme/openapi-parser': 4.1.2(openapi-types@12.1.3)
-      astro: 7.4.11(@types/node@25.5.0)(esbuild@0.28.1)(ioredis@5.11.1)(terser@5.51.4)(tsx@4.22.4)(yaml@2.9.1)
+      astro: 7.4.11(@types/node@25.5.0)(esbuild@0.28.1)(idb-keyval@6.3.0)(ioredis@5.11.1)(terser@5.51.4)(tsx@4.22.4)(yaml@2.9.1)
       github-slugger: 2.0.0
       httpsnippet: 3.0.10
       url-template: 3.1.1
@@ -34047,7 +34058,7 @@ snapshots:
       '@unrs/resolver-binding-win32-ia32-msvc': 1.11.1
       '@unrs/resolver-binding-win32-x64-msvc': 1.11.1
 
-  unstorage@1.17.6(ioredis@5.11.1):
+  unstorage@1.17.6(idb-keyval@6.3.0)(ioredis@5.11.1):
     dependencies:
       anymatch: 3.1.3
       chokidar: 5.0.0
@@ -34058,6 +34069,7 @@ snapshots:
       ofetch: 1.5.1
       ufo: 1.6.4
     optionalDependencies:
+      idb-keyval: 6.3.0
       ioredis: 5.11.1
 
   upath@1.2.0: {}
