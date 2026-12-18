@@ -72,7 +72,7 @@ import {
 import networkOptions, { marketWETH } from "../../utils/networkOptions";
 import parseAmount from "../../utils/parseAmount";
 import { format } from "../../utils/precision";
-import queryClient from "../../utils/queryClient";
+import queryClient, { migrateContacts } from "../../utils/queryClient";
 import reportError, { classifyError } from "../../utils/reportError";
 import useAccount from "../../utils/useAccount";
 import { bundleId, fail, track } from "../../utils/useBridges";
@@ -857,8 +857,9 @@ export default function Confirm() {
 
   useEffect(() => {
     if (!success || !receiver) return;
+    migrateContacts(address);
     queryClient.setQueryData<undefined | { address: string; chainType?: ChainType; date?: number; ens: string }[]>(
-      ["contacts", "recent"],
+      ["contacts", "recent", address],
       (old) =>
         [
           {
@@ -870,7 +871,7 @@ export default function Confirm() {
           ...(old ?? []).filter((contact) => contact.address !== receiver),
         ].slice(0, 3),
     );
-  }, [success, receiver, chainType, ens]);
+  }, [success, receiver, chainType, ens, address]);
 
   const { data: sends } = useQuery<Record<string, number> | undefined>({ queryKey: ["sends"] });
   const sendPrefix = `${address}:${destinationChain}:${destinationAddress}:${receiver.toLowerCase()}`;

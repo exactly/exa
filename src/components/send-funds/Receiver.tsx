@@ -32,7 +32,8 @@ import { Wallet } from "../../generated/icons/Wallet";
 import { X } from "../../generated/icons/X";
 import ensOptions, { ensName } from "../../utils/ensOptions";
 import { chainTypeOf, lifiChainsOptions, receiverSchema } from "../../utils/lifi";
-import queryClient from "../../utils/queryClient";
+import queryClient, { migrateContacts } from "../../utils/queryClient";
+import useAccount from "../../utils/useAccount";
 import useDraft from "../../utils/useDraft";
 import useInsets from "../../utils/useInsets";
 import Blocky from "../shared/Blocky";
@@ -60,8 +61,10 @@ export default function ReceiverSelection() {
   const [settings, setSettings] = useState(false);
   const cogRef = useRef<TamaguiElement>(null);
 
-  const { data: savedContacts } = useQuery<Contact[] | undefined>({ queryKey: ["contacts", "saved"] });
-  const { data: recentContacts } = useQuery<Contact[] | undefined>({ queryKey: ["contacts", "recent"] });
+  const { address: account } = useAccount();
+  useEffect(() => migrateContacts(account), [account]);
+  const { data: savedContacts } = useQuery<Contact[] | undefined>({ queryKey: ["contacts", "saved", account] });
+  const { data: recentContacts } = useQuery<Contact[] | undefined>({ queryKey: ["contacts", "recent", account] });
   const [editing, setEditing] = useState<{ address: string; ens: string; list: "recent" | "saved" }>();
   const scannedRef = useRef(
     useDraft("send-funds/receiver/scan", (): undefined | { network: string; receiver: string } => scannedRef.current),
@@ -317,7 +320,7 @@ export default function ReceiverSelection() {
                       role="button"
                       aria-label={t("Save contact")}
                       onPress={() => {
-                        queryClient.setQueryData<Contact[] | undefined>(["contacts", "saved"], (old) => [
+                        queryClient.setQueryData<Contact[] | undefined>(["contacts", "saved", account], (old) => [
                           { address: target, chainType: chainType ?? ChainType.EVM, ens: name ?? "" },
                           ...(old ?? []),
                         ]);
@@ -366,7 +369,7 @@ export default function ReceiverSelection() {
                               role="button"
                               aria-label={t("Clear all")}
                               onPress={() => {
-                                queryClient.setQueryData<Contact[]>(["contacts", "recent"], []);
+                                queryClient.setQueryData<Contact[]>(["contacts", "recent", account], []);
                                 toast.success(t("Recent contacts cleared"), { duration: 2000 });
                               }}
                             >
@@ -451,10 +454,13 @@ export default function ReceiverSelection() {
                                     aria-label={t("Save contact")}
                                     onPress={(event) => {
                                       event.stopPropagation();
-                                      queryClient.setQueryData<Contact[] | undefined>(["contacts", "saved"], (old) => [
-                                        { address: contact.address, chainType: contact.chainType, ens: contact.ens },
-                                        ...(old ?? []),
-                                      ]);
+                                      queryClient.setQueryData<Contact[] | undefined>(
+                                        ["contacts", "saved", account],
+                                        (old) => [
+                                          { address: contact.address, chainType: contact.chainType, ens: contact.ens },
+                                          ...(old ?? []),
+                                        ],
+                                      );
                                       toast.success(t("Contact saved successfully"), { duration: 2000 });
                                     }}
                                   />
@@ -533,7 +539,7 @@ export default function ReceiverSelection() {
         }}
         onDelete={() => {
           if (!editing) return;
-          queryClient.setQueryData<Contact[] | undefined>(["contacts", editing.list], (old) =>
+          queryClient.setQueryData<Contact[] | undefined>(["contacts", editing.list, account], (old) =>
             old?.filter(({ address }) => address !== editing.address),
           );
           setEditing(undefined);

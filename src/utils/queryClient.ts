@@ -15,6 +15,7 @@ import {
   skipToken,
   type Query,
 } from "@tanstack/react-query";
+import { zeroAddress } from "viem";
 import { deserialize, serialize } from "wagmi";
 import { hashFn, structuralSharing } from "wagmi/query";
 
@@ -200,6 +201,16 @@ export function persist() {
     key,
     serializeClient({ timestamp: Date.now(), buster: release, clientState: dehydrate(queryClient, dehydrateOptions) }),
   );
+}
+
+export function migrateContacts(account: string | undefined) {
+  if (!account || account === zeroAddress) return;
+  for (const list of ["saved", "recent"]) {
+    const legacy = queryClient.getQueryData<unknown[]>(["contacts", list]);
+    if (!legacy) continue;
+    queryClient.setQueryData<unknown[]>(["contacts", list, account], (contacts) => contacts ?? legacy);
+    queryClient.removeQueries({ queryKey: ["contacts", list], exact: true });
+  }
 }
 
 export function freeze() {

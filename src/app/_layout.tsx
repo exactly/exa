@@ -360,7 +360,11 @@ export default wrap(function RootLayout() {
 });
 
 function unused(query: Query) {
-  return query.getObserversCount() === 0 && (query.queryKey[0] !== "auth" || query.state.fetchStatus === "idle");
+  return (
+    query.getObserversCount() === 0 &&
+    (query.queryKey[0] !== "contacts" || query.queryKey.length < 3) &&
+    (query.queryKey[0] !== "auth" || query.state.fetchStatus === "idle")
+  );
 }
 
 function Navigator() {
