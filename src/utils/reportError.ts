@@ -1,4 +1,6 @@
+import { HTTPError } from "@lifi/sdk";
 import { captureException, withActiveSpan, withScope, type Span } from "@sentry/react-native";
+import { number, object, safeParse } from "valibot";
 import { BaseError, ContractFunctionRevertedError, HttpRequestError, RpcRequestError, TimeoutError } from "viem";
 
 import revertReason from "@exactly/common/revertReason";
@@ -132,6 +134,9 @@ function parseError(error: unknown) {
           root.message.length > 0
         ? normalizeMessage(root.message)
         : undefined;
+  const lifi = root instanceof HTTPError ? root : undefined;
+  if (lifi) status = String(lifi.status);
+  const body = lifi && safeParse(object({ code: number() }), lifi.responseBody);
   const fetchFailure = raw?.match(
     /^(Failed to fetch|Load failed|NetworkError when attempting to fetch resource\.) \(([^)]+)\)$/,
   );
@@ -153,11 +158,26 @@ function parseError(error: unknown) {
     route ??
     (request instanceof HttpRequestError || request instanceof RpcRequestError || request instanceof TimeoutError
       ? `${/"method":"([^"]+)"/.exec(request.metaMessages?.join(" ") ?? "")?.[1] ?? "rpc"} ${/^[a-z]+:\/\/([^/?#]+)/i.exec(request.url)?.[1] ?? "unknown"}`
-      : fetchFailure?.[2]);
-  return { code, endpoint, message, name, reason, revert, rpc, status };
+      : fetchFailure?.[2]) ??
+    (lifi &&
+      /^[a-z]+:\/\/([^/?#]+)([^?#]*)/i
+        .exec(typeof lifi.url === "string" ? lifi.url : "href" in lifi.url ? lifi.url.href : lifi.url.url)
+        ?.slice(1)
+        .join(" "));
+  return {
+    code,
+    endpoint,
+    lifi: lifi && { code: body?.success ? String(body.output.code) : undefined },
+    message,
+    name,
+    reason,
+    revert,
+    rpc,
+    status,
+  };
 }
 
-function classify({ code, endpoint, message, name, reason, revert, rpc, status }: ParsedError) {
+function classify({ code, endpoint, lifi, message, name, reason, revert, rpc, status }: ParsedError) {
   const passkeyNotAllowed =
     name === "NotAllowedError" || (message !== undefined && authPrefixes.some((prefix) => message.startsWith(prefix)));
   const passkeyCancelled =
@@ -209,6 +229,9 @@ function classify({ code, endpoint, message, name, reason, revert, rpc, status }
           ...(message === undefined || message.endsWith("[object Object]") ? [status] : [status, message]),
           ...(endpoint === undefined ? [] : [endpoint]),
         ]
+      : undefined) ??
+    (lifi && status !== undefined
+      ? [status, ...(lifi.code === undefined ? [] : [lifi.code]), ...(endpoint === undefined ? [] : [endpoint])]
       : undefined) ??
     (revert ? [reason] : undefined) ??
     (authKnown ? (keyed ?? [message ?? "unknown"]) : undefined) ??
