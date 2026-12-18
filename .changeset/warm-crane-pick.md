@@ -2,4 +2,4 @@
 "@exactly/mobile": patch
 ---
 
-🚸 preselect pay asset on send
+🚸 preselect asset on send
