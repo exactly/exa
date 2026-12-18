@@ -1,6 +1,6 @@
 import React, { useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { KeyboardAvoidingView, Platform } from "react-native";
+import { Platform } from "react-native";
 
 import { selectionAsync } from "expo-haptics";
 import { Redirect, useLocalSearchParams, useRouter } from "expo-router";
@@ -48,6 +48,7 @@ import usePortfolio, { type PortfolioAsset } from "../../utils/usePortfolio";
 import AmountInput from "../shared/AmountInput";
 import AssetLogo from "../shared/AssetLogo";
 import IconButton from "../shared/IconButton";
+import KeyboardView from "../shared/KeyboardView";
 import SafeView from "../shared/SafeView";
 import Skeleton from "../shared/Skeleton";
 import Button from "../shared/StyledButton";
@@ -102,7 +103,6 @@ export default function Amount() {
     refetch: refetchTokens,
   } = useQuery(lifiTokensOptions);
   const { data: swapSheetHidden } = useQuery<boolean>({ queryKey: ["settings", "swap-sheet"] });
-  const { data: banner = 0 } = useQuery<number>({ queryKey: ["banner"] });
   const { data: advanced } = useQuery<boolean>({ queryKey: ["settings", "advanced-mode"] });
 
   const destinationToken = useMemo(
@@ -338,11 +338,7 @@ export default function Amount() {
 
   return (
     <SafeView fullScreen>
-      <KeyboardAvoidingView
-        behavior="padding"
-        keyboardVerticalOffset={Platform.OS === "ios" ? banner : 0}
-        style={{ flex: 1 }}
-      >
+      <KeyboardView>
         <View gap="s4_5" fullScreen padded>
           <XStack gap="s3_5" justifyContent="space-between" alignItems="center">
             <IconButton
@@ -708,7 +704,7 @@ export default function Amount() {
             </Button>
           )}
         </View>
-      </KeyboardAvoidingView>
+      </KeyboardView>
       <PaySheet
         open={payOpen}
         assets={candidates}
