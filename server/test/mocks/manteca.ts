@@ -18,9 +18,11 @@ const mock = vi.hoisted(() => {
       acceptTermsAndConditions: (...parameters: Parameters<Manteca["acceptTermsAndConditions"]>) =>
         current().acceptTermsAndConditions(...parameters),
       balances: (...parameters: Parameters<Manteca["balances"]>) => current().balances(...parameters),
+      cashingOut: (...parameters: Parameters<Manteca["cashingOut"]>) => current().cashingOut(...parameters),
       checkCredit: (...parameters: Parameters<Manteca["checkCredit"]>) => current().checkCredit(...parameters),
       convertBalanceToUsdc: (...parameters: Parameters<Manteca["convertBalanceToUsdc"]>) =>
         current().convertBalanceToUsdc(...parameters),
+      convertFiat: (...parameters: Parameters<Manteca["convertFiat"]>) => current().convertFiat(...parameters),
       createOfframp: (...parameters: Parameters<Manteca["createOfframp"]>) => current().createOfframp(...parameters),
       createOrder: (...parameters: Parameters<Manteca["createOrder"]>) => current().createOrder(...parameters),
       executePayment: (...parameters: Parameters<Manteca["executePayment"]>) => current().executePayment(...parameters),
@@ -49,6 +51,7 @@ const mock = vi.hoisted(() => {
       initiateOnboarding: (...parameters: Parameters<Manteca["initiateOnboarding"]>) =>
         current().initiateOnboarding(...parameters),
       lockPayment: (...parameters: Parameters<Manteca["lockPayment"]>) => current().lockPayment(...parameters),
+      offrampState: (...parameters: Parameters<Manteca["offrampState"]>) => current().offrampState(...parameters),
       onboarding: (...parameters: Parameters<Manteca["onboarding"]>) => current().onboarding(...parameters),
       refundPayment: (...parameters: Parameters<Manteca["refundPayment"]>) => current().refundPayment(...parameters),
       topUp: (...parameters: Parameters<Manteca["topUp"]>) => current().topUp(...parameters),

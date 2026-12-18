@@ -1,6 +1,7 @@
 import { captureException, getActiveSpan, logger, SPAN_STATUS_ERROR } from "@sentry/core";
 import { rawTimeZones } from "@vvo/tzdb";
-import { sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
+import { randomUUID } from "node:crypto";
 import {
   array,
   boolean,
@@ -59,12 +60,16 @@ import { getAllowedMantecaIds, isMissingOrNull, mantecaCountries } from "../pers
 import publicClient from "../publicClient";
 import ServiceError from "../ServiceError";
 
+import type * as schema from "../../database/schema";
 import type createPersona from "../persona";
 import type { AccountOutput, IdentityDocument } from "../persona";
+import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 
 export const name = "manteca" as const;
 export const offramp = "offramp-" as const;
 export const sweep = { onramp: "onramp-", retry: "retry-", return: "return-" } as const;
+export const recover = "recover-" as const;
+export const reclaim = "reclaim-" as const;
 
 export default function manteca(key: string, url: string) {
   let company:
@@ -78,8 +83,10 @@ export default function manteca(key: string, url: string) {
   return {
     acceptTermsAndConditions,
     balances,
+    cashingOut,
     checkCredit,
     convertBalanceToUsdc,
+    convertFiat,
     createOfframp,
     createOrder,
     executePayment,
@@ -104,6 +111,7 @@ export default function manteca(key: string, url: string) {
     getUser,
     initiateOnboarding,
     lockPayment,
+    offrampState,
     onboarding,
     refundPayment,
     topUp,
@@ -146,21 +154,38 @@ export default function manteca(key: string, url: string) {
         });
     }
   }
-  async function convertBalanceToUsdc(userNumberId: string, against: string, { skipEmpty = false } = {}) {
+  async function convertBalanceToUsdc(
+    userNumberId: string,
+    against: string,
+    { externalId, limit, skipEmpty = false }: { externalId?: string; limit?: bigint; skipEmpty?: boolean } = {},
+  ) {
     const userBalances = await balances(userNumberId);
     const assetBalance = userBalances.balance[against as keyof typeof userBalances.balance];
     if (!assetBalance || Number(assetBalance) <= 0) {
       if (skipEmpty && against in BalancesResponse.entries.balance.entries) return;
       throw new Error("asset balance not found");
     }
-
+    const held = parseUnits(assetBalance, 18);
+    if (limit === undefined || held <= limit) {
+      await buyUsdc(userNumberId, against, assetBalance, externalId);
+      return;
+    }
+    await buyUsdc(userNumberId, against, formatUnits(limit, 18), externalId);
+    const rest = `${recover}${randomUUID()}`;
+    await buyUsdc(userNumberId, against, formatUnits(held - limit, 18), rest).catch((error: unknown) => {
+      if (error instanceof Error && error.message === "invalid order size") return;
+      captureException(error, { level: "error", contexts: { order: { against, externalId: rest } } });
+    });
+  }
+  async function buyUsdc(userAnyId: string, against: string, againstAmount: string, externalId?: string) {
     await createOrder({
-      userAnyId: userNumberId,
+      ...(externalId && { externalId }),
+      userAnyId,
       side: "BUY",
       disallowDebt: true,
       asset: "USDC",
       against,
-      againstAmount: assetBalance,
+      againstAmount,
     }).catch((error: unknown) => {
       if (!(error instanceof ServiceError)) throw error;
       if (error.status < 500) {
@@ -177,6 +202,84 @@ export default function manteca(key: string, url: string) {
       }
       throw error;
     });
+  }
+  async function offrampState(last?: Awaited<ReturnType<typeof lastOfframp>>) {
+    if (!last || last.settled) return "idle";
+    const synthetic = await getOfframp(last.synthetic);
+    const ended = synthetic?.status === "COMPLETED" || synthetic?.status === "CANCELLED";
+    if (!last.claimed) return synthetic && !ended ? "open" : "idle";
+    if (!synthetic) {
+      captureException(new Error("manteca offramp not found"), {
+        level: "error",
+        contexts: { offramp: { id: last.synthetic } },
+      });
+      return "missing";
+    }
+    if (!ended) return "paying";
+    captureException(new Error("manteca offramp unsettled"), {
+      level: "warning",
+      contexts: { offramp: { id: last.synthetic, status: synthetic.status } },
+    });
+    return "unsettled";
+  }
+  async function cashingOut(last?: Awaited<ReturnType<typeof lastOfframp>>) {
+    const state = await offrampState(last);
+    return state === "paying" || state === "missing";
+  }
+  async function convertFiat(
+    userAnyId: string,
+    last?: Awaited<ReturnType<typeof lastOfframp>>,
+    refused?: (asset: string, error: Error) => Promise<void>,
+  ) {
+    if ((await offrampState(last)) !== "idle") return false;
+    const { balance } = await balances(userAnyId);
+    let reclaimed = !!last?.reclaimable;
+    const retry = new Set<string>();
+    const failures: unknown[] = [];
+    const refusals: { asset: string; error: Error }[] = [];
+    const buy = (asset: string, amount: string, reclaiming: boolean) =>
+      buyUsdc(userAnyId, asset, amount, `${reclaiming ? reclaim : recover}${randomUUID()}`).then(
+        () => true,
+        (error: unknown) => {
+          if (
+            error instanceof Error &&
+            (error.message === "blocked uif" ||
+              error.message === "user needs extra doc" ||
+              error.message === "invalid order size")
+          ) {
+            if (!reclaiming) refusals.push({ asset, error });
+            return false;
+          }
+          if (noFunds(error)) return true;
+          captureException(error, {
+            level: "error",
+            fingerprint: ["manteca-convert-fiat"],
+            contexts: { fiat: { asset } },
+          });
+          failures.push(error);
+          if (reclaiming) retry.add(asset);
+          return false;
+        },
+      );
+    for (const asset of new Set([...currencies, ...Offramp.entries.against.options])) {
+      const amount = balance[asset];
+      if (!amount || Number(amount) <= 0) continue;
+      const refund = last?.reclaimable ? last.reclaimable[asset] : undefined;
+      if (!refund || Number(refund) <= 0 || !is(Offramp.entries.against, asset)) {
+        await buy(asset, amount, false);
+        continue;
+      }
+      const held = parseUnits(amount, 18);
+      const owed = parseUnits(refund, 18);
+      if (!(await buy(asset, held > owed ? refund : amount, true))) reclaimed = false;
+      if (held > owed) await buy(asset, formatUnits(held - owed, 18), false);
+    }
+    for (const { asset, error } of refusals) {
+      await refused?.(asset, error).catch((error_: unknown) => captureException(error_, { level: "error" }));
+    }
+    if (failures.length > 0 && (!last?.reclaimable || retry.size > 0))
+      throw new Error("manteca fiat conversion failed", { cause: failures });
+    return reclaimed;
   }
   async function createOfframp(ramp: InferInput<typeof Offramp>) {
     return await request(OfframpSynthetic, "/crypto/v2/synthetics/ramp-off", {}, ramp, "POST", 10_000).catch(
@@ -1147,6 +1250,93 @@ export default function manteca(key: string, url: string) {
         throw new Error("not supported currency");
     }
   }
+}
+
+export async function lastOfframp(
+  database: NodePgDatabase<typeof schema>,
+  credentialId: string,
+): Promise<null | {
+  claimed: boolean;
+  reclaimable: false | Record<string, string>;
+  settled: boolean;
+  synthetic: string;
+}> {
+  const row = await database.query.transactions.findFirst({
+    where: and(
+      eq(transactions.credentialId, credentialId),
+      sql`${transactions.payload}->>'type' = 'offramp'`,
+      sql`${transactions.payload} ? 'expireAt'`,
+    ),
+    orderBy: sql`(${transactions.payload} ? 'claim' AND coalesce(${transactions.payload}->>'status', '') NOT IN ('COMPLETED', 'CANCELLED')) DESC, (${transactions.payload} ? 'reclaimable' AND NOT ${transactions.payload} ? 'reclaimed') DESC, (${transactions.payload}->>'expireAt')::bigint DESC, ${transactions.id} COLLATE "C" DESC`,
+    columns: { id: true, payload: true },
+  });
+  if (!row) return null;
+  const reclaimable = safeParse(Reclaimable, row.payload);
+  return {
+    claimed: is(object({ claim: string() }), row.payload),
+    settled: is(object({ status: picklist(["COMPLETED", "CANCELLED"]) }), row.payload),
+    reclaimable:
+      reclaimable.success && !is(object({ reclaimed: boolean() }), row.payload)
+        ? reclaimable.output.reclaimable
+        : false,
+    synthetic: row.id,
+  };
+}
+
+const Reclaimable = object({ reclaimable: record(string(), string()) });
+
+export async function recoverFiat(
+  database: NodePgDatabase<typeof schema>,
+  provider: Pick<ReturnType<typeof manteca>, "convertFiat">,
+  credentialId: string,
+  userAnyId: string,
+  refused?: (asset: string, error: Error) => Promise<void>,
+  known?: Awaited<ReturnType<typeof lastOfframp>>,
+) {
+  const last = known === undefined ? await lastOfframp(database, credentialId) : known;
+  const pending = last?.reclaimable
+    ? await database.query.transactions.findMany({
+        where: and(
+          eq(transactions.credentialId, credentialId),
+          sql`${transactions.payload}->>'type' = 'offramp'`,
+          sql`${transactions.payload} ? 'reclaimable'`,
+          sql`NOT ${transactions.payload} ? 'reclaimed'`,
+        ),
+        columns: { id: true, payload: true },
+      })
+    : [];
+  const owed = new Map<string, bigint>();
+  for (const { payload } of pending) {
+    if (!is(Reclaimable, payload)) continue;
+    for (const [asset, amount] of Object.entries(payload.reclaimable)) {
+      owed.set(asset, (owed.get(asset) ?? 0n) + parseUnits(amount, 18));
+    }
+  }
+  const state = last?.reclaimable
+    ? {
+        ...last,
+        reclaimable: Object.fromEntries([...owed].map(([asset, amount]) => [asset, formatUnits(amount, 18)])),
+      }
+    : last;
+  const reclaimed = await (refused
+    ? provider.convertFiat(userAnyId, state, refused)
+    : provider.convertFiat(userAnyId, state));
+  if (last?.reclaimable) {
+    await database
+      .update(transactions)
+      .set({ payload: sql`${transactions.payload} || ${JSON.stringify({ reclaimed })}::jsonb` })
+      .where(inArray(transactions.id, [last.synthetic, ...pending.map(({ id }) => id)]));
+  }
+  return reclaimed;
+}
+
+export function noFunds(error: unknown) {
+  return (
+    error instanceof ServiceError &&
+    error.status < 500 &&
+    typeof error.cause === "string" &&
+    error.cause.includes("NO_FUNDS")
+  );
 }
 
 export const currencies = ["ARS", "BRL", "USD"] as const;
