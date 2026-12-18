@@ -1730,7 +1730,7 @@ describe("manteca utils", () => {
       expect(captureException).not.toHaveBeenCalled();
     });
 
-    it("throws when front document URL not found", async () => {
+    it.each([null, { filename: "front.jpg", url: "" }])("throws when front document URL is %o", async (front) => {
       vi.spyOn(globalThis, "fetch")
         .mockResolvedValueOnce(mockFetchError(404, "USER_NF"))
         .mockResolvedValueOnce(mockFetchResponse(mockNewUserResponse));
@@ -1738,7 +1738,7 @@ describe("manteca utils", () => {
       vi.spyOn(persona, "getDocumentForManteca").mockResolvedValueOnce(mockIdentityDocument);
       vi.spyOn(persona, "getDocument").mockResolvedValueOnce({
         ...mockDocument,
-        attributes: { ...mockDocument.attributes, "front-photo": null },
+        attributes: { ...mockDocument.attributes, "front-photo": front },
       });
 
       await expect(manteca.onboarding(account, credentialId)).rejects.toThrow("front document URL not found");
@@ -1865,6 +1865,37 @@ describe("manteca utils", () => {
         "https://manteca.test/crypto/v2/onboarding-actions/accept-tyc",
         expect.objectContaining({ method: "POST", body: JSON.stringify({ userAnyId: account.slice(2) }) }),
       );
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it.each([null, { filename: "back.jpg", url: "" }])("uploads the front photo as a back of %o", async (back) => {
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchResponse({ ...mockActiveUser, onboarding: owed }))
+        .mockResolvedValueOnce(mockFetchResponse({ url: "https://presigned.url/front" }))
+        .mockResolvedValueOnce(mockFetchResponse({ url: "https://presigned.url/back" }))
+        .mockResolvedValueOnce(mockFetchResponse({}));
+      vi.spyOn(persona, "getAccount").mockResolvedValueOnce(mockPersonaAccount);
+      vi.spyOn(persona, "getDocumentForManteca").mockResolvedValueOnce({
+        ...mockIdentityDocument,
+        id_class: { value: "pp" },
+      });
+      vi.spyOn(persona, "getDocument").mockResolvedValueOnce({
+        ...mockDocument,
+        attributes: { ...mockDocument.attributes, "back-photo": back, "id-class": "pp" },
+      });
+
+      await expect(manteca.onboarding(account, credentialId)).resolves.toBeUndefined();
+
+      expect(fetchSpy).toHaveBeenCalledWith(
+        "https://manteca.test/crypto/v2/onboarding-actions/upload-identity-image",
+        expect.objectContaining({
+          method: "POST",
+          body: JSON.stringify({ userAnyId: account.slice(2), fileName: "front.jpg", side: "BACK" }),
+        }),
+      );
+      expect(fetchSpy.mock.calls.filter(([url]) => url === "https://example.com/front.jpg")).toHaveLength(2);
+      expect(fetchSpy).toHaveBeenCalledWith("https://presigned.url/back", expect.objectContaining({ method: "PUT" }));
       expect(captureException).not.toHaveBeenCalled();
     });
 
