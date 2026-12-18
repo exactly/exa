@@ -39,7 +39,6 @@ appId: ${APP_ID ?? "app.exactly"}
 - tapOn: New York
 - tapOn: Enter zip code
 - inputText: "10580"
-- pressKey: enter
 - tapOn: Continue
 - tapOn: Enter beneficiary's account number
 - inputText: "1234"
