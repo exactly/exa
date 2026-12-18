@@ -12,11 +12,13 @@ export default function onesignal(key: string) {
     userId,
     headings,
     contents,
+    data,
     idempotencyKey,
     topic,
     ttl,
   }: {
     contents: NonNullable<Notification["contents"]>;
+    data?: Notification["data"];
     headings: NonNullable<Notification["headings"]>;
     idempotencyKey: string;
     topic?: string;
@@ -31,6 +33,7 @@ export default function onesignal(key: string) {
     notification.headings = headings;
     notification.contents = contents;
     notification.idempotency_key = idempotencyKey;
+    if (data !== undefined) notification.data = data;
     if (ttl !== undefined) notification.ttl = ttl;
     if (topic === undefined) {
       notification.web_push_topic = randomUUID();

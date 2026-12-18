@@ -88,7 +88,7 @@ import {
 import revertFingerprint from "../utils/revertFingerprint";
 import validatorHook from "../utils/validatorHook";
 import createWallet from "../utils/wallet";
-import { checkDelay, describe, getPayment, summarize } from "../workers/pay/job";
+import { announce, checkDelay, describe, getPayment, summarize } from "../workers/pay/job";
 
 import type * as schema from "../database/schema";
 import type createAlchemy from "../utils/alchemy";
@@ -542,8 +542,15 @@ export default function hook({
                                 : Promise.resolve()
                           ).then(
                             (payment) => {
-                              if (payment)
-                                emit(redis, sender, "pay", { data: { userOpHash: args.userOpHash, ...payment } });
+                              if (!payment) return;
+                              emit(redis, sender, "pay", { data: { userOpHash: args.userOpHash, ...payment } });
+                              return announce(
+                                onesignal,
+                                sender,
+                                args.userOpHash,
+                                payment,
+                                lock?.status === "fulfilled" && lock.value ? summarize(lock.value) : undefined,
+                              )?.catch((error: unknown) => captureException(error, { level: "error" }));
                             },
                             (error: unknown) => captureException(error, { level: "error" }),
                           );

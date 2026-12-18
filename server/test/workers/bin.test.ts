@@ -29,7 +29,7 @@ const mocks = {
   manteca: vi.fn<(key: string, url: string) => object>(),
   onesignal: vi.fn<(key: string) => object>(),
   panda: vi.fn<(config: { key: string; url: string }) => object>(),
-  pay: vi.fn<(config: { bullmq: object; manteca: object }) => Handle>(),
+  pay: vi.fn<(config: { bullmq: object; manteca: object; onesignal: object }) => Handle>(),
   quit: vi.fn<() => Promise<void>>(),
   poke: vi.fn<
     (config: { bullmq: object; onesignal: object; poker: typeof poker; segment: typeof segment }) => Handle
@@ -340,15 +340,18 @@ describe("bin", () => {
       "redis-url",
       "pay-manteca-api-key",
       "manteca-api-url",
+      "pay-onesignal-api-key",
     ]);
     expect(new Set(mocks.secret.mock.calls.map(([secret]) => secret))).toStrictEqual(
       new Set(modules.workers.pay.secrets.filter((secret) => secret !== "sentry-dsn")),
     );
     expect(new Set(mocks.secret.mock.calls.map(([, secrets]) => secrets)).size).toBe(1);
     expect(mocks.manteca).toHaveBeenCalledExactlyOnceWith("pay-manteca-api-key", "manteca-api-url");
+    expect(mocks.onesignal).toHaveBeenCalledExactlyOnceWith("pay-onesignal-api-key");
     expect(mocks.pay).toHaveBeenCalledExactlyOnceWith({
       bullmq: expect.objectContaining({ redisUrl: "redis-url", options: { maxRetriesPerRequest: null } }) as object,
       manteca,
+      onesignal,
     });
 
     await handle.close();
