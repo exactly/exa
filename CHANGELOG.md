@@ -1,5 +1,34 @@
 # @exactly/mobile
 
+## 1.2.92
+
+### Patch Changes
+
+- [#2703](https://github.com/exactly/exa/pull/2703) [`5edc760`](https://github.com/exactly/exa/commit/5edc7608e17667ea22638851f81fbf11844aa1d9) Thanks [@patitonar](https://github.com/patitonar)! - 🐛 return known hash on broadcast error
+
+- [#2538](https://github.com/exactly/exa/pull/2538) [`1875c78`](https://github.com/exactly/exa/commit/1875c787e4530ddc701798d989cbb2102a9bad73) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🐛 keep benefit card texts separate on native
+
+- [#2666](https://github.com/exactly/exa/pull/2666) [`645d715`](https://github.com/exactly/exa/commit/645d715b481823077823e1af9c9f21affcfb06ba) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🚸 show screen lock dialog on android passkey constraint error
+
+- [#2701](https://github.com/exactly/exa/pull/2701) [`0194726`](https://github.com/exactly/exa/commit/01947264a2edab465ca34fe75226aaf2f4bcff4e) Thanks [@patitonar](https://github.com/patitonar)! - 🐛 verify ens recipient on destination chain
+
+- [#2710](https://github.com/exactly/exa/pull/2710) [`158bba8`](https://github.com/exactly/exa/commit/158bba85179e82a867f0713de01dbc948af51b3e) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🚸 default send amount to token
+
+- [#2698](https://github.com/exactly/exa/pull/2698) [`7f9b4b2`](https://github.com/exactly/exa/commit/7f9b4b2f6936c8dc78fa0038c657ff94ee39c561) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🔥 remove advanced mode intro sheet
+
+- [#2709](https://github.com/exactly/exa/pull/2709) [`5d62947`](https://github.com/exactly/exa/commit/5d629477c149d47f7aa632b285adba3d49347229) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🩹 turn off autofill on inputs
+
+- [#2703](https://github.com/exactly/exa/pull/2703) [`9ae9c86`](https://github.com/exactly/exa/commit/9ae9c86f4addd34aa78194cd25d7c611640045bd) Thanks [@patitonar](https://github.com/patitonar)! - 🐛 key confirm sends by intent
+
+- [#2701](https://github.com/exactly/exa/pull/2701) [`c0946dc`](https://github.com/exactly/exa/commit/c0946dc980bd36e6d7c89f5131f162f9529f70c2) Thanks [@patitonar](https://github.com/patitonar)! - 🐛 lock send to scanned network
+
+- [#2701](https://github.com/exactly/exa/pull/2701) [`389db3e`](https://github.com/exactly/exa/commit/389db3edafcdcc2e506a03ab75b1689678127717) Thanks [@patitonar](https://github.com/patitonar)! - 🐛 drop stale ens contact lookups
+
+- [#2668](https://github.com/exactly/exa/pull/2668) [`65e0972`](https://github.com/exactly/exa/commit/65e0972b291a4b3c7fc0524a7dc49d595af19f58) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🐛 show success on weth withdraws from older plugins
+
+- Updated dependencies [[`a722d88`](https://github.com/exactly/exa/commit/a722d8893930b95ffa4dc17075032e56b76c7256), [`2272fa3`](https://github.com/exactly/exa/commit/2272fa313b57282f670d7363748d379a91e3e858), [`4c0db89`](https://github.com/exactly/exa/commit/4c0db891a3529fc4c71edfe588fa33cdddf510e2), [`86b8815`](https://github.com/exactly/exa/commit/86b8815434de6e10457eca89555d0dd964e37259), [`f437753`](https://github.com/exactly/exa/commit/f4377534e7c580885593f55b93117ba614a3e6ba), [`4588648`](https://github.com/exactly/exa/commit/4588648572e617273a4862d384f9ea9e68e5868c)]:
+  - @exactly/server@0.26.0
+
 ## 1.2.91
 
 ### Patch Changes

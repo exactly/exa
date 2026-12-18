@@ -1,5 +1,11 @@
 # @exactly/infra
 
+## 0.6.9
+
+### Patch Changes
+
+- [#2716](https://github.com/exactly/exa/pull/2716) [`0637322`](https://github.com/exactly/exa/commit/0637322a146977d1485962b13e52145cbd09c3d4) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🧱 cap armor ban thresholds at 10000
+
 ## 0.6.8
 
 ### Patch Changes

@@ -1,5 +1,23 @@
 # @exactly/server
 
+## 0.26.0
+
+### Minor Changes
+
+- [#2587](https://github.com/exactly/exa/pull/2587) [`2272fa3`](https://github.com/exactly/exa/commit/2272fa313b57282f670d7363748d379a91e3e858) Thanks [@pikonha](https://github.com/pikonha)! - ✨ add bridge offramp to activity
+
+- [#2587](https://github.com/exactly/exa/pull/2587) [`4c0db89`](https://github.com/exactly/exa/commit/4c0db891a3529fc4c71edfe588fa33cdddf510e2) Thanks [@pikonha](https://github.com/pikonha)! - ✨ notify manteca offramp outcome
+
+- [#2587](https://github.com/exactly/exa/pull/2587) [`f437753`](https://github.com/exactly/exa/commit/f4377534e7c580885593f55b93117ba614a3e6ba) Thanks [@pikonha](https://github.com/pikonha)! - ✨ add manteca offramp to activity
+
+### Patch Changes
+
+- [#2706](https://github.com/exactly/exa/pull/2706) [`a722d88`](https://github.com/exactly/exa/commit/a722d8893930b95ffa4dc17075032e56b76c7256) Thanks [@patitonar](https://github.com/patitonar)! - 🐛 remove external account when offramp transfer fails
+
+- [#2587](https://github.com/exactly/exa/pull/2587) [`86b8815`](https://github.com/exactly/exa/commit/86b8815434de6e10457eca89555d0dd964e37259) Thanks [@pikonha](https://github.com/pikonha)! - 🐛 report bridge payouts in their currency
+
+- [#2587](https://github.com/exactly/exa/pull/2587) [`4588648`](https://github.com/exactly/exa/commit/4588648572e617273a4862d384f9ea9e68e5868c) Thanks [@pikonha](https://github.com/pikonha)! - 📈 track each bridge offramp once
+
 ## 0.25.0
 
 ### Minor Changes
