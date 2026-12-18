@@ -20,6 +20,7 @@ appId: ${APP_ID ?? "app.exactly"}
 - tapOn: Continue
 - tapOn: Enter beneficiary's full name
 - inputText: Ann
+- pressKey: enter
 - tapOn: Enter address
 - inputText: 1 Elm
 - pressKey: enter
@@ -39,10 +40,10 @@ appId: ${APP_ID ?? "app.exactly"}
 - tapOn: New York
 - tapOn: Enter zip code
 - inputText: "10580"
-- pressKey: enter
 - tapOn: Continue
 - tapOn: Enter beneficiary's account number
 - inputText: "1234"
+- pressKey: enter
 - tapOn: Enter beneficiary's routing number
 - inputText: "021000021"
 - pressKey: enter
