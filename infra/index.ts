@@ -272,6 +272,7 @@ if (targets.api) {
               ...(
                 [
                   [
+                    1000,
                     {
                       expr: {
                         expression: [
@@ -283,13 +284,13 @@ if (targets.api) {
                     60,
                     false,
                   ],
-                  [{ expr: { expression: "request.path.urlDecode().startsWith('/api/')" } }, 1200, true],
-                  [{ config: { srcIpRanges: ["*"] }, versionedExpr: "SRC_IPS_V1" }, 3000, true],
-                ] satisfies [types.input.compute.SecurityPolicyRuleMatch, number, boolean][]
-              ).map(([match, count, ban], index) => ({
+                  [2000, { expr: { expression: "request.path.urlDecode().startsWith('/api/')" } }, 1200, true],
+                  [3000, { config: { srcIpRanges: ["*"] }, versionedExpr: "SRC_IPS_V1" }, 3000, true],
+                ] satisfies [number, types.input.compute.SecurityPolicyRuleMatch, number, boolean][]
+              ).map(([priority, match, count, ban]) => ({
                 action: ban ? "rate_based_ban" : "throttle",
                 match,
-                priority: (index + 1) * 1000,
+                priority,
                 rateLimitOptions: {
                   ...(ban && {
                     banDurationSec: 300,
