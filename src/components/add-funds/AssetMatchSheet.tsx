@@ -2,7 +2,7 @@ import React from "react";
 import { useTranslation } from "react-i18next";
 import { Pressable } from "react-native";
 
-import { ScrollView, XStack, YStack } from "tamagui";
+import { XStack, YStack } from "tamagui";
 
 import { useQuery } from "@tanstack/react-query";
 
@@ -14,7 +14,7 @@ import { CheckCircle } from "../../generated/icons/CheckCircle";
 import { lifiChainsOptions } from "../../utils/lifi";
 import AssetLogo from "../shared/AssetLogo";
 import ChainLogo from "../shared/ChainLogo";
-import ModalSheet, { Inset } from "../shared/ModalSheet";
+import ModalSheet, { Inset, ScrollView } from "../shared/ModalSheet";
 import SafeView from "../shared/SafeView";
 import Button from "../shared/StyledButton";
 import Text from "../shared/Text";
@@ -44,15 +44,9 @@ export default function AssetMatchSheet({
   const networkName = (id = chain.id) =>
     lifiChains?.find((c) => c.id === id)?.name ?? (protocols.get(id) ?? chain).name;
   return (
-    <ModalSheet open={open} onClose={onClose} disableDrag scrollsUnderInset>
+    <ModalSheet open={open} onClose={onClose} scrollsUnderInset>
       <ScrollView showsVerticalScrollIndicator={false} maxHeight="web:100vh">
-        <SafeView
-          borderTopLeftRadius="r4"
-          borderTopRightRadius="r4"
-          backgroundColor="backgroundSoft"
-          paddingHorizontal="s5"
-          paddingTop="web:s7"
-        >
+        <SafeView backgroundColor="backgroundSoft" paddingHorizontal="s5" paddingTop="web:s7">
           <YStack gap="s5">
             <XStack gap="s3" alignItems="center">
               <CheckCircle size={20} color="uiBrandSecondary" />

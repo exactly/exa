@@ -27,14 +27,8 @@ export default function StocksIntroSheet({
 }) {
   const { t } = useTranslation();
   return (
-    <ModalSheet open={open} onClose={onClose} heightPercent={90}>
-      <SafeView
-        paddingTop="s0"
-        flex={1}
-        borderTopLeftRadius="r4"
-        borderTopRightRadius="r4"
-        backgroundColor="backgroundSoft"
-      >
+    <ModalSheet open={open} onClose={onClose} heightPercent={100}>
+      <SafeView paddingTop="s0" flex={1} backgroundColor="backgroundSoft">
         <View fullScreen padded paddingBottom="s0" gap="s4">
           <IconButton
             alignSelf="flex-end"

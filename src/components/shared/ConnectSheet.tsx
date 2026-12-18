@@ -1,10 +1,10 @@
 import React from "react";
 
-import { ScrollView, YStack } from "tamagui";
+import { YStack } from "tamagui";
 
 import { useQuery } from "@tanstack/react-query";
 
-import ModalSheet from "./ModalSheet";
+import ModalSheet, { ScrollView } from "./ModalSheet";
 import SafeView from "./SafeView";
 import Button from "./StyledButton";
 import Text from "./Text";
@@ -36,16 +36,9 @@ export default function ConnectSheet({
       onClose={() => {
         onClose();
       }}
-      disableDrag
     >
       <ScrollView>
-        <SafeView
-          borderTopLeftRadius="r4"
-          borderTopRightRadius="r4"
-          backgroundColor="backgroundSoft"
-          paddingHorizontal="s5"
-          paddingTop="web:s5"
-        >
+        <SafeView backgroundColor="backgroundSoft" paddingHorizontal="s5" paddingTop="web:s5">
           <YStack gap="s7">
             <YStack gap="s4">
               <Text primary title3 textAlign="left">

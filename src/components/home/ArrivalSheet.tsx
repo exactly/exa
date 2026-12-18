@@ -11,7 +11,6 @@ import { zeroAddress } from "viem";
 import chain, { alchemyChains } from "@exactly/common/generated/chain";
 
 import { ArrowRight } from "../../generated/icons/ArrowRight";
-import { X } from "../../generated/icons/X";
 import deployedOptions from "../../utils/deployedOptions";
 import { presentArticle } from "../../utils/intercom";
 import {
@@ -32,7 +31,6 @@ import useKYC from "../../utils/useKYC";
 import useMarkets from "../../utils/useMarkets";
 import usePortfolio from "../../utils/usePortfolio";
 import Conversion from "../shared/Conversion";
-import IconButton from "../shared/IconButton";
 import ModalSheet from "../shared/ModalSheet";
 import SafeView from "../shared/SafeView";
 import Button from "../shared/StyledButton";
@@ -136,8 +134,8 @@ export default function ArrivalSheet({ focused }: { focused: boolean }) {
     setArrival(undefined);
   }
   return (
-    <ModalSheet open onClose={close} disableDrag queued>
-      <SafeView paddingTop="s0" borderTopLeftRadius="r4" borderTopRightRadius="r4" backgroundColor="backgroundSoft">
+    <ModalSheet open onClose={close} queued>
+      <SafeView paddingTop="s0" backgroundColor="backgroundSoft">
         <View borderRadius="r5" borderWidth={4} borderColor="backgroundSoft" overflow="hidden">
           <Conversion
             symbol={arrival.symbol}
@@ -146,9 +144,6 @@ export default function ArrivalSheet({ focused }: { focused: boolean }) {
             borderRadius="r5"
             paddingVertical="s7"
           />
-          <View position="absolute" top="s3" right="s3">
-            <IconButton icon={X} aria-label={t("Close")} onPress={close} />
-          </View>
         </View>
         <YStack gap="s5" paddingTop="s5" paddingHorizontal="s5">
           <YStack gap="s5" alignItems="center" paddingBottom="s5">

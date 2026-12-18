@@ -1,12 +1,12 @@
 import React, { Fragment, useState, type ComponentProps } from "react";
 import { useTranslation } from "react-i18next";
 
-import { ScrollView, View, XStack, YStack } from "tamagui";
+import { View, XStack, YStack } from "tamagui";
 
 import { FlashList } from "@shopify/flash-list";
 
 import Input from "./Input";
-import ModalSheet, { Inset } from "./ModalSheet";
+import ModalSheet, { Inset, ScrollView } from "./ModalSheet";
 import Text from "./Text";
 import { Check } from "../../generated/icons/Check";
 import { Search } from "../../generated/icons/Search";
@@ -86,8 +86,6 @@ function OptionList({
     <YStack
       gap="s3"
       flex={heightPercent ? 1 : undefined}
-      borderTopLeftRadius="r5"
-      borderTopRightRadius="r5"
       backgroundColor="backgroundSoft"
       paddingTop="s5"
       paddingHorizontal="s4"

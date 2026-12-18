@@ -133,7 +133,7 @@ export default function ExportSheet({
 
   return (
     <ModalSheet open={open} onClose={onClose}>
-      <SafeView paddingTop="s0" borderTopLeftRadius="r5" borderTopRightRadius="r5" backgroundColor="backgroundSoft">
+      <SafeView paddingTop="s0" backgroundColor="backgroundSoft">
         <XStack gap="s4" alignItems="center" paddingTop="s6" paddingBottom="s4_5" paddingHorizontal="s5">
           <XStack
             width="s8"

@@ -9,7 +9,6 @@ import { useRouter } from "expo-router";
 import { View, XStack, YStack } from "tamagui";
 
 import { Info } from "../../generated/icons/Info";
-import { X } from "../../generated/icons/X";
 import { presentArticle } from "../../utils/intercom";
 import { getPromoMonths, isPromoActive, isPromoted } from "../../utils/promo";
 import reportError from "../../utils/reportError";
@@ -60,17 +59,14 @@ export default function InstallmentsSheet({
     pages.push(installments.slice(index, index + perPage));
   }
   return (
-    <ModalSheet open={open} onClose={onClose} disableDrag>
-      <SafeView paddingTop="s0" borderTopLeftRadius="r4" borderTopRightRadius="r4" backgroundColor="backgroundSoft">
+    <ModalSheet open={open} onClose={onClose}>
+      <SafeView paddingTop="s0" backgroundColor="backgroundSoft">
         <YStack gap="s5" paddingTop="s5">
           <YStack gap="s5">
             <YStack gap="s4" paddingHorizontal="s5">
-              <XStack justifyContent="space-between" alignItems="center" gap="s3">
-                <Text emphasized headline flex={1}>
-                  {t("Set installments")}
-                </Text>
-                <IconButton icon={X} aria-label={t("Close")} onPress={onClose} />
-              </XStack>
+              <Text emphasized headline>
+                {t("Set installments")}
+              </Text>
               <Text subHeadline secondary>
                 {t(
                   "Choose how many installments to use for future card purchases. You can always change this before each purchase.",

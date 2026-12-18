@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { ScrollView, XStack, YStack } from "tamagui";
+import { XStack, YStack } from "tamagui";
 
 import { useQuery } from "@tanstack/react-query";
 
@@ -15,7 +15,7 @@ import AssetLogo from "../shared/AssetLogo";
 import ChainLogo from "../shared/ChainLogo";
 import Chip from "../shared/Chip";
 import Input from "../shared/Input";
-import ModalSheet, { Inset } from "../shared/ModalSheet";
+import ModalSheet, { Inset, ScrollView } from "../shared/ModalSheet";
 import Text from "../shared/Text";
 
 import type { PortfolioAsset } from "../../utils/usePortfolio";
@@ -79,14 +79,7 @@ export default function PaySheet({
   }
   return (
     <ModalSheet open={open} onClose={close} scrollsUnderInset>
-      <YStack
-        gap="s4_5"
-        borderTopLeftRadius="r5"
-        borderTopRightRadius="r5"
-        backgroundColor="backgroundSoft"
-        paddingTop="s7"
-        paddingHorizontal="s4"
-      >
+      <YStack gap="s4_5" backgroundColor="backgroundSoft" paddingTop="s7" paddingHorizontal="s4">
         <Text emphasized subHeadline primary textAlign="center">
           {t("Pay with")}
         </Text>

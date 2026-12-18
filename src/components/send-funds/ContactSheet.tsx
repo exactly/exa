@@ -23,13 +23,7 @@ export default function ContactSheet({
   const { t } = useTranslation();
   return (
     <ModalSheet open={!!contact} onClose={onClose}>
-      <SafeView
-        borderTopLeftRadius="r5"
-        borderTopRightRadius="r5"
-        backgroundColor="backgroundSoft"
-        paddingHorizontal="s5"
-        paddingTop="s7"
-      >
+      <SafeView backgroundColor="backgroundSoft" paddingHorizontal="s5" paddingTop="s7">
         <YStack gap="s5">
           <Text emphasized headline primary>
             {t("Edit contact")}

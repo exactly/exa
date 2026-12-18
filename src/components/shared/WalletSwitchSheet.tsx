@@ -19,7 +19,7 @@ export default function WalletSwitchSheet() {
   const { signIn } = useAuth();
   return (
     <ModalSheet open={mismatch} onClose={() => undefined} dismissible={false}>
-      <YStack gap="s7" borderTopLeftRadius="r5" borderTopRightRadius="r5" backgroundColor="backgroundSoft">
+      <YStack gap="s7" backgroundColor="backgroundSoft">
         <YStack gap="s5" paddingTop="s7" paddingHorizontal="s5">
           <Text emphasized headline>
             {t("Your wallet changed")}

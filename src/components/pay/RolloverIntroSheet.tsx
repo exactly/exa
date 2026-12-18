@@ -4,7 +4,7 @@ import { StyleSheet } from "react-native";
 
 import { useRouter } from "expo-router";
 
-import { ScrollView, Separator, XStack, YStack } from "tamagui";
+import { Separator, XStack, YStack } from "tamagui";
 
 import chain from "@exactly/common/generated/chain";
 
@@ -16,7 +16,7 @@ import { Siren } from "../../generated/icons/Siren";
 import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import useRolloverCheck from "../../utils/useRolloverCheck";
-import ModalSheet, { Inset } from "../shared/ModalSheet";
+import ModalSheet, { Inset, ScrollView } from "../shared/ModalSheet";
 import Button from "../shared/StyledButton";
 import Text from "../shared/Text";
 import ThemedSvg from "../shared/ThemedSvg";
@@ -65,7 +65,7 @@ export default function RolloverIntroSheet({
   return (
     <ModalSheet open={open} onClose={close} backgroundColor="backgroundMild" scrollsUnderInset>
       <ScrollView maxHeight="web:100vh">
-        <YStack borderTopLeftRadius="r5" borderTopRightRadius="r5" backgroundColor="backgroundSoft" paddingTop="s5">
+        <YStack backgroundColor="backgroundSoft" paddingTop="s5">
           <View aspectRatio={2} justifyContent="center" alignItems="center">
             <View width="100%" height="100%" style={StyleSheet.absoluteFill}>
               <ThemedSvg xml={calendarRollover} width="100%" height="100%" />

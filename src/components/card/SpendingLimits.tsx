@@ -2,12 +2,12 @@ import React from "react";
 import { useTranslation } from "react-i18next";
 import { Pressable } from "react-native";
 
-import { ScrollView, XStack, YStack } from "tamagui";
+import { XStack, YStack } from "tamagui";
 
 import SpendingLimit from "./SpendingLimit";
 import { Plus } from "../../generated/icons/Plus";
 import InfoAlert from "../shared/InfoAlert";
-import ModalSheet, { Inset } from "../shared/ModalSheet";
+import ModalSheet, { Inset, ScrollView } from "../shared/ModalSheet";
 import SafeView from "../shared/SafeView";
 import Button from "../shared/StyledButton";
 import Text from "../shared/Text";
@@ -35,7 +35,7 @@ export default function SpendingLimits({
   const { t } = useTranslation();
   return (
     <ModalSheet open={open} onClose={onClose} backgroundColor="backgroundMild" scrollsUnderInset>
-      <SafeView paddingTop="s0" fullScreen borderTopLeftRadius="r4" borderTopRightRadius="r4">
+      <SafeView paddingTop="s0" fullScreen>
         <ScrollView maxHeight="web:100vh">
           <View fullScreen flex={1}>
             <View flex={1} padded paddingBottom="s0">

@@ -2,12 +2,12 @@ import React from "react";
 import { useTranslation } from "react-i18next";
 import { Pressable } from "react-native";
 
-import { ScrollView, YStack } from "tamagui";
+import { YStack } from "tamagui";
 
 import { ThumbsUp } from "../../generated/icons/ThumbsUp";
 import { presentArticle } from "../../utils/intercom";
 import reportError from "../../utils/reportError";
-import ModalSheet, { Inset } from "../shared/ModalSheet";
+import ModalSheet, { Inset, ScrollView } from "../shared/ModalSheet";
 import SafeView from "../shared/SafeView";
 import Button from "../shared/StyledButton";
 import Text from "../shared/Text";
@@ -27,15 +27,9 @@ export default function EducationSheet({
 }) {
   const { t } = useTranslation();
   return (
-    <ModalSheet open={open} onClose={onClose} disableDrag scrollsUnderInset>
+    <ModalSheet open={open} onClose={onClose} scrollsUnderInset>
       <ScrollView showsVerticalScrollIndicator={false} maxHeight="web:100vh">
-        <SafeView
-          borderTopLeftRadius="r4"
-          borderTopRightRadius="r4"
-          backgroundColor="backgroundSoft"
-          paddingHorizontal="s5"
-          paddingTop="web:s7"
-        >
+        <SafeView backgroundColor="backgroundSoft" paddingHorizontal="s5" paddingTop="web:s7">
           <YStack gap="s5">
             <Text emphasized primary headline>
               {title}

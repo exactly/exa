@@ -37,8 +37,8 @@ export default function TimeoutSheet({
 
   const open = pending && failureCount >= 5 && dismissedKey !== key;
   return (
-    <ModalSheet open={open} onClose={dismiss} disableDrag>
-      <YStack gap="s7" borderTopLeftRadius="r5" borderTopRightRadius="r5" backgroundColor="backgroundSoft">
+    <ModalSheet open={open} onClose={dismiss}>
+      <YStack gap="s7" backgroundColor="backgroundSoft">
         <YStack gap="s5" paddingTop="s7" paddingHorizontal="s5">
           <Text emphasized headline>
             {t("Taking longer than usual")}

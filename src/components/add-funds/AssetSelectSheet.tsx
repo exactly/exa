@@ -2,7 +2,7 @@ import React, { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Pressable } from "react-native";
 
-import { ScrollView, XStack, YStack } from "tamagui";
+import { XStack, YStack } from "tamagui";
 
 import { formatUnits } from "viem";
 
@@ -10,10 +10,12 @@ import { Check } from "../../generated/icons/Check";
 import { ChevronDown } from "../../generated/icons/ChevronDown";
 import { Network } from "../../generated/icons/Network";
 import { Search } from "../../generated/icons/Search";
+import { X } from "../../generated/icons/X";
 import AssetLogo from "../shared/AssetLogo";
 import ChainLogo from "../shared/ChainLogo";
+import IconButton from "../shared/IconButton";
 import Input from "../shared/Input";
-import ModalSheet, { Inset } from "../shared/ModalSheet";
+import ModalSheet, { Inset, ScrollView } from "../shared/ModalSheet";
 import SafeView from "../shared/SafeView";
 import Text from "../shared/Text";
 import View from "../shared/View";
@@ -78,12 +80,21 @@ export default function AssetSelectSheet({
   }, [onClose]);
 
   return (
-    <ModalSheet open={open} onClose={handleClose} heightPercent={85} backgroundColor="backgroundMild" scrollsUnderInset>
-      <SafeView paddingTop="s0" fullScreen borderTopLeftRadius="r4" borderTopRightRadius="r4">
-        <View padded paddingTop="s4" paddingBottom="s0" flex={1} gap="s4_5">
-          <Text fontSize={15} fontWeight="bold" textAlign="center">
-            {displayLabel}
-          </Text>
+    <ModalSheet
+      open={open}
+      onClose={handleClose}
+      heightPercent={100}
+      backgroundColor="backgroundMild"
+      scrollsUnderInset
+    >
+      <SafeView paddingTop="s0" fullScreen>
+        <View padded paddingTop="s6" paddingBottom="s0" flex={1} gap="s4_5">
+          <XStack alignItems="center" justifyContent="center">
+            <Text fontSize={15} fontWeight="bold" textAlign="center" paddingHorizontal="s6">
+              {displayLabel}
+            </Text>
+            <IconButton position="absolute" right="s0" icon={X} aria-label={t("Close")} onPress={handleClose} />
+          </XStack>
           <View position="relative" zIndex={10}>
             <XStack
               borderColor="uiNeutralTertiary"

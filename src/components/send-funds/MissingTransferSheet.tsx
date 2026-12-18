@@ -54,8 +54,8 @@ export default function MissingTransferSheet({
   }
 
   return (
-    <ModalSheet open={open} onClose={cancel} disableDrag dismissible={false}>
-      <YStack gap="s7" borderTopLeftRadius="r5" borderTopRightRadius="r5" backgroundColor="backgroundSoft">
+    <ModalSheet open={open} onClose={cancel} dismissible={false}>
+      <YStack gap="s7" backgroundColor="backgroundSoft">
         <YStack gap="s5" paddingTop="s7" paddingHorizontal="s5">
           <Text emphasized headline>
             {t("We can't load this contact")}

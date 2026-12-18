@@ -43,8 +43,8 @@ export default function RateSheet({ onClose, open }: { onClose: () => void; open
     refetchInterval: 30_000,
   });
   return (
-    <ModalSheet open={open} onClose={onClose} disableDrag>
-      <YStack gap="s7" borderTopLeftRadius="r5" borderTopRightRadius="r5" backgroundColor="backgroundSoft">
+    <ModalSheet open={open} onClose={onClose}>
+      <YStack gap="s7" backgroundColor="backgroundSoft">
         <YStack gap="s4" paddingTop="s5" paddingHorizontal="s5">
           <Text emphasized headline>
             {t("QR payments exchange rate")}

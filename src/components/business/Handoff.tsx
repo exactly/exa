@@ -23,14 +23,7 @@ export default function Handoff({
   const { t } = useTranslation();
   return (
     <ModalSheet open={open} onClose={onClose}>
-      <YStack
-        gap="s7"
-        paddingHorizontal="s5"
-        paddingTop="s7"
-        borderTopLeftRadius="r5"
-        borderTopRightRadius="r5"
-        backgroundColor="backgroundSoft"
-      >
+      <YStack gap="s7" paddingHorizontal="s5" paddingTop="s7" backgroundColor="backgroundSoft">
         <YStack gap="s4">
           <Text emphasized headline>
             {t("Continue verification")}

@@ -1,11 +1,11 @@
 import React, { useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
 
-import { getTokens, ScrollView, Separator, XStack, YStack } from "tamagui";
+import { getTokens, Separator, XStack, YStack } from "tamagui";
 
 import { ArrowRight } from "../../generated/icons/ArrowRight";
 import { Check } from "../../generated/icons/Check";
-import ModalSheet, { Inset } from "../shared/ModalSheet";
+import ModalSheet, { Inset, ScrollView } from "../shared/ModalSheet";
 import SafeView from "../shared/SafeView";
 import Button from "../shared/StyledButton";
 import Text from "../shared/Text";
@@ -28,14 +28,8 @@ export default function ManualRepaymentSheet({
   } = useTranslation();
   const [acknowledged, setAcknowledged] = useState(true);
   return (
-    <ModalSheet key={open ? "open" : "closed"} open={open} onClose={onClose} disableDrag scrollsUnderInset>
-      <SafeView
-        paddingTop="s0"
-        fullScreen
-        borderTopLeftRadius="r4"
-        borderTopRightRadius="r4"
-        backgroundColor="backgroundSoft"
-      >
+    <ModalSheet key={open ? "open" : "closed"} open={open} onClose={onClose} scrollsUnderInset>
+      <SafeView paddingTop="s0" fullScreen backgroundColor="backgroundSoft">
         <ScrollView maxHeight="web:100vh">
           <View fullScreen flex={1}>
             <YStack flex={1} paddingHorizontal="s5" paddingTop="s5" gap="s4">

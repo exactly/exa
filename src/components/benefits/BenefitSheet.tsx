@@ -4,16 +4,13 @@ import { useTranslation } from "react-i18next";
 import { XStack, YStack } from "tamagui";
 
 import { ExternalLink } from "../../generated/icons/ExternalLink";
-import { X } from "../../generated/icons/X";
 import openBrowser from "../../utils/openBrowser";
 import reportError from "../../utils/reportError";
-import IconButton from "../shared/IconButton";
 import Image from "../shared/Image";
 import ModalSheet, { Scroll } from "../shared/ModalSheet";
 import SafeView from "../shared/SafeView";
 import Button from "../shared/StyledButton";
 import Text from "../shared/Text";
-import View from "../shared/View";
 
 import type { Benefit } from "./BenefitsSection";
 
@@ -35,16 +32,7 @@ export default function BenefitSheet({ benefit, open, onClose }: BenefitSheetPro
 
   return (
     <ModalSheet open={open} onClose={onClose} scrollsUnderInset>
-      <SafeView
-        paddingTop="s0"
-        fullScreen
-        borderTopLeftRadius="r4"
-        borderTopRightRadius="r4"
-        backgroundColor="backgroundSoft"
-      >
-        <View position="absolute" top="s5" right="s5" zIndex={10}>
-          <IconButton icon={X} size={25} color="uiNeutralSecondary" aria-label={t("Close")} onPress={onClose} />
-        </View>
+      <SafeView paddingTop="s0" fullScreen backgroundColor="backgroundSoft">
         <Scroll>
           <YStack gap="s3" paddingHorizontal="s5" paddingTop="s7">
             <YStack gap="s3" paddingBottom="s4">

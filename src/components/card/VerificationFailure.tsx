@@ -1,16 +1,14 @@
 import React from "react";
 import { useTranslation } from "react-i18next";
 
-import { ScrollView, YStack } from "tamagui";
+import { YStack } from "tamagui";
 
 import verifyIdentity from "../../assets/images/verify-identity.webp";
 import { Headset } from "../../generated/icons/Headset";
-import { X } from "../../generated/icons/X";
 import { newMessage } from "../../utils/intercom";
 import reportError from "../../utils/reportError";
-import IconButton from "../shared/IconButton";
 import Image from "../shared/Image";
-import ModalSheet, { Inset } from "../shared/ModalSheet";
+import ModalSheet, { Inset, ScrollView } from "../shared/ModalSheet";
 import SafeView from "../shared/SafeView";
 import Button from "../shared/StyledButton";
 import Text from "../shared/Text";
@@ -20,10 +18,7 @@ export default function VerificationFailure({ open, onClose }: { onClose: () => 
   const { t } = useTranslation();
   return (
     <ModalSheet open={open} onClose={onClose} backgroundColor="backgroundMild" scrollsUnderInset>
-      <SafeView paddingTop="s0" fullScreen borderTopLeftRadius="r4" borderTopRightRadius="r4">
-        <View position="absolute" top="s5" right="s5" zIndex={100_000}>
-          <IconButton icon={X} size={25} color="uiNeutralSecondary" aria-label={t("Close")} onPress={onClose} />
-        </View>
+      <SafeView paddingTop="s0" fullScreen>
         <ScrollView maxHeight="web:100vh">
           <View fullScreen flex={1}>
             <YStack flex={1} paddingHorizontal="s4" paddingTop="s4">

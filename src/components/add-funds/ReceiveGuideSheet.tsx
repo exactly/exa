@@ -2,7 +2,7 @@ import React, { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Pressable } from "react-native";
 
-import { ScrollView, XStack, YStack } from "tamagui";
+import { XStack, YStack } from "tamagui";
 
 import chain from "@exactly/common/generated/chain";
 
@@ -10,7 +10,7 @@ import { ArrowRight } from "../../generated/icons/ArrowRight";
 import { Check } from "../../generated/icons/Check";
 import Checkbox from "../shared/Checkbox";
 import Conversion from "../shared/Conversion";
-import ModalSheet, { Inset } from "../shared/ModalSheet";
+import ModalSheet, { Inset, ScrollView } from "../shared/ModalSheet";
 import SafeView from "../shared/SafeView";
 import Button from "../shared/StyledButton";
 import Text from "../shared/Text";
@@ -72,17 +72,10 @@ export default function ReceiveGuideSheet({
         setHide(false);
         onClose();
       }}
-      disableDrag
       scrollsUnderInset
     >
       <ScrollView showsVerticalScrollIndicator={false} maxHeight="web:100vh">
-        <SafeView
-          borderTopLeftRadius="r4"
-          borderTopRightRadius="r4"
-          backgroundColor="backgroundSoft"
-          paddingHorizontal="s5"
-          paddingTop="web:s7"
-        >
+        <SafeView backgroundColor="backgroundSoft" paddingHorizontal="s5" paddingTop="web:s7">
           <YStack gap="s5">
             <Text emphasized primary headline>
               {copy.title}

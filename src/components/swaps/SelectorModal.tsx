@@ -2,7 +2,7 @@ import React, { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Pressable } from "react-native";
 
-import { ScrollView, XStack, YStack } from "tamagui";
+import { XStack, YStack } from "tamagui";
 
 import { FlashList } from "@shopify/flash-list";
 
@@ -23,7 +23,7 @@ import ChainLogo from "../shared/ChainLogo";
 import Chip from "../shared/Chip";
 import IconButton from "../shared/IconButton";
 import Input from "../shared/Input";
-import ModalSheet, { Inset } from "../shared/ModalSheet";
+import ModalSheet, { Inset, ScrollView } from "../shared/ModalSheet";
 import NetworkFilter, { NetworkFilterSheet } from "../shared/NetworkFilter";
 import SafeView from "../shared/SafeView";
 import Skeleton from "../shared/Skeleton";
@@ -212,13 +212,12 @@ export default function TokenSelectModal({
       <ModalSheet
         open={open}
         onClose={close}
-        disableDrag
-        heightPercent={85}
+        heightPercent={100}
         backgroundColor="backgroundMild"
         moveOnKeyboardChange={false}
         scrollsUnderInset
       >
-        <SafeView paddingTop="s0" fullScreen borderTopLeftRadius="r4" borderTopRightRadius="r4">
+        <SafeView paddingTop="s0" fullScreen>
           <View paddingTop="s6" fullScreen flex={1} gap="s4_5">
             <XStack alignItems="center" justifyContent="center" marginHorizontal="s4">
               <Text fontSize={20} fontWeight="bold" textAlign="center" paddingHorizontal="s6">

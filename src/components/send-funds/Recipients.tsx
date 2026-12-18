@@ -266,14 +266,7 @@ function RecipientRow({
         </>
       )}
       <ModalSheet open={open} onClose={() => setOpen(false)}>
-        <YStack
-          gap="s4"
-          borderTopLeftRadius="r5"
-          borderTopRightRadius="r5"
-          backgroundColor="backgroundSoft"
-          paddingTop="s6"
-          paddingHorizontal="s5"
-        >
+        <YStack gap="s4" backgroundColor="backgroundSoft" paddingTop="s6" paddingHorizontal="s5">
           <Button
             primary
             onPress={() => {

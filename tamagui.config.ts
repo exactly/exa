@@ -517,6 +517,7 @@ const tamagui = createTamagui({
     slow: { type: "spring", damping: 15, stiffness: 40 },
     default: { type: "timing", duration: 512, easing: "cubic-bezier(0.7, 0, 0.3, 1)" },
     quick: { type: "spring", damping: 25, mass: 1.2, stiffness: 250 },
+    sheet: { type: "timing", duration: 300, easing: "cubic-bezier(0.32, 0.72, 0, 1)" },
     tooltip: { type: "spring", damping: 10, mass: 0.9, stiffness: 100 },
   }),
   settings: {
