@@ -48,6 +48,7 @@ import SplineSansRegular from "../assets/fonts/SplineSans-Regular.otf";
 import SplineSansSemiBold from "../assets/fonts/SplineSans-SemiBold.otf";
 import SplineSansMonoMedium from "../assets/fonts/SplineSansMono-Medium.otf";
 import AppIcon from "../assets/icon.png";
+import ScreenLockPrompt from "../components/auth/ScreenLockPrompt";
 import ThemeProvider, { isBaseTheme } from "../components/context/ThemeProvider";
 import Error from "../components/shared/Error";
 import { handlesBack } from "../components/shared/IconButton";
@@ -480,6 +481,7 @@ function Navigator() {
         </Stack>
       </OfflineBanner>
       <WalletSwitchSheet />
+      <ScreenLockPrompt />
     </>
   );
 }
