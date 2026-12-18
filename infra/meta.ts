@@ -610,7 +610,7 @@ const selected = await automation.LocalWorkspace.selectStack(
                     name: `${id}@${project}.iam`,
                     type: "CLOUD_IAM_SERVICE_ACCOUNT",
                   },
-                  { provider },
+                  { protect: false, provider },
                 );
               }
             }
@@ -627,7 +627,7 @@ const selected = await automation.LocalWorkspace.selectStack(
                     project,
                     role,
                   },
-                  { provider },
+                  { protect: false, provider },
                 );
               }
             }
