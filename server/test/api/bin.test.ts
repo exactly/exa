@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { Redis } from "ioredis";
 import { env } from "node:process";
+import { Pool } from "pg";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import modules from "@exactly/infra/utils/modules";
@@ -8,7 +9,6 @@ import modules from "@exactly/infra/utils/modules";
 import type * as Supervise from "../../supervise";
 
 const bridge = {};
-const database = { $client: { end: vi.fn<() => Promise<void>>() } };
 const intercom = vi.fn();
 const manteca = {};
 const panda = {};
@@ -17,12 +17,14 @@ const persona = {};
 const sardine = {};
 const segment = { close: vi.fn<() => Promise<void>>() };
 const walletExtension = {};
+if (!env.POSTGRES_URL) throw new Error("missing postgres url");
+const postgresUrl = env.POSTGRES_URL;
 if (!env.REDIS_URL) throw new Error("missing redis url");
 const redisUrl = env.REDIS_URL;
+const database = expect.objectContaining({ $client: expect.any(Pool) as unknown }) as object;
 const mocks = {
   api: vi.fn<(config: Record<string, unknown>) => Hook>(),
   bridge: vi.fn<(key: string, url: string) => object>(),
-  drizzle: vi.fn<() => typeof database>(),
   intercom: vi.fn<(key: string) => typeof intercom>(),
   manteca: vi.fn<(key: string, url: string) => object>(),
   panda: vi.fn<(config: { key: string; url: string }, baseConfig?: { key: string; url: string }) => object>(),
@@ -48,19 +50,21 @@ beforeEach(() => {
     ready: Promise.resolve(),
   });
   mocks.bridge.mockReset().mockReturnValue(bridge);
-  mocks.drizzle.mockReset().mockReturnValue(database);
   mocks.intercom.mockReset().mockReturnValue(intercom);
   mocks.manteca.mockReset().mockReturnValue(manteca);
   mocks.panda.mockReset().mockReturnValue(panda);
   mocks.pax.mockReset().mockReturnValue(pax);
   mocks.persona.mockReset().mockReturnValue(persona);
   mocks.sardine.mockReset().mockReturnValue(sardine);
-  mocks.secret.mockReset().mockImplementation((name) => Promise.resolve(name === "redis-url" ? redisUrl : name));
+  mocks.secret
+    .mockReset()
+    .mockImplementation((name) =>
+      Promise.resolve(name === "redis-url" ? redisUrl : name.endsWith("-postgres-url") ? postgresUrl : name),
+    );
   mocks.segment.mockReset().mockReturnValue(segment);
   mocks.supervise.mockReset();
   mocks.walletExtension.mockReset().mockReturnValue(walletExtension);
   mocks.web.mockReset().mockImplementation((routes) => routes);
-  vi.doMock("drizzle-orm/node-postgres", () => ({ drizzle: mocks.drizzle }));
   vi.doMock("../../api", () => ({ default: mocks.api, web: mocks.web }));
   vi.doMock("../../supervise", async (importOriginal) => ({
     ...(await importOriginal<typeof Supervise>()),
@@ -145,6 +149,10 @@ describe("api bin", () => {
     const redis = mocks.api.mock.calls[0]?.[0].redis;
     if (!(redis instanceof Redis)) throw new Error("missing redis");
     expect(redis.options.maxRetriesPerRequest).toBe(20);
+    const { database: server, views } = mocks.api.mock.calls[0]?.[0] as Record<"database" | "views", { $client: Pool }>;
+    const { rows } = await server.$client.query("select current_database()");
+    expect(rows).toStrictEqual([{ current_database: "postgres" }]);
+    expect(views.$client).toBe(server.$client);
     expect(mocks.supervise).toHaveBeenCalledExactlyOnceWith("api", created);
     const response = await handle.app.request("/api");
     expect(response.status).toBe(200);
@@ -152,7 +160,7 @@ describe("api bin", () => {
 
     await handle.ready;
     await handle.close();
-    expect(database.$client.end).toHaveBeenCalledOnce();
+    expect(server.$client.ended).toBe(true);
     expect(segment.close).toHaveBeenCalledOnce();
     await expect(redis.ping()).rejects.toThrow("Connection is closed.");
   });
