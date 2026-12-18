@@ -355,9 +355,10 @@ describe("ramp api", () => {
         });
       });
 
-      it("returns quote and deposit info for manteca ARS", async () => {
+      it("returns quote, deposit info and minimum for manteca ARS", async () => {
         vi.spyOn(manteca, "getUser").mockResolvedValue(mantecaUser);
         vi.spyOn(manteca, "getQuote").mockResolvedValue({ buyRate: "1000", sellRate: "1010" });
+        const getMinimum = vi.spyOn(manteca, "getMinimum").mockResolvedValueOnce("0.1");
 
         const response = await appClient.quote.$get(
           { query: { provider: "manteca", currency: "ARS" } },
@@ -378,13 +379,17 @@ describe("ramp api", () => {
               network: "ARG_FIAT_TRANSFER",
             },
           ],
+          min: "0.1",
         });
+        expect(getMinimum).toHaveBeenCalledExactlyOnceWith();
+        expect(captureException).not.toHaveBeenCalled();
       });
 
       it("returns deposit info without quote when manteca has no price for the currency", async () => {
         vi.spyOn(manteca, "getUser").mockResolvedValue(mantecaUser);
         const error = new Error("not supported currency");
         vi.spyOn(manteca, "getQuote").mockRejectedValue(error);
+        vi.spyOn(manteca, "getMinimum").mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined
 
         const response = await appClient.quote.$get(
           { query: { provider: "manteca", currency: "ARS" } },
@@ -411,6 +416,7 @@ describe("ramp api", () => {
       it("returns quote and deposit info for manteca USD", async () => {
         vi.spyOn(manteca, "getUser").mockResolvedValue(mantecaUser);
         vi.spyOn(manteca, "getQuote").mockResolvedValue({ buyRate: "1", sellRate: "1" });
+        vi.spyOn(manteca, "getMinimum").mockResolvedValueOnce("0.1");
 
         const response = await appClient.quote.$get(
           { query: { provider: "manteca", currency: "USD" } },
@@ -431,12 +437,14 @@ describe("ramp api", () => {
               network: "ARG_FIAT_TRANSFER",
             },
           ],
+          min: "0.1",
         });
       });
 
       it("returns quote and deposit info for manteca BRL with pix details", async () => {
         vi.spyOn(manteca, "getUser").mockResolvedValue({ ...mantecaUser, exchange: "BRAZIL" as const });
         vi.spyOn(manteca, "getQuote").mockResolvedValue({ buyRate: "5.50", sellRate: "5.60" });
+        vi.spyOn(manteca, "getMinimum").mockResolvedValueOnce("0.1");
 
         const response = await appClient.quote.$get(
           { query: { provider: "manteca", currency: "BRL" } },
@@ -458,6 +466,7 @@ describe("ramp api", () => {
               postalCode: "09751-000",
             },
           ],
+          min: "0.1",
         });
       });
 
