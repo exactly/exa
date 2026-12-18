@@ -524,6 +524,7 @@ describe("manteca hook", () => {
         expect(events).toHaveBeenCalledExactlyOnceWith("pay", { userOpHash: reference, status: "REFUNDED" }),
       );
       expect(getRefund).not.toHaveBeenCalled();
+      expect(sendPushNotificationMock).not.toHaveBeenCalled();
     });
 
     it("reads the refund of a pay when its webhook is pending", async () => {
@@ -646,6 +647,183 @@ describe("manteca hook", () => {
       );
     });
 
+    it.each([
+      [
+        "with its merchant",
+        { amount: "5000.5", currency: "ARS", merchant: " Ricardo Fort ", usd: "5" },
+        t("{{amount}} paid to {{merchant}}", { amount: f("5000.5", "ARS"), merchant: "Ricardo Fort" }),
+      ],
+      [
+        "without its merchant",
+        { amount: "25", currency: "BRL", merchant: " ", usd: "5" },
+        t("{{amount}} paid", { amount: f("25", "BRL") }),
+      ],
+      ["without its lock", undefined, t("Your payment went through")],
+    ])("notifies the account of a completed pay %s", async (_, payment, contents) => {
+      await pay.enqueue(
+        { account, code, timestamp: Math.floor(Date.now() / 1000), ...(payment && { payment }) },
+        reference,
+        3_600_000,
+      );
+      const events = await listen(account);
+      const update = {
+        event: "SYNTHETIC_STATUS_UPDATE",
+        data: { id: "synthetic", externalId: reference, status: "COMPLETED", type: "QR3_PAYMENT" },
+      };
+
+      const response = await appClient.index.$post({
+        header: { "md-webhook-signature": createSignature(update) },
+        json: update as never,
+      });
+
+      expect(response.status).toBe(200);
+      await vi.waitFor(() =>
+        expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith({
+          userId: account,
+          headings: t("Payment completed"),
+          contents,
+          data: { userOpHash: reference },
+          idempotencyKey: v5(`https://exact.ly/pay/${reference}/completed`, v5.URL),
+        }),
+      );
+      await vi.waitFor(() =>
+        expect(events).toHaveBeenCalledExactlyOnceWith("pay", {
+          userOpHash: reference,
+          id: "synthetic",
+          status: "COMPLETED",
+        }),
+      );
+    });
+
+    it("notifies the account of a pay whose refund manteca cancelled", async () => {
+      await pay.enqueue({ account, code, timestamp: Math.floor(Date.now() / 1000) }, reference, 3_600_000);
+      const events = await listen(account);
+      const cancelled = { ...withdraw, data: { ...withdraw.data, status: "CANCELLED" } };
+
+      const response = await appClient.index.$post({
+        header: { "md-webhook-signature": createSignature(cancelled) },
+        json: cancelled as never,
+      });
+
+      expect(response.status).toBe(200);
+      await vi.waitFor(() =>
+        expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith({
+          userId: account,
+          headings: t("Payment failed"),
+          contents: t("Contact support to recover your funds."),
+          data: { userOpHash: reference },
+          idempotencyKey: v5(`https://exact.ly/pay/${reference}/stuck`, v5.URL),
+        }),
+      );
+      await vi.waitFor(() =>
+        expect(events).toHaveBeenCalledExactlyOnceWith("pay", { userOpHash: reference, status: "EXPIRED" }),
+      );
+    });
+
+    it("notifies the account of a pay manteca cancelled without a refund to send", async () => {
+      await pay.enqueue({ account, code, amount: "0", timestamp: Math.floor(Date.now() / 1000) }, reference, 3_600_000);
+      const events = await listen(account);
+      const update = {
+        event: "SYNTHETIC_STATUS_UPDATE",
+        data: {
+          id: "synthetic",
+          externalId: reference,
+          status: "CANCELLED",
+          type: "QR3_PAYMENT",
+          stages: { "1": { stageType: "WITHDRAW", errors: ["P4: Payment blocked by receiver"] } },
+        },
+      };
+
+      const response = await appClient.index.$post({
+        header: { "md-webhook-signature": createSignature(update) },
+        json: update as never,
+      });
+
+      expect(response.status).toBe(200);
+      await vi.waitFor(() =>
+        expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith({
+          userId: account,
+          headings: t("Payment failed"),
+          contents: t("Contact support to recover your funds."),
+          data: { userOpHash: reference },
+          idempotencyKey: v5(`https://exact.ly/pay/${reference}/stuck`, v5.URL),
+        }),
+      );
+      await vi.waitFor(() =>
+        expect(events).toHaveBeenCalledExactlyOnceWith("pay", {
+          userOpHash: reference,
+          id: "synthetic",
+          status: "CANCELLED",
+          reason: "P4",
+        }),
+      );
+    });
+
+    it("notifies the account of a pay manteca failed while its refund is pending", async () => {
+      await pay.enqueue({ account, code, timestamp: Math.floor(Date.now() / 1000) }, reference, 3_600_000);
+      vi.spyOn(manteca, "getRefund").mockResolvedValueOnce({ status: "PENDING" } as never);
+      const events = await listen(account);
+      const update = {
+        event: "SYNTHETIC_STATUS_UPDATE",
+        data: {
+          id: "synthetic",
+          externalId: reference,
+          status: "CANCELLED",
+          type: "QR3_PAYMENT",
+          stages: { "1": { stageType: "WITHDRAW", errors: ["P4: Payment blocked by receiver"] } },
+        },
+      };
+
+      const response = await appClient.index.$post({
+        header: { "md-webhook-signature": createSignature(update) },
+        json: update as never,
+      });
+
+      expect(response.status).toBe(200);
+      await vi.waitFor(() =>
+        expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith({
+          userId: account,
+          headings: t("Refunding the payment"),
+          contents: t("Your funds are on the way back to your account."),
+          data: { userOpHash: reference },
+          idempotencyKey: v5(`https://exact.ly/pay/${reference}/refunding`, v5.URL),
+        }),
+      );
+      await vi.waitFor(() =>
+        expect(events).toHaveBeenCalledExactlyOnceWith("pay", {
+          userOpHash: reference,
+          status: "REFUNDING",
+          reason: "P4",
+        }),
+      );
+    });
+
+    it("publishes a completed pay when its push fails", async () => {
+      await pay.enqueue({ account, code, timestamp: Math.floor(Date.now() / 1000) }, reference, 3_600_000);
+      const error = new Error("onesignal down");
+      sendPushNotificationMock.mockRejectedValueOnce(error);
+      const events = await listen(account);
+      const update = {
+        event: "SYNTHETIC_STATUS_UPDATE",
+        data: { id: "synthetic", externalId: reference, status: "COMPLETED", type: "QR3_PAYMENT" },
+      };
+
+      const response = await appClient.index.$post({
+        header: { "md-webhook-signature": createSignature(update) },
+        json: update as never,
+      });
+
+      expect(response.status).toBe(200);
+      await vi.waitFor(() => expect(captureException).toHaveBeenCalledWith(error, { level: "error" }));
+      await vi.waitFor(() =>
+        expect(events).toHaveBeenCalledExactlyOnceWith("pay", {
+          userOpHash: reference,
+          id: "synthetic",
+          status: "COMPLETED",
+        }),
+      );
+    });
+
     it("reads the pay of a refund synthetic instead of sending its status", async () => {
       await pay.enqueue({ account, code, timestamp: Math.floor(Date.now() / 1000) }, reference, 3_600_000);
       const getSynthetic = vi.spyOn(manteca, "getSynthetic");
@@ -666,6 +844,7 @@ describe("manteca hook", () => {
         expect(events).toHaveBeenCalledExactlyOnceWith("pay", { userOpHash: reference, status: "REFUNDING" }),
       );
       expect(getSynthetic).toHaveBeenCalledWith(reference);
+      expect(sendPushNotificationMock).not.toHaveBeenCalled();
       expect(captureEvent).toHaveBeenCalledExactlyOnceWith(
         expect.objectContaining({
           message: "MantecaSyntheticStatusUpdate",

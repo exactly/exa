@@ -16,18 +16,27 @@ import { formatUnits, isAddressEqual, parseEventLogs, parseUnits } from "viem";
 import { marketAbi, marketUSDCAddress } from "@exactly/common/generated/chain";
 import { Address, Hash } from "@exactly/common/validation";
 
-import { attempts, getPayment, inWindow, name, summarize, type Job } from "./job";
+import { announce, attempts, getPayment, inWindow, name, summarize, type Job } from "./job";
 import { own } from "../../supervise";
 import { emit } from "../../utils/events";
 import { sendPayRoot } from "../../utils/payTrace";
 import { decodeNonceKey, entityOf, findOperation, payCurrencies, refundCurrency } from "../../utils/ramps/manteca";
 import createWorker from "../worker";
 
+import type createOnesignal from "../../utils/onesignal";
 import type createManteca from "../../utils/ramps/manteca";
 import type { Job as BullJob } from "bullmq";
 import type { Redis } from "ioredis";
 
-export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: ReturnType<typeof createManteca> }) {
+export default function worker({
+  bullmq,
+  manteca,
+  onesignal,
+}: {
+  bullmq: Redis;
+  manteca: ReturnType<typeof createManteca>;
+  onesignal: ReturnType<typeof createOnesignal>;
+}) {
   const publishing = new Set<Promise<unknown>>();
   const reads = new WeakMap<
     BullJob<Job>,
@@ -60,7 +69,13 @@ export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: Re
           )
     )
       .then(
-        (payment) => payment && emit(bullmq, job.data.account, "pay", { data: { userOpHash, ...payment } }),
+        (payment) => {
+          if (!payment) return;
+          emit(bullmq, job.data.account, "pay", { data: { userOpHash, ...payment } });
+          return announce(onesignal, job.data.account, userOpHash, payment, job.data.payment)?.catch((error: unknown) =>
+            captureException(error, { level: "error" }),
+          );
+        },
         (error: unknown) => captureException(error, { level: "error" }),
       )
       .finally(() => publishing.delete(sent));
