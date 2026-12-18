@@ -80,7 +80,7 @@ import { tenant } from "../utils/segment";
 import ServiceError from "../utils/ServiceError";
 import validatorHook from "../utils/validatorHook";
 import verifySignature from "../utils/verifySignature";
-import { describe, getPayment, refunding, type Job } from "../workers/pay/job";
+import { announce, describe, getPayment, refunding, type Job } from "../workers/pay/job";
 
 import type * as schema from "../database/schema";
 import type createOnesignal from "../utils/onesignal";
@@ -503,7 +503,13 @@ export default function hook({
                 },
               )
         ).then(
-          (payment) => payment && emit(redis, account, "pay", { data: { userOpHash: hash, ...payment } }),
+          (payment) => {
+            if (!payment) return;
+            emit(redis, account, "pay", { data: { userOpHash: hash, ...payment } });
+            return announce(onesignal, account, hash, payment, job.data.payment)?.catch((error: unknown) =>
+              captureException(error, { level: "error" }),
+            );
+          },
           (error: unknown) => captureException(error, { level: "error" }),
         );
         const attributes = { "pay.code": code, "pay.userOpHash": userOpHash };

@@ -135,7 +135,7 @@ const hooks = {
 const workers = {
   hook: () => createHookWorker({ bullmq, database, panda }),
   maturity: () => createMaturity(onesignal),
-  pay: () => createPayWorker({ bullmq, manteca }),
+  pay: () => createPayWorker({ bullmq, manteca, onesignal }),
 };
 const disabled = new Set<string>(
   parse(

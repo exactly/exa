@@ -2,6 +2,8 @@ import { AppState, Platform } from "react-native";
 import type * as OneSignalNative from "react-native-onesignal";
 import type OneSignalWeb from "react-onesignal";
 
+import { is, object, string } from "valibot";
+
 import appId from "@exactly/common/onesignalAppId";
 
 import queryClient, { hydrated, persist } from "./queryClient";
@@ -57,6 +59,14 @@ const { enablePrompt, login, logout } = (
                   return false;
                 })
             : undefined;
+        init
+          ?.then((ready) => {
+            if (!ready) return;
+            OneSignal.Notifications.addEventListener("foregroundWillDisplay", (event) => {
+              if (muted(event.notification.additionalData)) event.preventDefault();
+            });
+          })
+          .catch(reportError);
         let displayPrompt: (() => void) | undefined;
         return {
           enablePrompt: () => {
@@ -84,7 +94,17 @@ const { enablePrompt, login, logout } = (
           staleTime: Infinity,
           queryFn: () => queryClient.getQueryData(["onesignal", "prompt"]) ?? false,
         });
-        if (appId) OneSignal.initialize(appId);
+        if (appId) {
+          OneSignal.initialize(appId);
+          OneSignal.Notifications.addEventListener(
+            "foregroundWillDisplay",
+            (event: OneSignalNative.NotificationWillDisplayEvent) => {
+              const notification = event.getNotification();
+              if (muted(notification.additionalData)) event.preventDefault();
+              else notification.display();
+            },
+          );
+        }
         const ready =
           appId && process.env.EXPO_PUBLIC_ENV === "e2e"
             ? new Promise<void>((resolve) => {
@@ -171,4 +191,18 @@ const { enablePrompt, login, logout } = (
 
 export { enablePrompt, login, logout };
 
+export function mute(userOpHash: string) {
+  const key = userOpHash.toLowerCase();
+  mutes.add(key);
+  return () => {
+    mutes.delete(key);
+  };
+}
+
 export const DISMISS_EXPIRY = 30 * 24 * 60 * 60 * 1000;
+
+const mutes = new Set<string>();
+
+function muted(data: unknown) {
+  return is(object({ userOpHash: string() }), data) && mutes.has(data.userOpHash.toLowerCase());
+}
