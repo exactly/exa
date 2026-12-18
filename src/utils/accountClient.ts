@@ -503,6 +503,7 @@ export default async function createAccountClient({ credentialId, factory, x, y,
               const remote = await getCrossChainAccount(targetChain);
               function sendFromOwner() {
                 return sendOwnerCalls({
+                  account: getAddress(credentialId),
                   chainId: targetChainId,
                   calls: [{ to: accountAddress, data: encodeFunctionData(execute), dataSuffix: suffix }],
                   experimental_fallback: true,
@@ -574,6 +575,7 @@ export default async function createAccountClient({ credentialId, factory, x, y,
             }
             if (nonceKey === undefined && deadline === undefined && isSiwe() && (await account.isAccountDeployed())) {
               const sent = await sendOwnerCalls({
+                account: getAddress(credentialId),
                 id,
                 chainId: chain.id,
                 calls: [{ to: accountAddress, data: encodeFunctionData(execute) }],
@@ -1088,7 +1090,7 @@ export async function sendOwnerCalls({ chainId = chain.id, experimental_fallback
   let hash: Hex | undefined;
   for (const { data, dataSuffix: suffix, to, value } of parameters.calls) {
     if (hash && (await callsStatus(ownerConfig, hash, chainId)) !== "success") throw new Error("transaction failed");
-    const client = await getConnectorClient(ownerConfig, { chainId });
+    const client = await getConnectorClient(ownerConfig, { account: parameters.account, chainId });
     hash = await signTransaction(client, { to, value, data: suffix ? concat([data ?? "0x", suffix]) : data }).then(
       (signed) => {
         let serializedTransaction = signed;
@@ -1159,7 +1161,14 @@ export async function sendOwnerCalls({ chainId = chain.id, experimental_fallback
       },
       (error: unknown) => {
         if (classifyError(error).walletRejected) throw error;
-        return sendTransaction(ownerConfig, { chainId, to, data, dataSuffix: suffix, value });
+        return sendTransaction(ownerConfig, {
+          account: parameters.account,
+          chainId,
+          to,
+          data,
+          dataSuffix: suffix,
+          value,
+        });
       },
     );
   }

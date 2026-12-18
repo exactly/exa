@@ -857,7 +857,13 @@ export default function Bridge() {
                   retry: () => setBridgeStatus(t("Retrying bridge transaction...")),
                 },
               })
-            : sendOwnerCalls({ chainId: source.chain, forceAtomic, experimental_fallback: true, calls }),
+            : sendOwnerCalls({
+                account: senderAddress,
+                chainId: source.chain,
+                forceAtomic,
+                experimental_fallback: true,
+                calls,
+              }),
         );
         const tracked = destinationToken && {
           amount: from.toAmount,
@@ -985,7 +991,7 @@ export default function Bridge() {
               }
             : { to: getAddress(account), value: sourceAmount };
         const { id } = await startSpan({ name: "wallet.send", op: "wallet.send", parentSpan: root }, () =>
-          sendOwnerCalls({ chainId: source.chain, experimental_fallback: true, calls: [call] }),
+          sendOwnerCalls({ account: senderAddress, chainId: source.chain, experimental_fallback: true, calls: [call] }),
         );
         if (
           (await startSpan({ name: "wallet.receipt", op: "wallet.receipt", parentSpan: root }, () =>
