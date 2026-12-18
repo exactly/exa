@@ -41,6 +41,7 @@ import {
   APIError,
   createCard,
   isOffboarded,
+  refusal,
   setCardStatus,
   type CardActivity,
   type CardDetails as CardDetailsData,
@@ -84,6 +85,7 @@ export default function Card() {
   const [verificationFailureShown, setVerificationFailureShown] = useState(false);
   const [unavailableShown, setUnavailableShown] = useState(false);
   const [cardLimitShown, setCardLimitShown] = useState(false);
+  const [refusedShown, setRefusedShown] = useState(false);
   const [freezeConfirmOpen, setFreezeConfirmOpen] = useState(false);
   const [signal, setSignal] = useState(0);
 
@@ -118,6 +120,11 @@ export default function Card() {
     query: { enabled: !!address },
   });
   const { approved: isKYCApproved, review: isKYCInReview, isFetched: isKYCFetched } = useKYC();
+  const { data: cardApplication } = useQuery<KYCStatus>({
+    queryKey: ["kyc", "panda"],
+    enabled: !business && isKYCApproved && cardDetails === null,
+  });
+  const refused = cardDetails === null ? refusal(cardApplication) : undefined;
   const { refetch: refetchPlugin } = useExaPlugin(chain.id);
 
   const { card: step, approved: companyApproved, locked, profile, requirement } = useBusiness();
@@ -130,6 +137,7 @@ export default function Card() {
       queryClient.invalidateQueries({ queryKey: ["activity", "card"], exact: true }),
       queryClient.invalidateQueries({ queryKey: ["kyc", "cardLimit"], exact: true }),
       queryClient.invalidateQueries({ queryKey: ["kyc", "status"], exact: true }),
+      queryClient.invalidateQueries({ queryKey: ["kyc", "panda"], exact: true }),
       business ? queryClient.invalidateQueries({ queryKey: ["kyc", "panda-business"], exact: true }) : undefined,
       address ? refetchBytecode() : undefined,
       address && credential ? refetchPlugin() : undefined,
@@ -160,6 +168,10 @@ export default function Card() {
         else if (data) queryClient.setQueryData(["card-details-open"], true);
         else if (isSuccess) router.push("/business");
         else errorToast(error, t("An error occurred. Please try again later."), { duration: 1000 });
+        return;
+      }
+      if (refused) {
+        setRefusedShown(true);
         return;
       }
       if (!cardDetails) {
@@ -203,7 +215,14 @@ export default function Card() {
       if (!status) return;
       const code = "code" in status ? status.code : undefined;
       if (code === "ok" || code === "legacy kyc") {
-        setDisclaimerShown(true);
+        const latest = await queryClient
+          .fetchQuery<KYCStatus>({ queryKey: ["kyc", "panda"] })
+          .catch((error: unknown) => {
+            reportError(error);
+            return null;
+          });
+        if (refusal(latest)) setRefusedShown(true);
+        else setDisclaimerShown(true);
         return;
       }
       if (code === "bad kyc") {
@@ -265,16 +284,35 @@ export default function Card() {
     submittedAt: generateSubmittedAt,
   } = useMutation({
     mutationKey: ["card", "create"],
-    retry: (_, error) =>
-      error instanceof APIError &&
-      error.code !== 409 &&
-      error.code !== 504 &&
-      error.text !== "already created" &&
-      !isOffboarded(error),
+    retry: (failureCount, error) => {
+      if (
+        !(error instanceof APIError) ||
+        error.code === 409 ||
+        error.code === 504 ||
+        error.text === "already created" ||
+        isOffboarded(error)
+      ) {
+        return false;
+      }
+      if (error.text !== "kyc not approved") return true;
+      const state = queryClient.getQueryState<KYCStatus>(["kyc", "panda"]);
+      const issuer = state?.status === "success" ? state.data : undefined;
+      if (refusal(issuer)) return false;
+      return failureCount < 4 || issuer?.code === "processing" || issuer?.code === "ok";
+    },
     retryDelay: (failureCount, error) => (error instanceof APIError ? failureCount * 5000 : 1000),
     mutationFn: async () => {
       if (!credential) return;
-      await createCard();
+      await createCard().catch(async (error: unknown) => {
+        if (error instanceof APIError && error.text === "kyc not approved") {
+          await queryClient
+            .fetchQuery<KYCStatus>({ queryKey: ["kyc", "panda"], staleTime: 0 })
+            .catch((refetchError: unknown) => {
+              reportError(refetchError);
+            });
+        }
+        throw error;
+      });
     },
     onSuccess: async () => {
       toast.success(t("Card activated!"), { duration: 1000 });
@@ -300,6 +338,10 @@ export default function Card() {
       }
       if (error.text === "card limit reached") {
         setCardLimitShown(true);
+        return;
+      }
+      if (error.text === "kyc not approved") {
+        setRefusedShown(true);
         return;
       }
       reportError(error);
@@ -379,10 +421,24 @@ export default function Card() {
                     title={t("We’re reviewing your documents. Your card will be ready once your identity is verified.")}
                   />
                 )}
+                {!business && refused && (
+                  <InfoAlert
+                    title={
+                      refused === "region"
+                        ? t("We can’t issue cards in your country yet")
+                        : t("We can’t issue a card for your account")
+                    }
+                    actionText={t("Learn more")}
+                    onPress={() => {
+                      setRefusedShown(true);
+                    }}
+                  />
+                )}
                 {!business &&
                   isKYCFetched &&
                   !isKYCInReview &&
                   !cardDetails &&
+                  !refused &&
                   ((isBytecodeFetched && !bytecode) || !isKYCApproved) && (
                     <InfoAlert
                       title={t("Your card is awaiting activation. Follow the steps to enable it.")}
@@ -679,6 +735,13 @@ export default function Card() {
           )}
           onClose={() => {
             setCardLimitShown(false);
+          }}
+        />
+        <Unavailable
+          open={refusedShown}
+          refusal={refused}
+          onClose={() => {
+            setRefusedShown(false);
           }}
         />
         <TimeoutSheet
