@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { Redis } from "ioredis";
 import { once } from "node:events";
 import { env } from "node:process";
+import { Pool } from "pg";
 import { padHex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -15,7 +16,6 @@ const account = privateKeyToAccount(padHex("0x69"));
 const issuer = privateKeyToAccount(padHex("0x420"));
 const alchemy = {};
 const bridge = {};
-const database = { $client: { end: vi.fn<() => Promise<void>>() } };
 const manteca = {};
 const onesignal = {};
 const panda = {};
@@ -23,8 +23,11 @@ const pax = {};
 const persona = {};
 const sardine = { sardine: true };
 const segment = { close: vi.fn<() => Promise<void>>() };
+if (!env.POSTGRES_URL) throw new Error("missing postgres url");
+const postgresUrl = env.POSTGRES_URL;
 if (!env.REDIS_URL) throw new Error("missing redis url");
 const redisUrl = env.REDIS_URL;
+const database = expect.objectContaining({ $client: expect.any(Pool) as unknown }) as Database;
 const queue = expect.objectContaining({
   close: expect.any(Function) as unknown,
   enqueue: expect.any(Function) as unknown,
@@ -33,7 +36,6 @@ const mocks = {
   alchemy: vi.fn<(key: string) => object>(),
   bridge: vi.fn<(key: string, url: string) => object>(),
   closeSecrets: vi.fn<() => Promise<void>>(),
-  drizzle: vi.fn<() => typeof database>(),
   hook: vi.fn<(config: Record<string, unknown>) => Handle>(),
   manteca: vi.fn<(key: string, url: string) => object>(),
   onesignal: vi.fn<(key: string) => object>(),
@@ -54,12 +56,10 @@ afterEach(() => {
 
 beforeEach(() => {
   vi.resetModules();
-  database.$client.end.mockReset().mockResolvedValue();
   segment.close.mockReset();
   mocks.alchemy.mockReset().mockReturnValue(alchemy);
   mocks.bridge.mockReset().mockReturnValue(bridge);
   mocks.closeSecrets.mockReset().mockResolvedValue();
-  mocks.drizzle.mockReset().mockReturnValue(database);
   mocks.hook.mockReset().mockReturnValue({
     app: new Hono().get("/", (c) => c.json({ status: "ok" })),
     close: vi.fn<() => Promise<void>>().mockResolvedValue(),
@@ -71,7 +71,11 @@ beforeEach(() => {
   mocks.pax.mockReset().mockReturnValue(pax);
   mocks.persona.mockReset().mockReturnValue(persona);
   mocks.sardine.mockReset().mockReturnValue(sardine);
-  mocks.secret.mockReset().mockImplementation((name) => Promise.resolve(name === "redis-url" ? redisUrl : name));
+  mocks.secret
+    .mockReset()
+    .mockImplementation((name) =>
+      Promise.resolve(name === "redis-url" ? redisUrl : name.endsWith("-postgres-url") ? postgresUrl : name),
+    );
   mocks.segment.mockReset().mockReturnValue(segment);
   mocks.signer.mockReset().mockImplementation((name) => Promise.resolve(name === "issuer" ? issuer : account));
   mocks.supervise.mockReset();
@@ -80,7 +84,6 @@ beforeEach(() => {
       close = mocks.closeSecrets;
     },
   }));
-  vi.doMock("drizzle-orm/node-postgres", () => ({ drizzle: mocks.drizzle }));
   vi.doMock("../../hooks/activity", () => ({ default: mocks.hook }));
   vi.doMock("../../hooks/block", () => ({ default: mocks.hook }));
   vi.doMock("../../hooks/bridge", () => ({ default: mocks.hook }));
@@ -340,6 +343,9 @@ describe("hook bin", () => {
           : [],
       );
       expect(mocks.supervise).toHaveBeenCalledExactlyOnceWith(name, created);
+      const pool = hooked()?.$client;
+      const result = await pool?.query("select current_database()");
+      expect(result?.rows).toStrictEqual("database" in config ? [{ current_database: "postgres" }] : undefined);
 
       await handle.ready;
       await Promise.all(
@@ -348,7 +354,7 @@ describe("hook bin", () => {
           .map((redis) => once(redis, "ready")),
       );
       await handle.close();
-      expect(database.$client.end).toHaveBeenCalledTimes("database" in config ? 1 : 0);
+      expect(pool?.ended).toStrictEqual("database" in config ? true : undefined);
       expect(segment.close).toHaveBeenCalledTimes("segment" in config ? 1 : 0);
       expect(quit).toHaveBeenCalledTimes(secrets.includes("redis-url") ? 1 : 0);
       const clients = Object.values(mocks.hook.mock.calls[0]?.[0] ?? {}).filter((value) => value instanceof Redis);
@@ -421,7 +427,7 @@ describe("hook bin", () => {
 
     await handle.close();
 
-    expect(database.$client.end).toHaveBeenCalledOnce();
+    expect(hooked()?.$client.ended).toBe(true);
     expect(mocks.closeSecrets).toHaveBeenCalledOnce();
   });
 
@@ -429,7 +435,11 @@ describe("hook bin", () => {
     const connect = vi.spyOn(Redis.prototype, "connect");
     const quit = vi.spyOn(Redis.prototype, "quit");
     const disconnect = vi.spyOn(Redis.prototype, "disconnect");
-    mocks.secret.mockImplementation((name) => Promise.resolve(name === "redis-url" ? "redis://127.0.0.1:1" : name));
+    mocks.secret.mockImplementation((name) =>
+      Promise.resolve(
+        name === "redis-url" ? "redis://127.0.0.1:1" : name.endsWith("-postgres-url") ? postgresUrl : name,
+      ),
+    );
     await import("../../hooks/bin/manteca");
     const handle = await mocks.supervise.mock.calls[0]?.[1];
     if (!handle) throw new Error("missing manteca hook");
@@ -442,7 +452,7 @@ describe("hook bin", () => {
 
     expect(quit).not.toHaveBeenCalled();
     expect(disconnect).toHaveBeenCalledOnce();
-    expect(database.$client.end).toHaveBeenCalledOnce();
+    expect(hooked()?.$client.ended).toBe(true);
     expect(segment.close).toHaveBeenCalledOnce();
     expect(mocks.closeSecrets).toHaveBeenCalledOnce();
   });
@@ -470,6 +480,11 @@ describe("hook bin", () => {
   });
 });
 
+function hooked() {
+  return mocks.hook.mock.calls[0]?.[0].database as Database | undefined;
+}
+
+type Database = { $client: Pool };
 type Handle = {
   app: Hono;
   close(): Promise<unknown>;

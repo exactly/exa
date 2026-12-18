@@ -1,3 +1,5 @@
+import { env } from "node:process";
+import { Pool } from "pg";
 import { padHex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -9,7 +11,9 @@ import type * as Supervise from "../../supervise";
 const alchemy = {};
 const allower = privateKeyToAccount(padHex("0xa11"));
 const refunder = privateKeyToAccount(padHex("0xfee"));
-const database = { $client: { end: vi.fn<() => Promise<void>>() } };
+if (!env.POSTGRES_URL) throw new Error("missing postgres url");
+const postgresUrl = env.POSTGRES_URL;
+const database = expect.objectContaining({ $client: expect.any(Pool) as unknown }) as { $client: Pool };
 const manteca = {};
 const onesignal = {};
 const panda = {};
@@ -24,7 +28,6 @@ const mocks = {
   close: vi.fn<() => Promise<void>>(),
   closeSecrets: vi.fn<() => Promise<void>>(),
   credit: vi.fn<(config: { bullmq: object; database: typeof database; onesignal: object }) => Handle>(),
-  drizzle: vi.fn<() => typeof database>(),
   hook: vi.fn<(config: { bullmq: object; database: typeof database; panda: object }) => Handle>(),
   manteca: vi.fn<(key: string, url: string) => object>(),
   mockfi: vi.fn<(config: { bridger: typeof refunder; bullmq: object; database: typeof database }) => Handle>(),
@@ -67,7 +70,6 @@ beforeEach(() => {
   mocks.close.mockReset().mockResolvedValue();
   mocks.closeSecrets.mockReset().mockResolvedValue();
   mocks.credit.mockReset().mockReturnValue({ close: mocks.close, ready: Promise.resolve() });
-  mocks.drizzle.mockReset().mockReturnValue(database);
   mocks.hook.mockReset().mockReturnValue({ close: mocks.close, ready: Promise.resolve() });
   mocks.manteca.mockReset().mockReturnValue(manteca);
   mocks.onesignal.mockReset().mockReturnValue(onesignal);
@@ -79,7 +81,9 @@ beforeEach(() => {
   mocks.refund.mockReset().mockReturnValue({ close: mocks.close, ready: Promise.resolve() });
   mocks.mockfi.mockReset().mockReturnValue({ close: mocks.close, ready: Promise.resolve() });
   mocks.sardine.mockReset().mockReturnValue(sardine);
-  mocks.secret.mockReset().mockImplementation((name) => Promise.resolve(name));
+  mocks.secret
+    .mockReset()
+    .mockImplementation((name) => Promise.resolve(name.endsWith("-postgres-url") ? postgresUrl : name));
   mocks.segment.mockReset().mockReturnValue(segment);
   mocks.signer
     .mockReset()
@@ -92,7 +96,6 @@ beforeEach(() => {
       close = mocks.closeSecrets;
     },
   }));
-  vi.doMock("drizzle-orm/node-postgres", () => ({ drizzle: mocks.drizzle }));
   vi.doMock("ioredis", () => ({
     Redis: class {
       constructor(
@@ -179,10 +182,14 @@ describe("bin", () => {
       bullmq: expect.objectContaining({ redisUrl: "redis-url", options: { maxRetriesPerRequest: null } }) as object,
       database,
     });
-    database.$client.end.mockReset().mockResolvedValue();
+    const pool = mocks.mockfi.mock.calls[0]?.[0].database.$client;
+    if (!pool) throw new Error("missing database");
+    const { rows } = await pool.query("select current_database()");
+    expect(rows).toStrictEqual([{ current_database: "postgres" }]);
+
     await handle.close();
     expect(mocks.close).toHaveBeenCalledOnce();
-    expect(database.$client.end).toHaveBeenCalledOnce();
+    expect(pool.ended).toBe(true);
   });
 
   it("fails before constructing the mockfi worker without its bridger account", async () => {
