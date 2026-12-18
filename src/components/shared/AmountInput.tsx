@@ -20,6 +20,7 @@ export default function AmountInput({
   return (
     <Input
       {...properties}
+      autoComplete="off"
       inputMode="decimal"
       value={value.replace(".", separator)}
       onSelectionChange={({ nativeEvent: { selection } }) => {

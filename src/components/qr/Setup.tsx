@@ -24,7 +24,7 @@ import { addPayTaxId, startPayDocument } from "../../utils/server";
 import useDraft from "../../utils/useDraft";
 import useTimeZone from "../../utils/useTimeZone";
 import IconButton from "../shared/IconButton";
-import Input from "../shared/Input";
+import NumberInput from "../shared/NumberInput";
 import SafeView from "../shared/SafeView";
 import Button from "../shared/StyledButton";
 import Text from "../shared/Text";
@@ -170,10 +170,9 @@ export default function Setup() {
             </YStack>
             {tax && (
               <YStack gap="s2">
-                <Input
+                <NumberInput
                   aria-label={t("CUIT or CUIL")}
                   placeholder="00-00000000-0"
-                  inputMode="numeric"
                   value={tin}
                   onChangeText={(value) => {
                     setTin(value);

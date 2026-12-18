@@ -27,11 +27,11 @@ import useAsset from "../../utils/useAsset";
 import useDraft from "../../utils/useDraft";
 import useInsets from "../../utils/useInsets";
 import IconButton from "../shared/IconButton";
-import Input from "../shared/Input";
 import SafeView from "../shared/SafeView";
 import ExaSpinner from "../shared/Spinner";
 import Button from "../shared/StyledButton";
 import Text from "../shared/Text";
+import TextInput from "../shared/TextInput";
 import View from "../shared/View";
 
 export default function Receiver() {
@@ -188,7 +188,7 @@ export default function Receiver() {
                     {({ state: { value }, handleChange, setValue }) => {
                       return (
                         <XStack alignItems="center">
-                          <Input
+                          <TextInput
                             flex={1}
                             placeholder={t("Enter receiver address")}
                             borderColor="uiNeutralTertiary hover:borderBrandStrong focus:borderBrandStrong focus-visible:borderBrandStrong"
@@ -197,6 +197,7 @@ export default function Receiver() {
                             borderBottomRightRadius="r0"
                             value={value}
                             onChangeText={handleChange}
+                            autoCapitalize="none"
                           />
                           <Button
                             outlined

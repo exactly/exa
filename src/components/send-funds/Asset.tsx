@@ -42,9 +42,9 @@ import AssetLogo from "../shared/AssetLogo";
 import ChainLogo from "../shared/ChainLogo";
 import Chip from "../shared/Chip";
 import IconButton from "../shared/IconButton";
-import Input from "../shared/Input";
 import NetworkFilter, { NetworkFilterSheet } from "../shared/NetworkFilter";
 import SafeView from "../shared/SafeView";
+import SearchInput from "../shared/SearchInput";
 import SetupSheet from "../shared/SetupSheet";
 import Skeleton from "../shared/Skeleton";
 import Text from "../shared/Text";
@@ -339,7 +339,7 @@ export default function AssetSelection() {
           overflow="hidden"
         >
           <Search size={20} color="uiNeutralPlaceholder" />
-          <Input
+          <SearchInput
             flex={1}
             borderWidth={0}
             backgroundColor="transparent"

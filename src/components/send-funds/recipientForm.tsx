@@ -1,4 +1,4 @@
-import type { ComponentPropsWithoutRef, ComponentType } from "react";
+import type { ComponentProps, ComponentPropsWithoutRef, ComponentType } from "react";
 import React from "react";
 import { useTranslation } from "react-i18next";
 
@@ -15,14 +15,15 @@ import { countryCodes, countryLabels } from "../../utils/countries";
 import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import subdivisions, { subdivisionsOptions } from "../../utils/subdivisions";
-import Input from "../shared/Input";
+import NumberInput from "../shared/NumberInput";
 import Text from "../shared/Text";
+import TextInput from "../shared/TextInput";
 import View from "../shared/View";
 
 import type { ArrowRight } from "../../generated/icons/ArrowRight";
 import type { GenericSchema } from "valibot";
 
-export type FieldConfig = {
+export type FieldConfig = Pick<ComponentProps<typeof TextInput>, "autoCapitalize" | "inputMode"> & {
   info?: boolean;
   kind: "country" | "option" | "select" | "subdivision" | "text";
   label: string;
@@ -127,6 +128,7 @@ export function addressFields({
       label: "State",
       placeholder: "1-3 letter code",
       kind: "subdivision",
+      autoCapitalize: "characters",
       optional: optionalGroup || !requireStatePostal,
       validate: stateCode,
     },
@@ -135,6 +137,7 @@ export function addressFields({
       label: "Zip code",
       placeholder: "Enter zip code",
       kind: "text",
+      autoCapitalize: "characters",
       optional: optionalGroup || !requireStatePostal,
       validate: text,
     },
@@ -220,12 +223,14 @@ export function TextField({
   value,
   multiline,
   onChangeText,
-}: {
-  multiline?: boolean;
+  autoCapitalize = "words",
+  inputMode,
+}: Pick<FieldConfig, "autoCapitalize" | "inputMode" | "multiline"> & {
   onChangeText: (text: string) => void;
   placeholder: string;
   value: string;
 }) {
+  const Entry = inputMode === "numeric" ? NumberInput : TextInput;
   return (
     <XStack
       backgroundColor="backgroundSoft"
@@ -235,7 +240,8 @@ export function TextField({
       alignItems="center"
       overflow="hidden"
     >
-      <Input
+      <Entry
+        autoCapitalize={autoCapitalize}
         flex={1}
         placeholder={placeholder}
         value={value}
@@ -413,7 +419,14 @@ export function FieldInput({
   }
   if (field.kind === "text") {
     return (
-      <TextField placeholder={t(field.placeholder)} value={value} multiline={field.multiline} onChangeText={onChange} />
+      <TextField
+        placeholder={t(field.placeholder)}
+        value={value}
+        multiline={field.multiline}
+        autoCapitalize={field.autoCapitalize}
+        inputMode={field.inputMode}
+        onChangeText={onChange}
+      />
     );
   }
   if (field.kind === "subdivision") {
@@ -423,7 +436,14 @@ export function FieldInput({
     }
     const subs = subdivisions(states, country);
     if (subs.length === 0) {
-      return <TextField placeholder={t(field.placeholder)} value={value} onChangeText={onChange} />;
+      return (
+        <TextField
+          placeholder={t(field.placeholder)}
+          value={value}
+          autoCapitalize={field.autoCapitalize}
+          onChangeText={onChange}
+        />
+      );
     }
     return (
       <SelectField

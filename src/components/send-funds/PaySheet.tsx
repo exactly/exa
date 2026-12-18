@@ -14,8 +14,8 @@ import { useNetworkMarkets } from "../../utils/useDeposits";
 import AssetLogo from "../shared/AssetLogo";
 import ChainLogo from "../shared/ChainLogo";
 import Chip from "../shared/Chip";
-import Input from "../shared/Input";
 import ModalSheet, { Inset } from "../shared/ModalSheet";
+import SearchInput from "../shared/SearchInput";
 import Text from "../shared/Text";
 
 import type { PortfolioAsset } from "../../utils/usePortfolio";
@@ -100,7 +100,7 @@ export default function PaySheet({
           overflow="hidden"
         >
           <Search size={20} color="uiNeutralPlaceholder" />
-          <Input
+          <SearchInput
             flex={1}
             borderWidth={0}
             backgroundColor="transparent"

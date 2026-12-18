@@ -12,9 +12,9 @@ import { Network } from "../../generated/icons/Network";
 import { Search } from "../../generated/icons/Search";
 import AssetLogo from "../shared/AssetLogo";
 import ChainLogo from "../shared/ChainLogo";
-import Input from "../shared/Input";
 import ModalSheet, { Inset } from "../shared/ModalSheet";
 import SafeView from "../shared/SafeView";
+import SearchInput from "../shared/SearchInput";
 import Text from "../shared/Text";
 import View from "../shared/View";
 
@@ -96,12 +96,11 @@ export default function AssetSelectSheet({
             >
               <XStack alignItems="center" gap="s2" flex={1} paddingHorizontal="s3">
                 <Search size={18} color="uiNeutralSecondary" />
-                <Input
+                <SearchInput
                   placeholder={t("Search tokens")}
                   value={searchQuery}
                   onChangeText={setSearchQuery}
                   placeholderTextColor="uiNeutralPlaceholder"
-                  autoCapitalize="none"
                   flex={1}
                   borderWidth={0}
                   borderColor="transparent focus:transparent focus-visible:transparent"

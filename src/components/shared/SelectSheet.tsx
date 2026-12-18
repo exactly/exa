@@ -5,8 +5,8 @@ import { ScrollView, View, XStack, YStack } from "tamagui";
 
 import { FlashList } from "@shopify/flash-list";
 
-import Input from "./Input";
 import ModalSheet, { Inset } from "./ModalSheet";
+import SearchInput from "./SearchInput";
 import Text from "./Text";
 import { Check } from "../../generated/icons/Check";
 import { Search } from "../../generated/icons/Search";
@@ -107,7 +107,7 @@ function OptionList({
             overflow="hidden"
           >
             <Search size={20} color="uiNeutralPlaceholder" />
-            <Input
+            <SearchInput
               flex={1}
               borderWidth={0}
               backgroundColor="transparent"

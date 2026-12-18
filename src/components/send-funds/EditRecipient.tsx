@@ -54,6 +54,7 @@ export default function EditRecipient() {
           label: "Routing number",
           placeholder: "Enter routing number",
           kind: "text",
+          inputMode: "numeric",
           optional: true,
           validate: routing,
         },

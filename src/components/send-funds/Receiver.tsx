@@ -39,11 +39,11 @@ import useInsets from "../../utils/useInsets";
 import Blocky from "../shared/Blocky";
 import ChainLogo from "../shared/ChainLogo";
 import IconButton from "../shared/IconButton";
-import Input from "../shared/Input";
 import SafeView from "../shared/SafeView";
 import Spotlight from "../shared/Spotlight";
 import Button from "../shared/StyledButton";
 import Text from "../shared/Text";
+import TextInput from "../shared/TextInput";
 import View from "../shared/View";
 
 export default function ReceiverSelection() {
@@ -167,7 +167,7 @@ export default function ReceiverSelection() {
                         overflow="hidden"
                       >
                         <Search size={20} color="uiNeutralPlaceholder" />
-                        <Input
+                        <TextInput
                           flex={1}
                           borderWidth={0}
                           backgroundColor="transparent"
@@ -177,7 +177,6 @@ export default function ReceiverSelection() {
                           onChangeText={handleChange}
                           onBlur={handleBlur}
                           autoCapitalize="none"
-                          autoCorrect={false}
                         />
                         {name && resolving ? (
                           <View
