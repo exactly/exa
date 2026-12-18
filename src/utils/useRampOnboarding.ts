@@ -14,6 +14,8 @@ import queryClient, { APIError } from "./queryClient";
 import reportError from "./reportError";
 import { getKYCStatus, getRampProviders, origin } from "./server";
 
+import type { Credential } from "@exactly/common/validation";
+
 export default function useRampOnboarding(direction: "offramp" | "onramp" = "onramp") {
   const { t } = useTranslation();
   const router = useRouter();
@@ -68,11 +70,16 @@ export default function useRampOnboarding(direction: "offramp" | "onramp" = "onr
     async mutationFn() {
       const root = traceRef.current;
       if (typeof currency !== "string" || !currency) return;
+      const credentialId = queryClient.getQueryData<Credential>(["credential"])?.credentialId;
       const status = await getKYCStatus("manteca", false, root).catch((error: unknown) => {
         if (error instanceof APIError) return { code: error.text };
         root?.setStatus({ code: 2, message: "internal_error" }).end();
         throw error;
       });
+      if (queryClient.getQueryData<Credential>(["credential"])?.credentialId !== credentialId) {
+        root?.setStatus({ code: 2, message: "cancelled" }).end();
+        return;
+      }
       const kycCode = "code" in status ? status.code : "not started";
       root?.setAttribute("ramp.kyc", kycCode);
 

@@ -10,6 +10,7 @@ import queryClient, { APIError } from "./queryClient";
 import reportError from "./reportError";
 import { startRampOnboarding } from "./server";
 
+import type { Credential } from "@exactly/common/validation";
 import type { Span } from "@sentry/react-native";
 
 export default async function completeOnboarding(
@@ -22,6 +23,9 @@ export default async function completeOnboarding(
   { poll, resume, signal, trace }: { poll?: boolean; resume?: boolean; signal?: AbortSignal; trace?: Span } = {},
 ) {
   const offramp = direction === "offramp";
+  const credentialId = queryClient.getQueryData<Credential>(["credential"])?.credentialId;
+  const cancelled = () =>
+    !!signal?.aborted || queryClient.getQueryData<Credential>(["credential"])?.credentialId !== credentialId;
   try {
     if (provider === "bridge" && !acceptedTermsId) throw new Error("missing acceptedTermsId for bridge");
     const onboarding: Parameters<typeof startRampOnboarding>[0] =
@@ -29,7 +33,7 @@ export default async function completeOnboarding(
     const result = await startRampOnboarding(onboarding, trace, { signal });
     trace?.setAttribute("ramp.answer", result.code);
     queryClient.invalidateQueries({ queryKey: ["ramp", "providers"] }).catch(reportError);
-    if (signal?.aborted) {
+    if (cancelled()) {
       trace?.setStatus({ code: 2, message: "cancelled" });
       return;
     }
@@ -66,7 +70,7 @@ export default async function completeOnboarding(
         }, reportError);
       }
     }
-    if (signal?.aborted) {
+    if (cancelled()) {
       trace?.setStatus({ code: 2, message: "cancelled" });
       return;
     }
@@ -89,11 +93,11 @@ export default async function completeOnboarding(
   } catch (error) {
     if (trace) {
       trace.setAttribute("ramp.answer", error instanceof APIError ? (error.text ?? String(error.code)) : "error");
-      if (signal?.aborted) trace.setStatus({ code: 2, message: "cancelled" });
+      if (cancelled()) trace.setStatus({ code: 2, message: "cancelled" });
       else if (error instanceof APIError) setHttpStatus(trace, error.code);
       else trace.setStatus({ code: 2, message: "internal_error" });
     }
-    if (signal?.aborted) return;
+    if (cancelled()) return;
     reportError(error);
     if (trace) queryClient.setQueryData(["ramp", "trace", provider, direction], trace);
     router.replace({
