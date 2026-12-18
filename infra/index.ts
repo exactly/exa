@@ -132,6 +132,8 @@ function module(
   const account = serviceaccount.getAccountOutput({
     accountId: `${stack}-${name}${kind === "api" ? "" : `-${kind}`}`,
   });
+  const database = databases && postgres && indexer !== "only";
+  const views = databases && indexer && !disabled.has("indexer");
   return {
     name,
     template: {
@@ -149,14 +151,12 @@ function module(
           ],
           envs: [
             { name: "APP_DOMAIN", value: domain },
-            ...(databases && (postgres || indexer)
+            ...(database || views
               ? [
-                  ...(postgres && indexer !== "only"
-                    ? [{ name: "DATABASE_INSTANCE", value: instance("database") }]
-                    : []),
+                  ...(database ? [{ name: "DATABASE_INSTANCE", value: instance("database") }] : []),
                   ...(typeof databases === "string" ? [{ name: "DATABASE_IP_TYPE", value: "PSC" }] : []),
                   { name: "DATABASE_USER", value: user(account.email) },
-                  ...(indexer ? [{ name: "INDEXER_INSTANCE", value: instance("indexer") }] : []),
+                  ...(views ? [{ name: "INDEXER_INSTANCE", value: instance("indexer") }] : []),
                 ]
               : []),
             { name: "DEBUG", value: "exa:*" },
@@ -452,13 +452,14 @@ if (!disabled.has("indexer")) {
       { name: "APP_STACK", value: stack },
       ...(databases
         ? [
+            ...(typeof databases === "string" ? [{ name: "DATABASE_IP_TYPE", value: "PSC" }] : []),
             { name: "DATABASE_USER", value: user(indexer.email) },
             { name: "INDEXER_INSTANCE", value: instance("indexer") },
           ]
         : []),
     ],
   };
-  const indexerAccess = modules.indexer.map(
+  const indexerAccess = (databases ? [] : modules.indexer).map(
     (secret) =>
       new secretmanager.SecretIamMember(`indexer-${secret}-access`, {
         member: interpolate`serviceAccount:${indexer.email}`,
