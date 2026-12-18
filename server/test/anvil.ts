@@ -212,6 +212,8 @@ async function start(dump = false) {
     await $(shell)`forge script test/mocks/BobExecute.s.sol --tc BobExecuteScript
         --unlocked --rpc-url ${foundry.rpcUrls.default.http[0]} --broadcast --skip-simulation --offline`;
     await anvilClient.stopImpersonatingAccount({ address: keeper.address });
+    await $(shell)`forge script test/mocks/Protocol.s.sol --sig offPeg() --disable-code-size-limit
+        --unlocked --sender ${deployer} --rpc-url ${foundry.rpcUrls.default.http[0]} --broadcast --skip-simulation --offline`;
   }
   if (dump) {
     await Promise.all(instances.map((instance) => instance.stop()));

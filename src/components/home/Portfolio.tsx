@@ -60,7 +60,7 @@ export default function Portfolio() {
     return [
       {
         ...asset,
-        usdValue: Number((asset.floatingDepositAssets * asset.usdPrice) / BigInt(10 ** asset.decimals)) / 1e18,
+        usdValue: Number((asset.floatingDepositAssets * asset.displayPrice) / BigInt(10 ** asset.decimals)) / 1e18,
       },
     ];
   });
