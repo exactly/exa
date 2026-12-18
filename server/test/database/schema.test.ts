@@ -9,6 +9,7 @@ import * as schema from "../../database/schema";
 
 import type * as Supervise from "../../supervise";
 import type * as C from "@exactly/common/generated/chain";
+import type * as DrizzleKit from "drizzle-kit/api";
 
 if (!env.POSTGRES_URL) throw new Error("missing postgres url");
 const url = new URL(env.POSTGRES_URL);
@@ -45,6 +46,7 @@ describe("push", () => {
     mocks.closeSecrets.mockReset().mockResolvedValue();
     mocks.secret.mockReset().mockResolvedValue(url.href);
     vi.doUnmock("@exactly/common/generated/chain");
+    vi.doUnmock("drizzle-kit/api");
     vi.doMock("@google-cloud/secret-manager", () => ({
       SecretManagerServiceClient: class {
         close = mocks.closeSecrets;
@@ -63,8 +65,10 @@ describe("push", () => {
 
     await push();
 
-    const { rows } = await pool.query("select to_regclass('push_empty') as table");
-    expect(rows).toStrictEqual([{ table: null }]);
+    const { rows } = await pool.query(
+      "select table_name from information_schema.tables where table_name = 'push_empty'",
+    );
+    expect(rows).toStrictEqual([]);
     await expect(pushSchema(schema, drizzle({ client: pool }))).resolves.toStrictEqual({
       apply: expect.any(Function) as unknown,
       hasDataLoss: false,
@@ -87,6 +91,47 @@ describe("push", () => {
     const { rows } = await pool.query("select id from push_rows");
     expect(rows).toStrictEqual([{ id: 1 }]);
     expect(mocks.closeSecrets).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    {
+      change: "alter table cards rename column mode to legacy_mode",
+      conflict: "cards: dropped legacy_mode, added mode",
+      undo: "alter table cards rename column legacy_mode to mode",
+    },
+    {
+      change: "alter table sources rename to legacy_sources",
+      conflict: "tables: dropped legacy_sources, added sources",
+      undo: "alter table legacy_sources rename to sources",
+    },
+  ])("names the conflict in $conflict", async ({ change, conflict, undo }) => {
+    await push();
+    await pool.query(change);
+    onTestFinished(async () => {
+      await pool.query(undo);
+    });
+
+    await expect(push()).rejects.toStrictEqual(
+      new Error(`push can't tell renames from drops, so rename or drop by hand and push again\n${conflict}`, {
+        cause: new Error(
+          "Interactive prompts require a TTY terminal (process.stdin.isTTY or process.stdout.isTTY is false). This can happen when running in CI, piped input, or non-interactive shells.",
+        ),
+      }),
+    );
+
+    expect(mocks.closeSecrets).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps other push errors", async () => {
+    const error = new Error("introspection failed");
+    vi.doMock("drizzle-kit/api", async (importOriginal) => ({
+      ...(await importOriginal<typeof DrizzleKit>()),
+      pushSchema: () => Promise.reject(error),
+    }));
+
+    await expect(push()).rejects.toBe(error);
+
+    expect(mocks.closeSecrets).toHaveBeenCalledOnce();
   });
 });
 
