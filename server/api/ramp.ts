@@ -24,6 +24,7 @@ import {
   literal,
   maxLength,
   minLength,
+  never,
   nonEmpty,
   object,
   objectWithRest,
@@ -31,8 +32,10 @@ import {
   parse,
   picklist,
   pipe,
+  record,
   regex,
   safeParse,
+  strictObject,
   string,
   toLowerCase,
   transform,
@@ -252,7 +255,8 @@ export default function route({
       "/quote",
       Object.assign(
         (c: Parameters<Auth>[0], next: Next) =>
-          c.req.query("provider") === "manteca" && c.req.query("direction") === "pay"
+          c.req.query("provider") === undefined ||
+          (c.req.query("provider") === "manteca" && c.req.query("direction") === "pay")
             ? next().then(() => c.res)
             : auth(c, next),
         auth,
@@ -260,13 +264,13 @@ export default function route({
       describeRoute({
         summary: "Get ramp quote",
         description:
-          "Get the quote and the deposit details of `currency` in `provider` for the authenticated user. A currency the provider doesn't support returns `400` with `unsupported currency`. The `pay` quote is the same for every user, has no deposit details and needs no authentication. It is at most 1 minute old, and shared caches keep it only for what is left of that minute.",
+          "Get the quote and the deposit details of `currency` in `provider` for the authenticated user. A currency the provider doesn't support returns `400` with `unsupported currency`. The `pay` quote is the same for every user, has no deposit details and needs no authentication. Without parameters, it returns the `pay` `buy` and `sell` prices and the minimum of every currency where pay is live, leaving out the ones without a quote, and an empty object when pay is live nowhere. When a quote failed, shared caches keep the answer for at most 10 seconds. It is at most 1 minute old, and shared caches keep it only for what is left of that minute.",
         tags: ["Ramp"],
         security: [{ credentialAuth: [] }, {}],
         responses: {
           200: {
-            description: "Quote and deposit details",
-            content: { "application/json": { schema: resolver(RampResponse) } },
+            description: "Quote and deposit details, or the `pay` prices by currency without parameters",
+            content: { "application/json": { schema: resolver(union([RampResponse, PayQuotes])) } },
           },
           400: {
             description: "Quote not available",
@@ -315,6 +319,7 @@ export default function route({
             direction: literal("pay"),
             provider: literal("manteca"),
           }),
+          strictObject({ provider: optional(never()) }),
           object({
             currency: picklist(fiatCurrencies),
             direction: optional(literal("onramp")),
@@ -372,6 +377,52 @@ export default function route({
       ),
       async (c) => {
         const query = c.req.valid("query");
+        if (query.provider === undefined) {
+          const [results, min] = await Promise.all([
+            manteca
+              .getPayCountries()
+              .then(currenciesOf)
+              .then((list) =>
+                Promise.allSettled(
+                  list.map(async (currency) => [currency, await manteca.getQuote(`USDC_${currency}`)] as const),
+                ),
+              ),
+            manteca.getMinimum(),
+          ]);
+          const unsupported = (result: PromiseSettledResult<unknown>) =>
+            result.status === "rejected" &&
+            result.reason instanceof Error &&
+            result.reason.message === "not supported currency";
+          const quotes = results.flatMap((result) => {
+            if (result.status === "rejected") return [];
+            const [currency, quote] = result.value;
+            return quote ? [[currency, quote] as const] : [];
+          });
+          if (results.length > 0 && quotes.length === 0) {
+            const failure = results.find(
+              (result): result is PromiseRejectedResult => result.status === "rejected" && !unsupported(result),
+            );
+            if (failure) throw failure.reason;
+            return c.json({ code: "no quote" }, 503);
+          }
+          const expiry = Math.min(
+            Date.now() + 60_000,
+            ...quotes.map(([, quote]) => quoteExpiry(quote)),
+            ...(results.some((result) => (result.status === "fulfilled" ? !result.value[1] : !unsupported(result)))
+              ? [Date.now() + 10_000]
+              : []),
+          );
+          c.header(
+            "Cache-Control",
+            `public, max-age=${Math.max(0, Math.ceil((expiry - Date.now()) / 1000))}, must-revalidate`,
+          );
+          return c.json(
+            Object.fromEntries(
+              quotes.map(([currency, { buy, sell }]) => [currency, { buy, sell, min }]),
+            ) satisfies InferOutput<typeof PayQuotes>,
+            200,
+          );
+        }
         if (query.provider === "manteca" && query.direction === "pay") {
           if (
             !Intl.supportedValuesOf("currency").includes(query.currency) ||
@@ -2432,6 +2483,8 @@ const Recipient = optional(
 const BalancePending = object({ code: literal("balance pending"), amount: string() });
 
 const PayPending = object({ code: literal("payment pending"), userOpHash: Hash });
+
+const PayQuotes = record(string(), object({ buy: string(), sell: string(), min: optional(string()) }));
 
 const RampResponse = object({
   quote: optional(objectWithRest({ buy: string(), sell: string() }, string())),
