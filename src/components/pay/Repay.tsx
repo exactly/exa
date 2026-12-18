@@ -6,6 +6,8 @@ import { Redirect, useIsFocused, useLocalSearchParams, useRouter } from "expo-ro
 import { toast } from "@tamagui/toast";
 import { ScrollView, Separator, XStack, YStack } from "tamagui";
 
+import { startNewTrace } from "@sentry/browser";
+import { startInactiveSpan, startSpan, withActiveSpan, type Span } from "@sentry/react-native";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { digits, nonEmpty, parse, pipe, safeParse, string, transform } from "valibot";
 import { ContractFunctionExecutionError, ContractFunctionRevertedError, encodeFunctionData, erc20Abi } from "viem";
@@ -28,6 +30,8 @@ import { ChevronRight } from "../../generated/icons/ChevronRight";
 import { Coins } from "../../generated/icons/Coins";
 import { RefreshCw } from "../../generated/icons/RefreshCw";
 import { estimateCalls } from "../../utils/accountClient";
+import decodeProposal from "../../utils/decodeProposal";
+import executionOptions from "../../utils/executionOptions";
 import { balancesOptions, getRoute, getRouteFrom, quoteValidity } from "../../utils/lifi";
 import { network } from "../../utils/networkOptions";
 import paidFee from "../../utils/paidFee";
@@ -104,6 +108,24 @@ export default function Repay() {
     usdAmount: number;
   }>({ amount: 0, repayAssets: 0n, usdAmount: 0 });
   const { mutateAsync: mutateSendCalls } = useSendCalls();
+  const traceRef = useRef<Span>(undefined);
+  const prepareRef = useRef<Span>(undefined);
+  const executionRef = useRef<Span>(undefined);
+  const failedRef = useRef(false);
+  const mountedRef = useRef(false);
+  useEffect(() => {
+    mountedRef.current = true;
+    traceRef.current = startNewTrace(() => startInactiveSpan({ name: "repay", op: "repay" }));
+    return () => {
+      mountedRef.current = false;
+      leave();
+    };
+  }, []);
+  useEffect(() => {
+    const root = traceRef.current;
+    if (!root?.isRecording() || prepareRef.current?.isRecording()) return;
+    prepareRef.current = startInactiveSpan({ name: "repay.prepare", op: "repay.prepare", parentSpan: root });
+  }, [selectedAsset.address]);
   const { data: bytecode } = useBytecode({ address: account, chainId, query: { enabled: !!account } });
   const withUSDC = selectedAsset.address === marketUSDC;
   const mode = selectedAsset.address
@@ -180,6 +202,7 @@ export default function Repay() {
     },
   });
 
+  // eslint-disable-next-line @tanstack/query/exhaustive-deps -- the trace only observes the query
   const { data: routeFrom, isFetching: isRouteFromFetching } = useQuery({
     queryKey: [
       "lifi",
@@ -193,38 +216,49 @@ export default function Repay() {
       denyExchanges,
       externalAsset ? !!externalAssetAvailable : !!repayMarketAvailable,
     ],
-    queryFn: () => {
-      switch (mode) {
-        case "crossRepay":
-          if (!account || !usdc || !repayMarket || !repayMarketAvailable) throw new Error("implementation error");
-          return getRouteFrom({
-            fromChainId: chainId,
-            toChainId: chainId,
-            fromTokenAddress: repayMarket.asset,
-            toTokenAddress: usdc,
-            fromAmount: repayMarketAvailable,
-            fromAddress: account,
-            toAddress: account,
-            denyExchanges,
-          });
-        case "external":
-          if (!externalAssetAvailable) throw new Error("no external asset available");
-          if (!account || !usdc || !selectedAsset.address) throw new Error("implementation error");
-          if (!externalAsset) throw new Error("not external asset");
-          return getRouteFrom({
-            fromChainId: chainId,
-            toChainId: chainId,
-            fromTokenAddress: selectedAsset.address,
-            toTokenAddress: usdc,
-            fromAmount: externalAssetAvailable,
-            fromAddress: account,
-            toAddress: account,
-            denyExchanges,
-          });
-        default:
-          throw new Error("implementation error");
-      }
-    },
+    queryFn: () =>
+      startSpan(
+        {
+          name: "repay.available",
+          op: "repay.available",
+          parentSpan: prepareRef.current?.isRecording() ? prepareRef.current : null,
+          onlyIfParent: true,
+        },
+        () => {
+          switch (mode) {
+            case "crossRepay":
+              if (!account || !usdc || !repayMarket || !repayMarketAvailable) {
+                throw new Error("implementation error");
+              }
+              return getRouteFrom({
+                fromChainId: chainId,
+                toChainId: chainId,
+                fromTokenAddress: repayMarket.asset,
+                toTokenAddress: usdc,
+                fromAmount: repayMarketAvailable,
+                fromAddress: account,
+                toAddress: account,
+                denyExchanges,
+              });
+            case "external":
+              if (!externalAssetAvailable) throw new Error("no external asset available");
+              if (!account || !usdc || !selectedAsset.address) throw new Error("implementation error");
+              if (!externalAsset) throw new Error("not external asset");
+              return getRouteFrom({
+                fromChainId: chainId,
+                toChainId: chainId,
+                fromTokenAddress: selectedAsset.address,
+                toTokenAddress: usdc,
+                fromAmount: externalAssetAvailable,
+                fromAddress: account,
+                toAddress: account,
+                denyExchanges,
+              });
+            default:
+              throw new Error("implementation error");
+          }
+        },
+      ),
     enabled:
       enableSimulations &&
       (externalAsset ? !!externalAssetAvailable : !!repayMarketAvailable) &&
@@ -262,6 +296,7 @@ export default function Repay() {
     error: routeError,
     isPending: isRoutePending,
     isFetching: isRouteFetching,
+    // eslint-disable-next-line @tanstack/query/exhaustive-deps -- the trace only observes the query
   } = useQuery({
     queryKey: [
       "lifi",
@@ -277,16 +312,26 @@ export default function Repay() {
     ],
     queryFn: () => {
       if (!maxRepay) throw new Error("no max repay");
-      switch (mode) {
-        case "crossRepay":
-          if (!account || !usdc || !repayMarket) throw new Error("implementation error");
-          return getRoute(chainId, repayMarket.asset, usdc, maxRepay, account, account, denyExchanges);
-        case "external":
-          if (!account || !usdc || !selectedAsset.address) throw new Error("implementation error");
-          return getRoute(chainId, selectedAsset.address, usdc, maxRepay, account, account, denyExchanges);
-        default:
-          throw new Error("implementation error");
-      }
+      return startSpan(
+        {
+          name: "repay.quote",
+          op: "repay.quote",
+          parentSpan: prepareRef.current?.isRecording() ? prepareRef.current : null,
+          onlyIfParent: true,
+        },
+        () => {
+          switch (mode) {
+            case "crossRepay":
+              if (!account || !usdc || !repayMarket) throw new Error("implementation error");
+              return getRoute(chainId, repayMarket.asset, usdc, maxRepay, account, account, denyExchanges);
+            case "external":
+              if (!account || !usdc || !selectedAsset.address) throw new Error("implementation error");
+              return getRoute(chainId, selectedAsset.address, usdc, maxRepay, account, account, denyExchanges);
+            default:
+              throw new Error("implementation error");
+          }
+        },
+      );
     },
     enabled: enableSimulations && !!maxRepay && (mode === "crossRepay" || mode === "external") && positionAssets > 0n,
     refetchInterval: 20_000,
@@ -332,6 +377,7 @@ export default function Repay() {
     data: estimate,
     error: estimateError,
     isPlaceholderData: isEstimateStale,
+    // eslint-disable-next-line @tanstack/query/exhaustive-deps -- the trace only observes the query
   } = useQuery({
     queryKey: [
       "estimateCalls",
@@ -343,7 +389,16 @@ export default function Repay() {
     ],
     queryFn: () => {
       if (!externalCalls || !route?.fromAmount || !selectedAsset.address) throw new Error("no calls ready");
-      return estimateCalls(exa, chainId, externalCalls, { amount: route.fromAmount, token: selectedAsset.address });
+      const spend = { amount: route.fromAmount, token: selectedAsset.address };
+      return startSpan(
+        {
+          name: "repay.estimate",
+          op: "repay.estimate",
+          parentSpan: prepareRef.current?.isRecording() ? prepareRef.current : null,
+          onlyIfParent: true,
+        },
+        () => estimateCalls(exa, chainId, externalCalls, spend),
+      );
     },
     enabled: enableSimulations && !!externalCalls && positionAssets > 0n,
     placeholderData: keepPreviousData,
@@ -409,24 +464,33 @@ export default function Repay() {
     mutate: repay,
     isPending: isRepaying,
     isSuccess: isRepaySuccess,
+    data: repayReceipt,
     error: writeContractError,
     reset: resetRepay,
   } = useSingleMutation({
     async mutationFn({ amount, proposal }: typeof pressed) {
+      const root = traceRef.current;
+      if (route) root?.setAttribute("repay.quote.age", Date.now() - routeUpdatedAt);
       if (!repayMarket) throw new Error("no repay market");
       if (!amount) throw new Error("no route");
       if (!proposal) throw new Error(mode === "crossRepay" ? "no cross repay simulation" : "no repay simulation");
       const { address, abi, functionName, args } = proposal;
-      const { id } = await mutateSendCalls({
-        chainId,
-        calls: [{ to: address, data: encodeFunctionData({ abi, functionName, args }) }],
-        capabilities: { spend: { amount, token: repayMarket.market } },
-      });
-      const { receipts, status } = await waitForCalls(exa, id);
+      const { id } = await startSpan({ name: "wallet.send", op: "wallet.send", parentSpan: root }, () =>
+        mutateSendCalls({
+          chainId,
+          calls: [{ to: address, data: encodeFunctionData({ abi, functionName, args }) }],
+          capabilities: { spend: { amount, token: repayMarket.market } },
+        }),
+      );
+      const { receipts, status } = await startSpan(
+        { name: "wallet.receipt", op: "wallet.receipt", parentSpan: root },
+        () => waitForCalls(exa, id),
+      );
       if (status === "failure") throw new Error("failed to repay");
       paidFee(chainId, account, receipts?.flatMap(({ logs }) => logs) ?? [])
         .then(setFee)
         .catch(reportError);
+      return receipts?.at(-1);
     },
     onMutate({ amount }) {
       setEnableSimulations(false);
@@ -444,12 +508,14 @@ export default function Repay() {
     onSuccess() {
       queryClient.invalidateQueries({ queryKey: assetQueryKey }).catch(reportError);
       queryClient.invalidateQueries({ queryKey: ["activity", "statement"] }).catch(reportError);
+      traceRef.current?.setAttribute("repay.failure", undefined);
+      if (!mountedRef.current) traceRef.current?.setAttribute("repay.state", "processing").setStatus({ code: 1 }).end();
     },
     onSettled() {
       setEnableSimulations(true);
     },
     onError(error) {
-      if (reportError(error).authKnown) resetRepay();
+      if (report(error)) resetRepay();
     },
   });
 
@@ -468,12 +534,19 @@ export default function Repay() {
       if (!route?.fromAmount) throw new Error("no route from amount");
       if (!positionAssets) throw new Error("no position assets");
       if (!externalCalls) throw new Error("no calls");
-      const { id } = await mutateSendCalls({
-        chainId,
-        calls: externalCalls,
-        capabilities: { spend: { amount: route.fromAmount, token: selectedAsset.address } },
-      });
-      const { receipts, status } = await waitForCalls(exa, id);
+      const root = traceRef.current;
+      root?.setAttribute("repay.quote.age", Date.now() - routeUpdatedAt);
+      const { id } = await startSpan({ name: "wallet.send", op: "wallet.send", parentSpan: root }, () =>
+        mutateSendCalls({
+          chainId,
+          calls: externalCalls,
+          capabilities: { spend: { amount: route.fromAmount, token: selectedAsset.address } },
+        }),
+      );
+      const { receipts, status } = await startSpan(
+        { name: "wallet.receipt", op: "wallet.receipt", parentSpan: root },
+        () => waitForCalls(exa, id),
+      );
       if (status === "failure") throw new Error("failed to repay with external asset");
       paidFee(chainId, account, receipts?.flatMap(({ logs }) => logs) ?? [])
         .then(setFee)
@@ -496,14 +569,25 @@ export default function Repay() {
       queryClient.invalidateQueries({ queryKey: assetQueryKey }).catch(reportError);
       queryClient.invalidateQueries({ queryKey: ["lifi", "balances"] }).catch(reportError);
       queryClient.invalidateQueries({ queryKey: ["activity", "statement"] }).catch(reportError);
+      traceRef.current?.setAttribute("repay.failure", undefined).setStatus({ code: 1 }).end();
     },
     onSettled() {
       setEnableSimulations(true);
     },
     onError(error) {
-      if (reportError(error).authKnown) resetExternalRepay();
+      if (report(error)) resetExternalRepay();
     },
   });
+
+  function report(error: unknown) {
+    const { authKnown } = withActiveSpan(traceRef.current ?? null, () => reportError(error));
+    failedRef.current = !authKnown;
+    traceRef.current?.setAttribute("repay.failure", authKnown ? "signature" : "send");
+    if (!mountedRef.current) {
+      traceRef.current?.setStatus({ code: 2, message: authKnown ? "cancelled" : "internal_error" }).end();
+    }
+    return authKnown;
+  }
 
   const simulationError = {
     repay: repayExecuteProposalError,
@@ -565,6 +649,96 @@ export default function Repay() {
     !!shortfall;
   const loading =
     queued || isSimulating || isPending || (selectedAsset.external && isRoutePending) || (needsRoute && quoteExpired);
+
+  const proposal = useMemo(
+    () =>
+      mode !== "external" && repayReceipt && account
+        ? decodeProposal(repayReceipt, account, proposalManager ?? undefined)
+        : undefined,
+    [mode, repayReceipt, account, proposalManager],
+  );
+  const { data: execution } = useQuery(
+    executionOptions(chainId, account, proposal?.proposalManager, proposal?.nonce, proposal?.since),
+  );
+  useEffect(() => {
+    if (isPending || isSuccess || !traceRef.current?.isRecording()) return;
+    traceRef.current.setAttributes({
+      "repay.mode": mode,
+      "repay.source": mode === "external" ? "wallet" : "deposit",
+      "repay.provider": route?.tool,
+      "repay.chain": chainId,
+      "repay.asset": symbol,
+      "repay.timing": repayAssets ? (discountOrPenaltyPercentage >= 0 ? "early" : "late") : undefined,
+      "repay.full": repayAssets && repayAssetsForFullDebt ? repayAssets >= repayAssetsForFullDebt : undefined,
+    });
+  }, [
+    isPending,
+    isSuccess,
+    mode,
+    route?.tool,
+    chainId,
+    symbol,
+    repayAssets,
+    discountOrPenaltyPercentage,
+    repayAssetsForFullDebt,
+  ]);
+  useEffect(() => {
+    if (!disabled && prepareRef.current?.isRecording()) prepareRef.current.setStatus({ code: 1 }).end();
+  }, [disabled, selectedAsset.address]);
+  useEffect(() => {
+    if (!proposal || !traceRef.current?.isRecording()) return;
+    executionRef.current = startInactiveSpan({
+      name: "proposal.execution",
+      op: "proposal.execution",
+      parentSpan: traceRef.current,
+      attributes: { "proposal.type": ProposalType[proposal.proposalType]?.toLowerCase() },
+    });
+  }, [proposal]);
+  useEffect(() => {
+    const root = traceRef.current;
+    if (!execution || !root?.isRecording()) return;
+    const result = execution.executed ? ({ code: 1 } as const) : ({ code: 2, message: "internal_error" } as const);
+    executionRef.current?.setStatus(result).end();
+    root
+      .setAttribute("repay.failure", execution.executed ? undefined : "execution")
+      .setStatus(result)
+      .end();
+  }, [execution]);
+  useEffect(() => {
+    const root = traceRef.current;
+    if (!isRepaySuccess || !root?.isRecording() || proposal) return;
+    root.setAttribute("repay.state", "processing").setStatus({ code: 1 }).end();
+  }, [isRepaySuccess, proposal]);
+  const leave = useEffectEvent(() => {
+    const [reason, message] = proposalPreviewFailed
+      ? (["preview", "internal_error"] as const)
+      : queued
+        ? (["queued", "failed_precondition"] as const)
+        : shortfall
+          ? (["gas", "failed_precondition"] as const)
+          : routeError
+            ? (["route", "internal_error"] as const)
+            : simulationError
+              ? (["simulation", "internal_error"] as const)
+              : ([undefined, "cancelled"] as const);
+    const status = { code: 2, message } as const;
+    if (prepareRef.current?.isRecording()) {
+      prepareRef.current.setAttribute("repay.failure", reason).setStatus(status).end();
+    }
+    const root = traceRef.current;
+    if (!root?.isRecording() || isPending) return;
+    if (isSuccess) {
+      executionRef.current?.setStatus({ code: 2, message: "cancelled" }).end();
+      root.setAttribute("repay.state", "processing").setStatus({ code: 1 }).end();
+      return;
+    }
+    if (writeError) {
+      root.setStatus({ code: 2, message: failedRef.current ? "internal_error" : "cancelled" }).end();
+      return;
+    }
+    if (reason) root.setAttribute("repay.failure", reason);
+    root.setStatus(status).end();
+  });
   const dueDateFormatted = useMemo(
     () =>
       maturity
