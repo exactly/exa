@@ -5,10 +5,12 @@
   "scripts": {
     "prepare:git": "nx prepare:git common",
     "generate:alchemy": "node alchemy.mts",
+    "generate:lifi": "node lifi.mts",
     "generate:wagmi": "wagmi generate",
     "git:unshallow": "nx git:unshallow common",
     "test": "nx test common",
     "test:alchemy": "node alchemy.mts --check",
+    "test:lifi": "node lifi.mts --check",
     "test:ts": "tsc --pretty ${GITHUB_ACTIONS:+false}"
   },
   "engines": {
@@ -86,6 +88,13 @@
           "cwd": "{projectRoot}"
         }
       },
+      "generate:lifi": {
+        "command": "pnpm run generate:lifi",
+        "cache": false,
+        "options": {
+          "cwd": "{projectRoot}"
+        }
+      },
       "generate:wagmi": {
         "command": "pnpm run generate:wagmi",
         "inputs": [
@@ -93,6 +102,7 @@
           "{projectRoot}/alchemy.json",
           "{projectRoot}/factoryChains.json",
           "{projectRoot}/factoryVersion.json",
+          "{projectRoot}/lifi.json",
           "{projectRoot}/wagmi.config.ts",
           {
             "env": "CHAIN_ID"
@@ -132,6 +142,7 @@
         "dependsOn": [
           "test:alchemy",
           "test:eslint",
+          "test:lifi",
           "test:ts"
         ],
         "executor": "nx:noop"
@@ -143,6 +154,16 @@
           "{projectRoot}/alchemy.mts",
           {
             "runtime": "curl -fsS https://app-api.alchemy.com/trpc/config.getNetworkConfig"
+          }
+        ]
+      },
+      "test:lifi": {
+        "dependsOn": [],
+        "inputs": [
+          "{projectRoot}/lifi.json",
+          "{projectRoot}/lifi.mts",
+          {
+            "runtime": "curl -fsS https://li.quest/v1/chains?chainTypes=EVM"
           }
         ]
       }

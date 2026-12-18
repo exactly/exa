@@ -7,10 +7,8 @@ import { useRouter } from "expo-router";
 import { getTokens, XStack, YStack } from "tamagui";
 
 import { useQuery, type MutationState } from "@tanstack/react-query";
-import { extractChain, type Chain } from "viem";
-import * as chains from "viem/chains";
 
-import chain from "@exactly/common/generated/chain";
+import chain, { appChains } from "@exactly/common/generated/chain";
 import ProposalType, {
   decodeBorrowAtMaturity,
   decodeCrossRepayAtMaturity,
@@ -414,10 +412,7 @@ function MutationItem({
   mutation: MutationState<unknown, Error, { at: number; route: RouteFrom }> & { id: number };
 }) {
   const { t } = useTranslation();
-  const { name: sourceChainName } = extractChain({
-    chains: Object.values(chains) as unknown as readonly [Chain, ...Chain[]],
-    id: mutation.variables?.route.chainId ?? 0,
-  });
+  const sourceChainName = appChains.find(({ id }) => id === mutation.variables?.route.chainId)?.name;
   // TODO map values to other supported mutations
   return (
     <XStack gap="s4" paddingVertical="s3">

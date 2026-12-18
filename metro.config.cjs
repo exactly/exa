@@ -51,6 +51,12 @@ module.exports = function config() {
         ) {
           return { type: "empty" };
         }
+        if (
+          moduleName === "../../tempo/chainConfig.js" &&
+          /viem\/_\w+\/chains\/definitions\/tempo\w*\.js$/.test(context.originModulePath)
+        ) {
+          return { type: "empty" };
+        }
         if (platform === "web" && [fork, router].some((root) => context.originModulePath.startsWith(root))) {
           const resolution = context.resolveRequest(
             { ...context, originModulePath: context.originModulePath.replace(fork, router) },
