@@ -111,7 +111,7 @@ const config = {
     return breadcrumb;
   },
   beforeSendSpan: (span) => {
-    const to = rampTo(span.description) || Object.values(span.data).some(rampTo);
+    const to = rampTo(span.description) || Object.values(span.data).some((value) => rampTo(value));
     scrub(span.data, to);
     if (span.description) span.description = clean(span.description, to);
     return span;
@@ -222,7 +222,7 @@ function omitAbi(object) {
  * @param {Record<string, unknown>} data
  * @param {boolean} [to] whether the data belongs to a request to `/ramp/to`
  */
-function scrub(data, to = Object.values(data).some(rampTo)) {
+function scrub(data, to = Object.values(data).some((value) => rampTo(value))) {
   for (const [key, value] of Object.entries(data)) {
     if (typeof value === "string") data[key] = clean(value, to);
   }
