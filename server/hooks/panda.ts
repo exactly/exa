@@ -880,11 +880,84 @@ export default function hook({
                   (payload.action === "completed" &&
                     !(await isCreated(database, payload.body.id, payload.body.spend.cardId))),
             );
-            const mode = await within(redis.get(`mode:${payload.body.id}`), "mode read timeout");
+            const [mode, bodies] = await Promise.all([
+              within(redis.get(`mode:${payload.body.id}`), "mode read timeout"),
+              payload.action === "updated" && payload.body.spend.authorizationUpdateAmount > 0
+                ? database.query.transactions
+                    .findFirst({
+                      columns: { payload: true },
+                      where: and(
+                        eq(transactions.id, payload.body.id),
+                        eq(transactions.cardId, payload.body.spend.cardId),
+                      ),
+                    })
+                    .then((tx) =>
+                      tx
+                        ? v
+                            .parse(
+                              v.object({
+                                bodies: v.array(
+                                  v.looseObject({
+                                    action: v.string(),
+                                    status: v.optional(v.string()),
+                                    body: v.looseObject({
+                                      spend: v.looseObject({
+                                        amount: v.optional(v.number(), 0),
+                                        authorizationUpdateAmount: v.optional(v.number(), 0),
+                                        status: v.optional(v.string()),
+                                      }),
+                                    }),
+                                  }),
+                                ),
+                              }),
+                              tx.payload,
+                            )
+                            .bodies.filter(
+                              ({ status, body }) => status !== "declined" && body.spend.status !== "declined",
+                            )
+                        : [],
+                    )
+                : undefined,
+            ]);
             if (payload.action === "created" && mode === null) {
               captureMessage("authorized mode not found", { level: "warning" });
             }
             const authorized = mode === null ? card : { ...card, mode: Number(mode) };
+            if (
+              bodies?.some(({ action }) => action === "created") &&
+              bodies.reduce(
+                (total, { action, body }) =>
+                  total +
+                  (action === "created"
+                    ? body.spend.amount
+                    : body.spend.status === "reversed"
+                      ? body.spend.authorizationUpdateAmount
+                      : 0),
+                0,
+              ) >= payload.body.spend.amount
+            ) {
+              collected = true;
+              replayed = true;
+              return c.json({ code: "ok" });
+            }
+            if (payload.action === "updated" && bodies && !bodies.some(({ action }) => action === "created")) {
+              const { free } = await findCollections(
+                database,
+                payload.body.id,
+                account,
+                (args) =>
+                  args.timestamp === BigInt(Math.floor(new Date(payload.body.spend.authorizedAt).getTime() / 1000)),
+              );
+              if (free.length === 0) {
+                captureMessage("panda increment before created", { level: "warning" });
+                return c.json({ code: "transaction not found" }, 553 as UnofficialStatusCode);
+              }
+              if (free.some(({ args }) => args.amount >= BigInt(Math.round((payload.body.spend.amount / 100) * 1e6)))) {
+                collected = true;
+                replayed = true;
+                return c.json({ code: "ok" });
+              }
+            }
             const { amount, call, hold } = await prepareCollection(
               authorized,
               payload,
