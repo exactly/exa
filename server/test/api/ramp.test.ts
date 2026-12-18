@@ -540,8 +540,8 @@ describe("ramp api", () => {
       it.each([
         [{}, { buyRate: "1000", sellRate: "1010" }],
         [{ direction: "onramp" as const }, { buyRate: "1000", sellRate: "1010" }],
-        [{ direction: "on" as const }, {}],
-      ])("returns quote and deposit info for manteca ARS with %o", async (direction, rates) => {
+        [{ direction: "on" as const }, { buy: "1000", sell: "1010" }],
+      ])("returns quote and deposit info for manteca ARS with %o", async (direction, quote) => {
         vi.spyOn(manteca, "getUser").mockResolvedValue(mantecaUser);
         vi.spyOn(manteca, "getQuote").mockResolvedValue({ buy: "1000", sell: "1010" });
 
@@ -552,7 +552,7 @@ describe("ramp api", () => {
 
         expect(response.status).toBe(200);
         await expect(response.json()).resolves.toStrictEqual({
-          quote: { buy: "1000", sell: "1010", ...rates },
+          quote,
           depositInfo: [
             {
               beneficiaryName: "Sixalime Sas", // cspell:ignore Sixalime
@@ -605,7 +605,7 @@ describe("ramp api", () => {
 
         expect(response.status).toBe(200);
         await expect(response.json()).resolves.toStrictEqual({
-          quote: { buy: "1", sell: "1", buyRate: "1", sellRate: "1" },
+          quote: { buyRate: "1", sellRate: "1" },
           depositInfo: [
             {
               beneficiaryName: "Sixalime Sas", // cspell:ignore Sixalime
@@ -631,7 +631,7 @@ describe("ramp api", () => {
 
         expect(response.status).toBe(200);
         await expect(response.json()).resolves.toStrictEqual({
-          quote: { buy: "5.50", sell: "5.60", buyRate: "5.50", sellRate: "5.60" },
+          quote: { buyRate: "5.50", sellRate: "5.60" },
           depositInfo: [
             {
               beneficiaryName: "JUST PAGAMENTOS LTDA", // cspell:ignore PAGAMENTOS LTDA
@@ -661,7 +661,7 @@ describe("ramp api", () => {
         expect(response.status).toBe(200);
         expect(response.headers.get("cache-control")).toBe("public, max-age=60, must-revalidate");
         await expect(response.json()).resolves.toStrictEqual({
-          quote: { buy: "5.52", sell: "5.41", buyRate: "5.52", sellRate: "5.41" },
+          quote: { buyRate: "5.52", sellRate: "5.41" },
           depositInfo: [],
           min: "0.1",
         });
@@ -684,7 +684,7 @@ describe("ramp api", () => {
         expect(response.status).toBe(200);
         expect(response.headers.get("cache-control")).toBe("public, max-age=60, must-revalidate");
         await expect(response.json()).resolves.toStrictEqual({
-          quote: { buy: "5.52", sell: "5.41", buyRate: "5.52", sellRate: "5.41" },
+          quote: { buyRate: "5.52", sellRate: "5.41" },
           depositInfo: [],
           min: "0.1",
         });
@@ -918,7 +918,10 @@ describe("ramp api", () => {
         expect(captureException).not.toHaveBeenCalled();
       });
 
-      it.each(["off", "offramp"] as const)("returns the offramp quote and minimum with %s", async (direction) => {
+      it.each([
+        ["off" as const, { buy: "1650.10", sell: "1607.89" }],
+        ["offramp" as const, { buyRate: "1650.10", sellRate: "1607.89" }],
+      ])("returns the offramp quote and minimum with %s", async (direction, quote) => {
         const getQuote = vi.spyOn(manteca, "getQuote").mockResolvedValue({ buy: "1650.10", sell: "1607.89" });
         const getMinimum = vi.spyOn(manteca, "getMinimum").mockResolvedValueOnce("0.1");
         const getUser = vi.spyOn(manteca, "getUser");
@@ -930,7 +933,7 @@ describe("ramp api", () => {
 
         expect(response.status).toBe(200);
         await expect(response.json()).resolves.toStrictEqual({
-          quote: { buy: "1650.10", sell: "1607.89" },
+          quote,
           depositInfo: [],
           min: "0.1",
         });
@@ -1023,7 +1026,7 @@ describe("ramp api", () => {
           "public, max-age=0, must-revalidate",
         ]);
         await expect(third.json()).resolves.toStrictEqual({
-          quote: { buy: "5.52", sell: "5.41", buyRate: "5.52", sellRate: "5.41" },
+          quote: { buyRate: "5.52", sellRate: "5.41" },
           depositInfo: [],
           min: "0.1",
         });
@@ -1121,7 +1124,7 @@ describe("ramp api", () => {
 
         expect(response.status).toBe(200);
         await expect(response.json()).resolves.toStrictEqual({
-          quote: { buy: "1650.10", sell: "1607.89", buyRate: "1650.10", sellRate: "1607.89" },
+          quote: { buyRate: "1650.10", sellRate: "1607.89" },
           depositInfo: [],
         });
         expect(fetchSpy).toHaveBeenCalledExactlyOnceWith(
@@ -1213,8 +1216,8 @@ describe("ramp api", () => {
       it.each([
         [{}, { buyRate: "1.00", sellRate: "1.00" }],
         [{ direction: "onramp" as const }, { buyRate: "1.00", sellRate: "1.00" }],
-        [{ direction: "on" as const }, {}],
-      ])("returns quote and deposit info for bridge USD with ACH and WIRE with %o", async (direction, rates) => {
+        [{ direction: "on" as const }, { buy: "1.00", sell: "1.00" }],
+      ])("returns quote and deposit info for bridge USD with ACH and WIRE with %o", async (direction, quote) => {
         vi.spyOn(bridge, "getCustomer").mockResolvedValue(bridgeCustomer);
         vi.spyOn(bridge, "getDepositDetails").mockResolvedValue([
           {
@@ -1252,7 +1255,7 @@ describe("ramp api", () => {
         expect(response.status).toBe(200);
         expect(bridge.getCustomer).toHaveBeenCalledWith("bridge-customer-123");
         await expect(response.json()).resolves.toStrictEqual({
-          quote: { buy: "1.00", sell: "1.00", ...rates },
+          quote,
           depositInfo: [
             {
               network: "ACH",
@@ -1303,7 +1306,7 @@ describe("ramp api", () => {
 
         expect(response.status).toBe(200);
         await expect(response.json()).resolves.toStrictEqual({
-          quote: { buy: "0.92", sell: "0.93", buyRate: "0.92", sellRate: "0.93" },
+          quote: { buyRate: "0.92", sellRate: "0.93" },
           depositInfo: [
             {
               network: "SEPA",
@@ -1338,7 +1341,7 @@ describe("ramp api", () => {
 
         expect(response.status).toBe(200);
         await expect(response.json()).resolves.toStrictEqual({
-          quote: { buy: "17.20", sell: "17.30", buyRate: "17.20", sellRate: "17.30" },
+          quote: { buyRate: "17.20", sellRate: "17.30" },
           depositInfo: [
             {
               network: "SPEI",
@@ -1373,7 +1376,7 @@ describe("ramp api", () => {
 
         expect(response.status).toBe(200);
         await expect(response.json()).resolves.toStrictEqual({
-          quote: { buy: "5.10", sell: "5.20", buyRate: "5.10", sellRate: "5.20" },
+          quote: { buyRate: "5.10", sellRate: "5.20" },
           depositInfo: [
             {
               network: "PIX-BR",
@@ -1411,7 +1414,7 @@ describe("ramp api", () => {
 
         expect(response.status).toBe(200);
         await expect(response.json()).resolves.toStrictEqual({
-          quote: { buy: "0.79", sell: "0.80", buyRate: "0.79", sellRate: "0.80" },
+          quote: { buyRate: "0.79", sellRate: "0.80" },
           depositInfo: [
             {
               network: "FASTER_PAYMENTS",
@@ -1478,7 +1481,7 @@ describe("ramp api", () => {
 
         expect(response.status).toBe(200);
         await expect(response.json()).resolves.toStrictEqual({
-          quote: { buy: "1.0", sell: "1.0", buyRate: "1.0", sellRate: "1.0" },
+          quote: { buyRate: "1.0", sellRate: "1.0" },
           depositInfo: [
             {
               network: "SOLANA",
@@ -1511,7 +1514,7 @@ describe("ramp api", () => {
 
         expect(response.status).toBe(200);
         await expect(response.json()).resolves.toStrictEqual({
-          quote: { buy: "1.0", sell: "1.0", buyRate: "1.0", sellRate: "1.0" },
+          quote: { buyRate: "1.0", sellRate: "1.0" },
           depositInfo: [
             {
               network: "STELLAR",
@@ -1544,7 +1547,7 @@ describe("ramp api", () => {
 
         expect(response.status).toBe(200);
         await expect(response.json()).resolves.toStrictEqual({
-          quote: { buy: "1.0", sell: "1.0", buyRate: "1.0", sellRate: "1.0" },
+          quote: { buyRate: "1.0", sellRate: "1.0" },
           depositInfo: [
             {
               network: "BASE",
@@ -1764,8 +1767,8 @@ describe("ramp api", () => {
 
         it.each([
           ["offramp" as const, { buyRate: "1.00", sellRate: "1.00" }],
-          ["off" as const, {}],
-        ])("returns quote and deposit info for USD offramp with %s", async (direction, rates) => {
+          ["off" as const, { buy: "1.00", sell: "1.00" }],
+        ])("returns quote and deposit info for USD offramp with %s", async (direction, quote) => {
           vi.spyOn(bridge, "getCustomer").mockResolvedValue(bridgeCustomer);
           vi.spyOn(bridge, "getQuote").mockResolvedValue({ buy: "1.00", sell: "1.00" });
           vi.spyOn(bridge, "getOfframpDepositDetails").mockResolvedValue([
@@ -1794,7 +1797,7 @@ describe("ramp api", () => {
 
           expect(response.status).toBe(200);
           await expect(response.json()).resolves.toStrictEqual({
-            quote: { buy: "1.00", sell: "1.00", ...rates },
+            quote,
             depositInfo: [
               {
                 network: "OPTIMISM",

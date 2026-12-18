@@ -27,7 +27,6 @@ import {
   never,
   nonEmpty,
   object,
-  objectWithRest,
   optional,
   parse,
   picklist,
@@ -324,7 +323,7 @@ export default function route({
       describeRoute({
         summary: "Get ramp quote",
         description:
-          "Get the quote and the deposit details of `currency` in `provider` for the authenticated user. A currency the provider doesn't support returns `400` with `unsupported currency`. The `pay` quote is the same for every user, has no deposit details and needs no authentication. Without parameters, it returns the `pay` `buy` and `sell` prices and the minimum of every currency where pay is live, leaving out the ones without a quote, and an empty object when pay is live nowhere. When a quote failed, shared caches keep the answer for at most 10 seconds. It is at most 1 minute old, and shared caches keep it only for what is left of that minute. `min` is the smallest `amount`, in USDC, that the pay or offramp accepts.",
+          "Get the quote and the deposit details of `currency` in `provider` for the authenticated user. A currency the provider doesn't support returns `400` with `unsupported currency`. The `pay` quote is the same for every user, has no deposit details and needs no authentication. Without parameters, it returns the `pay` `buy` and `sell` prices and the minimum of every currency where pay is live, leaving out the ones without a quote, and an empty object when pay is live nowhere. When a quote failed, shared caches keep the answer for at most 10 seconds. It is at most 1 minute old, and shared caches keep it only for what is left of that minute. `min` is the smallest `amount`, in USDC, that the pay or offramp accepts. With `direction` `on` or `off`, `quote` has `buy` and `sell`; with any other `direction` or none, it has `buyRate` and `sellRate`.",
         tags: ["Ramp"],
         security: [{ credentialAuth: [] }, {}],
         responses: {
@@ -372,7 +371,7 @@ export default function route({
         "query",
         quoteQuery(["onramp", "on"], ["offramp", "off"]),
         validatorHook(),
-        quoteQuery(["on"], ["off"]),
+        quoteQuery(["on"], ["off"], true),
       ),
       async (c) => {
         const query = c.req.valid("query");
@@ -423,7 +422,7 @@ export default function route({
           );
           if (currency !== undefined) {
             return c.json(
-              { quote: withRates(quotes[0]?.[1]), depositInfo: [], min } satisfies InferOutput<typeof RampResponse>,
+              { quote: rates(quotes[0]?.[1]), depositInfo: [], min } satisfies InferOutput<typeof RampResponse>,
               200,
             );
           }
@@ -452,7 +451,14 @@ export default function route({
                   manteca.getMinimum(),
                 ]);
                 if (!quote) return c.json({ code: "no quote" }, 503);
-                return c.json({ quote, depositInfo: [], min } satisfies InferOutput<typeof OfframpQuoteResponse>, 200);
+                return c.json(
+                  {
+                    quote: query.direction === "off" ? quote : rates(quote),
+                    depositInfo: [],
+                    min,
+                  } satisfies InferOutput<typeof OfframpQuoteResponse>,
+                  200,
+                );
               } catch (error) {
                 if (error instanceof Error && error.message === "not supported currency") {
                   return c.json({ code: "unsupported currency" }, 400);
@@ -472,7 +478,7 @@ export default function route({
               );
               const quote = await manteca.getQuote(`USDC_${query.currency}`).catch(() => undefined);
               return c.json(
-                { quote: query.direction === "on" ? quote : withRates(quote satisfies QuoteResponse), depositInfo },
+                { quote: query.direction === "on" ? quote : rates(quote satisfies QuoteResponse), depositInfo },
                 200,
               );
             } catch (error) {
@@ -489,7 +495,7 @@ export default function route({
             if (!bridgeUser) return c.json({ code: "not started" }, 400);
             if (bridgeUser.status !== "active") return c.json({ code: "not approved" }, 400);
             const price = (await bridge.getQuote("USD", query.currency)) satisfies QuoteResponse;
-            const quote = query.direction === "on" || query.direction === "off" ? price : withRates(price);
+            const quote = query.direction === "on" || query.direction === "off" ? price : rates(price);
 
             if (query.direction === "offramp" || query.direction === "off") {
               if ("network" in query) {
@@ -2390,8 +2396,10 @@ async function getOrCreateInquiry(
 
 type QuoteResponse = undefined | { buy: string; sell: string };
 
-function withRates(quote: QuoteResponse) {
-  return quote && { ...quote, buyRate: quote.buy, sellRate: quote.sell };
+function rates(quote: NonNullable<QuoteResponse>): { buyRate: string; sellRate: string };
+function rates(quote: QuoteResponse): undefined | { buyRate: string; sellRate: string };
+function rates(quote: QuoteResponse) {
+  return quote && { buyRate: quote.buy, sellRate: quote.sell };
 }
 
 const PayHeaders = optional(
@@ -2501,18 +2509,21 @@ function compact(key: string) {
     : key;
 }
 
-function quoteQuery<const On extends PicklistOptions, const Off extends PicklistOptions>(on: On, off: Off) {
+function quoteQuery<const On extends PicklistOptions, const Off extends PicklistOptions>(
+  on: On,
+  off: Off,
+  documented = false,
+) {
+  const direction = documented ? picklist(on) : optional(picklist(on));
   return variant("provider", [
     object({
       currency: picklist(currencies),
-      direction: optional(picklist(on)),
+      direction,
       provider: literal("manteca"),
     }),
-    object({
-      currency: payCurrencies,
-      direction: literal("pay"),
-      provider: literal("manteca"),
-    }),
+    ...(documented
+      ? []
+      : [object({ currency: payCurrencies, direction: literal("pay"), provider: literal("manteca") })]),
     strictObject({ provider: optional(never()) }),
     object({
       currency: literal("ARS"),
@@ -2521,7 +2532,7 @@ function quoteQuery<const On extends PicklistOptions, const Off extends Picklist
     }),
     object({
       currency: picklist(fiatCurrencies),
-      direction: optional(picklist(on)),
+      direction,
       provider: literal("bridge"),
     }),
     object({
@@ -2561,13 +2572,13 @@ function quoteQuery<const On extends PicklistOptions, const Off extends Picklist
     }),
     object({
       currency: literal("USDT"),
-      direction: optional(picklist(on)),
+      direction,
       network: literal("TRON"),
       provider: literal("bridge"),
     }),
     object({
       currency: literal("USDC"),
-      direction: optional(picklist(on)),
+      direction,
       network: picklist([...evmNetworks, "SOLANA", "STELLAR"]),
       provider: literal("bridge"),
     }),
@@ -2637,7 +2648,7 @@ const BalancePending = object({ code: literal("balance pending"), amount: string
 const PayPending = object({ code: literal("payment pending"), userOpHash: Hash });
 
 const OfframpQuoteResponse = object({
-  quote: object({ buy: string(), sell: string() }),
+  quote: union([object({ buy: string(), sell: string() }), object({ buyRate: string(), sellRate: string() })]),
   depositInfo: tuple([]),
   min: optional(string()),
 });
@@ -2645,7 +2656,9 @@ const OfframpQuoteResponse = object({
 const PayQuotes = record(string(), object({ buy: string(), sell: string(), min: optional(string()) }));
 
 const RampResponse = object({
-  quote: optional(objectWithRest({ buy: string(), sell: string() }, string())),
+  quote: optional(
+    union([object({ buy: string(), sell: string() }), object({ buyRate: string(), sellRate: string() })]),
+  ),
   depositInfo: array(
     variant("network", [
       object({
