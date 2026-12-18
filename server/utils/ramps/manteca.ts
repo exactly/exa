@@ -822,23 +822,13 @@ export default function manteca(key: string, url: string) {
     }
 
     const document = await persona.getDocument(identityDocument.id_document_id.value);
-    const frontDocumentURL = document.attributes["front-photo"]?.url;
-    if (!frontDocumentURL) throw new Error("front document URL not found");
-    const backDocumentURL = document.attributes["back-photo"]?.url;
+    const front = document.attributes["front-photo"];
+    if (!front?.url) throw new Error("front document URL not found");
+    const back = document.attributes["back-photo"]?.url ? document.attributes["back-photo"] : front;
 
     const results = await Promise.allSettled([
-      uploadIdentityFile(
-        externalId,
-        "FRONT",
-        document.attributes["front-photo"]?.filename ?? "front-photo.jpg",
-        frontDocumentURL,
-      ),
-      uploadIdentityFile(
-        externalId,
-        "BACK",
-        document.attributes["back-photo"]?.filename ?? "back-photo.jpg",
-        backDocumentURL,
-      ),
+      uploadIdentityFile(externalId, "FRONT", front.filename, front.url),
+      uploadIdentityFile(externalId, "BACK", back.filename, back.url),
       acceptTermsAndConditions(externalId),
     ]);
 
@@ -1009,9 +999,8 @@ export default function manteca(key: string, url: string) {
     userAnyId: string,
     side: "BACK" | "FRONT",
     fileName: string,
-    documentURL?: null | string,
+    documentURL: string,
   ): Promise<void> {
-    if (!documentURL) return;
     await withRetry(
       async () => {
         const { url: presignedURL } = await request(

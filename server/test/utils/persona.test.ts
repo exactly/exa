@@ -1617,6 +1617,39 @@ describe("get document for manteca", () => {
     expect(result).toBeUndefined();
   });
 
+  it.each([
+    { front: "", back: "https://example.com/back.jpg" },
+    { front: "https://example.com/front.jpg", back: "" },
+  ])("returns undefined when id document has photo urls %o", async ({ front, back }) => {
+    fetchSpy.mockResolvedValueOnce(
+      Response.json(
+        {
+          data: {
+            id: "doc_123",
+            attributes: {
+              "front-photo": { filename: "front.jpg", url: front },
+              "back-photo": { filename: "back.jpg", url: back },
+              "selfie-photo": null,
+              "id-class": "id",
+            },
+          },
+        },
+        { status: 200 },
+      ),
+    );
+
+    const document = {
+      id_class: { value: "id" },
+      id_number: { value: "1234567890" },
+      id_issuing_country: { value: "AR" },
+      id_document_id: { value: "doc_id_123" },
+    };
+    const result = await persona.getDocumentForManteca([{ value: document }], "AR");
+
+    expect(result).toBeUndefined();
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
+
   it("returns latest document when multiple documents of same class exist and latest has both photos", async () => {
     fetchSpy.mockResolvedValueOnce(
       Response.json(

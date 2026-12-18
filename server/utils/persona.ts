@@ -357,7 +357,7 @@ export default function persona(key: string, url: string) {
       for (const document of classDocuments.toReversed()) {
         if (side === "front") return document.value;
         const { attributes } = await getDocument(document.value.id_document_id.value);
-        if (attributes["front-photo"] && attributes["back-photo"]) {
+        if (attributes["front-photo"]?.url && attributes["back-photo"]?.url) {
           return document.value;
         }
       }
