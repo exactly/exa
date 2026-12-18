@@ -34,6 +34,7 @@ describe("onesignal", () => {
         userId: "user",
         headings: { en: "heading" },
         contents: { en: "content" },
+        data: { userOpHash: "0x1" },
         idempotencyKey: "idempotency",
         ttl: 3600,
       }),
@@ -47,13 +48,14 @@ describe("onesignal", () => {
         include_aliases: { external_id: ["user"] },
         headings: { en: "heading" },
         contents: { en: "content" },
+        data: { userOpHash: "0x1" },
         idempotency_key: v5("idempotency", firstApp),
         ttl: 3600,
       }),
     );
   });
 
-  it("omits ttl when not set", async () => {
+  it("omits ttl and data when not set", async () => {
     const onesignal = createOnesignal(apps);
 
     await onesignal.sendPushNotification({
@@ -65,6 +67,7 @@ describe("onesignal", () => {
 
     expect(mocks.createNotification.mock.lastCall?.[0].idempotency_key).toBe(v5("idempotency", firstApp));
     expect(mocks.createNotification.mock.lastCall?.[0]).not.toHaveProperty("ttl");
+    expect(mocks.createNotification.mock.lastCall?.[0]).not.toHaveProperty("data");
   });
 
   it("stacks notifications without a topic", async () => {

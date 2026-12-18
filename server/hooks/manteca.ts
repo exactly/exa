@@ -94,7 +94,7 @@ import { tenant } from "../utils/segment";
 import ServiceError from "../utils/ServiceError";
 import validatorHook from "../utils/validatorHook";
 import verifySignature from "../utils/verifySignature";
-import { describe, getPayment, refunding, type Job } from "../workers/ramp/job";
+import { announce, describe, getPayment, refundedByMerchant, refunding, type Job } from "../workers/ramp/job";
 
 import type * as schema from "../database/schema";
 import type createOnesignal from "../utils/onesignal";
@@ -504,6 +504,7 @@ export default function hook({
           payload.data.status !== "CANCELLED"
             ? { id: payload.data.id, status: payload.data.status }
             : undefined;
+        let fetched: Parameters<typeof refundedByMerchant>[0];
         const sent = (
           synthetic
             ? Promise.resolve(synthetic)
@@ -524,22 +525,22 @@ export default function hook({
                       : Promise.resolve(known);
                   },
                   getSynthetic: (id) => {
-                    if (
+                    const known = reads.get(c)?.synthetic;
+                    return (
                       !prefix &&
                       payload.event === "SYNTHETIC_STATUS_UPDATE" &&
                       payload.data.status === "CANCELLED" &&
                       payFailure(payload.data.stages)
-                    ) {
-                      return Promise.resolve({
-                        id: payload.data.id,
-                        stages: payload.data.stages,
-                        status: payload.data.status,
-                      });
-                    }
-                    const known = reads.get(c)?.synthetic;
-                    return known === undefined || known === unavailable
-                      ? manteca.getSynthetic(id)
-                      : Promise.resolve(known);
+                        ? Promise.resolve({
+                            id: payload.data.id,
+                            details: payload.data.details,
+                            stages: payload.data.stages,
+                            status: payload.data.status,
+                          })
+                        : known === undefined || known === unavailable
+                          ? manteca.getSynthetic(id)
+                          : Promise.resolve(known)
+                    ).then((found) => (fetched = found));
                   },
                 },
                 () => Promise.resolve(job),
@@ -555,7 +556,20 @@ export default function hook({
                 },
               )
         ).then(
-          (payment) => payment && emit(redis, account, "pay", { data: { userOpHash: hash, ...payment } }),
+          (payment) => {
+            if (!payment) return;
+            emit(redis, account, "pay", { data: { userOpHash: hash, ...payment } });
+            if (
+              payload.event === "PAYMENT_REFUND" ||
+              (payload.event === "SYNTHETIC_STATUS_UPDATE" && refundedByMerchant(payload.data)) ||
+              (payment.status !== "EXPIRED" && refundedByMerchant(fetched))
+            ) {
+              return;
+            }
+            return announce(onesignal, account, hash, payment, job.data.payment)?.catch((error: unknown) =>
+              captureException(error, { level: "error" }),
+            );
+          },
           (error: unknown) => captureException(error, { level: "error" }),
         );
         const attributes = { "pay.code": code, "pay.userOpHash": userOpHash };
@@ -829,11 +843,7 @@ export default function hook({
           );
         }
         const steps = Object.values(phases ?? {});
-        if (
-          details.status === "CANCELLED" &&
-          !recipient?.refundedByRecipient &&
-          !steps.some(({ stageType, internalRefund }) => stageType === "REFUND" && internalRefund === false)
-        ) {
+        if (details.status === "CANCELLED" && !refundedByMerchant({ details: recipient, stages: phases })) {
           trackPayment(checks.get(c), details.externalId, (userId, properties) =>
             segment.track({
               userId,

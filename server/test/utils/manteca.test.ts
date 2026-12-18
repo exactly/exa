@@ -3364,7 +3364,7 @@ describe("manteca utils", () => {
     it("executes the lock with the external id", async () => {
       const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchResponse(body));
 
-      await expect(manteca.executePayment("lock-code", "0xabc")).resolves.toStrictEqual(synthetic);
+      await expect(manteca.executePayment("lock-code", "0xabc")).resolves.toStrictEqual({ ...synthetic, details: {} });
 
       expect(fetchSpy.mock.calls[0]?.[0]).toBe("https://manteca.test/crypto/v2/synthetics/qr-payment");
       expect(fetchSpy.mock.calls[0]?.[1]?.method).toBe("POST");
@@ -3387,6 +3387,7 @@ describe("manteca utils", () => {
 
       await expect(manteca.executePayment("lock-code", "0xabc")).resolves.toStrictEqual({
         ...synthetic,
+        details: {},
         status: "COMPLETED",
       });
 

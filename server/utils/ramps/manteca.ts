@@ -1689,6 +1689,9 @@ export const SyntheticResponse = object({
   externalId: optional(string()),
   status: SyntheticState,
   type: string(),
+  details: optional(
+    fallback(nullable(object({ refundedByRecipient: optional(fallback(nullable(boolean()), null)) })), null),
+  ),
   stages: optional(
     fallback(
       nullable(
@@ -1697,6 +1700,7 @@ export const SyntheticResponse = object({
           object({
             stageType: optional(fallback(nullable(string()), null)),
             errors: optional(fallback(nullable(array(string())), null)),
+            internalRefund: optional(fallback(nullable(boolean()), null)),
           }),
         ),
       ),

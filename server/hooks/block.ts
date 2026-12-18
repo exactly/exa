@@ -88,7 +88,7 @@ import {
 import revertFingerprint from "../utils/revertFingerprint";
 import validatorHook from "../utils/validatorHook";
 import createWallet from "../utils/wallet";
-import { checkDelay, describe, getPayment, summarize } from "../workers/ramp/job";
+import { announce, checkDelay, describe, getPayment, refundedByMerchant, summarize } from "../workers/ramp/job";
 
 import type * as schema from "../database/schema";
 import type createAlchemy from "../utils/alchemy";
@@ -471,15 +471,13 @@ export default function hook({
                             settlements && persona.getAccount(credential.id, "pay"),
                           ]);
                         }
-                        const currency = refundCurrency(
-                          sent,
-                          settlements,
+                        const summary =
                           lock?.status === "fulfilled"
                             ? lock.value
-                              ? summarize(lock.value)?.currency
-                              : await checks.getJob(args.userOpHash).then((job) => job?.data.payment?.currency)
-                            : undefined,
-                        );
+                              ? summarize(lock.value)
+                              : await checks.getJob(args.userOpHash).then((job) => job?.data.payment)
+                            : undefined;
+                        const currency = refundCurrency(sent, settlements, summary?.currency);
                         const refundable: readonly Address[] =
                           (currency ? settlements?.[entityOf(currency)] : undefined) ?? [];
                         const unresolved =
@@ -563,8 +561,12 @@ export default function hook({
                                 : Promise.resolve()
                           ).then(
                             (payment) => {
-                              if (payment)
-                                emit(redis, sender, "pay", { data: { userOpHash: args.userOpHash, ...payment } });
+                              if (!payment) return;
+                              emit(redis, sender, "pay", { data: { userOpHash: args.userOpHash, ...payment } });
+                              if (payment.status !== "EXPIRED" && refundedByMerchant(synthetic)) return;
+                              return announce(onesignal, sender, args.userOpHash, payment, summary)?.catch(
+                                (error: unknown) => captureException(error, { level: "error" }),
+                              );
                             },
                             (error: unknown) => captureException(error, { level: "error" }),
                           );

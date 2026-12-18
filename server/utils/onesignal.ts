@@ -16,11 +16,13 @@ export default function onesignal(apps: string) {
     userId,
     headings,
     contents,
+    data,
     idempotencyKey,
     topic,
     ttl,
   }: {
     contents: NonNullable<Notification["contents"]>;
+    data?: Notification["data"];
     headings: NonNullable<Notification["headings"]>;
     idempotencyKey: string;
     topic?: string;
@@ -40,6 +42,7 @@ export default function onesignal(apps: string) {
         notification.idempotency_key = v5(idempotencyKey, appId);
         notification.web_push_topic = appKey ?? randomUUID();
         if (appKey !== undefined) notification.collapse_id = appKey;
+        if (data !== undefined) notification.data = data;
         if (ttl !== undefined) notification.ttl = ttl;
         try {
           return await api.createNotification(notification);

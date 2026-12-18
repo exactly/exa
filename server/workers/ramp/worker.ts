@@ -17,7 +17,7 @@ import { formatUnits, isAddressEqual, parseUnits } from "viem";
 import chain from "@exactly/common/generated/chain";
 import { Address, Hash } from "@exactly/common/validation";
 
-import { attempts, getPayment, inWindow, name, summarize, type Job } from "./job";
+import { announce, attempts, getPayment, inWindow, name, refundedByMerchant, summarize, type Job } from "./job";
 import off, { missingOperation } from "./off";
 import t from "../../i18n";
 import { own } from "../../supervise";
@@ -62,6 +62,7 @@ export default function worker({
     const userOpHash = v.parse(v.pipe(v.string(), v.toLowerCase(), Hash), job.id);
     const { synthetic } = job.data;
     const read = reads.get(job);
+    let fetched: Awaited<ReturnType<typeof manteca.getSynthetic>> | undefined;
     const sent = (
       result === "completed" && synthetic
         ? Promise.resolve({ id: synthetic, status: "COMPLETED" as const })
@@ -70,7 +71,9 @@ export default function worker({
               ...manteca,
               getRefund: (id) => (read?.refund ? Promise.resolve(read.refund) : manteca.getRefund(id)),
               getSynthetic: (id) =>
-                read?.synthetic === undefined ? manteca.getSynthetic(id) : Promise.resolve(read.synthetic),
+                (read?.synthetic === undefined ? manteca.getSynthetic(id) : Promise.resolve(read.synthetic)).then(
+                  (found) => (fetched = found),
+                ),
             },
             () => Promise.resolve(job),
             {
@@ -82,7 +85,16 @@ export default function worker({
           )
     )
       .then(
-        (payment) => payment && emit(bullmq, job.data.account, "pay", { data: { userOpHash, ...payment } }),
+        (payment) => {
+          if (!payment) return;
+          emit(bullmq, job.data.account, "pay", { data: { userOpHash, ...payment } });
+          if (payment.status !== "EXPIRED" && result !== undefined && refundedByMerchant(fetched ?? read?.synthetic)) {
+            return;
+          }
+          return announce(onesignal, job.data.account, userOpHash, payment, job.data.payment)?.catch((error: unknown) =>
+            captureException(error, { level: "error" }),
+          );
+        },
         (error: unknown) => captureException(error, { level: "error" }),
       )
       .finally(() => publishing.delete(sent));
@@ -537,11 +549,7 @@ export default function worker({
   };
   const created = createWorker(options);
   const legacy = createWorker({ ...options, name: "pay" });
-  return own(
-    created,
-    () => legacy.close(),
-    () => Promise.allSettled(publishing),
-  );
+  return own(created, () => legacy.close().finally(() => Promise.allSettled(publishing)));
 }
 
 const stuck = 8 * 60 * 60_000;

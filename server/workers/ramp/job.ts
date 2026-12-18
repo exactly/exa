@@ -1,3 +1,4 @@
+import { v5 } from "uuid";
 import {
   array,
   digits,
@@ -15,8 +16,10 @@ import {
   type InferOutput,
 } from "valibot";
 
+import t, { f } from "../../i18n";
 import { payCountry, payCurrencies, payFailure, payFailures, syntheticStatuses } from "../../utils/ramps/manteca";
 
+import type createOnesignal from "../../utils/onesignal";
 import type createManteca from "../../utils/ramps/manteca";
 import type { PaymentLockResponse, SyntheticResponse, WithdrawResponse } from "../../utils/ramps/manteca";
 import type { Address, Hash } from "@exactly/common/validation";
@@ -81,6 +84,51 @@ export function describe(id: Hash, source: null | string, payment: Job["payment"
   };
 }
 
+export function announce(
+  onesignal: ReturnType<typeof createOnesignal>,
+  account: Address,
+  userOpHash: Hash,
+  payment: InferOutput<typeof Payment>,
+  summary: Job["payment"],
+) {
+  const merchant = summary?.merchant?.trim();
+  const amount = summary && f(summary.amount, summary.currency);
+  const push =
+    payment.status === "COMPLETED"
+      ? {
+          outcome: "completed",
+          headings: t("Payment completed"),
+          contents: amount
+            ? merchant
+              ? t("You paid {{amount}} to {{merchant}}", { amount, merchant })
+              : t("You paid {{amount}}", { amount })
+            : t("Your payment went through"),
+        }
+      : payment.status === "FAILED"
+        ? { outcome: "reverted", headings: t("The payment failed"), contents: t("Your funds stayed in your account.") }
+        : payment.status === "REFUNDING" && payment.reason !== undefined
+          ? {
+              outcome: "refunding",
+              headings: t("Refund in progress"),
+              contents: t("Your funds are on the way back to your account."),
+            }
+          : payment.status === "CANCELLED" || payment.status === "EXPIRED"
+            ? {
+                outcome: "stuck",
+                headings: t("The payment failed"),
+                contents: t("Contact support to recover your funds."),
+              }
+            : undefined;
+  if (!push) return;
+  return onesignal.sendPushNotification({
+    userId: account,
+    headings: push.headings,
+    contents: push.contents,
+    data: { userOpHash },
+    idempotencyKey: v5(`https://exact.ly/pay/${userOpHash}/${push.outcome}`, v5.URL),
+  });
+}
+
 export function refunding(check: BullJob<Job> | undefined) {
   const open = check && !check.finishedOn && inWindow(check.timestamp, check.data.timestamp);
   const amount =
@@ -118,6 +166,20 @@ const PayRejected = object({
     someItem(({ rejected }) => rejected !== undefined),
   ),
 });
+
+export function refundedByMerchant(
+  synthetic?: null | {
+    details?: null | { refundedByRecipient?: boolean | null };
+    stages?: null | Record<string, { internalRefund?: boolean | null; stageType?: null | string }>;
+  },
+) {
+  return (
+    !!synthetic?.details?.refundedByRecipient ||
+    Object.values(synthetic?.stages ?? {}).some(
+      ({ stageType, internalRefund }) => stageType === "REFUND" && internalRefund === false,
+    )
+  );
+}
 
 const refundStatus = { PENDING: "REFUNDING", EXECUTED: "REFUNDED", CANCELLED: "EXPIRED" } as const;
 

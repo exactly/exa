@@ -7565,6 +7565,39 @@ describe("pay", () => {
     expect(enqueue).not.toHaveBeenCalled();
     expectNotExecuted(spans(), "reverted", { "pay.code": undefined, "pay.userOpHash": userOpHash });
     expect(core.captureException).not.toHaveBeenCalled();
+    await vi.waitFor(() =>
+      expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith({
+        userId: payer,
+        headings: t("The payment failed"),
+        contents: t("Your funds stayed in your account."),
+        data: { userOpHash },
+        idempotencyKey: v5(`https://exact.ly/pay/${userOpHash}/reverted`, v5.URL),
+      }),
+    );
+  });
+
+  it("reports the failed push of a failed user operation", async () => {
+    vi.spyOn(publicClient, "getTransactionReceipt").mockResolvedValueOnce(
+      transactionReceipt(hash, [
+        receiptLog({ receiver: settlement, owner: payer }),
+        operationLog({ sender: payer, nonce, success: false }),
+      ]),
+    );
+    vi.spyOn(manteca, "getSettlements").mockResolvedValue({ WALLET_ARG: [settlement] });
+    const error = new Error("onesignal down");
+    sendPushNotificationMock.mockRejectedValueOnce(error);
+    const events = await listen(payer);
+
+    const response = await appClient.index.$post(withLogs([payment]));
+
+    expect(response.status).toBe(200);
+    await vi.waitFor(() =>
+      expect(events).toHaveBeenCalledExactlyOnceWith("pay", {
+        userOpHash: padHex("0x4337", { size: 32 }),
+        status: "FAILED",
+      }),
+    );
+    await vi.waitFor(() => expect(captureException).toHaveBeenCalledExactlyOnceWith(error, { level: "error" }));
   });
 
   it("ignores a payment whose lock expired after the execute", async () => {
@@ -7578,6 +7611,91 @@ describe("pay", () => {
     expect(response.status).toBe(200);
     expect(getSynthetic).toHaveBeenCalledExactlyOnceWith(userOpHash);
     expect(executePayment).not.toHaveBeenCalled();
+    expect(core.captureException).not.toHaveBeenCalled();
+  });
+
+  it("pushes nothing for a cancelled pay the merchant refunded", async () => {
+    await pay.enqueue(
+      { account: payer, code, expireAt: null, payment: summary, timestamp, withdraws: [] },
+      userOpHash,
+      900_000,
+    );
+    vi.spyOn(manteca, "getSettlements").mockResolvedValue({ WALLET_ARG: [settlement] });
+    vi.spyOn(manteca, "getPaymentLock").mockResolvedValueOnce(null);
+    vi.spyOn(manteca, "getSynthetic").mockResolvedValue({
+      ...synthetic,
+      status: "CANCELLED",
+      details: { refundedByRecipient: true },
+      stages: { "1": { stageType: "WITHDRAW", errors: ["P4: Payment blocked by receiver"] } },
+    });
+    const events = await listen(payer);
+
+    const response = await appClient.index.$post(withLogs([payment]));
+
+    expect(response.status).toBe(200);
+    await vi.waitFor(() =>
+      expect(events).toHaveBeenCalledExactlyOnceWith("pay", { userOpHash, status: "REFUNDING", reason: "P4" }),
+    );
+    expect(sendPushNotificationMock).not.toHaveBeenCalled();
+    expect(core.captureException).not.toHaveBeenCalled();
+  });
+
+  it("pushes the cancelled refund of a pay the merchant refunded", async () => {
+    await pay.enqueue(
+      { account: payer, code, expireAt: null, payment: summary, timestamp, withdraws: [] },
+      userOpHash,
+      900_000,
+    );
+    vi.spyOn(manteca, "getSettlements").mockResolvedValue({ WALLET_ARG: [settlement] });
+    vi.spyOn(manteca, "getPaymentLock").mockResolvedValueOnce(null);
+    vi.spyOn(manteca, "getSynthetic").mockResolvedValue({
+      ...synthetic,
+      status: "CANCELLED",
+      details: { refundedByRecipient: true },
+      stages: { "1": { stageType: "WITHDRAW", errors: ["P4: Payment blocked by receiver"] } },
+    });
+    vi.spyOn(manteca, "getRefund").mockResolvedValue({ status: "CANCELLED" } as never);
+    const events = await listen(payer);
+
+    const response = await appClient.index.$post(withLogs([payment]));
+
+    expect(response.status).toBe(200);
+    await vi.waitFor(() =>
+      expect(events).toHaveBeenCalledExactlyOnceWith("pay", { userOpHash, status: "EXPIRED", reason: "P4" }),
+    );
+    expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith({
+      userId: payer,
+      headings: t("The payment failed"),
+      contents: t("Contact support to recover your funds."),
+      data: { userOpHash },
+      idempotencyKey: v5(`https://exact.ly/pay/${userOpHash}/stuck`, v5.URL),
+    });
+  });
+
+  it("pushes the saved payment of a completed pay whose lock expired", async () => {
+    await pay.enqueue(
+      { account: payer, code, expireAt: null, payment: summary, timestamp, withdraws: [] },
+      userOpHash,
+      900_000,
+    );
+    vi.spyOn(manteca, "getSettlements").mockResolvedValue({ WALLET_ARG: [settlement] });
+    vi.spyOn(manteca, "getPaymentLock").mockResolvedValueOnce(null);
+    vi.spyOn(manteca, "getSynthetic").mockResolvedValue({ ...synthetic, status: "COMPLETED" });
+    sendPushNotificationMock.mockResolvedValue({});
+
+    const response = await appClient.index.$post(withLogs([payment]));
+
+    expect(response.status).toBe(200);
+    expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith({
+      userId: payer,
+      headings: t("Payment completed"),
+      contents: t("You paid {{amount}} to {{merchant}}", {
+        amount: f(summary.amount, summary.currency),
+        merchant: summary.merchant,
+      }),
+      data: { userOpHash },
+      idempotencyKey: v5(`https://exact.ly/pay/${userOpHash}/completed`, v5.URL),
+    });
     expect(core.captureException).not.toHaveBeenCalled();
   });
 
@@ -9184,6 +9302,39 @@ describe("pay", () => {
       });
     });
 
+    it("pushes the given up refund of a pay the merchant refunded", async () => {
+      const blocked = new ServiceError("Manteca", 409, "operation blocked");
+      vi.spyOn(manteca, "getPaymentLock").mockResolvedValue(null);
+      vi.spyOn(manteca, "getSynthetic").mockResolvedValue({
+        ...synthetic,
+        status: "CANCELLED",
+        details: { refundedByRecipient: true },
+        stages: { "1": { stageType: "WITHDRAW", errors: ["P4: Payment blocked by receiver"] } },
+      });
+      vi.spyOn(manteca, "refundPayment").mockRejectedValue(blocked);
+      const publish = vi.spyOn(bullmq, "publish");
+
+      await appClient.index.$post(withLogs([payment]));
+      await bullmq.hset(checks.toKey(opHash), "atm", attempts - 1);
+
+      await expect(run()).rejects.toThrow(blocked.message);
+      await vi.waitFor(() =>
+        expect(publish).toHaveBeenCalledWith(
+          "pay",
+          payEvent(payer, { userOpHash: opHash, status: "REFUNDING", reason: "P4" }),
+        ),
+      );
+      await vi.waitFor(() =>
+        expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith({
+          userId: payer,
+          headings: t("Refund in progress"),
+          contents: t("Your funds are on the way back to your account."),
+          data: { userOpHash: opHash },
+          idempotencyKey: v5(`https://exact.ly/pay/${opHash}/refunding`, v5.URL),
+        }),
+      );
+    });
+
     it("tops up the principal account once across checks without funds", async () => {
       vi.spyOn(manteca, "getPaymentLock").mockResolvedValue(null);
       vi.spyOn(manteca, "getSynthetic").mockResolvedValue(null);
@@ -10040,6 +10191,15 @@ describe("pay", () => {
         level: "warning",
         contexts: { refund: { account: payer, userOpHash: opHash } },
       });
+      await vi.waitFor(() =>
+        expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith({
+          userId: payer,
+          headings: t("The payment failed"),
+          contents: t("Your funds stayed in your account."),
+          data: { userOpHash: opHash },
+          idempotencyKey: v5(`https://exact.ly/pay/${opHash}/reverted`, v5.URL),
+        }),
+      );
     });
 
     it.each([
@@ -10176,6 +10336,112 @@ describe("pay", () => {
       });
       await vi.waitFor(() => expect(getSynthetic.mock.calls).toStrictEqual([[opHash], [opHash]]));
       expect(refundPayment).not.toHaveBeenCalled();
+      expect(captureException).not.toHaveBeenCalled();
+      await vi.waitFor(() =>
+        expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith({
+          userId: payer,
+          headings: t("Payment completed"),
+          contents: t("Your payment went through"),
+          data: { userOpHash: opHash },
+          idempotencyKey: v5(`https://exact.ly/pay/${opHash}/completed`, v5.URL),
+        }),
+      );
+    });
+
+    it("publishes a completed pay when its push fails", async () => {
+      vi.spyOn(manteca, "getPaymentLock").mockResolvedValue(null);
+      vi.spyOn(manteca, "getSynthetic").mockResolvedValue({ ...synthetic, status: "COMPLETED" });
+      const error = new Error("onesignal down");
+      sendPushNotificationMock.mockRejectedValueOnce(error);
+      const publish = vi.spyOn(bullmq, "publish");
+      await pay.enqueue({ account: payer, code: recorded, expireAt: null, timestamp, withdraws: [] }, opHash, 900_000);
+      await run();
+
+      await vi.waitFor(() =>
+        expect(publish).toHaveBeenCalledExactlyOnceWith(
+          "pay",
+          payEvent(payer, { userOpHash: opHash, id: synthetic.id, status: "COMPLETED" }),
+        ),
+      );
+      await vi.waitFor(() => expect(captureException).toHaveBeenCalledExactlyOnceWith(error, { level: "error" }));
+    });
+
+    it("publishes a cancelled pay the merchant refunded without a push", async () => {
+      vi.spyOn(manteca, "getPaymentLock").mockResolvedValue(null);
+      vi.spyOn(manteca, "getSynthetic").mockResolvedValue({
+        ...synthetic,
+        status: "CANCELLED",
+        stages: {
+          "1": { stageType: "WITHDRAW", errors: ["P4: Payment blocked by receiver"] },
+          "2": { stageType: "REFUND", internalRefund: false },
+        },
+      });
+      const publish = vi.spyOn(bullmq, "publish");
+      await pay.enqueue({ account: payer, code: recorded, expireAt: null, timestamp, withdraws: [] }, opHash, 900_000);
+      mockOperation({ success: true, logs: [] });
+      await run();
+
+      await vi.waitFor(() =>
+        expect(publish).toHaveBeenCalledExactlyOnceWith(
+          "pay",
+          payEvent(payer, { userOpHash: opHash, status: "REFUNDING", reason: "P4" }),
+        ),
+      );
+      expect(sendPushNotificationMock).not.toHaveBeenCalled();
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("pushes the cancelled refund of a pay the merchant refunded", async () => {
+      vi.spyOn(manteca, "getPaymentLock").mockResolvedValue(null);
+      vi.spyOn(manteca, "getSynthetic").mockResolvedValue({
+        ...synthetic,
+        status: "CANCELLED",
+        stages: {
+          "1": { stageType: "WITHDRAW", errors: ["P4: Payment blocked by receiver"] },
+          "2": { stageType: "REFUND", internalRefund: false },
+        },
+      });
+      vi.spyOn(manteca, "getRefund").mockResolvedValue({ status: "CANCELLED" } as never);
+      const publish = vi.spyOn(bullmq, "publish");
+      await pay.enqueue({ account: payer, code: recorded, expireAt: null, timestamp, withdraws: [] }, opHash, 900_000);
+      mockOperation({ success: true, logs: [] });
+      await run();
+
+      await vi.waitFor(() =>
+        expect(publish).toHaveBeenCalledExactlyOnceWith(
+          "pay",
+          payEvent(payer, { userOpHash: opHash, status: "EXPIRED", reason: "P4" }),
+        ),
+      );
+      await vi.waitFor(() =>
+        expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith({
+          userId: payer,
+          headings: t("The payment failed"),
+          contents: t("Contact support to recover your funds."),
+          data: { userOpHash: opHash },
+          idempotencyKey: v5(`https://exact.ly/pay/${opHash}/stuck`, v5.URL),
+        }),
+      );
+    });
+
+    it("publishes a completed pay the merchant refunded without a push", async () => {
+      vi.spyOn(manteca, "getPaymentLock").mockResolvedValue(null);
+      vi.spyOn(manteca, "getSynthetic").mockResolvedValue({
+        ...synthetic,
+        status: "COMPLETED",
+        details: { refundedByRecipient: true },
+      });
+      const publish = vi.spyOn(bullmq, "publish");
+      await pay.enqueue({ account: payer, code: recorded, expireAt: null, timestamp, withdraws: [] }, opHash, 900_000);
+      await run();
+
+      await vi.waitFor(() =>
+        expect(publish).toHaveBeenCalledExactlyOnceWith(
+          "pay",
+          payEvent(payer, { userOpHash: opHash, id: synthetic.id, status: "COMPLETED" }),
+        ),
+      );
+      expect(sendPushNotificationMock).not.toHaveBeenCalled();
       expect(captureException).not.toHaveBeenCalled();
     });
 
