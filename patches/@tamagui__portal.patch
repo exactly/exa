@@ -1,0 +1,39 @@
+diff --git a/dist/cjs/Portal.native.cjs b/dist/cjs/Portal.native.cjs
+index 843859c..0d4bf71 100644
+--- a/dist/cjs/Portal.native.cjs
++++ b/dist/cjs/Portal.native.cjs
+@@ -44,7 +44,7 @@ var Portal = function Portal2(propsIn) {
+ 		children
+ 	});
+ 	var portalState = (0, import_native.getPortal)().state;
+-	if (portalState.type === "teleport") {
++	if (portalState.type === "teleport" && !passThrough) {
+ 		return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_native.NativePortal, {
+ 			hostName: "root",
+ 			children: contents
+diff --git a/dist/cjs/Portal.native.js b/dist/cjs/Portal.native.js
+index 806606d..038a245 100644
+--- a/dist/cjs/Portal.native.js
++++ b/dist/cjs/Portal.native.js
+@@ -44,7 +44,7 @@ var Portal = function Portal2(propsIn) {
+ 		children
+ 	});
+ 	var portalState = (0, import_native.getPortal)().state;
+-	if (portalState.type === "teleport") {
++	if (portalState.type === "teleport" && !passThrough) {
+ 		return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_native.NativePortal, {
+ 			hostName: "root",
+ 			children: contents
+diff --git a/dist/esm/Portal.native.js b/dist/esm/Portal.native.js
+index 47bc173..f33498c 100644
+--- a/dist/esm/Portal.native.js
++++ b/dist/esm/Portal.native.js
+@@ -20,7 +20,7 @@ var Portal = function Portal2(propsIn) {
+ 		children
+ 	});
+ 	var portalState = getPortal().state;
+-	if (portalState.type === "teleport") {
++	if (portalState.type === "teleport" && !passThrough) {
+ 		return /* @__PURE__ */ jsx(NativePortal, {
+ 			hostName: "root",
+ 			children: contents
