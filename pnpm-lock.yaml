@@ -347,6 +347,7 @@ patchedDependencies:
   '@lifi/sdk': ee16233f297d9a6c8a8320b5dc2b4bf47b7be8b481d79e3d54108cd77775b45b
   '@pimlico/alto': d35b5e3bbd38e85c4061af41c6ffc1d3e075e7404e0dc9c4c08543af3c40c276
   '@segment/sovran-react-native@1.1.5': 18632a13151255d5a55f56cca1c46d6eb0a11b0e4ec2df1bb1d6f1f2fcd46135
+  '@tamagui/portal': 0e456d04426bced8a991f9c0dcc6989838f1ab8400cb3bee6a567a3526d1b252
   '@tamagui/react-native-use-responder-events': 6ba209c5d500645832beb1f19cdf694fd16426f49ccd820d823b4214e9dd26fc
   '@tamagui/sheet': 68570089142723e7198261d952aa0e2a805535a734f3b1abfa1df9adc200032d
   '@tamagui/web': f64e3ee48a62db577d3e3b83cef581ab57ebea8c47b6ef29b410ee90341beaa0
@@ -23145,7 +23146,7 @@ snapshots:
       '@tamagui/constants': 3.2.0(react@19.3.0)
       '@tamagui/core': 3.2.0(aa06e24648c4f7386067682fd075eab2)
       '@tamagui/helpers': 3.2.0(react@19.3.0)
-      '@tamagui/portal': 3.2.0(aa06e24648c4f7386067682fd075eab2)
+      '@tamagui/portal': 3.2.0(patch_hash=0e456d04426bced8a991f9c0dcc6989838f1ab8400cb3bee6a567a3526d1b252)(aa06e24648c4f7386067682fd075eab2)
       '@tamagui/z-index-stack': 3.2.0(react@19.3.0)
       react: 19.3.0
     transitivePeerDependencies:
@@ -23174,7 +23175,7 @@ snapshots:
       '@tamagui/focus-scope': 3.2.0(aa06e24648c4f7386067682fd075eab2)
       '@tamagui/helpers': 3.2.0(react@19.3.0)
       '@tamagui/polyfill-dev': 3.2.0
-      '@tamagui/portal': 3.2.0(aa06e24648c4f7386067682fd075eab2)
+      '@tamagui/portal': 3.2.0(patch_hash=0e456d04426bced8a991f9c0dcc6989838f1ab8400cb3bee6a567a3526d1b252)(aa06e24648c4f7386067682fd075eab2)
       '@tamagui/remove-scroll': 3.2.0(react@19.3.0)
       '@tamagui/stacks': 3.2.0(aa06e24648c4f7386067682fd075eab2)
       '@tamagui/text': 3.2.0(aa06e24648c4f7386067682fd075eab2)
@@ -23628,7 +23629,7 @@ snapshots:
       '@tamagui/native': 3.2.0(61b242129cf668e17591ba74d34d60a9)
       '@tamagui/popover': 3.2.0(aa06e24648c4f7386067682fd075eab2)
       '@tamagui/popper': 3.2.0(aa06e24648c4f7386067682fd075eab2)
-      '@tamagui/portal': 3.2.0(aa06e24648c4f7386067682fd075eab2)
+      '@tamagui/portal': 3.2.0(patch_hash=0e456d04426bced8a991f9c0dcc6989838f1ab8400cb3bee6a567a3526d1b252)(aa06e24648c4f7386067682fd075eab2)
       '@tamagui/react-native-types': 3.2.0(react@19.3.0)
       '@tamagui/remove-scroll': 3.2.0(react@19.3.0)
       '@tamagui/roving-focus': 3.2.0(aa06e24648c4f7386067682fd075eab2)
@@ -23667,7 +23668,7 @@ snapshots:
       '@tamagui/focus-scope': 3.2.0(aa06e24648c4f7386067682fd075eab2)
       '@tamagui/helpers': 3.2.0(react@19.3.0)
       '@tamagui/polyfill-dev': 3.2.0
-      '@tamagui/portal': 3.2.0(aa06e24648c4f7386067682fd075eab2)
+      '@tamagui/portal': 3.2.0(patch_hash=0e456d04426bced8a991f9c0dcc6989838f1ab8400cb3bee6a567a3526d1b252)(aa06e24648c4f7386067682fd075eab2)
       '@tamagui/remove-scroll': 3.2.0(react@19.3.0)
       '@tamagui/sheet': 3.2.0(patch_hash=68570089142723e7198261d952aa0e2a805535a734f3b1abfa1df9adc200032d)(aa06e24648c4f7386067682fd075eab2)
       '@tamagui/stacks': 3.2.0(aa06e24648c4f7386067682fd075eab2)
@@ -24171,7 +24172,7 @@ snapshots:
       '@tamagui/helpers': 3.2.0(react@19.3.0)
       '@tamagui/polyfill-dev': 3.2.0
       '@tamagui/popper': 3.2.0(aa06e24648c4f7386067682fd075eab2)
-      '@tamagui/portal': 3.2.0(aa06e24648c4f7386067682fd075eab2)
+      '@tamagui/portal': 3.2.0(patch_hash=0e456d04426bced8a991f9c0dcc6989838f1ab8400cb3bee6a567a3526d1b252)(aa06e24648c4f7386067682fd075eab2)
       '@tamagui/remove-scroll': 3.2.0(react@19.3.0)
       '@tamagui/scroll-view': 3.2.0(aa06e24648c4f7386067682fd075eab2)
       '@tamagui/sheet': 3.2.0(patch_hash=68570089142723e7198261d952aa0e2a805535a734f3b1abfa1df9adc200032d)(aa06e24648c4f7386067682fd075eab2)
@@ -24217,7 +24218,7 @@ snapshots:
       - react-native-worklets-core
       - zeego
 
-  '@tamagui/portal@3.2.0(aa06e24648c4f7386067682fd075eab2)':
+  '@tamagui/portal@3.2.0(patch_hash=0e456d04426bced8a991f9c0dcc6989838f1ab8400cb3bee6a567a3526d1b252)(aa06e24648c4f7386067682fd075eab2)':
     dependencies:
       '@tamagui/constants': 3.2.0(react@19.3.0)
       '@tamagui/core': 3.2.0(aa06e24648c4f7386067682fd075eab2)
@@ -24468,7 +24469,7 @@ snapshots:
       '@tamagui/helpers': 3.2.0(react@19.3.0)
       '@tamagui/list-item': 3.2.0(aa06e24648c4f7386067682fd075eab2)
       '@tamagui/native': 3.2.0(61b242129cf668e17591ba74d34d60a9)
-      '@tamagui/portal': 3.2.0(aa06e24648c4f7386067682fd075eab2)
+      '@tamagui/portal': 3.2.0(patch_hash=0e456d04426bced8a991f9c0dcc6989838f1ab8400cb3bee6a567a3526d1b252)(aa06e24648c4f7386067682fd075eab2)
       '@tamagui/remove-scroll': 3.2.0(react@19.3.0)
       '@tamagui/separator': 3.2.0(aa06e24648c4f7386067682fd075eab2)
       '@tamagui/sheet': 3.2.0(patch_hash=68570089142723e7198261d952aa0e2a805535a734f3b1abfa1df9adc200032d)(aa06e24648c4f7386067682fd075eab2)
@@ -24543,7 +24544,7 @@ snapshots:
       '@tamagui/focus-scope': 3.2.0(aa06e24648c4f7386067682fd075eab2)
       '@tamagui/helpers': 3.2.0(react@19.3.0)
       '@tamagui/native': 3.2.0(61b242129cf668e17591ba74d34d60a9)
-      '@tamagui/portal': 3.2.0(aa06e24648c4f7386067682fd075eab2)
+      '@tamagui/portal': 3.2.0(patch_hash=0e456d04426bced8a991f9c0dcc6989838f1ab8400cb3bee6a567a3526d1b252)(aa06e24648c4f7386067682fd075eab2)
       '@tamagui/react-native-pan-responder': 3.2.0(react@19.3.0)
       '@tamagui/react-native-types': 3.2.0(react@19.3.0)
       '@tamagui/react-native-use-responder-events': 3.2.0(patch_hash=6ba209c5d500645832beb1f19cdf694fd16426f49ccd820d823b4214e9dd26fc)(react@19.3.0)
@@ -24892,7 +24893,7 @@ snapshots:
       '@tamagui/helpers': 3.2.0(react@19.3.0)
       '@tamagui/native': 3.2.0(61b242129cf668e17591ba74d34d60a9)
       '@tamagui/polyfill-dev': 3.2.0
-      '@tamagui/portal': 3.2.0(aa06e24648c4f7386067682fd075eab2)
+      '@tamagui/portal': 3.2.0(patch_hash=0e456d04426bced8a991f9c0dcc6989838f1ab8400cb3bee6a567a3526d1b252)(aa06e24648c4f7386067682fd075eab2)
       '@tamagui/stacks': 3.2.0(aa06e24648c4f7386067682fd075eab2)
       '@tamagui/start-transition': 3.2.0(react@19.3.0)
       '@tamagui/text': 3.2.0(aa06e24648c4f7386067682fd075eab2)
@@ -25008,7 +25009,7 @@ snapshots:
       '@tamagui/menu': 3.2.0(aa06e24648c4f7386067682fd075eab2)
       '@tamagui/popover': 3.2.0(aa06e24648c4f7386067682fd075eab2)
       '@tamagui/popper': 3.2.0(aa06e24648c4f7386067682fd075eab2)
-      '@tamagui/portal': 3.2.0(aa06e24648c4f7386067682fd075eab2)
+      '@tamagui/portal': 3.2.0(patch_hash=0e456d04426bced8a991f9c0dcc6989838f1ab8400cb3bee6a567a3526d1b252)(aa06e24648c4f7386067682fd075eab2)
       '@tamagui/progress': 3.2.0(aa06e24648c4f7386067682fd075eab2)
       '@tamagui/radio-group': 3.2.0(aa06e24648c4f7386067682fd075eab2)
       '@tamagui/react-native-media-driver': 3.2.0(aa06e24648c4f7386067682fd075eab2)
@@ -34032,7 +34033,7 @@ snapshots:
       '@tamagui/polyfill-dev': 3.2.0
       '@tamagui/popover': 3.2.0(aa06e24648c4f7386067682fd075eab2)
       '@tamagui/popper': 3.2.0(aa06e24648c4f7386067682fd075eab2)
-      '@tamagui/portal': 3.2.0(aa06e24648c4f7386067682fd075eab2)
+      '@tamagui/portal': 3.2.0(patch_hash=0e456d04426bced8a991f9c0dcc6989838f1ab8400cb3bee6a567a3526d1b252)(aa06e24648c4f7386067682fd075eab2)
       '@tamagui/progress': 3.2.0(aa06e24648c4f7386067682fd075eab2)
       '@tamagui/radio-group': 3.2.0(aa06e24648c4f7386067682fd075eab2)
       '@tamagui/react-native-media-driver': 3.2.0(aa06e24648c4f7386067682fd075eab2)
