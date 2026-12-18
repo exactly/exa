@@ -94,7 +94,12 @@ const config = {
     {
       name: "RequestBody",
       processEvent: (event) => {
-        if (event.request && event.sdkProcessingMetadata?.ignoreRequestBody) delete event.request.data;
+        if (!event.request) return event;
+        if (event.sdkProcessingMetadata?.ignoreRequestBody) delete event.request.data;
+        if (event.request.url) event.request.url = clean(event.request.url);
+        if (typeof event.request.query_string === "string") {
+          event.request.query_string = clean(event.request.query_string);
+        }
         return event;
       },
     },
@@ -222,7 +227,8 @@ function scrub(data) {
 function clean(value) {
   return value
     .replaceAll(/(email=)[^&#]*/g, "$1[Filtered]")
-    .replaceAll(/(withdraw-destination\/)[^/?#]*/g, "$1[Filtered]");
+    .replaceAll(/(withdraw-destination\/)[^/?#]*/g, "$1[Filtered]")
+    .replaceAll(/((?:^|[?&])(?:k|%6b)(?:e|%65)(?:y|%79)=)[^&#]*/gi, "$1[Filtered]");
 }
 
 /**
