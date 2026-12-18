@@ -61,7 +61,7 @@ export function wrapSignature(ownerIndex: number, signature: Hex) {
 export function placeholderSignature(origin: string, members = "") {
   return webauthnSignature({
     authenticatorData: "0x49960de5880e8c687434170f6476605b8fe4aeb9a28632c7995cf3ba831d97630500000000",
-    clientDataJSON: `{"type":"webauthn.get","challenge":"${CHALLENGE}","origin":"${origin}"${members}}`,
+    clientDataJSON: `{"type":"webauthn.get","challenge":"${"A".repeat(43)}","origin":"${origin}"${members}}`,
     typeIndex: 1n,
     challengeIndex: 23n,
     r: maxUint256,
@@ -69,10 +69,9 @@ export function placeholderSignature(origin: string, members = "") {
   });
 }
 
-const CHALLENGE = "A".repeat(43);
-const EXTRA_KEY =
-  ',"other_keys_can_be_added_here":"do not compare clientDataJSON against a template. See https://goo.gl/yabPex"';
-
 export const LONGEST_ORIGIN = `android:apk-key-hash:${"A".repeat(43)}`;
 export const SPONSOR_SIGNATURE = placeholderSignature("https://exactly.app");
-export const LONGEST_SIGNATURE = placeholderSignature(LONGEST_ORIGIN, `,"crossOrigin":false${EXTRA_KEY}`);
+export const LONGEST_SIGNATURE = placeholderSignature(
+  LONGEST_ORIGIN,
+  `,"crossOrigin":false,"other_keys_can_be_added_here":"do not compare clientDataJSON against a template. See https://goo.gl/yabPex"`,
+);
