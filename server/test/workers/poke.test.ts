@@ -711,7 +711,26 @@ describe("poke worker", () => {
     await jobFinished({ ...request, assets: [eth, weth], origin: "activity" });
 
     expect(updateData.mock.calls.filter(([data]) => (data as Poke).account === account)).toStrictEqual([
-      [{ ...request, assets: [], origin: "activity", poked: [eth], sentryTrace: expect.any(String) as string }],
+      [
+        {
+          ...request,
+          assets: [],
+          credit: true,
+          origin: "activity",
+          poked: [eth],
+          sentryTrace: expect.any(String) as string,
+        },
+      ],
+      [
+        {
+          ...request,
+          assets: [],
+          credit: undefined,
+          origin: "activity",
+          poked: [eth],
+          sentryTrace: expect.any(String) as string,
+        },
+      ],
     ]);
     expect(await getWETHMarket(account)).toMatchObject({
       deposited: ethDeposit + wethDeposit,
@@ -781,9 +800,13 @@ describe("poke worker", () => {
     expect(await getWETHMarket(account)).toMatchObject({ deposited: deposit, isCollateral: true });
   });
 
-  it("drops credit when it cannot be queued", async () => {
+  it.each([
+    { origin: "activity" as const, assets: [eth] },
+    { origin: "allow" as const, assets: undefined },
+  ])("queues credit again when it cannot be queued after an $origin poke", async ({ origin, assets }) => {
     const deposit = parseEther("5");
     const { add } = Queue.prototype; // eslint-disable-line @typescript-eslint/unbound-method
+    let unavailable = true;
     await anvilClient.setBalance({ address: account, value: deposit });
     const spy = vi.spyOn(Queue.prototype, "add").mockImplementation(function (
       this: Queue,
@@ -791,22 +814,152 @@ describe("poke worker", () => {
       data: unknown,
       options?: JobsOptions,
     ) {
-      if (jobName === "credit" && (data as { account?: string }).account === account) {
+      if (unavailable && jobName === "credit" && (data as { account?: string }).account === account) {
+        unavailable = false;
         return Promise.reject(new Error("credit unavailable"));
       }
       return add.call(this, jobName, data, options);
     });
 
     const job = await jobFinished(
-      { ...request, assets: [eth], origin: "activity" },
+      { ...request, assets, origin },
       { attempts: 2, backoff: { type: "fixed", delay: 1 } },
     );
 
     expect(await getWETHMarket(account)).toMatchObject({ deposited: deposit, isCollateral: true });
     expect(credits(spy)).toStrictEqual([
       ["credit", expect.objectContaining({ account }), { jobId: `poke-${job.id}-1` }],
+      ["credit", expect.objectContaining({ account }), { jobId: `poke-${job.id}-2` }],
     ]);
     expect(captures()).toStrictEqual([]);
+  });
+
+  it("queues credit once when activity retries poke nothing", async () => {
+    await mint(token, account, parseEther("2"));
+    const add = vi.spyOn(Queue.prototype, "add");
+
+    await expect(
+      jobFinished(
+        { ...request, assets: [token, token2], origin: "activity" },
+        { attempts: 2, backoff: { type: "fixed", delay: 1 } },
+      ),
+    ).rejects.toThrow("NoBalance()");
+
+    const id = `${request.chainId}-${account}-${token}-${token2}`;
+    expect(credits(add)).toStrictEqual([["credit", expect.objectContaining({ account }), { jobId: `poke-${id}-1` }]]);
+    expect(await getMarket(account, token)).toMatchObject({ isCollateral: true });
+  });
+
+  it("queues credit once after an allow poke of several assets", async () => {
+    await Promise.all([
+      anvilClient.setBalance({ address: account, value: parseEther("5") }),
+      mint(token2, account, 2_000_000n),
+    ]);
+    const updateData = vi.spyOn(QueueJob.prototype, "updateData");
+    const add = vi.spyOn(Queue.prototype, "add");
+
+    const job = await jobFinished(request);
+
+    expect(await getWETHMarket(account)).toMatchObject({ isCollateral: true });
+    expect(await getMarket(account, token2)).toMatchObject({ isCollateral: true });
+    expect(
+      updateData.mock.calls
+        .filter(([data]) => (data as Poke).account === account)
+        .map(([data]) => (data as Poke).credit),
+    ).toStrictEqual([true, undefined]);
+    expect(credits(add)).toStrictEqual([
+      ["credit", expect.objectContaining({ account }), { jobId: `poke-${job.id}-1` }],
+    ]);
+  });
+
+  it("queues credit when an activity poke is not allowed after a deposit", async () => {
+    await Promise.all([
+      anvilClient.setBalance({ address: account, value: parseEther("5") }),
+      mint(token2, account, 2_000_000n),
+    ]);
+    vi.mocked(wallet).mockImplementation((...parameters) => {
+      const created = createWallet(...parameters);
+      const { exaSend } = created;
+      return Object.assign(created, {
+        exaSend: (async (...send: Parameters<typeof exaSend>) => {
+          if (send[1].functionName !== "poke" || send[1].address !== account) return exaSend(...send);
+          const ignore = send[2]?.ignore;
+          if (typeof ignore === "function") await ignore(`NotAllowed(${account})`);
+          return null;
+        }) as typeof exaSend,
+      });
+    });
+    const add = vi.spyOn(Queue.prototype, "add");
+
+    const job = await jobFinished({ ...request, origin: "activity" });
+
+    expect(await getWETHMarket(account)).toMatchObject({ isCollateral: true });
+    expect(await getMarket(account, token2)).toMatchObject({ isCollateral: false });
+    expect(credits(add)).toStrictEqual([
+      ["credit", expect.objectContaining({ account }), { jobId: `poke-${job.id}-1` }],
+    ]);
+  });
+
+  it("queues credit after the deposits of a retry that follows a failed poke", async () => {
+    await Promise.all([
+      anvilClient.setBalance({ address: account, value: parseEther("5") }),
+      mint(token2, account, 2_000_000n),
+    ]);
+    failPokes(1);
+    const add = vi.spyOn(Queue.prototype, "add");
+
+    const job = await jobFinished(request, { attempts: 2, backoff: { type: "fixed", delay: 1 } });
+
+    expect(await getWETHMarket(account)).toMatchObject({ isCollateral: true });
+    expect(await getMarket(account, token2)).toMatchObject({ isCollateral: true });
+    expect(credits(add)).toStrictEqual([
+      ["credit", expect.objectContaining({ account }), { jobId: `poke-${job.id}-2` }],
+    ]);
+  });
+
+  it("queues credit when a job fails for good after a poke", async () => {
+    await Promise.all([
+      anvilClient.setBalance({ address: account, value: parseEther("5") }),
+      mint(token2, account, 2_000_000n),
+    ]);
+    failPokes(Infinity);
+    const add = vi.spyOn(Queue.prototype, "add");
+
+    await expect(jobFinished(request)).rejects.toThrow("poke failed");
+
+    expect(await getWETHMarket(account)).toMatchObject({ isCollateral: true });
+    await vi.waitFor(() =>
+      expect(credits(add)).toStrictEqual([
+        ["credit", expect.objectContaining({ account }), { jobId: `poke-${request.chainId}-${account}-1` }],
+      ]),
+    );
+  });
+
+  it("captures a failed credit enqueue when a job fails for good after a poke", async () => {
+    const error = new Error("credit unavailable");
+    await Promise.all([
+      anvilClient.setBalance({ address: account, value: parseEther("5") }),
+      mint(token2, account, 2_000_000n),
+    ]);
+    failPokes(Infinity);
+    const { add } = Queue.prototype; // eslint-disable-line @typescript-eslint/unbound-method
+    const spy = vi.spyOn(Queue.prototype, "add").mockImplementation(function (
+      this: Queue,
+      jobName: string,
+      data: unknown,
+      options?: JobsOptions,
+    ) {
+      if (jobName === "credit" && (data as { account?: string }).account === account) return Promise.reject(error);
+      return add.call(this, jobName, data, options);
+    });
+
+    await expect(jobFinished(request)).rejects.toThrow("poke failed");
+
+    expect(await getWETHMarket(account)).toMatchObject({ isCollateral: true });
+    await vi.waitFor(() => expect(captures()).toContainEqual([error, { level: "error", tags: { queue: "poke" } }]));
+    expect(credits(spy)).toStrictEqual([
+      ["credit", expect.objectContaining({ account }), { jobId: `poke-${request.chainId}-${account}-1` }],
+    ]);
   });
 
   it("skips the deploy of allowed accounts without balance", async () => {
@@ -1978,6 +2131,46 @@ describe("poke worker", () => {
     expect(pushes()).toStrictEqual([]);
     expect(captures()).toStrictEqual([]);
   });
+
+  it("finishes the final credit enqueue before closing", async () => {
+    await Promise.all([
+      anvilClient.setBalance({ address: account, value: parseEther("5") }),
+      mint(token2, account, 2_000_000n),
+    ]);
+    failPokes(Infinity);
+    const { promise: held, resolve: release } = Promise.withResolvers<boolean>();
+    const order: string[] = [];
+    const { add, close } = Queue.prototype; // eslint-disable-line @typescript-eslint/unbound-method
+    const spy = vi.spyOn(Queue.prototype, "add").mockImplementation(async function (
+      this: Queue,
+      jobName: string,
+      data: unknown,
+      options?: JobsOptions,
+    ) {
+      if (jobName !== "credit" || (data as { account?: string }).account !== account) {
+        return add.call(this, jobName, data, options);
+      }
+      await held;
+      const job = await add.call(this, jobName, data, options);
+      order.push("add");
+      return job;
+    });
+    vi.spyOn(Queue.prototype, "close").mockImplementation(function (this: Queue) {
+      if (this.name === "credit") order.push("close");
+      return close.call(this);
+    });
+
+    await expect(jobFinished(request)).rejects.toThrow("poke failed");
+    await vi.waitFor(() => expect(credits(spy)).toHaveLength(1));
+    const closing = worker.close();
+    await worker.queue.close();
+    release(true);
+    await closing;
+
+    expect(order).toStrictEqual(["add", "close"]);
+    worker = pokeWorker({ bullmq, onesignal, poker, segment });
+    await worker.ready;
+  });
 });
 
 function createRequest() {
@@ -2078,6 +2271,23 @@ async function mint(
         },
       ],
     }),
+  });
+}
+
+function failPokes(times: number) {
+  const create = createWallet;
+  if (!create) throw new Error("missing wallet");
+  let remaining = times;
+  vi.mocked(wallet).mockImplementation((...parameters) => {
+    const created = create(...parameters);
+    const { exaSend } = created;
+    return Object.assign(created, {
+      exaSend: ((...send: Parameters<typeof exaSend>) => {
+        if (send[1].functionName !== "poke" || send[1].address !== account || remaining <= 0) return exaSend(...send);
+        remaining -= 1;
+        return Promise.reject(new Error("poke failed"));
+      }) as typeof exaSend,
+    });
   });
 }
 

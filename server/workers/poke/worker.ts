@@ -1,5 +1,5 @@
 import { captureException, continueTrace, startSpan, withScope } from "@sentry/node";
-import { DelayedError } from "bullmq";
+import { DelayedError, type Job as QueueJob } from "bullmq";
 import { v5 } from "uuid";
 import { object, parse, string } from "valibot";
 import { bytesToBigInt, erc20Abi, hexToBytes, parseUnits, zeroAddress, type LocalAccount } from "viem";
@@ -50,6 +50,7 @@ export default function worker({
   const poke = createPoke(bullmq);
   const prices = new Map<number, bigint>();
   const rechecks = new Set<Promise<unknown>>();
+  const enqueues = new Set<Promise<unknown>>();
   return own(
     createWorker<Job>({
       attempts,
@@ -60,6 +61,13 @@ export default function worker({
           const noBalance = error.message === NO_BALANCE;
           if (job) {
             scope.setUser({ id: job.data.account });
+            if (job.data.credit) {
+              const pending: Promise<unknown> = credit
+                .enqueue(job.data.account, `poke-${job.id}-${job.attemptsStarted}`)
+                .catch((error_: unknown) => captureException(error_, { level: "error", tags: { queue: name } }))
+                .finally(() => enqueues.delete(pending));
+              enqueues.add(pending);
+            }
             recheck(
               job.data,
               noBalance ? [job.data.poked, job.data.assets].flatMap((list) => list ?? []) : job.data.poked,
@@ -205,6 +213,7 @@ export default function worker({
           );
           if (reason === notAllowed) {
             if (job.data.origin === "allow") throw new Error(notAllowed);
+            if (job.data.credit) await queueCredit(job);
             return;
           }
           if (reason === MARKET_FROZEN) continue;
@@ -224,13 +233,14 @@ export default function worker({
                   .map(({ asset: remaining }) => remaining)
                   .filter((remaining) => !(hasETH && remaining === WETH)),
               ],
+              ...(chain.id === exaChain.id && { credit: true as const }),
               poked: [...(job.data.poked ?? []), asset],
             });
+          } else if (chain.id === exaChain.id && !job.data.credit) {
+            await job.updateData({ ...job.data, credit: true });
           }
         }
-        if (poked && chain.id === exaChain.id) {
-          await credit.enqueue(job.data.account, `poke-${job.id}-${job.attemptsStarted}`);
-        }
+        if (job.data.credit) await queueCredit(job);
         if (job.data.origin === "activity" && pending.length > 0) {
           await job.updateData({ ...job.data, assets: pending });
           throw new Error(NO_BALANCE);
@@ -248,9 +258,14 @@ export default function worker({
         }
       },
     }),
-    () => credit.close(),
+    () => Promise.allSettled(enqueues).then(() => credit.close()),
     () => Promise.allSettled(rechecks).then(() => poke.close()),
   );
+
+  async function queueCredit(job: QueueJob<Job>) {
+    await credit.enqueue(job.data.account, `poke-${job.id}-${job.attemptsStarted}`);
+    await job.updateData({ ...job.data, credit: undefined });
+  }
 
   function recheck(data: Job, assets = data.poked) {
     const chain = activityChains.get(data.chainId);
