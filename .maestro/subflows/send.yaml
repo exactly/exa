@@ -107,12 +107,14 @@ onFlowComplete:
       - runFlow: { file: tapAria.yaml, env: { aria: Switch amount currency } }
       - runFlow: { file: tapAria.yaml, env: { aria: Switch amount currency } }
 - runFlow:
-    when: { true: "${!!pay}" }
+    when: { true: "${pay === asset}" }
+    commands: [{ assertVisible: { text: "${pay}", below: Pay with } }]
+- runFlow:
+    when: { true: "${!!pay && pay !== asset}" }
     commands:
       - runFlow: { file: tapAria.yaml, env: { aria: Select an asset } }
-      - runFlow:
-          when: { true: "${pay !== asset}" }
-          commands: [{ tapOn: Search assets }, { inputText: "${pay}" }]
+      - tapOn: Search assets
+      - inputText: ${pay}
       - runFlow: { file: tapAria.yaml, env: { aria: "^${pay}, [\\s\\d,.\\xa0]+ available$" } }
       - assertNotVisible: Search assets
 - runFlow:
