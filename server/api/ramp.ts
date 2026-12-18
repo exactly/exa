@@ -327,7 +327,7 @@ export default function route({
       describeRoute({
         summary: "Get ramp quote",
         description:
-          "Get the quote and the deposit details of `currency` in `provider` for the authenticated user. A currency the provider doesn't support returns `400` with `unsupported currency`. The `pay` quote is the same for every user, has no deposit details and needs no authentication. Without parameters, it returns the `pay` `buy` and `sell` prices and the minimum of every currency where pay is live, leaving out the ones without a quote, and an empty object when pay is live nowhere. When a quote failed, shared caches keep the answer for at most 10 seconds. It is at most 1 minute old, and shared caches keep it only for what is left of that minute. `min` is the smallest `amount`, in USDC, that the pay or offramp accepts. With `direction` `on` or `off`, `quote` has `buy` and `sell`; with any other `direction` or none, it has `buyRate` and `sellRate`.",
+          "Get the quote and the deposit details of `currency` in `provider` for the authenticated user. A currency the provider doesn't support returns `400` with `unsupported currency`. The `pay` quote is the same for every user, has no deposit details and needs no authentication. Without parameters, it returns the `pay` `buy` and `sell` prices and the minimum of every currency where pay is live, leaving out the ones without a quote, and an empty object when pay is live nowhere. When a quote failed, shared caches keep the answer for at most 10 seconds. It is at most 1 minute old, and shared caches keep it only for what is left of that minute. `min` is the smallest `amount`, in USDC, that the pay or offramp accepts, and on the `manteca` onramp the smallest deposit manteca converts: a deposit below it stays unconverted. With `direction` `on` or `off`, `quote` has `buy` and `sell`; with any other `direction` or none, it has `buyRate` and `sellRate`.",
         tags: ["Ramp"],
         security: [{ credentialAuth: [] }, {}],
         responses: {
@@ -480,9 +480,12 @@ export default function route({
                 query.currency,
                 mantecaUser.exchange,
               );
-              const quote = await manteca.getQuote(`USDC_${query.currency}`).catch(() => undefined);
+              const [quote, min] = await Promise.all([
+                manteca.getQuote(`USDC_${query.currency}`).catch(() => undefined),
+                manteca.getMinimum(),
+              ]);
               return c.json(
-                { quote: query.direction === "on" ? quote : rates(quote satisfies QuoteResponse), depositInfo },
+                { quote: query.direction === "on" ? quote : rates(quote satisfies QuoteResponse), depositInfo, min },
                 200,
               );
             } catch (error) {
