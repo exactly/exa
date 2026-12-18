@@ -49,6 +49,7 @@ import errorToast from "../../utils/errorToast";
 import { returnAfterFunding } from "../../utils/fundingExit";
 import { present } from "../../utils/intercom";
 import networkOptions, { network, refreshNetworks } from "../../utils/networkOptions";
+import { mute } from "../../utils/onesignal";
 import parseAmount from "../../utils/parseAmount";
 import publicClient from "../../utils/publicClient";
 import queryClient from "../../utils/queryClient";
@@ -485,6 +486,7 @@ export default function Pay() {
   const lapsed = (at: number) =>
     !tracked?.landed && tracked?.validUntil !== undefined && at > tracked.validUntil + 60_000;
   const hash = tracked?.hash;
+  useEffect(() => (focused && hash ? mute(hash) : undefined), [focused, hash]);
   const { data: synthetic } = useQuery({
     queryKey: ["ramp", "pay", "payment", account, code, hash],
     queryFn: () => {
