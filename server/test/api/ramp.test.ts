@@ -6663,7 +6663,10 @@ describe("ramp api", () => {
           assetAmount: "1706.37",
         };
         expect(buildUserOp).toHaveBeenCalledExactlyOnceWith("ramp-test", account, paying);
-        await expect(response.json()).resolves.toStrictEqual({ ...paying, userOp });
+        await expect(response.json()).resolves.toStrictEqual({
+          ...paying,
+          operations: [{ chainId: chain.id, receiver: settlement, amount: paying.amount, userOp }],
+        });
         expect(captureException).not.toHaveBeenCalled();
       });
 
@@ -6701,7 +6704,7 @@ describe("ramp api", () => {
           const response = await pending;
 
           expect(response.status).toBe(200);
-          await expect(response.json()).resolves.toMatchObject({ code, userOp });
+          await expect(response.json()).resolves.toMatchObject({ code, operations: [{ userOp }] });
           expect(captureException).not.toHaveBeenCalled();
         } finally {
           vi.useRealTimers();
@@ -6721,7 +6724,7 @@ describe("ramp api", () => {
         );
 
         expect(response.status).toBe(200);
-        await expect(response.json()).resolves.not.toHaveProperty("userOp");
+        await expect(response.json()).resolves.not.toHaveProperty("operations");
         expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
           level: "error",
           contexts: { pay: { code } },
@@ -6743,7 +6746,7 @@ describe("ramp api", () => {
           );
 
           expect(response.status).toBe(200);
-          await expect(response.json()).resolves.not.toHaveProperty("userOp");
+          await expect(response.json()).resolves.not.toHaveProperty("operations");
           expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
             level: "warning",
             fingerprint: [message],
@@ -6763,7 +6766,7 @@ describe("ramp api", () => {
         );
 
         expect(response.status).toBe(200);
-        await expect(response.json()).resolves.not.toHaveProperty("userOp");
+        await expect(response.json()).resolves.not.toHaveProperty("operations");
         expect(buildUserOp).not.toHaveBeenCalled();
       });
 

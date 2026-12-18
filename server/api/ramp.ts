@@ -27,6 +27,7 @@ import {
   minLength,
   never,
   nonEmpty,
+  number,
   object,
   objectWithRest,
   optional,
@@ -1710,7 +1711,7 @@ Lock the payment to the merchant destination \`pay\` for the authenticated user,
 
 Send the \`amount\` in the currency of the destination when the destination has none. Without it, such a destination returns \`206\` with the recipient, the currency of the destination as \`asset\` and the price of one USDC in it as \`price\`, when manteca quotes it. A destination in a country where manteca has payments disabled returns \`400\` with \`unsupported currency\`. A destination whose amount the merchant hasn't entered yet returns \`400\` with \`missing amount\` until it does, and an expired one \`400\` with \`expired pay\`. A merchant manteca blocks returns \`400\` with \`merchant blocked\`, and an amount above manteca's maximum \`400\` with \`amount too high\`. When manteca can't decode destinations for a while, it returns \`503\` with \`pay unavailable\`, so the app can try again.
 
-The locked payment charges \`amount\` USDC for \`assetAmount\` in \`asset\`, the currency of the destination. Pay the lock with a user operation that withdraws at least \`amount\` USDC to \`receiver\` before \`expireAt\`, using \`nonceKey\` as the key of its nonce. The server executes the payment once the withdraw is onchain. With \`userOp\` set to \`true\` in the body, the lock carries that user operation in \`userOp\`, sponsored and ready to sign with an empty \`signature\`: sign its hash, set the signature and send it before its sponsorship expires. Without \`userOp\`, the server couldn't prepare one, its failure is reported, and the client locks again or prepares the operation itself.
+The locked payment charges \`amount\` USDC for \`assetAmount\` in \`asset\`, the currency of the destination. Pay the lock with a user operation that withdraws at least \`amount\` USDC to \`receiver\` before \`expireAt\`, using \`nonceKey\` as the key of its nonce. The server executes the payment once the withdraw is onchain. With \`userOp\` set to \`true\` in the body, the lock carries the plan that pays it in \`operations\`: each entry names its \`chainId\`, \`receiver\` and \`amount\`, with its user operation in \`userOp\`, sponsored and ready to sign with an empty \`signature\`: sign each hash, set the signature and send it on its chain before its sponsorship expires. Today the plan has one entry, the whole payment on the home network. Without \`operations\`, the server couldn't prepare them, its failure is reported, and the client locks again or prepares the operation itself.
 
 A lock whose \`amount\` is below the minimum order returns \`400\` with \`invalid order size\`, since its payment could never execute. When the minimum order is unavailable, it returns \`503\` with \`no quote\`.
 
@@ -2023,7 +2024,13 @@ A lock to the same recipient for the same \`assetAmount\` in \`asset\` as a paym
                 });
               })
             : undefined;
-          return c.json({ ...paying, userOp } satisfies InferOutput<typeof PayLock>, 200);
+          return c.json(
+            {
+              ...paying,
+              ...(userOp && { operations: [{ chainId: chain.id, receiver, amount: paying.amount, userOp }] }),
+            } satisfies InferOutput<typeof PayLock>,
+            200,
+          );
         } catch (error) {
           if (
             error instanceof Error &&
@@ -2617,7 +2624,7 @@ const PayLock = object({
   receiver: Address,
   asset: payCurrencies,
   assetAmount: string(),
-  userOp: optional(UserOp),
+  operations: optional(array(object({ chainId: number(), receiver: Address, amount: string(), userOp: UserOp }))),
 });
 
 const MISSES = new Set(["pay userOp undeployed", "pay userOp nonce used", "pay userOp insufficient"]);
