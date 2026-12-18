@@ -44,6 +44,8 @@ import chain, {
   exaAccountFactoryAddress,
   exaPluginAbi,
   exaPluginAddress,
+  exaPreviewerAbi,
+  exaPreviewerAddress,
   marketAbi,
   marketUSDCAddress,
   marketWETHAddress,
@@ -57,6 +59,7 @@ import chain, {
 } from "@exactly/common/generated/chain";
 import ProposalType from "@exactly/common/ProposalType";
 import { Address } from "@exactly/common/validation";
+import { MATURITY_INTERVAL } from "@exactly/lib";
 import deploy from "@exactly/plugin/deploy.json";
 
 import route, { CreditActivity, DebitActivity, InstallmentsActivity, PandaActivity } from "../../api/activity";
@@ -3071,38 +3074,118 @@ describe.concurrent("authenticated", () => {
     });
   });
 
-  describe("stablecoin prices", { concurrent: false }, () => {
-    it("values stablecoin sends at one dollar and repays at the market price", async () => {
-      const readContract = publicClient.readContract.bind(publicClient);
-      vi.spyOn(publicClient, "readContract").mockImplementation((async (
-        parameters: Parameters<typeof readContract>[0],
-      ) => {
-        const result: unknown = await readContract(parameters);
-        return parameters.functionName === "markets" && Array.isArray(result)
-          ? (result as { symbol: string; usdPrice: bigint }[]).map((market) =>
-              market.symbol === "USDC" ? { ...market, usdPrice: parseEther("0.98") } : market,
-            )
-          : result;
-      }) as typeof publicClient.readContract);
+  describe("stablecoin prices", () => {
+    it("values off-peg stablecoin sends at one dollar and repays at the market price", async () => {
+      const usdt = await publicClient
+        .readContract({ address: exaPreviewerAddress, abi: exaPreviewerAbi, functionName: "markets" })
+        .then((listed) => listed.find(({ symbol }) => symbol === "USDT"));
+      assert.ok(usdt, "off-peg market not deployed");
+      expect(usdt.usdPrice).toBe(parseEther("0.98"));
+      const owner = createWalletClient({
+        chain,
+        transport: http(),
+        account: privateKeyToAccount(generatePrivateKey()),
+      });
+      const holder = deriveAddress(exaAccountFactoryAddress, { x: padHex(owner.account.address), y: zeroHash });
+      const keeper = wallet(privateKeyToAccount(padHex("0x69")));
+      const receiver = padHex("0x98", { size: 20 });
+      await Promise.all([
+        anvilClient.setBalance({ address: owner.account.address, value: 10n ** 24n }),
+        database.insert(credentials).values({
+          id: owner.account.address,
+          publicKey: new Uint8Array(),
+          account: holder,
+          factory: exaAccountFactoryAddress,
+        }),
+      ]);
+      await anvilClient.waitForTransactionReceipt({
+        hash: await owner.writeContract({
+          address: exaAccountFactoryAddress,
+          abi: exaAccountFactoryAbi,
+          functionName: "createAccount",
+          args: [0n, [{ x: hexToBigInt(owner.account.address), y: 0n }]],
+        }),
+      });
+      await anvilClient.waitForTransactionReceipt({
+        hash: await owner.writeContract({
+          address: usdt.asset,
+          abi: parseAbi(["function mint(address, uint256)"]),
+          functionName: "mint",
+          args: [holder, 1000n * 10n ** 6n],
+        }),
+      });
+      await keeper.exaSend(
+        { name: "poke", op: "exa.poke" },
+        { address: holder, abi: exaPluginAbi, functionName: "poke", args: [usdt.market] },
+      );
+      const { timestamp } = await anvilClient.getBlock();
+      const maturity = timestamp - (timestamp % BigInt(MATURITY_INTERVAL)) + BigInt(MATURITY_INTERVAL);
+      const propose = async (amount: bigint, type: ProposalType, data: Hex) => {
+        const receipt = await anvilClient.waitForTransactionReceipt({
+          hash: await owner.writeContract({
+            address: holder,
+            abi: upgradeableModularAccountAbi,
+            functionName: "execute",
+            gas: 1_000_000n,
+            args: [
+              holder,
+              0n,
+              encodeFunctionData({
+                abi: exaPluginAbi,
+                functionName: "propose",
+                args: [usdt.market, amount, type, data],
+              }),
+            ],
+          }),
+        });
+        expect(receipt.status).toBe("success");
+      };
+      const execute = async (nonce: bigint) => {
+        await anvilClient.mine({ blocks: 1, interval: deploy.proposalManager.delay[anvil.id] });
+        const receipt = await keeper.exaSend(
+          { name: "execute proposal", op: "exa.execute" },
+          { address: holder, abi: exaPluginAbi, functionName: "executeProposal", args: [nonce] },
+        );
+        expect(receipt?.status).toBe("success");
+      };
+      await propose(100n * 10n ** 6n, ProposalType.Withdraw, encodeAbiParameters([{ type: "address" }], [receiver]));
+      await execute(0n);
+      await propose(
+        50n * 10n ** 6n,
+        ProposalType.BorrowAtMaturity,
+        encodeAbiParameters(
+          [{ type: "uint256" }, { type: "uint256" }, { type: "address" }],
+          [maturity, 60n * 10n ** 6n, holder],
+        ),
+      );
+      await execute(1n);
+      await propose(
+        60n * 10n ** 6n,
+        ProposalType.RepayAtMaturity,
+        encodeAbiParameters([{ type: "uint256" }, { type: "uint256" }], [maturity, 50n * 10n ** 6n]),
+      );
+      await execute(2n);
 
       const items = await Promise.all(
         (["received", "sent", "repay"] as const).map(async (include) => {
           const response = await appClient.index.$get(
             { query: { include } },
-            { headers: { "test-credential-id": "bob" } },
+            { headers: { "test-credential-id": owner.account.address } },
           );
           expect(response.status).toBe(200);
           return (await response.json()) as { amount: number; currency: string; type: string; usdAmount: number }[];
         }),
-      ).then((lists) => lists.flat().filter(({ currency }) => currency === "USDC"));
+      ).then((lists) => lists.flat().filter(({ currency }) => currency === "USDT"));
 
-      const repays = items.filter(({ type }) => type === "repay");
-      const moved = items.filter(({ type }) => type === "received" || type === "sent");
-      expect(repays.length).toBeGreaterThan(0);
-      expect(moved.some(({ type }) => type === "received")).toBe(true);
-      expect(moved.some(({ type }) => type === "sent")).toBe(true);
-      for (const { amount, usdAmount } of moved) expect(usdAmount).toBeCloseTo(amount);
-      for (const { amount, usdAmount } of repays) expect(usdAmount).toBeCloseTo(amount * 0.98);
+      const [received, sent, repay, ...rest] = items;
+      expect(rest).toHaveLength(0);
+      expect(received).toMatchObject({ type: "received", amount: 1000, usdAmount: 1000 });
+      expect(sent).toMatchObject({ type: "sent", amount: 100, usdAmount: 100 });
+      expect(repay?.type).toBe("repay");
+      expect(repay?.amount).toBeGreaterThan(49);
+      expect(repay?.amount).toBeLessThanOrEqual(50);
+      expect(repay?.usdAmount).toBeCloseTo((repay?.amount ?? 0) * 0.98);
+      expect(captureException).not.toHaveBeenCalled();
     });
   });
 
