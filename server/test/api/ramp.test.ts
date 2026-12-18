@@ -4601,6 +4601,8 @@ describe("ramp api", () => {
         ["a manteca user outside argentina", { ...mantecaUser, exchange: "BRAZIL" as const }, "not supported"],
       ])("%s", async (_, user, code) => {
         vi.spyOn(manteca, "getUser").mockResolvedValueOnce(user);
+        vi.spyOn(manteca, "getOfframp").mockResolvedValueOnce(null);
+        vi.spyOn(manteca, "getOfframps").mockResolvedValueOnce([]);
 
         const response = await appClient.off.$post(
           { json: { id, currency: "ARS", amount: "2", destination: cbu } },
