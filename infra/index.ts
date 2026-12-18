@@ -274,16 +274,6 @@ if (targets.api) {
                   [
                     {
                       expr: {
-                        expression:
-                          "request.path.urlDecode() == '/api/ramp/quote' && request.query.urlDecode().contains('direction=pay')",
-                      },
-                    },
-                    60,
-                    true,
-                  ],
-                  [
-                    {
-                      expr: {
                         expression: [
                           "request.path.urlDecode().lower().matches('^/api/auth/authentication|^/api/auth/registration')",
                           String.raw`request.path.urlDecode().matches('/[.]{1,2}/|/[.]{1,2}$') || request.path.urlDecode().contains('//') || request.path.urlDecode().contains('\\')`,
