@@ -10,8 +10,8 @@ export default function validator<
   E extends Env,
   P extends string,
   R extends ReturnType<Hook<T, E, P, Target>> = FailedResponse<T>,
->(target: Target, schema: T, hook?: Hook<T, E, P, Target, R>) {
+>(target: Target, schema: T, hook?: Hook<T, E, P, Target, R>, documented: GenericSchema | GenericSchemaAsync = schema) {
   return Object.assign(vValidator(target, schema, hook), {
-    [uniqueSymbol]: { target, ...resolver(schema, { options: { typeMode: "ignore" } }) },
+    [uniqueSymbol]: { target, ...resolver(documented, { options: { typeMode: "ignore" } }) },
   });
 }
