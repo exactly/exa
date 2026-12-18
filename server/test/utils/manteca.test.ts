@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 
 import { Address } from "@exactly/common/validation";
 
-import createPersona from "../../utils/persona";
+import createPersona, { CRYPTOMATE_TEMPLATE, PANDA_TEMPLATE } from "../../utils/persona";
 import createManteca, {
   currenciesOf,
   decodeNonceKey,
@@ -19,12 +19,14 @@ import createManteca, {
   licenseDocuments,
   payCountry,
   payDocument,
+  payerAddress,
   payerDocuments,
   payFailure,
   payStep,
   quoteExpiry,
   refundCurrencies,
   refundCurrency,
+  relianceProof,
   taxCountries,
   UnexpectedResponse,
   withLicenses,
@@ -61,6 +63,13 @@ const manteca = {
   ...ramp,
   onboarding: (account: Parameters<typeof ramp.onboarding>[0], credentialId: string) =>
     ramp.onboarding(account, credentialId, persona),
+};
+
+const home = {
+  street: "AV. SIEMPRE VIVA 742", // cspell:ignore siempre
+  locality: "CABA",
+  province: "BUENOS AIRES",
+  postalCode: "1425",
 };
 
 async function check(instance = createManteca("manteca", "https://manteca.test")) {
@@ -2160,7 +2169,13 @@ describe("manteca utils", () => {
         creationTime: "2026-02-21T15:25:00.000Z",
       };
       const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchResponse(lock));
-      const sender = { legalIdNationality: "ARGENTINA", legalId: "12345678", name: "JANE", surname: "DOE" };
+      const sender = {
+        legalIdNationality: "ARGENTINA",
+        legalId: "12345678",
+        name: "JANE",
+        surname: "DOE",
+        address: home,
+      };
 
       await expect(manteca.lockPayment({ paymentDestination: "qr3", against: "USDC", sender })).resolves.toStrictEqual({
         ...lock,
@@ -2206,7 +2221,7 @@ describe("manteca utils", () => {
           paymentDestination: "qr3",
           amount: "0",
           against: "USDC",
-          sender: { legalIdNationality: "AR", legalId: "12345678", name: "JANE", surname: "DOE" },
+          sender: { legalIdNationality: "AR", legalId: "12345678", name: "JANE", surname: "DOE", address: home },
         }),
       ).rejects.toThrow(new Error(code));
       expect(captureException).not.toHaveBeenCalled();
@@ -2228,7 +2243,7 @@ describe("manteca utils", () => {
         manteca.lockPayment({
           paymentDestination: "qr3",
           against: "USDC",
-          sender: { legalIdNationality: "AR", legalId: "12345678", name: "JANE", surname: "DOE" },
+          sender: { legalIdNationality: "AR", legalId: "12345678", name: "JANE", surname: "DOE", address: home },
         }),
       ).rejects.toThrow(new Error(code));
       expect(setAttributes).toHaveBeenCalledExactlyOnceWith({ "pay.rejection": internalStatus });
@@ -2261,7 +2276,7 @@ describe("manteca utils", () => {
             paymentDestination,
             amount,
             against: "USDC",
-            sender: { legalIdNationality: "AR", legalId: "12345678", name: "JANE", surname: "DOE" },
+            sender: { legalIdNationality: "AR", legalId: "12345678", name: "JANE", surname: "DOE", address: home },
           }),
         ).rejects.toThrow(new Error(code));
         expect(setAttributes).toHaveBeenCalledExactlyOnceWith(
@@ -2277,7 +2292,7 @@ describe("manteca utils", () => {
           manteca.lockPayment({
             paymentDestination: "00020101021153030325802AR6304E01B",
             against: "USDC",
-            sender: { legalIdNationality: "AR", legalId: "12345678", name: "JANE", surname: "DOE" },
+            sender: { legalIdNationality: "AR", legalId: "12345678", name: "JANE", surname: "DOE", address: home },
           }),
         ).rejects.toThrow(new Error("missing amount"));
         expect(captureException).not.toHaveBeenCalled();
@@ -2299,7 +2314,7 @@ describe("manteca utils", () => {
           paymentDestination: "qr3",
           amount: "1000",
           against: "USDC",
-          sender: { legalIdNationality: "AR", legalId: "12345678", name: "JANE", surname: "DOE" },
+          sender: { legalIdNationality: "AR", legalId: "12345678", name: "JANE", surname: "DOE", address: home },
         }),
       ).rejects.toThrow(new Error(code));
       expect(setAttributes).toHaveBeenCalledExactlyOnceWith({ "pay.rejection": internalStatus });
@@ -2326,7 +2341,7 @@ describe("manteca utils", () => {
         manteca.lockPayment({
           paymentDestination: "qr3",
           against: "USDC",
-          sender: { legalIdNationality: "AR", legalId: "12345678", name: "JANE", surname: "DOE" },
+          sender: { legalIdNationality: "AR", legalId: "12345678", name: "JANE", surname: "DOE", address: home },
         }),
       ).rejects.toThrow(new Error("invalid pay"));
       expect(captureException).toHaveBeenCalledExactlyOnceWith(expect.any(ServiceError), {
@@ -2345,7 +2360,7 @@ describe("manteca utils", () => {
         manteca.lockPayment({
           paymentDestination: "qr3",
           against: "USDC",
-          sender: { legalIdNationality: "AR", legalId: "12345678", name: "JANE", surname: "DOE" },
+          sender: { legalIdNationality: "AR", legalId: "12345678", name: "JANE", surname: "DOE", address: home },
         }),
       ).rejects.toBeInstanceOf(ServiceError);
       expect(captureException).not.toHaveBeenCalled();
@@ -2359,7 +2374,7 @@ describe("manteca utils", () => {
         manteca.lockPayment({
           paymentDestination: "qr3",
           against: "USDC",
-          sender: { legalIdNationality: "AR", legalId: "12345678", name: "JANE", surname: "DOE" },
+          sender: { legalIdNationality: "AR", legalId: "12345678", name: "JANE", surname: "DOE", address: home },
         }),
       ).rejects.toThrow(new Error("not supported currency"));
       expect(captureException).toHaveBeenCalledExactlyOnceWith(expect.any(ServiceError), {
@@ -2385,7 +2400,7 @@ describe("manteca utils", () => {
         manteca.lockPayment({
           paymentDestination: "qr3",
           against: "USDC",
-          sender: { legalIdNationality: "AR", legalId: "12345678", name: "JANE", surname: "DOE" },
+          sender: { legalIdNationality: "AR", legalId: "12345678", name: "JANE", surname: "DOE", address: home },
         }),
       ).rejects.toThrow(new Error("payer rejected"));
       expect(setAttributes).toHaveBeenCalledExactlyOnceWith({ "pay.rejection": rejection });
@@ -2415,7 +2430,7 @@ describe("manteca utils", () => {
         manteca.lockPayment({
           paymentDestination: "qr3",
           against: "USDC",
-          sender: { legalIdNationality: "AR", legalId: "12345678", name: "JANE", surname: "DOE" },
+          sender: { legalIdNationality: "AR", legalId: "12345678", name: "JANE", surname: "DOE", address: home },
         }),
       ).resolves.toStrictEqual(echoed);
       expect(captureException).not.toHaveBeenCalled();
@@ -2431,7 +2446,7 @@ describe("manteca utils", () => {
         manteca.lockPayment({
           paymentDestination: "qr3",
           against: "USDC",
-          sender: { legalIdNationality: "AR", legalId: "12345678", name: "JANE", surname: "DOE" },
+          sender: { legalIdNationality: "AR", legalId: "12345678", name: "JANE", surname: "DOE", address: home },
         }),
       ).rejects.toThrow(type);
     });
@@ -2444,7 +2459,7 @@ describe("manteca utils", () => {
         manteca.lockPayment({
           paymentDestination: "qr3",
           against: "USDC",
-          sender: { legalIdNationality: "AR", legalId: "12345678", name: "JANE", surname: "DOE" },
+          sender: { legalIdNationality: "AR", legalId: "12345678", name: "JANE", surname: "DOE", address: home },
         }),
       ).rejects.toThrow("not supported chain id");
 
@@ -2479,7 +2494,7 @@ describe("manteca utils", () => {
       manteca.lockPayment({
         paymentDestination: "qr3manualamount", // cspell:ignore manualamount
         against: "USDC",
-        sender: { legalIdNationality: "AR", legalId: "30123456", name: "Juan", surname: "Perez" },
+        sender: { legalIdNationality: "AR", legalId: "30123456", name: "Juan", surname: "Perez", address: home },
       }),
     ).resolves.toStrictEqual({
       code: "",
@@ -5057,3 +5072,317 @@ function withDocuments(documents: ReturnType<typeof document>[], tin?: null | st
 function fetchURL(input: Parameters<typeof fetch>[0]) {
   return new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
 }
+
+function line(street_1: string, street_2: null | string = null) {
+  return payerAddress({
+    street_1: { value: street_1 },
+    street_2: { value: street_2 },
+    city: { value: "São Paulo" },
+    subdivision: { value: "SP" },
+    postal_code: { value: "01310-100" },
+    country_code: { value: "BR" },
+  });
+}
+
+describe("payer address", () => {
+  it("sends the street lines as persona has them", () => {
+    expect(line(" Av. Paulista, 1000 ", " apto 12 ")).toStrictEqual({
+      // cspell:ignore paulista apto
+      street: "Av. Paulista, 1000",
+      apartment: "apto 12",
+      locality: "São Paulo",
+      province: "SP",
+      postalCode: "01310-100",
+    });
+  });
+
+  it("leaves out an empty second line", () => {
+    expect(line("Av. Paulista, 1000", " ")).toStrictEqual({
+      street: "Av. Paulista, 1000",
+      locality: "São Paulo",
+      province: "SP",
+      postalCode: "01310-100",
+    });
+  });
+});
+
+describe("reliance proof", () => {
+  const pdf = new TextEncoder().encode("%PDF").buffer;
+  const print = vi.fn<() => Promise<ArrayBuffer>>(() => Promise.resolve(pdf));
+
+  function stubs() {
+    return {
+      ramp: {
+        uploadRelianceProof: vi.fn<typeof ramp.uploadRelianceProof>(async (_id, _name, read) => {
+          await read();
+        }),
+      },
+      persona: {
+        getInquiry: vi.fn<typeof persona.getInquiry>(),
+        printInquiry: vi.fn<typeof persona.printInquiry>().mockResolvedValue(pdf),
+      },
+    };
+  }
+
+  function approved() {
+    const stubbed = stubs();
+    stubbed.persona.getInquiry.mockResolvedValue({
+      id: "inq_kyc",
+      type: "inquiry",
+      attributes: { status: "approved", "reference-id": "cred" },
+    } as Awaited<ReturnType<typeof persona.getInquiry>>);
+    return stubbed;
+  }
+
+  it("uploads the approved kyc inquiry for the sender id", async () => {
+    const { ramp: rampStub, persona: personaStub } = stubs();
+    personaStub.getInquiry.mockResolvedValueOnce({
+      id: "inq_kyc",
+      type: "inquiry",
+      attributes: { status: "approved", "reference-id": "cred" },
+    } as Awaited<ReturnType<typeof persona.getInquiry>>);
+
+    await relianceProof(rampStub, personaStub, "cred", [], { legalId: "123.456.789-09" });
+
+    expect(personaStub.getInquiry).toHaveBeenNthCalledWith(1, "cred", PANDA_TEMPLATE);
+    expect(personaStub.getInquiry).toHaveBeenNthCalledWith(2, "cred", CRYPTOMATE_TEMPLATE);
+    expect(personaStub.printInquiry).toHaveBeenCalledExactlyOnceWith("inq_kyc");
+    expect(rampStub.uploadRelianceProof).toHaveBeenCalledExactlyOnceWith(
+      "123.456.789-09",
+      "inq_kyc.pdf",
+      expect.any(Function),
+    );
+  });
+
+  it("uploads once for every id a pix can be sent with", async () => {
+    const { ramp: rampStub, persona: personaStub } = stubs();
+    personaStub.getInquiry.mockResolvedValue({
+      id: "inq_kyc",
+      type: "inquiry",
+      attributes: { status: "approved", "reference-id": "cred" },
+    } as Awaited<ReturnType<typeof persona.getInquiry>>);
+    const documents = [
+      ["tin", "20123456786", "AR"],
+      ["pp", "P1234567", "PT"],
+      ["cpf", "52998224725", "BR"],
+    ].map(([idClass, number, issuer]) => ({
+      value: {
+        id_class: { value: idClass ?? "" },
+        id_number: { value: number ?? "" },
+        id_issuing_country: { value: issuer ?? "" },
+        id_document_id: { value: `doc_${idClass}` },
+      },
+    }));
+
+    await relianceProof(rampStub, personaStub, "cred", documents, { legalId: "P1234567" });
+
+    expect(rampStub.uploadRelianceProof).toHaveBeenCalledTimes(2);
+    expect(rampStub.uploadRelianceProof).toHaveBeenCalledWith("P1234567", "inq_kyc.pdf", expect.any(Function));
+    expect(rampStub.uploadRelianceProof).toHaveBeenCalledWith("20123456786", "inq_kyc.pdf", expect.any(Function));
+    expect(personaStub.printInquiry).toHaveBeenCalledOnce();
+  });
+
+  it("prints again after a failed print", async () => {
+    const { ramp: rampStub, persona: personaStub } = stubs();
+    personaStub.getInquiry.mockResolvedValue({
+      id: "inq_kyc",
+      type: "inquiry",
+      attributes: { status: "approved", "reference-id": "cred" },
+    } as Awaited<ReturnType<typeof persona.getInquiry>>);
+    personaStub.printInquiry.mockReset().mockRejectedValueOnce(new Error("persona down")).mockResolvedValueOnce(pdf);
+    rampStub.uploadRelianceProof.mockImplementationOnce(async (_id, _name, read) => {
+      await expect(read()).rejects.toThrow("persona down");
+      await expect(read()).resolves.toBe(pdf);
+    });
+
+    await relianceProof(rampStub, personaStub, "cred", [], { legalId: "P1234567" });
+
+    expect(personaStub.printInquiry).toHaveBeenCalledTimes(2);
+  });
+
+  describe("with another id to upload", () => {
+    const error = new Error("manteca down");
+    const tin = {
+      value: {
+        id_class: { value: "tin" },
+        id_number: { value: "20123456786" },
+        id_issuing_country: { value: "AR" },
+        id_document_id: { value: "tin" },
+      },
+    };
+
+    it("throws when the sender upload fails", async () => {
+      const { ramp: rampStub, persona: personaStub } = approved();
+      rampStub.uploadRelianceProof.mockRejectedValueOnce(error).mockResolvedValueOnce();
+
+      await expect(relianceProof(rampStub, personaStub, "cred", [tin], { legalId: "P1234567" })).rejects.toBe(error);
+      expect(rampStub.uploadRelianceProof).toHaveBeenNthCalledWith(1, "P1234567", "inq_kyc.pdf", expect.any(Function));
+    });
+
+    it("reports a failed upload for another id without throwing", async () => {
+      const { ramp: rampStub, persona: personaStub } = approved();
+      rampStub.uploadRelianceProof.mockResolvedValueOnce().mockRejectedValueOnce(error);
+
+      await relianceProof(rampStub, personaStub, "cred", [tin], { legalId: "P1234567" });
+
+      expect(rampStub.uploadRelianceProof).toHaveBeenNthCalledWith(
+        2,
+        "20123456786",
+        "inq_kyc.pdf",
+        expect.any(Function),
+      );
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(error, { level: "warning" });
+    });
+  });
+
+  it("falls back to the legacy kyc inquiry", async () => {
+    const { ramp: rampStub, persona: personaStub } = stubs();
+    personaStub.getInquiry
+      .mockResolvedValueOnce({
+        id: "inq_declined",
+        type: "inquiry",
+        attributes: { status: "declined", "reference-id": "cred" },
+      } as Awaited<ReturnType<typeof persona.getInquiry>>)
+      .mockResolvedValueOnce({
+        id: "inq_legacy",
+        type: "inquiry",
+        attributes: { status: "approved", "reference-id": "cred" },
+      } as Awaited<ReturnType<typeof persona.getInquiry>>);
+
+    await relianceProof(rampStub, personaStub, "cred", [], { legalId: "20123456786" });
+
+    expect(personaStub.printInquiry).toHaveBeenCalledExactlyOnceWith("inq_legacy");
+    expect(rampStub.uploadRelianceProof).toHaveBeenCalledExactlyOnceWith(
+      "20123456786",
+      "inq_legacy.pdf",
+      expect.any(Function),
+    );
+  });
+
+  it("uploads the approved kyc inquiry when the other read fails", async () => {
+    const { ramp: rampStub, persona: personaStub } = stubs();
+    personaStub.getInquiry
+      .mockResolvedValueOnce({
+        id: "inq_kyc",
+        type: "inquiry",
+        attributes: { status: "approved", "reference-id": "cred" },
+      } as Awaited<ReturnType<typeof persona.getInquiry>>)
+      .mockRejectedValueOnce(new Error("persona down"));
+
+    await relianceProof(rampStub, personaStub, "cred", [], { legalId: "123.456.789-09" });
+
+    expect(rampStub.uploadRelianceProof).toHaveBeenCalledExactlyOnceWith(
+      "123.456.789-09",
+      "inq_kyc.pdf",
+      expect.any(Function),
+    );
+  });
+
+  it("throws the read failure without an approved kyc inquiry", async () => {
+    const { ramp: rampStub, persona: personaStub } = stubs();
+    const error = new Error("persona down");
+    personaStub.getInquiry.mockRejectedValueOnce(error);
+
+    await expect(relianceProof(rampStub, personaStub, "cred", [], { legalId: "123.456.789-09" })).rejects.toBe(error);
+    expect(rampStub.uploadRelianceProof).not.toHaveBeenCalled();
+  });
+
+  it("throws without an approved kyc inquiry", async () => {
+    const { ramp: rampStub, persona: personaStub } = stubs();
+
+    await expect(relianceProof(rampStub, personaStub, "cred", [], { legalId: "123.456.789-09" })).rejects.toThrow(
+      "no kyc inquiry",
+    );
+    expect(personaStub.getInquiry).toHaveBeenCalledTimes(2);
+    expect(rampStub.uploadRelianceProof).not.toHaveBeenCalled();
+  });
+
+  it("does not retry a manteca refusal", async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        mockFetchError(
+          403,
+          JSON.stringify({ internalStatus: "PERMISSIONS", message: "Company has no such permission." }),
+        ),
+      );
+
+    await expect(ramp.uploadRelianceProof("12345678909", "inq_doc.pdf", print)).rejects.toMatchObject({
+      name: "MantecaPermissions",
+      status: 403,
+    });
+    expect(fetchSpy).toHaveBeenCalledOnce();
+    expect(print).not.toHaveBeenCalled();
+  });
+
+  it("asks a new url when the upload fails", async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(mockFetchResponse({ url: "https://s3.test/expired" }))
+      .mockResolvedValueOnce(mockFetchError(403, "expired"))
+      .mockResolvedValueOnce(mockFetchResponse({ url: "https://s3.test/proof" }))
+      .mockResolvedValueOnce({ ok: true, status: 200 } as Response);
+
+    await ramp.uploadRelianceProof("12345678909", "inq_doc.pdf", print);
+
+    expect(fetchSpy).toHaveBeenCalledTimes(4);
+    expect(print).toHaveBeenCalledTimes(2);
+    expect(fetchSpy.mock.calls[1]?.[0]).toBe("https://s3.test/expired");
+    expect(fetchSpy.mock.calls[3]?.[0]).toBe("https://s3.test/proof");
+  });
+
+  it("prints again when the print fails", async () => {
+    const failing = vi
+      .fn<() => Promise<ArrayBuffer>>()
+      .mockRejectedValueOnce(new Error("persona down"))
+      .mockResolvedValueOnce(pdf);
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(mockFetchResponse({ url: "https://s3.test/first" }))
+      .mockResolvedValueOnce(mockFetchResponse({ url: "https://s3.test/proof" }))
+      .mockResolvedValueOnce({ ok: true, status: 200 } as Response);
+
+    await ramp.uploadRelianceProof("12345678909", "inq_doc.pdf", failing);
+
+    expect(failing).toHaveBeenCalledTimes(2);
+    expect(fetchSpy).toHaveBeenCalledTimes(3);
+    expect(fetchSpy.mock.calls[2]?.[0]).toBe("https://s3.test/proof");
+  });
+
+  it("gives up after three failed uploads", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    for (let attempt = 0; attempt < 3; attempt++) {
+      fetchSpy
+        .mockResolvedValueOnce(mockFetchResponse({ url: "https://s3.test/proof" }))
+        .mockResolvedValueOnce(mockFetchError(500, "storage down"));
+    }
+
+    await expect(ramp.uploadRelianceProof("12345678909", "inq_doc.pdf", print)).rejects.toMatchObject({
+      name: "MantecaRelianceProofUpload",
+      status: 500,
+    });
+    expect(fetchSpy).toHaveBeenCalledTimes(6);
+  });
+
+  it("puts the pdf on the presigned url", async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(mockFetchResponse({ url: "https://s3.test/proof" }))
+      .mockResolvedValueOnce({ ok: true, status: 200 } as Response);
+
+    await ramp.uploadRelianceProof("12345678909", "inq_doc.pdf", print);
+
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    expect(fetchSpy.mock.calls[0]?.[0]).toBe("https://manteca.test/crypto/v2/onboarding-actions/upload-reliance-proof");
+    expect(JSON.parse(fetchSpy.mock.calls[0]?.[1]?.body as string)).toStrictEqual({
+      userAnyId: "12345678909",
+      fileName: "inq_doc.pdf",
+    });
+    expect(fetchSpy.mock.calls[1]?.[0]).toBe("https://s3.test/proof");
+    expect(fetchSpy.mock.calls[1]?.[1]).toMatchObject({
+      method: "PUT",
+      headers: { "content-type": "application/pdf" },
+      body: pdf,
+    });
+  });
+});

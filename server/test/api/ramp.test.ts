@@ -5061,6 +5061,17 @@ describe("ramp api", () => {
       type: "QR3_PAYMENT",
     };
 
+    function lockPix() {
+      vi.spyOn(persona, "getAccount").mockResolvedValueOnce(foreignPassportAccount);
+      vi.spyOn(manteca, "lockPayment").mockResolvedValueOnce({
+        ...lock,
+        paymentAsset: "BRL",
+        sender: { legalId: "P1234567", exchange: null },
+      });
+      vi.spyOn(manteca, "getMinimum").mockResolvedValueOnce("0.1");
+      return appClient.pay.$post({ json: { pay: "pix" } }, { headers: { "test-credential-id": "ramp-test" } });
+    }
+
     function post(locked: Awaited<ReturnType<typeof manteca.lockPayment>> = lock) {
       vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
       vi.spyOn(manteca, "lockPayment").mockResolvedValueOnce(locked);
@@ -5950,7 +5961,7 @@ describe("ramp api", () => {
         expect(lockPayment).toHaveBeenCalledWith({
           paymentDestination: "qr3",
           against: "USDC",
-          sender: { legalIdNationality: "AR", legalId: "30123456", name: "Jane", surname: "Doe" },
+          sender: { legalIdNationality: "AR", legalId: "30123456", name: "Jane", surname: "Doe", address: payer },
         });
         expect(manteca.getSettlement).toHaveBeenCalledWith("ARS");
         expect(getMinimum).toHaveBeenCalledTimes(2);
@@ -5989,6 +6000,29 @@ describe("ramp api", () => {
         await expect(response.json()).resolves.toStrictEqual({ code: "no credential" });
         expect(setAttributes).toHaveBeenLastCalledWith({ "pay.exit": "no credential" });
         expect(lockPayment).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        ["an argentine qr", "000201530303254071500.505802AR5912Ricardo Fort6304F1C9"],
+        ["a qr in an unmapped currency", "00020153039785802XX63047036"],
+      ])("leaves the address out of a lock for %s", async (_, qr) => {
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
+        const lockPayment = vi.spyOn(manteca, "lockPayment").mockResolvedValueOnce(lock);
+        vi.spyOn(manteca, "getMinimum").mockResolvedValue("0.1");
+        vi.spyOn(manteca, "getSettlement").mockResolvedValueOnce(settlement);
+
+        const response = await appClient.pay.$post(
+          { json: { pay: qr } },
+          { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Argentina/Buenos_Aires" } },
+        );
+
+        expect(response.status).toBe(200);
+        expect(lockPayment).toHaveBeenCalledExactlyOnceWith({
+          paymentDestination: qr,
+          against: "USDC",
+          sender: { legalIdNationality: "AR", legalId: "30123456", name: "Jane", surname: "Doe" },
+        });
+        expect(captureException).not.toHaveBeenCalled();
       });
 
       it("returns 400 for a country where pay is not live", async () => {
@@ -6162,7 +6196,7 @@ describe("ramp api", () => {
           expect(lockPayment).toHaveBeenCalledExactlyOnceWith({
             paymentDestination: "qr3",
             against: "USDC",
-            sender: { legalIdNationality: "AR", legalId: "30123456", name: "Jane", surname: "Doe" },
+            sender: { legalIdNationality: "AR", legalId: "30123456", name: "Jane", surname: "Doe", address: payer },
           });
           expect(setAttributes).toHaveBeenCalledTimes(2);
           expect(setAttributes).toHaveBeenNthCalledWith(1, {
@@ -6182,14 +6216,20 @@ describe("ramp api", () => {
           expect(captureException).not.toHaveBeenCalled();
         });
 
-        it("locks in brazil with a foreign passport as sender", async () => {
+        it.each([
+          ["a non-emv destination", "pix"],
+          [
+            "a brazilian qr",
+            "00020126330014br.gov.bcb.pix0111123456789095204000053039865802BR5909Test User6009SAO PAULO6304DA54",
+          ],
+        ])("locks in brazil with a foreign passport as sender for %s", async (_, destination) => {
           vi.spyOn(persona, "getAccount").mockResolvedValueOnce(foreignPassportAccount);
           const lockPayment = vi
             .spyOn(manteca, "lockPayment")
             .mockResolvedValueOnce({ ...lock, code: undefined, paymentAsset: "BRL" });
 
           const response = await appClient.pay.$post(
-            { json: { pay: "pix" } },
+            { json: { pay: destination } },
             { headers: { "test-credential-id": "ramp-test" } },
           );
 
@@ -6200,9 +6240,9 @@ describe("ramp api", () => {
             price: "696.70000000",
           });
           expect(lockPayment).toHaveBeenCalledExactlyOnceWith({
-            paymentDestination: "pix",
+            paymentDestination: destination,
             against: "USDC",
-            sender: { legalIdNationality: "PT", legalId: "P1234567", name: "Jane", surname: "Doe" },
+            sender: { legalIdNationality: "PT", legalId: "P1234567", name: "Jane", surname: "Doe", address: payer },
           });
           expect(captureException).not.toHaveBeenCalled();
         });
@@ -6222,7 +6262,7 @@ describe("ramp api", () => {
           expect(lockPayment).toHaveBeenCalledExactlyOnceWith({
             paymentDestination: "pix",
             against: "USDC",
-            sender: { legalIdNationality: "BR", legalId: "30123456", name: "Jane", surname: "Doe" },
+            sender: { legalIdNationality: "BR", legalId: "30123456", name: "Jane", surname: "Doe", address: payer },
           });
           expect(getSettlement).not.toHaveBeenCalled();
           expect(captureException).not.toHaveBeenCalled();
@@ -6251,7 +6291,7 @@ describe("ramp api", () => {
           expect(lockPayment).toHaveBeenCalledExactlyOnceWith({
             paymentDestination: "pix",
             against: "USDC",
-            sender: { legalIdNationality: "AR", legalId: "30123456", name: "Jane", surname: "Doe" },
+            sender: { legalIdNationality: "AR", legalId: "30123456", name: "Jane", surname: "Doe", address: payer },
           });
           expect(captureException).not.toHaveBeenCalled();
         });
@@ -6295,7 +6335,7 @@ describe("ramp api", () => {
           expect(lockPayment).toHaveBeenCalledExactlyOnceWith({
             paymentDestination: "qr3",
             against: "USDC",
-            sender: { legalIdNationality: "AR", legalId: "30123456", name: "Jane", surname: "Doe" },
+            sender: { legalIdNationality: "AR", legalId: "30123456", name: "Jane", surname: "Doe", address: payer },
           });
           expect(captureException).not.toHaveBeenCalled();
         });
@@ -6336,7 +6376,7 @@ describe("ramp api", () => {
         expect(lockPayment).toHaveBeenCalledWith({
           paymentDestination: "pix",
           against: "USDC",
-          sender: { legalIdNationality: "PT", legalId: "P1234567", name: "Jane", surname: "Doe" },
+          sender: { legalIdNationality: "PT", legalId: "P1234567", name: "Jane", surname: "Doe", address: payer },
         });
         expect(captureException).not.toHaveBeenCalled();
       });
@@ -6354,7 +6394,7 @@ describe("ramp api", () => {
         expect(lockPayment).toHaveBeenCalledExactlyOnceWith({
           paymentDestination: "qr3",
           against: "USDC",
-          sender: { legalIdNationality: "AR", legalId: "20123456786", name: "Jane", surname: "Doe" },
+          sender: { legalIdNationality: "AR", legalId: "20123456786", name: "Jane", surname: "Doe", address: payer },
         });
         expect(captureException).not.toHaveBeenCalled();
       });
@@ -6374,12 +6414,29 @@ describe("ramp api", () => {
         expect(lockPayment).toHaveBeenCalledExactlyOnceWith({
           paymentDestination: "qr3",
           against: "USDC",
-          sender: { legalIdNationality: "BR", legalId: "52998224725", name: "Jane", surname: "Doe" },
+          sender: { legalIdNationality: "BR", legalId: "52998224725", name: "Jane", surname: "Doe", address: payer },
         });
         expect(captureException).not.toHaveBeenCalled();
       });
 
       it("locks a pix with the cpf of a brazilian license, then with the passport", async () => {
+        await database.insert(transactions).values({
+          id: "pay-relied",
+          credentialId: "ramp-test",
+          hashes: [],
+          payload: {
+            type: "pay",
+            bodies: [
+              { createdAt: "2026-12-18T01:00:00.000Z", paymentAsset: "BRL" },
+              { synthetic: "synthetic-relied" },
+              { status: "COMPLETED" },
+            ],
+          },
+        });
+        onTestFinished(async () => {
+          await database.delete(transactions).where(eq(transactions.id, "pay-relied"));
+        });
+        const uploadRelianceProof = vi.spyOn(manteca, "uploadRelianceProof");
         vi.spyOn(persona, "getAccount").mockResolvedValueOnce({
           ...basicAccount,
           attributes: {
@@ -6434,16 +6491,17 @@ describe("ramp api", () => {
           assetAmount: "1706.37",
         });
         expect(getDocument).toHaveBeenCalledExactlyOnceWith("doc_cnh");
+        expect(uploadRelianceProof).not.toHaveBeenCalled();
         expect(lockPayment).toHaveBeenCalledTimes(2);
         expect(lockPayment).toHaveBeenNthCalledWith(1, {
           paymentDestination: "pix",
           against: "USDC",
-          sender: { legalIdNationality: "BR", legalId: "52998224725", name: "Jane", surname: "Doe" },
+          sender: { legalIdNationality: "BR", legalId: "52998224725", name: "Jane", surname: "Doe", address: payer },
         });
         expect(lockPayment).toHaveBeenNthCalledWith(2, {
           paymentDestination: "pix",
           against: "USDC",
-          sender: { legalIdNationality: "PT", legalId: "P1234567", name: "Jane", surname: "Doe" },
+          sender: { legalIdNationality: "PT", legalId: "P1234567", name: "Jane", surname: "Doe", address: payer },
         });
         expect(setAttributes).toHaveBeenCalledTimes(4);
         expect(setAttributes).toHaveBeenNthCalledWith(1, {
@@ -6512,7 +6570,7 @@ describe("ramp api", () => {
         expect(lockPayment).toHaveBeenCalledExactlyOnceWith({
           paymentDestination: "qr3",
           against: "USDC",
-          sender: { legalIdNationality: "PT", legalId: "P1234567", name: "Jane", surname: "Doe" },
+          sender: { legalIdNationality: "PT", legalId: "P1234567", name: "Jane", surname: "Doe", address: payer },
         });
         expect(setAttributes).toHaveBeenCalledTimes(2);
         expect(setAttributes).toHaveBeenNthCalledWith(1, {
@@ -6582,7 +6640,7 @@ describe("ramp api", () => {
         expect(lockPayment).toHaveBeenCalledExactlyOnceWith({
           paymentDestination: "qr3",
           against: "USDC",
-          sender: { legalIdNationality: "BR", legalId: "52998224725", name: "Jane", surname: "Doe" },
+          sender: { legalIdNationality: "BR", legalId: "52998224725", name: "Jane", surname: "Doe", address: payer },
         });
         expect(setAttributes).toHaveBeenCalledTimes(2);
         expect(setAttributes).toHaveBeenNthCalledWith(1, {
@@ -6665,7 +6723,7 @@ describe("ramp api", () => {
         expect(lockPayment).toHaveBeenCalledExactlyOnceWith({
           paymentDestination: "qr3",
           against: "USDC",
-          sender: { legalIdNationality: "BR", legalId: "BBB123456", name: "Jane", surname: "Doe" },
+          sender: { legalIdNationality: "BR", legalId: "BBB123456", name: "Jane", surname: "Doe", address: payer },
         });
         expect(setAttributes).toHaveBeenCalledTimes(3);
         expect(setAttributes).toHaveBeenNthCalledWith(1, {
@@ -6717,7 +6775,7 @@ describe("ramp api", () => {
         expect(lockPayment).toHaveBeenCalledExactlyOnceWith({
           paymentDestination: "qr3",
           against: "USDC",
-          sender: { legalIdNationality: "AR", legalId: "AAA123456", name: "Jane", surname: "Doe" },
+          sender: { legalIdNationality: "AR", legalId: "AAA123456", name: "Jane", surname: "Doe", address: payer },
         });
         expect(setAttributes).toHaveBeenCalledTimes(2);
         expect(setAttributes).toHaveBeenNthCalledWith(1, {
@@ -6777,7 +6835,7 @@ describe("ramp api", () => {
         expect(lockPayment).toHaveBeenCalledExactlyOnceWith({
           paymentDestination: "pix",
           against: "USDC",
-          sender: { legalIdNationality: "AR", legalId: "AAA123456", name: "Jane", surname: "Doe" },
+          sender: { legalIdNationality: "AR", legalId: "AAA123456", name: "Jane", surname: "Doe", address: payer },
         });
         expect(setAttributes).toHaveBeenCalledTimes(2);
         expect(setAttributes).toHaveBeenNthCalledWith(1, {
@@ -6812,7 +6870,7 @@ describe("ramp api", () => {
         expect(lockPayment).toHaveBeenCalledWith({
           paymentDestination: "pix",
           against: "USDC",
-          sender: { legalIdNationality: "BR", legalId: "30123456", name: "Jane", surname: "Doe" },
+          sender: { legalIdNationality: "BR", legalId: "30123456", name: "Jane", surname: "Doe", address: payer },
         });
         expect(getSettlement).not.toHaveBeenCalled();
         expect(captureException).not.toHaveBeenCalled();
@@ -6921,7 +6979,7 @@ describe("ramp api", () => {
         expect(lockPayment).toHaveBeenCalledExactlyOnceWith({
           paymentDestination: "qr3",
           against: "USDC",
-          sender: { legalIdNationality: "AR", legalId: "30123456", name: "Jane", surname: "Doe" },
+          sender: { legalIdNationality: "AR", legalId: "30123456", name: "Jane", surname: "Doe", address: payer },
         });
         expect(setAttributes).toHaveBeenCalledTimes(2);
         expect(setAttributes).toHaveBeenNthCalledWith(1, {
@@ -7003,9 +7061,78 @@ describe("ramp api", () => {
         expect(lockPayment).toHaveBeenCalledExactlyOnceWith({
           paymentDestination: "pix",
           against: "USDC",
-          sender: { legalIdNationality: "AR", legalId: "30123456", name: "Jane", surname: "Doe" },
+          sender: { legalIdNationality: "AR", legalId: "30123456", name: "Jane", surname: "Doe", address: payer },
         });
         expect(captureException).not.toHaveBeenCalled();
+      });
+
+      describe("reliance proof", () => {
+        it("uploads on a payer's first brl lock when the only brl pay is older than the proof", async () => {
+          await database.insert(transactions).values({
+            id: "pay-before-reliance",
+            credentialId: "ramp-test",
+            hashes: [],
+            payload: {
+              type: "pay",
+              bodies: [
+                { createdAt: "2026-12-01T00:00:00.000Z", paymentAsset: "BRL" },
+                { synthetic: "synthetic-before" },
+                { status: "COMPLETED" },
+              ],
+            },
+          });
+          onTestFinished(async () => {
+            await database.delete(transactions).where(eq(transactions.id, "pay-before-reliance"));
+          });
+          vi.spyOn(manteca, "getSettlement").mockResolvedValueOnce(settlement);
+          vi.spyOn(persona, "getInquiry").mockResolvedValue({
+            id: "inq_kyc",
+            type: "inquiry",
+            attributes: { status: "approved", "reference-id": "ramp-test" },
+          } as Awaited<ReturnType<typeof persona.getInquiry>>);
+          const uploadRelianceProof = vi.spyOn(manteca, "uploadRelianceProof").mockResolvedValueOnce();
+
+          const response = await lockPix();
+
+          expect(response.status).toBe(200);
+          expect(uploadRelianceProof).toHaveBeenCalledExactlyOnceWith("P1234567", "inq_kyc.pdf", expect.any(Function));
+        });
+
+        it.each([
+          [
+            "a manteca refusal",
+            new ServiceError("Manteca", 403, "{}", "Permissions", "Company has no such permission."),
+          ],
+          ["a persona failure", new ServiceError("Persona", 500, "{}")],
+        ])("fails the lock on %s", async (_, error) => {
+          vi.spyOn(persona, "getInquiry").mockResolvedValue({
+            id: "inq_kyc",
+            type: "inquiry",
+            attributes: { status: "approved", "reference-id": "ramp-test" },
+          } as Awaited<ReturnType<typeof persona.getInquiry>>);
+          const uploadRelianceProof = vi.spyOn(manteca, "uploadRelianceProof").mockRejectedValueOnce(error);
+          vi.spyOn(manteca, "getSettlement").mockResolvedValueOnce(settlement);
+
+          const response = await lockPix();
+
+          expect(response.status).toBe(500);
+          expect(uploadRelianceProof).toHaveBeenCalledExactlyOnceWith("P1234567", "inq_kyc.pdf", expect.any(Function));
+        });
+
+        it("fails the lock without an approved kyc inquiry", async () => {
+          const getInquiry = vi.spyOn(persona, "getInquiry").mockResolvedValue({
+            id: "inq_kyc",
+            type: "inquiry",
+            attributes: { status: "declined", "reference-id": "ramp-test" },
+          } as Awaited<ReturnType<typeof persona.getInquiry>>);
+          const uploadRelianceProof = vi.spyOn(manteca, "uploadRelianceProof");
+
+          const response = await lockPix();
+
+          expect(response.status).toBe(500);
+          expect(getInquiry).toHaveBeenCalledTimes(2);
+          expect(uploadRelianceProof).not.toHaveBeenCalled();
+        });
       });
 
       it("locks again with a document that fits the country of the destination too", async () => {
@@ -7052,6 +7179,18 @@ describe("ramp api", () => {
           });
         vi.spyOn(manteca, "getMinimum").mockResolvedValueOnce("0.1");
         vi.spyOn(manteca, "getSettlement").mockResolvedValueOnce(settlement);
+        const proof = new TextEncoder().encode("%PDF").buffer;
+        vi.spyOn(persona, "getInquiry").mockResolvedValue({
+          id: "inq_kyc",
+          type: "inquiry",
+          attributes: { status: "approved", "reference-id": "ramp-test" },
+        } as Awaited<ReturnType<typeof persona.getInquiry>>);
+        const printInquiry = vi.spyOn(persona, "printInquiry").mockResolvedValueOnce(proof);
+        const uploadRelianceProof = vi
+          .spyOn(manteca, "uploadRelianceProof")
+          .mockImplementationOnce(async (_id, _name, print) => {
+            await print();
+          });
 
         const response = await appClient.pay.$post(
           { json: { pay: "pix" } },
@@ -7069,17 +7208,19 @@ describe("ramp api", () => {
           asset: "BRL",
           assetAmount: "1706.37",
         });
+        expect(uploadRelianceProof).toHaveBeenCalledExactlyOnceWith(number, "inq_kyc.pdf", expect.any(Function));
+        expect(printInquiry).toHaveBeenCalledExactlyOnceWith("inq_kyc");
         expect(setAttributes).toHaveBeenNthCalledWith(3, { "pay.relock": "00000000-0000-4000-8000-000000000000" }); // cspell:ignore relock
         expect(lockPayment).toHaveBeenCalledTimes(2);
         expect(lockPayment).toHaveBeenNthCalledWith(1, {
           paymentDestination: "pix",
           against: "USDC",
-          sender: { legalIdNationality: "BR", legalId: "30123456", name: "Jane", surname: "Doe" },
+          sender: { legalIdNationality: "BR", legalId: "30123456", name: "Jane", surname: "Doe", address: payer },
         });
         expect(lockPayment).toHaveBeenNthCalledWith(2, {
           paymentDestination: "pix",
           against: "USDC",
-          sender: { legalIdNationality: "AR", legalId: number, name: "Jane", surname: "Doe" },
+          sender: { legalIdNationality: "AR", legalId: number, name: "Jane", surname: "Doe", address: payer },
         });
         expect(captureException).not.toHaveBeenCalled();
       });
@@ -7533,7 +7674,7 @@ describe("ramp api", () => {
         expect(lockPayment).toHaveBeenCalledExactlyOnceWith({
           paymentDestination: "qr3",
           against: "USDC",
-          sender: { legalIdNationality: "BR", legalId: "30123456", name: "Jane", surname: "Doe" },
+          sender: { legalIdNationality: "BR", legalId: "30123456", name: "Jane", surname: "Doe", address: payer },
         });
       });
 
@@ -9358,6 +9499,8 @@ const passport = {
     id_document_id: { value: "doc_pp" },
   },
 };
+
+const payer = { street: "123 Main St", locality: "Buenos Aires", province: "CABA", postalCode: "1000" };
 
 const basicAccount = {
   id: "act_pay",

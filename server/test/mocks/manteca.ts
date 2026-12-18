@@ -54,6 +54,8 @@ const mock = vi.hoisted(() => {
       topUp: (...parameters: Parameters<Manteca["topUp"]>) => current().topUp(...parameters),
       uploadIdentityFile: (...parameters: Parameters<Manteca["uploadIdentityFile"]>) =>
         current().uploadIdentityFile(...parameters),
+      uploadRelianceProof: (...parameters: Parameters<Manteca["uploadRelianceProof"]>) =>
+        current().uploadRelianceProof(...parameters),
       withdrawBalance: (...parameters: Parameters<Manteca["withdrawBalance"]>) =>
         current().withdrawBalance(...parameters),
       withdrawOrder: (...parameters: Parameters<Manteca["withdrawOrder"]>) => current().withdrawOrder(...parameters),
