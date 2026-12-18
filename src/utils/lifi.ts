@@ -378,8 +378,14 @@ export async function getRoute(
         .map(([key]) => key),
   });
   assert(QuoteEstimate, estimate);
+  const transaction = parse(QuoteTransaction, { chainId, value: "0", ...transactionRequest });
+  if (getAddress(estimate.approvalAddress) !== transaction.to) throw new Error("approval address mismatch");
+  const swapper = protocols.get(chainId)?.swapper;
+  if (!swapper || !isAddressEqual(transaction.to, swapper) || transaction.chainId !== chainId) {
+    throw new Error("route target mismatch");
+  }
   return {
-    ...parse(QuoteTransaction, { chainId, value: "0", ...transactionRequest }),
+    ...transaction,
     tool,
     estimate,
     toAmount: BigInt(estimate.toAmount),
