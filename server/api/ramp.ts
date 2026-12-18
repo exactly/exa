@@ -259,7 +259,7 @@ export default function route({
       describeRoute({
         summary: "Get ramp quote",
         description:
-          "Get the quote and the deposit details of `currency` in `provider` for the authenticated user. A currency the provider doesn't support returns `400` with `unsupported currency`. The `pay` quote is the same for every user, has no deposit details and needs no authentication. It is at most 1 minute old, and shared caches keep it only for what is left of that minute.",
+          "Get the quote and the deposit details of `currency` in `provider` for the authenticated user. A currency the provider doesn't support returns `400` with `unsupported currency`. The `manteca` quote also returns `min`, the smallest amount manteca converts, in USD, when manteca reports it: a deposit below it stays unconverted. The `pay` quote is the same for every user, has no deposit details and needs no authentication. It is at most 1 minute old, and shared caches keep it only for what is left of that minute.",
         tags: ["Ramp"],
         security: [{ credentialAuth: [] }, {}],
         responses: {
@@ -414,8 +414,11 @@ export default function route({
                 query.currency,
                 mantecaUser.exchange,
               );
-              const quote = await manteca.getQuote(`USDC_${query.currency}`).catch(() => undefined);
-              return c.json({ quote: quote satisfies QuoteResponse, depositInfo }, 200);
+              const [quote, min] = await Promise.all([
+                manteca.getQuote(`USDC_${query.currency}`).catch(() => undefined),
+                manteca.getMinimum(),
+              ]);
+              return c.json({ quote: quote satisfies QuoteResponse, depositInfo, min }, 200);
             } catch (error) {
               captureException(error, { level: "error", contexts: { credential } });
               if (error instanceof Error && error.message === "not supported currency") {
