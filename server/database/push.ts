@@ -4,13 +4,13 @@ import { drizzle } from "drizzle-orm/node-postgres";
 
 import * as schema from "./schema";
 import supervise, { own } from "../supervise";
-import postgres from "../utils/postgres";
+import { primary } from "../utils/postgres";
 
 const secrets = new SecretManagerServiceClient();
 
 supervise(
   "push",
-  postgres("push", secrets).then((client) =>
+  primary("push", secrets).then((client) =>
     own(
       {
         check: true,
