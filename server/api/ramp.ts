@@ -26,6 +26,7 @@ import {
   minLength,
   nonEmpty,
   object,
+  objectWithRest,
   optional,
   parse,
   picklist,
@@ -385,7 +386,10 @@ export default function route({
               "Cache-Control",
               `public, max-age=${Math.max(0, Math.ceil((quoteExpiry(quote) - Date.now()) / 1000))}, must-revalidate`,
             );
-            return c.json({ quote, depositInfo: [], min } satisfies InferOutput<typeof RampResponse>, 200);
+            return c.json(
+              { quote: withRates(quote), depositInfo: [], min } satisfies InferOutput<typeof RampResponse>,
+              200,
+            );
           } catch (error) {
             if (error instanceof Error && error.message === "not supported currency") {
               return c.json({ code: "unsupported currency" }, 400);
@@ -415,7 +419,7 @@ export default function route({
                 mantecaUser.exchange,
               );
               const quote = await manteca.getQuote(`USDC_${query.currency}`).catch(() => undefined);
-              return c.json({ quote: quote satisfies QuoteResponse, depositInfo }, 200);
+              return c.json({ quote: withRates(quote satisfies QuoteResponse), depositInfo }, 200);
             } catch (error) {
               captureException(error, { level: "error", contexts: { credential } });
               if (error instanceof Error && error.message === "not supported currency") {
@@ -429,7 +433,7 @@ export default function route({
             const bridgeUser = await bridge.getCustomer(credential.bridgeId);
             if (!bridgeUser) return c.json({ code: "not started" }, 400);
             if (bridgeUser.status !== "active") return c.json({ code: "not approved" }, 400);
-            const quote = (await bridge.getQuote("USD", query.currency)) satisfies QuoteResponse;
+            const quote = withRates((await bridge.getQuote("USD", query.currency)) satisfies QuoteResponse);
 
             if (query.direction === "offramp") {
               if ("network" in query) {
@@ -2281,7 +2285,11 @@ async function getOrCreateInquiry(
   return { inquiryId: inquiry.id, sessionToken: meta["session-token"] };
 }
 
-type QuoteResponse = undefined | { buyRate: string; sellRate: string };
+type QuoteResponse = undefined | { buy: string; sell: string };
+
+function withRates(quote: QuoteResponse) {
+  return quote && { ...quote, buyRate: quote.buy, sellRate: quote.sell };
+}
 
 const PayHeaders = optional(
   object({
@@ -2430,7 +2438,7 @@ const BalancePending = object({ code: literal("balance pending"), amount: string
 const PayPending = object({ code: literal("payment pending"), userOpHash: Hash });
 
 const RampResponse = object({
-  quote: optional(object({ buyRate: string(), sellRate: string() })),
+  quote: optional(objectWithRest({ buy: string(), sell: string() }, string())),
   depositInfo: array(
     variant("network", [
       object({

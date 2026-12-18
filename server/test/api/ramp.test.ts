@@ -357,7 +357,7 @@ describe("ramp api", () => {
 
       it("returns quote and deposit info for manteca ARS", async () => {
         vi.spyOn(manteca, "getUser").mockResolvedValue(mantecaUser);
-        vi.spyOn(manteca, "getQuote").mockResolvedValue({ buyRate: "1000", sellRate: "1010" });
+        vi.spyOn(manteca, "getQuote").mockResolvedValue({ buy: "1000", sell: "1010" });
 
         const response = await appClient.quote.$get(
           { query: { provider: "manteca", currency: "ARS" } },
@@ -366,7 +366,7 @@ describe("ramp api", () => {
 
         expect(response.status).toBe(200);
         await expect(response.json()).resolves.toStrictEqual({
-          quote: { buyRate: "1000", sellRate: "1010" },
+          quote: { buy: "1000", sell: "1010", buyRate: "1000", sellRate: "1010" },
           depositInfo: [
             {
               beneficiaryName: "Sixalime Sas", // cspell:ignore Sixalime
@@ -410,7 +410,7 @@ describe("ramp api", () => {
 
       it("returns quote and deposit info for manteca USD", async () => {
         vi.spyOn(manteca, "getUser").mockResolvedValue(mantecaUser);
-        vi.spyOn(manteca, "getQuote").mockResolvedValue({ buyRate: "1", sellRate: "1" });
+        vi.spyOn(manteca, "getQuote").mockResolvedValue({ buy: "1", sell: "1" });
 
         const response = await appClient.quote.$get(
           { query: { provider: "manteca", currency: "USD" } },
@@ -419,7 +419,7 @@ describe("ramp api", () => {
 
         expect(response.status).toBe(200);
         await expect(response.json()).resolves.toStrictEqual({
-          quote: { buyRate: "1", sellRate: "1" },
+          quote: { buy: "1", sell: "1", buyRate: "1", sellRate: "1" },
           depositInfo: [
             {
               beneficiaryName: "Sixalime Sas", // cspell:ignore Sixalime
@@ -436,7 +436,7 @@ describe("ramp api", () => {
 
       it("returns quote and deposit info for manteca BRL with pix details", async () => {
         vi.spyOn(manteca, "getUser").mockResolvedValue({ ...mantecaUser, exchange: "BRAZIL" as const });
-        vi.spyOn(manteca, "getQuote").mockResolvedValue({ buyRate: "5.50", sellRate: "5.60" });
+        vi.spyOn(manteca, "getQuote").mockResolvedValue({ buy: "5.50", sell: "5.60" });
 
         const response = await appClient.quote.$get(
           { query: { provider: "manteca", currency: "BRL" } },
@@ -445,7 +445,7 @@ describe("ramp api", () => {
 
         expect(response.status).toBe(200);
         await expect(response.json()).resolves.toStrictEqual({
-          quote: { buyRate: "5.50", sellRate: "5.60" },
+          quote: { buy: "5.50", sell: "5.60", buyRate: "5.50", sellRate: "5.60" },
           depositInfo: [
             {
               beneficiaryName: "JUST PAGAMENTOS LTDA", // cspell:ignore PAGAMENTOS LTDA
@@ -463,7 +463,7 @@ describe("ramp api", () => {
 
       it("returns the pay quote and minimum without manteca user", async () => {
         const getUser = vi.spyOn(manteca, "getUser").mockResolvedValue(null);
-        const getQuote = vi.spyOn(manteca, "getQuote").mockResolvedValue({ buyRate: "5.52", sellRate: "5.41" });
+        const getQuote = vi.spyOn(manteca, "getQuote").mockResolvedValue({ buy: "5.52", sell: "5.41" });
         const getMinimum = vi.spyOn(manteca, "getMinimum").mockResolvedValueOnce("0.1");
         const getDepositDetails = vi.spyOn(manteca, "getDepositDetails");
 
@@ -475,7 +475,7 @@ describe("ramp api", () => {
         expect(response.status).toBe(200);
         expect(response.headers.get("cache-control")).toBe("public, max-age=60, must-revalidate");
         await expect(response.json()).resolves.toStrictEqual({
-          quote: { buyRate: "5.52", sellRate: "5.41" },
+          quote: { buy: "5.52", sell: "5.41", buyRate: "5.52", sellRate: "5.41" },
           depositInfo: [],
           min: "0.1",
         });
@@ -487,7 +487,7 @@ describe("ramp api", () => {
       });
 
       it("returns the pay quote without authentication", async () => {
-        const getQuote = vi.spyOn(manteca, "getQuote").mockResolvedValue({ buyRate: "5.52", sellRate: "5.41" });
+        const getQuote = vi.spyOn(manteca, "getQuote").mockResolvedValue({ buy: "5.52", sell: "5.41" });
         vi.spyOn(manteca, "getMinimum").mockResolvedValueOnce("0.1");
         const getUser = vi.spyOn(manteca, "getUser");
 
@@ -498,7 +498,7 @@ describe("ramp api", () => {
         expect(response.status).toBe(200);
         expect(response.headers.get("cache-control")).toBe("public, max-age=60, must-revalidate");
         await expect(response.json()).resolves.toStrictEqual({
-          quote: { buyRate: "5.52", sellRate: "5.41" },
+          quote: { buy: "5.52", sell: "5.41", buyRate: "5.52", sellRate: "5.41" },
           depositInfo: [],
           min: "0.1",
         });
@@ -535,7 +535,7 @@ describe("ramp api", () => {
           "public, max-age=0, must-revalidate",
         ]);
         await expect(third.json()).resolves.toStrictEqual({
-          quote: { buyRate: "5.52", sellRate: "5.41" },
+          quote: { buy: "5.52", sell: "5.41", buyRate: "5.52", sellRate: "5.41" },
           depositInfo: [],
           min: "0.1",
         });
@@ -623,7 +623,7 @@ describe("ramp api", () => {
       });
 
       it("omits the pay minimum when the operation limits fail", async () => {
-        vi.spyOn(manteca, "getQuote").mockResolvedValue({ buyRate: "1650.10", sellRate: "1607.89" });
+        vi.spyOn(manteca, "getQuote").mockResolvedValue({ buy: "1650.10", sell: "1607.89" });
         const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response("internal", { status: 500 }));
 
         const response = await appClient.quote.$get(
@@ -633,7 +633,7 @@ describe("ramp api", () => {
 
         expect(response.status).toBe(200);
         await expect(response.json()).resolves.toStrictEqual({
-          quote: { buyRate: "1650.10", sellRate: "1607.89" },
+          quote: { buy: "1650.10", sell: "1607.89", buyRate: "1650.10", sellRate: "1607.89" },
           depositInfo: [],
         });
         expect(fetchSpy).toHaveBeenCalledExactlyOnceWith(
@@ -696,7 +696,7 @@ describe("ramp api", () => {
       it("returns 400 when bridge deposit details are not available", async () => {
         vi.spyOn(bridge, "getCustomer").mockResolvedValue(bridgeCustomer);
         vi.spyOn(bridge, "getDepositDetails").mockRejectedValue(new Error("not available"));
-        vi.spyOn(bridge, "getQuote").mockResolvedValue({ buyRate: "1.00", sellRate: "1.00" });
+        vi.spyOn(bridge, "getQuote").mockResolvedValue({ buy: "1.00", sell: "1.00" });
 
         const response = await appClient.quote.$get(
           { query: { provider: "bridge", currency: "USD" } },
@@ -710,7 +710,7 @@ describe("ramp api", () => {
       it("returns 400 when bridge currency is not endorsed", async () => {
         vi.spyOn(bridge, "getCustomer").mockResolvedValue(bridgeCustomer);
         vi.spyOn(bridge, "getDepositDetails").mockRejectedValue(new Error("unavailable currency"));
-        vi.spyOn(bridge, "getQuote").mockResolvedValue({ buyRate: "1.00", sellRate: "1.00" });
+        vi.spyOn(bridge, "getQuote").mockResolvedValue({ buy: "1.00", sell: "1.00" });
 
         const response = await appClient.quote.$get(
           { query: { provider: "bridge", currency: "USD" } },
@@ -750,7 +750,7 @@ describe("ramp api", () => {
             estimatedProcessingTime: "Same or next business day (US banking days)",
           },
         ]);
-        vi.spyOn(bridge, "getQuote").mockResolvedValue({ buyRate: "1.00", sellRate: "1.00" });
+        vi.spyOn(bridge, "getQuote").mockResolvedValue({ buy: "1.00", sell: "1.00" });
 
         const response = await appClient.quote.$get(
           { query: { provider: "bridge", currency: "USD" } },
@@ -760,7 +760,7 @@ describe("ramp api", () => {
         expect(response.status).toBe(200);
         expect(bridge.getCustomer).toHaveBeenCalledWith("bridge-customer-123");
         await expect(response.json()).resolves.toStrictEqual({
-          quote: { buyRate: "1.00", sellRate: "1.00" },
+          quote: { buy: "1.00", sell: "1.00", buyRate: "1.00", sellRate: "1.00" },
           depositInfo: [
             {
               network: "ACH",
@@ -802,7 +802,7 @@ describe("ramp api", () => {
             estimatedProcessingTime: "1-2 business days",
           },
         ]);
-        vi.spyOn(bridge, "getQuote").mockResolvedValue({ buyRate: "0.92", sellRate: "0.93" });
+        vi.spyOn(bridge, "getQuote").mockResolvedValue({ buy: "0.92", sell: "0.93" });
 
         const response = await appClient.quote.$get(
           { query: { provider: "bridge", currency: "EUR" } },
@@ -811,7 +811,7 @@ describe("ramp api", () => {
 
         expect(response.status).toBe(200);
         await expect(response.json()).resolves.toStrictEqual({
-          quote: { buyRate: "0.92", sellRate: "0.93" },
+          quote: { buy: "0.92", sell: "0.93", buyRate: "0.92", sellRate: "0.93" },
           depositInfo: [
             {
               network: "SEPA",
@@ -837,7 +837,7 @@ describe("ramp api", () => {
             estimatedProcessingTime: "300",
           },
         ]);
-        vi.spyOn(bridge, "getQuote").mockResolvedValue({ buyRate: "17.20", sellRate: "17.30" });
+        vi.spyOn(bridge, "getQuote").mockResolvedValue({ buy: "17.20", sell: "17.30" });
 
         const response = await appClient.quote.$get(
           { query: { provider: "bridge", currency: "MXN" } },
@@ -846,7 +846,7 @@ describe("ramp api", () => {
 
         expect(response.status).toBe(200);
         await expect(response.json()).resolves.toStrictEqual({
-          quote: { buyRate: "17.20", sellRate: "17.30" },
+          quote: { buy: "17.20", sell: "17.30", buyRate: "17.20", sellRate: "17.30" },
           depositInfo: [
             {
               network: "SPEI",
@@ -872,7 +872,7 @@ describe("ramp api", () => {
             estimatedProcessingTime: "300",
           },
         ]);
-        vi.spyOn(bridge, "getQuote").mockResolvedValue({ buyRate: "5.10", sellRate: "5.20" });
+        vi.spyOn(bridge, "getQuote").mockResolvedValue({ buy: "5.10", sell: "5.20" });
 
         const response = await appClient.quote.$get(
           { query: { provider: "bridge", currency: "BRL" } },
@@ -881,7 +881,7 @@ describe("ramp api", () => {
 
         expect(response.status).toBe(200);
         await expect(response.json()).resolves.toStrictEqual({
-          quote: { buyRate: "5.10", sellRate: "5.20" },
+          quote: { buy: "5.10", sell: "5.20", buyRate: "5.10", sellRate: "5.20" },
           depositInfo: [
             {
               network: "PIX-BR",
@@ -910,7 +910,7 @@ describe("ramp api", () => {
             estimatedProcessingTime: "300",
           },
         ]);
-        vi.spyOn(bridge, "getQuote").mockResolvedValue({ buyRate: "0.79", sellRate: "0.80" });
+        vi.spyOn(bridge, "getQuote").mockResolvedValue({ buy: "0.79", sell: "0.80" });
 
         const response = await appClient.quote.$get(
           { query: { provider: "bridge", currency: "GBP" } },
@@ -919,7 +919,7 @@ describe("ramp api", () => {
 
         expect(response.status).toBe(200);
         await expect(response.json()).resolves.toStrictEqual({
-          quote: { buyRate: "0.79", sellRate: "0.80" },
+          quote: { buy: "0.79", sell: "0.80", buyRate: "0.79", sellRate: "0.80" },
           depositInfo: [
             {
               network: "FASTER_PAYMENTS",
@@ -986,7 +986,7 @@ describe("ramp api", () => {
 
         expect(response.status).toBe(200);
         await expect(response.json()).resolves.toStrictEqual({
-          quote: { buyRate: "1.0", sellRate: "1.0" },
+          quote: { buy: "1.0", sell: "1.0", buyRate: "1.0", sellRate: "1.0" },
           depositInfo: [
             {
               network: "SOLANA",
@@ -1019,7 +1019,7 @@ describe("ramp api", () => {
 
         expect(response.status).toBe(200);
         await expect(response.json()).resolves.toStrictEqual({
-          quote: { buyRate: "1.0", sellRate: "1.0" },
+          quote: { buy: "1.0", sell: "1.0", buyRate: "1.0", sellRate: "1.0" },
           depositInfo: [
             {
               network: "STELLAR",
@@ -1052,7 +1052,7 @@ describe("ramp api", () => {
 
         expect(response.status).toBe(200);
         await expect(response.json()).resolves.toStrictEqual({
-          quote: { buyRate: "1.0", sellRate: "1.0" },
+          quote: { buy: "1.0", sell: "1.0", buyRate: "1.0", sellRate: "1.0" },
           depositInfo: [
             {
               network: "BASE",
@@ -1184,7 +1184,7 @@ describe("ramp api", () => {
 
         it("returns 400 when external account is not found", async () => {
           vi.spyOn(bridge, "getCustomer").mockResolvedValue(bridgeCustomer);
-          vi.spyOn(bridge, "getQuote").mockResolvedValue({ buyRate: "1.00", sellRate: "1.00" });
+          vi.spyOn(bridge, "getQuote").mockResolvedValue({ buy: "1.00", sell: "1.00" });
           vi.spyOn(bridge, "getOfframpDepositDetails").mockRejectedValue(new Error("external account not found"));
 
           const response = await appClient.quote.$get(
@@ -1205,7 +1205,7 @@ describe("ramp api", () => {
 
         it("returns 400 when the offramp transfer is not found", async () => {
           vi.spyOn(bridge, "getCustomer").mockResolvedValue(bridgeCustomer);
-          vi.spyOn(bridge, "getQuote").mockResolvedValue({ buyRate: "1.00", sellRate: "1.00" });
+          vi.spyOn(bridge, "getQuote").mockResolvedValue({ buy: "1.00", sell: "1.00" });
           vi.spyOn(bridge, "getOfframpDepositDetails").mockRejectedValue(new Error("transfer not found"));
 
           const response = await appClient.quote.$get(
@@ -1226,7 +1226,7 @@ describe("ramp api", () => {
 
         it("returns 500 when bridge answers with a known offramp code", async () => {
           vi.spyOn(bridge, "getCustomer").mockResolvedValue(bridgeCustomer);
-          vi.spyOn(bridge, "getQuote").mockResolvedValue({ buyRate: "1.00", sellRate: "1.00" });
+          vi.spyOn(bridge, "getQuote").mockResolvedValue({ buy: "1.00", sell: "1.00" });
           vi.spyOn(bridge, "getOfframpDepositDetails").mockRejectedValue(
             new ServiceError("Bridge", 404, JSON.stringify({ message: "transfer not found" })),
           );
@@ -1249,7 +1249,7 @@ describe("ramp api", () => {
 
         it("returns 500 when bridge util throws an unexpected error", async () => {
           vi.spyOn(bridge, "getCustomer").mockResolvedValue(bridgeCustomer);
-          vi.spyOn(bridge, "getQuote").mockResolvedValue({ buyRate: "1.00", sellRate: "1.00" });
+          vi.spyOn(bridge, "getQuote").mockResolvedValue({ buy: "1.00", sell: "1.00" });
           vi.spyOn(bridge, "getOfframpDepositDetails").mockRejectedValue(new Error("unexpected"));
 
           const response = await appClient.quote.$get(
@@ -1269,7 +1269,7 @@ describe("ramp api", () => {
 
         it("returns quote and deposit info for USD offramp", async () => {
           vi.spyOn(bridge, "getCustomer").mockResolvedValue(bridgeCustomer);
-          vi.spyOn(bridge, "getQuote").mockResolvedValue({ buyRate: "1.00", sellRate: "1.00" });
+          vi.spyOn(bridge, "getQuote").mockResolvedValue({ buy: "1.00", sell: "1.00" });
           vi.spyOn(bridge, "getOfframpDepositDetails").mockResolvedValue([
             {
               network: "OPTIMISM" as const,
@@ -1296,7 +1296,7 @@ describe("ramp api", () => {
 
           expect(response.status).toBe(200);
           await expect(response.json()).resolves.toStrictEqual({
-            quote: { buyRate: "1.00", sellRate: "1.00" },
+            quote: { buy: "1.00", sell: "1.00", buyRate: "1.00", sellRate: "1.00" },
             depositInfo: [
               {
                 network: "OPTIMISM",

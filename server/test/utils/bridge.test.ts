@@ -148,13 +148,13 @@ describe("bridge utils", () => {
     it("returns 1:1 rate for USD", async () => {
       const result = await bridge.getQuote("USD", "USD");
 
-      expect(result).toStrictEqual({ buyRate: "1.0", sellRate: "1.0" });
+      expect(result).toStrictEqual({ buy: "1.0", sell: "1.0" });
     });
 
     it("returns 1:1 rate for USDC", async () => {
       const result = await bridge.getQuote("USD", "USDC");
 
-      expect(result).toStrictEqual({ buyRate: "1.0", sellRate: "1.0" });
+      expect(result).toStrictEqual({ buy: "1.0", sell: "1.0" });
     });
 
     it("returns transformed quote", async () => {
@@ -164,7 +164,7 @@ describe("bridge utils", () => {
 
       const result = await bridge.getQuote("USD", "EUR");
 
-      expect(result).toStrictEqual({ buyRate: "0.99", sellRate: "1.01" });
+      expect(result).toStrictEqual({ buy: "0.99", sell: "1.01" });
     });
 
     it("returns undefined on error", async () => {

@@ -551,7 +551,7 @@ export default function manteca(key: string, url: string) {
       expiry: Date.now() + 60_000,
       response: request(QuoteResponse, `/crypto/v2/prices/direct/${coinPair}`, {}, undefined, "GET", 10_000).then(
         (quote) => {
-          const value = { buyRate: quote.buy, sellRate: quote.sell };
+          const value = { buy: quote.buy, sell: quote.sell };
           expiries.set(value, entry.expiry);
           return value;
         },
@@ -2116,7 +2116,7 @@ function legalId(value: string) {
 
 const nonceKeyPrefix = stringToHex("exa", { size: 8 });
 
-type Quote = { expiry: number; response: Promise<undefined | { buyRate: string; sellRate: string }> };
+type Quote = { expiry: number; response: Promise<undefined | { buy: string; sell: string }> };
 const expiries = new WeakMap<object, number>();
 export function quoteExpiry(quote: object) {
   return expiries.get(quote) ?? Date.now() + 60_000;

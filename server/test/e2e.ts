@@ -1266,7 +1266,7 @@ vi.mock("../utils/ramps/bridge", async (importOriginal: () => Promise<typeof bri
         ),
       getQuote: vi.fn().mockImplementation((_: "USD", to: (typeof original.quoteCurrencies)[number]) => {
         const rate = { BRL: "5.4", EUR: "0.9", GBP: "0.8", MXN: "18", USD: "1.0", USDC: "1.0", USDT: "1.0" }[to];
-        return Promise.resolve({ buyRate: rate, sellRate: rate });
+        return Promise.resolve({ buy: rate, sell: rate });
       }),
       listExternalAccounts: vi
         .fn()
@@ -1464,9 +1464,7 @@ vi.mock("../utils/ramps/manteca", async (importOriginal: () => Promise<typeof ma
       getQuote: vi
         .fn()
         .mockImplementation((coinPair: string) =>
-          Promise.resolve(
-            coinPair === "USDC_USD" ? { buyRate: "1.08", sellRate: "1.0" } : { buyRate: "1450", sellRate: "1400" },
-          ),
+          Promise.resolve(coinPair === "USDC_USD" ? { buy: "1.08", sell: "1.0" } : { buy: "1450", sell: "1400" }),
         ),
       getUser: vi
         .fn()
