@@ -218,6 +218,9 @@ export default function HomeLayout() {
       };
     },
   );
+  const dimStyle = useAnimatedStyle(
+    /* istanbul ignore next */ () => ({ opacity: 0.6 * (Easing.ease(enter.value) - Easing.ease(leave.value)) }),
+  );
   const brandStyle = useAnimatedStyle(/* istanbul ignore next */ () => ({ opacity: 1 - Easing.ease(swap.value) }));
   const badgeStyle = useAnimatedStyle(
     /* istanbul ignore next */ () => {
@@ -291,6 +294,18 @@ export default function HomeLayout() {
           <TabBarContext value={height}>
             <TabSlot style={{ flex: 1 }} />
           </TabBarContext>
+          {intro && (
+            <AnimatedView
+              position="absolute"
+              top="s0"
+              left="s0"
+              right="s0"
+              bottom="s0"
+              backgroundColor="grayscaleLight12"
+              pointerEvents="none"
+              style={dimStyle}
+            />
+          )}
           <YStack
             position="absolute"
             bottom="s0"
