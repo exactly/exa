@@ -31,7 +31,7 @@
 
 - **one pool per image**: each deploy creates a `<stack>-indexer-sha-<commit>` worker pool that indexes into a schema of the same name. the `indexer-promote` job waits until it is ready, points the `indexer` views at it and drops older schemas.
 - **failed deploys leak pools**: only a successful `pulumi up` deletes the previous pools. a deploy that fails after creating its pool leaves it running, and it keeps alerting until a deploy goes green.
-- **one indexer per database**: promote drops every other ponder schema in its database, so stacks that share a database run a single indexer. the testnet stacks share one, and `base-sepolia` disables its indexer.
+- **one database per indexer**: promote drops every other ponder schema in its database, so each stack indexes into its own database, named after the stack, on its pair's indexer instance. the services read the `indexer` views from that same database.
 
 ## secrets
 
