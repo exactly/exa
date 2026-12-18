@@ -1248,11 +1248,11 @@ Start or resume the persona inquiry where the authenticated user adds a national
       describeRoute({
         summary: "Start offramp",
         description: `
-Start an offramp of \`amount\` USDC to \`currency\`, paid out to \`destination\`, an account of the authenticated user: a CBU, CVU or alias for ARS, a pix key for BRL (cpf, phone with \`+55\`, email or random key), or a bre-b key for COP (\`@\` alias, id number, phone with \`+57\` or email). A phone key needs its country code: without it, it reads as an id number. Only users with an active manteca account in the country of \`currency\` (Argentina for ARS, Brazil for BRL, Colombia for COP) can offramp, and only to an account whose holder tax id matches the user's. A request may pay out to an account held by someone else, as a transfer from the user to its holder, by sending as \`recipient\` the holder's \`name\` and masked \`legalId\` exactly as manteca resolves them for \`destination\`, once the user confirmed them: when the holder resolved for \`destination\` is another one, or has no name or tax id, it returns \`not owner\`, as it does while manteca doesn't enable third-party payouts. When manteca's compliance holds the payout, such as one over the user's remittance limit or one that needs proof of the funds' origin, it returns \`400\` with \`offramp held\`.
+Start an offramp of \`amount\` USDC to \`currency\`, paid out to \`to\`, an account of the authenticated user: a CBU, CVU or alias for ARS, a pix key for BRL (cpf, phone with \`+55\`, email or random key), or a bre-b key for COP (\`@\` alias, id number, phone with \`+57\` or email). A phone key needs its country code: without it, it reads as an id number. Only users with an active manteca account in the country of \`currency\` (Argentina for ARS, Brazil for BRL, Colombia for COP) can offramp, and only to an account whose holder tax id matches the user's. A request may pay out to an account held by someone else, as a transfer from the user to its holder, by sending as \`recipient\` the holder's \`name\` and masked \`legalId\` exactly as manteca resolves them for \`to\`, once the user confirmed them: when the holder resolved for \`to\` is another one, or has no name or tax id, it returns \`not owner\`, as it does while manteca doesn't enable third-party payouts. When manteca's compliance holds the payout, such as one over the user's remittance limit or one that needs proof of the funds' origin, it returns \`400\` with \`offramp held\`.
 
 The response carries the \`address\` to withdraw exactly \`amount\` USDC to, the quoted \`price\` in \`currency\` per USDC and \`expireAt\`. A withdraw that executes later than ~30 s before \`expireAt\` is skipped and the funds stay in the account. One that executes before it sells at the market price, which may differ from the quoted one.
 
-\`id\` identifies the attempt and is case-insensitive: a retry with the same \`id\` returns the same offramp, whatever \`amount\` and \`destination\` it sends. A retry with the \`id\` of an offramp that can no longer execute, because it ended or expires before a withdraw signed in the next ~3 minutes could reach it, returns \`409\` with \`offramp expired\`: start a new attempt with a new \`id\`. A request with a new \`id\` returns \`409\` with \`offramp open\` while another offramp of the user could still take a withdraw signed in the next ~3 minutes, that is, until ~3 minutes before its \`expireAt\`, or \`409\` with \`offramp pending\` while funds are on their way to one, including a withdraw that already executed to an offramp manteca still lists. Of overlapping attempts, any whose offramp expires before another one answered for the user returns \`409\` with \`offramp open\`, retries included, since only the offramp that expires last can take the withdraw. A request with a new \`id\` also returns \`409\` with \`offramp pending\` when funds were withdrawn to the deposit address of a live offramp in the last ~2 minutes. When USDC of a previous offramp is still in the user's manteca balance, it returns \`409\` with \`balance pending\` and that \`amount\`. This request does not move it.
+\`id\` identifies the attempt and is case-insensitive: a retry with the same \`id\` returns the same offramp, whatever \`amount\` and \`to\` it sends. A retry with the \`id\` of an offramp that can no longer execute, because it ended or expires before a withdraw signed in the next ~3 minutes could reach it, returns \`409\` with \`offramp expired\`: start a new attempt with a new \`id\`. A request with a new \`id\` returns \`409\` with \`offramp open\` while another offramp of the user could still take a withdraw signed in the next ~3 minutes, that is, until ~3 minutes before its \`expireAt\`, or \`409\` with \`offramp pending\` while funds are on their way to one, including a withdraw that already executed to an offramp manteca still lists. Of overlapping attempts, any whose offramp expires before another one answered for the user returns \`409\` with \`offramp open\`, retries included, since only the offramp that expires last can take the withdraw. A request with a new \`id\` also returns \`409\` with \`offramp pending\` when funds were withdrawn to the deposit address of a live offramp in the last ~2 minutes. When USDC of a previous offramp is still in the user's manteca balance, it returns \`409\` with \`balance pending\` and that \`amount\`. This request does not move it.
         `,
         tags: ["Ramp"],
         security: [{ credentialAuth: [] }],
@@ -1311,40 +1311,21 @@ The response carries the \`address\` to withdraw exactly \`amount\` USDC to, the
         "json",
         variant("currency", [
           object({
-            id: pipe(string(), uuid(), toLowerCase()),
+            ...OfframpRequest,
             currency: literal("ARS"),
-            amount: Amount,
             destination: OfframpDestination,
-            recipient: Recipient,
+            to: optional(never()),
           }),
           object({
-            id: pipe(string(), uuid(), toLowerCase()),
-            currency: literal("BRL"),
-            amount: Amount,
-            destination: pipe(
-              string(),
-              trim(),
-              maxLength(77),
-              check((key) =>
-                /^(?:\d{11}|\+55\d{10,11}|[\w.+-]+@[\w-]+\.[\w.-]+|[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12})$/i.test(
-                  compact(key),
-                ),
-              ),
-            ),
-            recipient: Recipient,
+            ...OfframpRequest,
+            currency: literal("ARS"),
+            to: OfframpDestination,
+            destination: optional(never()),
           }),
-          object({
-            id: pipe(string(), uuid(), toLowerCase()),
-            currency: literal("COP"),
-            amount: Amount,
-            destination: pipe(
-              string(),
-              trim(),
-              maxLength(92),
-              check((key) => /^(?:@[\da-z]{3,30}|\+57\d{10}|\d{5,18}|[\w.+-]+@[\w-]+\.[\w.-]+)$/i.test(compact(key))),
-            ),
-            recipient: Recipient,
-          }),
+          object({ ...OfframpRequest, currency: literal("BRL"), destination: PixKey, to: optional(never()) }),
+          object({ ...OfframpRequest, currency: literal("BRL"), to: PixKey, destination: optional(never()) }),
+          object({ ...OfframpRequest, currency: literal("COP"), destination: BrebKey, to: optional(never()) }),
+          object({ ...OfframpRequest, currency: literal("COP"), to: BrebKey, destination: optional(never()) }),
         ]),
         (result, c) => {
           if (result.success) return;
@@ -1357,6 +1338,11 @@ The response carries the \`address\` to withdraw exactly \`amount\` USDC to, the
           });
           return c.json({ code: "bad offramp" }, 400);
         },
+        variant("currency", [
+          object({ ...OfframpRequest, currency: literal("ARS"), to: OfframpDestination }),
+          object({ ...OfframpRequest, currency: literal("BRL"), to: PixKey }),
+          object({ ...OfframpRequest, currency: literal("COP"), to: BrebKey }),
+        ]),
       ),
       async (c) => {
         getIsolationScope().setSDKProcessingMetadata({ ignoreRequestBody: true });
@@ -1364,7 +1350,8 @@ The response carries the \`address\` to withdraw exactly \`amount\` USDC to, the
         const request = c.req.valid("json");
         const span = getActiveSpan();
         const root = span && getRootSpan(span);
-        const payee = request.currency === "ARS" ? request.destination : compact(request.destination);
+        const key = request.to ?? request.destination;
+        const payee = request.currency === "ARS" ? key : compact(key);
         const credential = await database.query.credentials.findFirst({
           where: eq(credentials.id, credentialId),
           columns: { account: true, salt: true },
@@ -2633,6 +2620,27 @@ const PayBodies = object({
 const Recipient = optional(
   object({ name: pipe(string(), minLength(1), maxLength(100)), legalId: pipe(string(), minLength(1), maxLength(20)) }),
 );
+
+const OfframpRequest = { id: pipe(string(), uuid(), toLowerCase()), amount: Amount, recipient: Recipient };
+
+const PixKey = pipe(
+  string(),
+  trim(),
+  maxLength(77),
+  check((key) =>
+    /^(?:\d{11}|\+55\d{10,11}|[\w.+-]+@[\w-]+\.[\w.-]+|[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12})$/i.test(
+      compact(key),
+    ),
+  ),
+);
+
+const BrebKey = pipe(
+  string(),
+  trim(),
+  maxLength(92),
+  check((key) => /^(?:@[\da-z]{3,30}|\+57\d{10}|\d{5,18}|[\w.+-]+@[\w-]+\.[\w.-]+)$/i.test(compact(key))),
+);
+
 const BalancePending = object({ code: literal("balance pending"), amount: string() });
 
 const PayPending = object({ code: literal("payment pending"), userOpHash: Hash });

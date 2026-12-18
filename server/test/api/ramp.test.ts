@@ -3644,7 +3644,13 @@ describe("ramp api", () => {
     }
 
     function post(
-      json: Partial<{ amount: string; currency: "ARS" | "BRL" | "COP"; destination: string; id: string }> = {},
+      json: Partial<{
+        amount: string;
+        currency: "ARS" | "BRL" | "COP";
+        destination: string;
+        id: string;
+        to: string;
+      }> = {},
       { credential = "ramp-test", ...options }: Parameters<typeof prepare>[0] & { credential?: string } = {},
     ) {
       prepare(options);
@@ -3700,6 +3706,46 @@ describe("ramp api", () => {
         hashes: [],
         payload: { type: "offramp", address, at: expect.any(Number) as number, expireAt: new Date(expireAt).getTime() },
       });
+    });
+
+    it("pays out to the account sent as to", async () => {
+      const create = vi.spyOn(manteca, "createOfframp").mockResolvedValueOnce(synthetic);
+      prepare();
+
+      const response = await appClient.off.$post(
+        { json: { id, currency: "ARS", amount: "2", to: ` ${cbu} ` } },
+        { headers: { "test-credential-id": "ramp-test" } },
+      );
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toStrictEqual(offramp);
+      expect(manteca.getDestination).toHaveBeenCalledExactlyOnceWith(cbu, "ARGENTINA");
+      expect(create).toHaveBeenCalledWith(
+        expect.objectContaining({ destination: { address: cbu, network: "BANK_TRANSFER" } }),
+      );
+    });
+
+    it("returns bad offramp with both to and destination", async () => {
+      const create = vi.spyOn(manteca, "createOfframp");
+
+      const response = await post({ to: "1234.5678" });
+
+      expect(response.status).toBe(400);
+      await expect(response.json()).resolves.toStrictEqual({ code: "bad offramp" });
+      expect(create).not.toHaveBeenCalled();
+    });
+
+    it("returns bad offramp without to or destination", async () => {
+      const create = vi.spyOn(manteca, "createOfframp");
+
+      const response = await appClient.off.$post(
+        { json: { id, currency: "ARS", amount: "2" } as never },
+        { headers: { "test-credential-id": "ramp-test" } },
+      );
+
+      expect(response.status).toBe(400);
+      await expect(response.json()).resolves.toStrictEqual({ code: "bad offramp" });
+      expect(create).not.toHaveBeenCalled();
     });
 
     describe("in brazil", () => {
