@@ -5,6 +5,8 @@ config:
   exa:apiMinimum: 1
   exa:blockMinimum: 1
   exa:bridgeMinimum: 1
+  exa:databases:
+    database: { connections: 200, tier: db-custom-2-7680 }
   exa:disabled: [business, chat, maturity, panda, pax, pay]
   exa:domain: web.exactly.app
   exa:mantecaMinimum: 1
