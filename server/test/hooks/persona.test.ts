@@ -5,7 +5,7 @@ import * as sardine from "../mocks/sardine";
 import * as segment from "../mocks/segment";
 import "../mocks/sentry";
 
-import { captureException, captureMessage, setUser } from "@sentry/node";
+import { captureException, captureMessage, getActiveSpan, SEMANTIC_ATTRIBUTE_SENTRY_OP, setUser } from "@sentry/node";
 import { eq, sql } from "drizzle-orm";
 import { testClient } from "hono/testing";
 import { v5 } from "uuid";
@@ -477,6 +477,64 @@ describe("with reference", () => {
       ]),
     );
     expect(panda.createUser).not.toHaveBeenCalled();
+  });
+
+  it("ignores the inquiry of a business credential", async () => {
+    const businessId = "hook-persona-business";
+    const setAttribute = vi.fn();
+    vi.mocked(getActiveSpan).mockReturnValue({ setAttribute } as unknown as ReturnType<typeof getActiveSpan>);
+    await database.insert(credentials).values([
+      {
+        id: businessId,
+        publicKey: new Uint8Array(hexToBytes(owner)),
+        account: deriveAddress(factory, { salt: business, x: padHex(owner), y: zeroHash }),
+        factory,
+        pandaId: null,
+        salt: business,
+      },
+    ]);
+    try {
+      const response = await appClient.index.$post({
+        ...personaPayload,
+        json: {
+          ...personaPayload.json,
+          data: {
+            ...personaPayload.json.data,
+            attributes: {
+              ...personaPayload.json.data.attributes,
+              payload: {
+                ...personaPayload.json.data.attributes.payload,
+                data: {
+                  ...personaPayload.json.data.attributes.payload.data,
+                  attributes: {
+                    ...personaPayload.json.data.attributes.payload.data.attributes,
+                    referenceId: businessId,
+                  },
+                },
+                included: [...personaPayload.json.data.attributes.payload.included],
+              },
+            },
+          },
+        },
+      });
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toStrictEqual({ code: "not personal" });
+      expect(captureMessage).toHaveBeenCalledExactlyOnceWith("personal inquiry on business credential", {
+        level: "warning",
+        contexts: { credential: { referenceId: businessId } },
+      });
+      expect(setAttribute).toHaveBeenLastCalledWith(SEMANTIC_ATTRIBUTE_SENTRY_OP, "persona.inquiry.business");
+      expect(sardine.customer).not.toHaveBeenCalled();
+      expect(allow.enqueue).not.toHaveBeenCalled();
+      expect(panda.createUser).not.toHaveBeenCalled();
+      await expect(
+        database.query.credentials.findFirst({ columns: { pandaId: true }, where: eq(credentials.id, businessId) }),
+      ).resolves.toStrictEqual({ pandaId: null });
+    } finally {
+      vi.mocked(getActiveSpan).mockReset();
+      await database.delete(credentials).where(eq(credentials.id, businessId));
+    }
   });
 
   it.each([null, domain])("returns 200 if no credential with %s note", async (note) => {
