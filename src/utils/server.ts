@@ -843,7 +843,7 @@ export async function getPayQuotes(currencies: Awaited<ReturnType<typeof getPayA
   return {
     rates: Object.fromEntries(
       results.flatMap((result) =>
-        result.status === "fulfilled" ? [[result.value.currency, result.value.response.quote?.sellRate] as const] : [],
+        result.status === "fulfilled" ? [[result.value.currency, result.value.response.quote?.sell] as const] : [],
       ),
     ),
     min: results

@@ -80,8 +80,8 @@ export default function SendAmount() {
   const missingTransfer = quoteError instanceof APIError && quoteError.text === "transfer not found";
   const depositInfo = quote?.depositInfo[0];
   const rail = depositInfo && "rail" in depositInfo ? depositInfo.rail : undefined;
-  const buyRate = quote?.quote?.buyRate;
-  const rate = buyRate ? parseAmount(buyRate, 18) : undefined;
+  const buy = quote?.quote?.buy;
+  const rate = buy ? parseAmount(buy, 18) : undefined;
   const availableInTargetCurrency = rate ? (available * rate) / WAD : 0n;
   const symbol = getSymbol(currencyString);
 

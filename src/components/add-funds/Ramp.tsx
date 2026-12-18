@@ -181,7 +181,7 @@ export default function Ramp() {
     };
   }, [requirementURI]);
 
-  const rate = Number(quote?.buyRate);
+  const rate = Number(quote?.buy);
 
   if (!typedCurrency || !typedProvider) return <Redirect href="/add-funds" />;
 

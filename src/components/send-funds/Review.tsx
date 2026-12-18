@@ -85,8 +85,8 @@ export default function Review() {
     },
     enabled: ready,
   });
-  const buyRate = quote?.quote?.buyRate;
-  const rate = buyRate ? parseAmount(buyRate, 18) : undefined;
+  const buy = quote?.quote?.buy;
+  const rate = buy ? parseAmount(buy, 18) : undefined;
   const usdcAmount = rate ? (amount * WAD + rate - 1n) / rate : undefined;
   const depositInfo = quote?.depositInfo[0];
   const depositResult = depositInfo && "address" in depositInfo ? safeParse(Address, depositInfo.address) : undefined;
