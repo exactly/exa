@@ -70,6 +70,7 @@ export default function persona(key: string, url: string) {
     getPendingInquiryTemplate,
     getUnknownAccount,
     getValidDocumentForManteca,
+    printInquiry,
     resumeInquiry,
     searchAccounts,
     updateCardLimit,
@@ -389,6 +390,14 @@ export default function persona(key: string, url: string) {
     const result = safeParse(schema, await response.json());
     if (!result.success) throwInvalid(result.issues);
     return result.output;
+  }
+  async function printInquiry(inquiryId: string) {
+    const response = await fetch(`${url}/inquiries/${inquiryId}/print`, {
+      headers: { authorization: `Bearer ${key}`, accept: "application/pdf", "persona-version": PERSONA_API_VERSION },
+      signal: AbortSignal.timeout(30_000),
+    });
+    if (!response.ok) throw new ServiceError("Persona", response.status, await response.text());
+    return response.arrayBuffer();
   }
   function resumeInquiry(inquiryId: string) {
     return request(ResumeInquiryResponse, `/inquiries/${inquiryId}/resume`, undefined, "POST", 10_000);

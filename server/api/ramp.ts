@@ -113,6 +113,8 @@ import {
   payerDocuments,
   payStep,
   quoteExpiry,
+  relianceProof,
+  relianceSince,
   taxCountries,
   userStatuses,
   withdrawable,
@@ -1904,9 +1906,24 @@ A lock to the same recipient for the same \`assetAmount\` in \`asset\` as a paym
                 ),
               )
               .orderBy(desc(sql`${transactions.payload}->'bodies'->0->>'createdAt'`)),
+            address &&
+              database
+                .select({ id: transactions.id })
+                .from(transactions)
+                .where(
+                  and(
+                    eq(transactions.credentialId, credentialId),
+                    sql`${transactions.payload}->>'type' = 'pay'`,
+                    sql`(${transactions.payload}->'bodies'->0->>'createdAt')::timestamptz > ${relianceSince}::timestamptz`,
+                    sql`${transactions.payload}->'bodies' @> '[{"paymentAsset":"BRL"}]'::jsonb`,
+                    sql`jsonb_path_exists(${transactions.payload}, '$.bodies[*].synthetic')`,
+                  ),
+                )
+                .limit(1),
           ]);
           const [locked] = settled;
           const read = settled[3];
+          const relied = settled[4];
           if (locked.status === "rejected") throw locked.reason;
           let lock = locked.value;
           const asset = lock.paymentAsset;
@@ -1953,8 +1970,15 @@ A lock to the same recipient for the same \`assetAmount\` in \`asset\` as a paym
             return c.json({ code: "payer rejected" }, 400);
           }
           if (read.status === "rejected") throw read.reason;
+          if (asset === "BRL" && relied.status === "rejected") throw relied.reason;
           const payments = read.value;
-          const [min, receiver] = await Promise.all([manteca.getMinimum(), manteca.getSettlement(asset)]);
+          const [min, receiver] = await Promise.all([
+            manteca.getMinimum(),
+            manteca.getSettlement(asset),
+            asset === "BRL" && relied.status === "fulfilled" && relied.value?.length === 0
+              ? relianceProof(manteca, persona, credentialId, documents, sender)
+              : undefined,
+          ]);
           const pending = payments.find(({ id, payload }) => {
             const parsed = safeParse(PayBodies, payload);
             if (!parsed.success) {

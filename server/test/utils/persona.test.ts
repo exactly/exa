@@ -287,6 +287,30 @@ describe("createInquiry", () => {
   });
 });
 
+describe("printInquiry", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("returns the inquiry pdf", async () => {
+    const pdf = new TextEncoder().encode("%PDF");
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response(pdf));
+
+    await expect(persona.printInquiry("inq_1")).resolves.toStrictEqual(pdf.buffer);
+    expect(fetchSpy).toHaveBeenCalledOnce();
+    expect(fetchSpy.mock.calls[0]?.[0]).toBe("https://persona.test/inquiries/inq_1/print");
+    expect(fetchSpy.mock.calls[0]?.[1]?.headers).toStrictEqual({
+      authorization: "Bearer persona",
+      accept: "application/pdf",
+      "persona-version": "2023-01-05",
+    });
+  });
+
+  it("throws a persona error when the print fails", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response("not found", { status: 404 }));
+
+    await expect(persona.printInquiry("inq_1")).rejects.toMatchObject({ name: "Persona404", status: 404 });
+  });
+});
+
 describe("getInquiry", () => {
   afterEach(() => vi.restoreAllMocks());
 
