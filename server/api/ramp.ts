@@ -1703,7 +1703,7 @@ Lock the payment to the merchant destination \`pay\` for the authenticated user,
 
 Send the \`amount\` in the currency of the destination when the destination has none. Without it, such a destination returns \`206\` with the recipient, the currency of the destination as \`asset\` and the price of one USDC in it as \`price\`, when manteca quotes it. A destination in a country where manteca has payments disabled returns \`400\` with \`unsupported currency\`, and one in a currency manteca hasn't enabled for exa \`400\` with \`not available\`. A destination whose amount the merchant hasn't entered yet returns \`400\` with \`missing amount\` until it does, and an expired one \`400\` with \`expired pay\`. A merchant manteca blocks returns \`400\` with \`merchant blocked\`, and an amount above manteca's maximum \`400\` with \`amount too high\`. When manteca can't decode destinations for a while, it returns \`503\` with \`pay unavailable\`, so the app can try again.
 
-The locked payment charges \`amount\` USDC for \`assetAmount\` in \`asset\`, the currency of the destination. Pay the lock with a user operation that withdraws at least \`amount\` USDC to \`receiver\` before \`expireAt\`, using \`nonceKey\` as the key of its nonce. The server executes the payment once the withdraw is onchain. With \`userOp\` set to \`true\` in the body, the lock carries that user operation in \`userOp\`, sponsored and ready to sign with an empty \`signature\`: sign its hash, set the signature and send it before its sponsorship expires. Without \`userOp\`, the server couldn't prepare one in time, its failure is reported, and the client locks again or prepares the operation itself.
+The locked payment charges \`amount\` USDC for \`assetAmount\` in \`asset\`, the currency of the destination. Pay the lock with a user operation that withdraws at least \`amount\` USDC to \`receiver\` before \`expireAt\`, using \`nonceKey\` as the key of its nonce. The server executes the payment once the withdraw is onchain. With \`userOp\` set to \`true\` in the body, the lock carries that user operation in \`userOp\`, sponsored and ready to sign with an empty \`signature\`: sign its hash, set the signature and send it before its sponsorship expires. Without \`userOp\`, the server couldn't prepare one, its failure is reported, and the client locks again or prepares the operation itself.
 
 A lock whose \`amount\` is below the minimum order returns \`400\` with \`invalid order size\`, since its payment could never execute. When the minimum order is unavailable, it returns \`503\` with \`no quote\`.
 
@@ -2004,30 +2004,17 @@ A lock to the same recipient for the same \`assetAmount\` in \`asset\` as a paym
             asset,
             assetAmount: lock.paymentAssetAmount,
           };
-          let timer: ReturnType<typeof setTimeout> | undefined;
           const userOp = payment.userOp
-            ? ((await Promise.race([
-                startSpan({ name: "pay userOp", op: "pay.userOp", attributes: { "pay.code": lock.code } }, () =>
-                  buildUserOp(credentialId, parse(Address, credential.account), paying),
-                ).catch((error: unknown): undefined => {
-                  const known = error instanceof Error && MISSES.has(error.message) ? error.message : undefined;
-                  captureException(error, {
-                    level: known ? "warning" : "error",
-                    fingerprint: known ? [known] : undefined,
-                    contexts: { pay: { code: lock.code } },
-                  });
-                }),
-                new Promise<void>((resolve) => {
-                  timer = setTimeout(() => {
-                    captureException(new Error("pay userOp timeout"), {
-                      level: "warning",
-                      fingerprint: ["pay userOp timeout"],
-                      contexts: { pay: { code: lock.code } },
-                    });
-                    resolve();
-                  }, USER_OP_TIMEOUT);
-                }),
-              ]).finally(() => clearTimeout(timer))) ?? undefined)
+            ? await startSpan({ name: "pay userOp", op: "pay.userOp", attributes: { "pay.code": lock.code } }, () =>
+                buildUserOp(credentialId, parse(Address, credential.account), paying),
+              ).catch((error: unknown): undefined => {
+                const known = error instanceof Error && MISSES.has(error.message) ? error.message : undefined;
+                captureException(error, {
+                  level: known ? "warning" : "error",
+                  fingerprint: known ? [known] : undefined,
+                  contexts: { pay: { code: lock.code } },
+                });
+              })
             : undefined;
           return c.json({ ...paying, userOp } satisfies InferOutput<typeof PayLock>, 200);
         } catch (error) {
@@ -2635,7 +2622,6 @@ const PayLock = object({
   userOp: optional(UserOp),
 });
 
-const USER_OP_TIMEOUT = 2000;
 const MISSES = new Set(["pay userOp undeployed", "pay userOp nonce used", "pay userOp insufficient"]);
 
 const PayBodies = object({

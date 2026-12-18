@@ -6682,6 +6682,47 @@ describe("ramp api", () => {
         expect(captureException).not.toHaveBeenCalled();
       });
 
+      it("waits for the user operation however long it takes", async () => {
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
+        vi.spyOn(manteca, "lockPayment").mockResolvedValueOnce(lock);
+        vi.spyOn(manteca, "getSettlement").mockResolvedValueOnce(settlement);
+        const userOp = {
+          sender: account,
+          nonce: "0x65786100000000008d0f05d6fb174adc8003de9a0ec9c77a0000000000000000",
+          initCode: "0x",
+          callData: "0xca1d",
+          callGasLimit: "0x1",
+          verificationGasLimit: "0x2",
+          preVerificationGas: "0x3",
+          maxFeePerGas: "0x4",
+          maxPriorityFeePerGas: "0x5",
+          paymasterAndData: "0x9a",
+          signature: "0x",
+        } as const;
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+
+        try {
+          vi.mocked(buildUserOp).mockReturnValueOnce(
+            new Promise((resolve) => {
+              setTimeout(() => resolve(userOp), 5000);
+            }),
+          );
+          const pending = appClient.pay.$post(
+            { json: { pay: "qr3", userOp: true } },
+            { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Argentina/Buenos_Aires" } },
+          );
+          await vi.waitFor(() => expect(buildUserOp).toHaveBeenCalledOnce());
+          await vi.advanceTimersByTimeAsync(5000);
+          const response = await pending;
+
+          expect(response.status).toBe(200);
+          await expect(response.json()).resolves.toMatchObject({ code, userOp });
+          expect(captureException).not.toHaveBeenCalled();
+        } finally {
+          vi.useRealTimers();
+        }
+      });
+
       it("answers the lock alone when the user operation fails", async () => {
         vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
         vi.spyOn(manteca, "lockPayment").mockResolvedValueOnce(lock);
@@ -6700,66 +6741,6 @@ describe("ramp api", () => {
           level: "error",
           contexts: { pay: { code } },
         });
-      });
-
-      it("answers the lock alone when the user operation takes too long", async () => {
-        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
-        vi.spyOn(manteca, "lockPayment").mockResolvedValueOnce(lock);
-        vi.spyOn(manteca, "getSettlement").mockResolvedValueOnce(settlement);
-        vi.mocked(buildUserOp).mockReturnValueOnce(new Promise(() => undefined));
-        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-
-        try {
-          const pending = appClient.pay.$post(
-            { json: { pay: "qr3", userOp: true } },
-            { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Argentina/Buenos_Aires" } },
-          );
-          await vi.waitFor(() => expect(buildUserOp).toHaveBeenCalledOnce());
-          await vi.advanceTimersByTimeAsync(2000);
-          const response = await pending;
-
-          expect(response.status).toBe(200);
-          await expect(response.json()).resolves.toMatchObject({ code });
-          expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("pay userOp timeout"), {
-            level: "warning",
-            fingerprint: ["pay userOp timeout"],
-            contexts: { pay: { code } },
-          });
-        } finally {
-          vi.useRealTimers();
-        }
-      });
-
-      it("reports a user operation that fails after the lock answered alone", async () => {
-        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
-        vi.spyOn(manteca, "lockPayment").mockResolvedValueOnce(lock);
-        vi.spyOn(manteca, "getSettlement").mockResolvedValueOnce(settlement);
-        const error = new Error("paymaster");
-        let fail: ((reason: Error) => void) | undefined;
-        vi.mocked(buildUserOp).mockReturnValueOnce(
-          new Promise((_, reject) => {
-            fail = reject;
-          }),
-        );
-        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-
-        try {
-          const pending = appClient.pay.$post(
-            { json: { pay: "qr3", userOp: true } },
-            { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Argentina/Buenos_Aires" } },
-          );
-          await vi.waitFor(() => expect(buildUserOp).toHaveBeenCalledOnce());
-          await vi.advanceTimersByTimeAsync(2000);
-          const response = await pending;
-          fail?.(error);
-
-          expect(response.status).toBe(200);
-          await expect(response.json()).resolves.not.toHaveProperty("userOp");
-          await vi.waitFor(() => expect(captureException).toHaveBeenCalledTimes(2));
-          expect(captureException).toHaveBeenLastCalledWith(error, { level: "error", contexts: { pay: { code } } });
-        } finally {
-          vi.useRealTimers();
-        }
       });
 
       it.each(["pay userOp undeployed", "pay userOp nonce used", "pay userOp insufficient"])(
