@@ -21,7 +21,7 @@ export default function CardFreezeSheet({
   const { t } = useTranslation();
   return (
     <ModalSheet open={open} onClose={onClose}>
-      <YStack gap="s7" borderTopLeftRadius="r5" borderTopRightRadius="r5" backgroundColor="backgroundSoft">
+      <YStack gap="s7" backgroundColor="backgroundSoft">
         <YStack gap="s4" paddingTop="s5" paddingHorizontal="s5">
           <Text emphasized headline>
             {t("Freeze your card?")}

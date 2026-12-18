@@ -2,14 +2,14 @@ import React, { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Pressable } from "react-native";
 
-import { ScrollView, XStack, YStack } from "tamagui";
+import { XStack, YStack } from "tamagui";
 
 import { useQuery } from "@tanstack/react-query";
 
 import reportError from "../../utils/reportError";
 import { isOffboarded } from "../../utils/server";
 import useConceal from "../../utils/useConceal";
-import ModalSheet, { Inset } from "../shared/ModalSheet";
+import ModalSheet, { Inset, ScrollView } from "../shared/ModalSheet";
 import SafeView from "../shared/SafeView";
 import Skeleton from "../shared/Skeleton";
 import Button from "../shared/StyledButton";
@@ -36,7 +36,7 @@ export default function CardPIN({
   useConceal(open, onClose);
   return (
     <ModalSheet open={open} onClose={onClose} backgroundColor="backgroundMild" scrollsUnderInset>
-      <SafeView paddingTop="s0" fullScreen borderTopLeftRadius="r4" borderTopRightRadius="r4">
+      <SafeView paddingTop="s0" fullScreen>
         <ScrollView maxHeight="web:100vh">
           <View fullScreen flex={1}>
             <View flex={1} padded paddingBottom="s0">

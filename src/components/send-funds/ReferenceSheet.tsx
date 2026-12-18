@@ -25,8 +25,8 @@ export default function ReferenceSheet({
   const router = useRouter();
 
   return (
-    <ModalSheet open={open} onClose={onClose} disableDrag>
-      <YStack gap="s7" borderTopLeftRadius="r5" borderTopRightRadius="r5" backgroundColor="backgroundSoft">
+    <ModalSheet open={open} onClose={onClose}>
+      <YStack gap="s7" backgroundColor="backgroundSoft">
         <YStack gap="s5" paddingTop="s7" paddingHorizontal="s5">
           <Text emphasized headline>
             {t("Reference")}

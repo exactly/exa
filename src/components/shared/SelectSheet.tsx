@@ -1,11 +1,11 @@
 import React, { Fragment, useState, type ComponentProps } from "react";
 import { useTranslation } from "react-i18next";
 
-import { ScrollView, View, XStack, YStack } from "tamagui";
+import { View, XStack, YStack } from "tamagui";
 
 import { FlashList } from "@shopify/flash-list";
 
-import ModalSheet, { Inset } from "./ModalSheet";
+import ModalSheet, { Inset, ScrollArea, ScrollView } from "./ModalSheet";
 import SearchInput from "./SearchInput";
 import Text from "./Text";
 import { Check } from "../../generated/icons/Check";
@@ -16,7 +16,6 @@ export default function SelectSheet(properties: ComponentProps<typeof OptionList
     <ModalSheet
       open={properties.open}
       onClose={properties.onClose}
-      disableDrag
       heightPercent={properties.heightPercent}
       scrollsUnderInset
     >
@@ -86,8 +85,6 @@ function OptionList({
     <YStack
       gap="s3"
       flex={heightPercent ? 1 : undefined}
-      borderTopLeftRadius="r5"
-      borderTopRightRadius="r5"
       backgroundColor="backgroundSoft"
       paddingTop="s5"
       paddingHorizontal="s4"
@@ -120,17 +117,19 @@ function OptionList({
         )}
       </YStack>
       {heightPercent ? (
-        <FlashList
-          data={filtered}
-          renderItem={({ item }) => renderOption(item)}
-          keyExtractor={({ value: key }) => key}
-          ItemSeparatorComponent={Separator}
-          maintainVisibleContentPosition={{ disabled: true }}
-          ListFooterComponent={<Inset offset="s4" />}
-          {...scrollProperties}
-        />
+        <ScrollArea flex={1}>
+          <FlashList
+            data={filtered}
+            renderItem={({ item }) => renderOption(item)}
+            keyExtractor={({ value: key }) => key}
+            ItemSeparatorComponent={Separator}
+            maintainVisibleContentPosition={{ disabled: true }}
+            ListFooterComponent={<Inset offset="s4" />}
+            {...scrollProperties}
+          />
+        </ScrollArea>
       ) : (
-        <ScrollView flex={1} {...scrollProperties}>
+        <ScrollView flex={1} {...scrollProperties} keyboardDismissMode={searchable ? "on-drag" : "none"}>
           <YStack gap="s2">
             {filtered.map((option) => (
               <Fragment key={option.value}>{renderOption(option)}</Fragment>

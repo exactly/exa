@@ -6,7 +6,7 @@ import { SvgUri } from "react-native-svg";
 import { useRouter } from "expo-router";
 
 import { toast } from "@tamagui/toast";
-import { getTokens, ScrollView, Spinner, XStack, YStack } from "tamagui";
+import { getTokens, Spinner, XStack, YStack } from "tamagui";
 
 import { useMutation } from "@tanstack/react-query";
 
@@ -18,7 +18,7 @@ import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import { setCardStatus } from "../../utils/server";
 import IconButton from "../shared/IconButton";
-import ModalSheet from "../shared/ModalSheet";
+import ModalSheet, { ScrollView } from "../shared/ModalSheet";
 import SafeView from "../shared/SafeView";
 import Button from "../shared/StyledButton";
 import Text from "../shared/Text";
@@ -62,15 +62,8 @@ export default function VisaSignatureSheet({ open, onClose }: { onClose: () => v
     onClose();
   }, [isSuccess, onSuccess, onClose]);
   return (
-    <ModalSheet
-      key={open ? "open" : "closed"}
-      open={open}
-      onClose={close}
-      disableDrag
-      heightPercent={90}
-      backgroundColor="black"
-    >
-      <SafeView paddingTop="s0" flex={1} borderTopLeftRadius="r4" borderTopRightRadius="r4" backgroundColor="black">
+    <ModalSheet key={open ? "open" : "closed"} open={open} onClose={close} heightPercent={100} backgroundColor="black">
+      <SafeView paddingTop="s0" flex={1} backgroundColor="black">
         <View position="absolute" top="s5" right="s5" zIndex={100_000}>
           <IconButton icon={X} size={25} color="uiNeutralSecondary" aria-label={t("Close")} onPress={close} />
         </View>

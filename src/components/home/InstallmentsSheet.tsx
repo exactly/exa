@@ -6,7 +6,7 @@ import Carousel, { type ICarouselInstance } from "react-native-reanimated-carous
 import { impactAsync, ImpactFeedbackStyle } from "expo-haptics";
 import { useRouter } from "expo-router";
 
-import { View, XStack, YStack } from "tamagui";
+import { XStack, YStack } from "tamagui";
 
 import { Info } from "../../generated/icons/Info";
 import { X } from "../../generated/icons/X";
@@ -16,7 +16,7 @@ import reportError from "../../utils/reportError";
 import useCardInstallments from "../../utils/useCardInstallments";
 import useInstallmentRates from "../../utils/useInstallmentRates";
 import IconButton from "../shared/IconButton";
-import ModalSheet from "../shared/ModalSheet";
+import ModalSheet, { ScrollArea } from "../shared/ModalSheet";
 import SafeView from "../shared/SafeView";
 import Skeleton from "../shared/Skeleton";
 import Text from "../shared/Text";
@@ -60,8 +60,8 @@ export default function InstallmentsSheet({
     pages.push(installments.slice(index, index + perPage));
   }
   return (
-    <ModalSheet open={open} onClose={onClose} disableDrag>
-      <SafeView paddingTop="s0" borderTopLeftRadius="r4" borderTopRightRadius="r4" backgroundColor="backgroundSoft">
+    <ModalSheet open={open} onClose={onClose}>
+      <SafeView paddingTop="s0" backgroundColor="backgroundSoft">
         <YStack gap="s5" paddingTop="s5">
           <YStack gap="s5">
             <YStack gap="s4" paddingHorizontal="s5">
@@ -106,7 +106,7 @@ export default function InstallmentsSheet({
                 </YStack>
               )}
             </YStack>
-            <View overflow="hidden" onLayout={handleLayout}>
+            <ScrollArea overflow="hidden" onLayout={handleLayout}>
               {width === 0 ? undefined : (
                 <Carousel
                   ref={carouselRef}
@@ -202,7 +202,7 @@ export default function InstallmentsSheet({
                   )}
                 />
               )}
-            </View>
+            </ScrollArea>
           </YStack>
           <Pressable
             hitSlop={15}

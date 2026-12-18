@@ -6,11 +6,9 @@ import { View, XStack, YStack } from "tamagui";
 
 import exaPromo from "../../assets/images/exa-promo.svg";
 import { ArrowRight } from "../../generated/icons/ArrowRight";
-import { X } from "../../generated/icons/X";
 import { presentArticle } from "../../utils/intercom";
 import { getPromoMonths } from "../../utils/promo";
 import reportError from "../../utils/reportError";
-import IconButton from "../shared/IconButton";
 import ModalSheet from "../shared/ModalSheet";
 import SafeView from "../shared/SafeView";
 import Button from "../shared/StyledButton";
@@ -40,8 +38,8 @@ export default function PromoSheet({
   } = useTranslation();
   const { promoEnd, refund } = getPromoMonths(language);
   return (
-    <ModalSheet open={open} onClose={onClose} disableDrag queued>
-      <SafeView paddingTop="s0" borderTopLeftRadius="r4" borderTopRightRadius="r4" backgroundColor="backgroundSoft">
+    <ModalSheet open={open} onClose={onClose} queued>
+      <SafeView paddingTop="s0" backgroundColor="backgroundSoft">
         <YStack>
           <View
             borderRadius="r5"
@@ -51,9 +49,6 @@ export default function PromoSheet({
             aspectRatio={195 / 112}
           >
             <ExaBanner />
-            <View position="absolute" top="s3" right="s3">
-              <IconButton icon={X} aria-label={t("Close")} onPress={onClose} color="white" />
-            </View>
           </View>
         </YStack>
         <YStack gap="s5" paddingTop="s5" paddingHorizontal="s5">

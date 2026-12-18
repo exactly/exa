@@ -36,13 +36,7 @@ export default function SwapSheet({
   const { t } = useTranslation();
   return (
     <ModalSheet open={open} onClose={onClose}>
-      <SafeView
-        borderTopLeftRadius="r5"
-        borderTopRightRadius="r5"
-        backgroundColor="backgroundSoft"
-        paddingHorizontal="s5"
-        paddingTop="s7"
-      >
+      <SafeView backgroundColor="backgroundSoft" paddingHorizontal="s5" paddingTop="s7">
         <YStack gap="s5">
           <Text emphasized headline primary>
             {payChain === toChain ? t("Swap assets") : t("Swap across networks")}

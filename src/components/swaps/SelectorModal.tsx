@@ -2,7 +2,7 @@ import React, { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Pressable } from "react-native";
 
-import { ScrollView, XStack, YStack } from "tamagui";
+import { XStack, YStack } from "tamagui";
 
 import { FlashList } from "@shopify/flash-list";
 
@@ -22,7 +22,7 @@ import AssetLogo from "../shared/AssetLogo";
 import ChainLogo from "../shared/ChainLogo";
 import Chip from "../shared/Chip";
 import IconButton from "../shared/IconButton";
-import ModalSheet, { Inset } from "../shared/ModalSheet";
+import ModalSheet, { Inset, ScrollArea, ScrollView } from "../shared/ModalSheet";
 import NetworkFilter, { NetworkFilterSheet } from "../shared/NetworkFilter";
 import SafeView from "../shared/SafeView";
 import SearchInput from "../shared/SearchInput";
@@ -209,16 +209,8 @@ export default function TokenSelectModal({
 
   return (
     <>
-      <ModalSheet
-        open={open}
-        onClose={close}
-        disableDrag
-        heightPercent={85}
-        backgroundColor="backgroundMild"
-        moveOnKeyboardChange={false}
-        scrollsUnderInset
-      >
-        <SafeView paddingTop="s0" fullScreen borderTopLeftRadius="r4" borderTopRightRadius="r4">
+      <ModalSheet open={open} onClose={close} heightPercent={100} backgroundColor="backgroundMild" scrollsUnderInset>
+        <SafeView paddingTop="s0" fullScreen>
           <View paddingTop="s6" fullScreen flex={1} gap="s4_5">
             <XStack alignItems="center" justifyContent="center" marginHorizontal="s4">
               <Text fontSize={20} fontWeight="bold" textAlign="center" paddingHorizontal="s6">
@@ -309,7 +301,7 @@ export default function TokenSelectModal({
                 </ScrollView>
               </View>
             )}
-            <View flex={1} paddingHorizontal="s3">
+            <ScrollArea flex={1} paddingHorizontal="s3">
               {isLoading ? (
                 <SkeletonItems />
               ) : (
@@ -346,7 +338,7 @@ export default function TokenSelectModal({
                   )}
                 />
               )}
-            </View>
+            </ScrollArea>
           </View>
         </SafeView>
       </ModalSheet>

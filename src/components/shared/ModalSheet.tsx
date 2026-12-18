@@ -1,9 +1,20 @@
-import React, { createContext, use, useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
+import React, { createContext, use, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useTranslation } from "react-i18next";
 import { Keyboard, Modal, Platform } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
+import Animated, { Easing } from "react-native-reanimated";
 import { FullWindowOverlay } from "react-native-screens";
 
-import { getTokens, ScrollView, Sheet, useWindowDimensions, View } from "tamagui";
+import {
+  getTokens,
+  Sheet,
+  ScrollView as TamaguiScrollView,
+  useAnimatedNumberStyle,
+  useSheetContext,
+  useWindowDimensions,
+  View,
+  type GetProps,
+} from "tamagui";
 
 import queryClient from "../../utils/queryClient";
 import useCover from "../../utils/useCover";
@@ -15,19 +26,15 @@ export default function ModalSheet({
   onClose,
   children,
   heightPercent,
-  disableDrag = true,
   dismissible = true,
   backgroundColor = "backgroundSoft",
-  moveOnKeyboardChange = true,
   queued = false,
   scrollsUnderInset = false,
 }: {
   backgroundColor?: "backgroundMild" | "backgroundSoft" | "black";
   children: React.ReactNode;
-  disableDrag?: boolean;
   dismissible?: boolean;
   heightPercent?: number;
-  moveOnKeyboardChange?: boolean;
   onClose: () => void;
   open: boolean;
   queued?: boolean;
@@ -52,6 +59,10 @@ export default function ModalSheet({
       queryClient.setQueryData<number>(["sheets"], (count = 0) => Math.max(count - 1, 0));
     };
   }, [open, queued]);
+  const { top } = useInsets();
+  const { height } = useWindowDimensions();
+  const full = heightPercent === 100;
+  const offset = full ? top : 0;
   return (
     <RequestCloseContext value={dismissible ? onClose : undefined}>
       <Sheet
@@ -59,7 +70,7 @@ export default function ModalSheet({
         dismissOnSnapToBottom={dismissible}
         unmountChildrenWhenHidden
         disableRemoveScroll={!shown}
-        transition="default"
+        transitionConfig={motion}
         dismissOnOverlayPress={dismissible}
         onOpenChange={(isOpen: boolean) => {
           if (!isOpen) onClose();
@@ -67,22 +78,100 @@ export default function ModalSheet({
         snapPoints={heightPercent ? [heightPercent] : undefined}
         snapPointsMode={heightPercent ? "percent" : "fit"}
         zIndex={100_000}
-        disableDrag={disableDrag}
-        moveOnKeyboardChange={moveOnKeyboardChange}
+        disableDrag={!dismissible}
+        moveOnKeyboardChange={!full}
         modal
         {...(Platform.OS === "web" ? {} : { containerComponent: SheetWindow, portalProps: { passThrough: true } })}
       >
-        <Sheet.Overlay backgroundColor="#00000090" transition="default" opacity="1 enter:0 exit:0" />
-        <Sheet.Container className={Platform.OS === "web" ? "sheet-frame" : undefined}>
-          <Sheet.Background top="50%" backgroundColor={backgroundColor} />
-          <SheetContext value>{children}</SheetContext>
-          {!scrollsUnderInset && <Inset />}
+        <Sheet.Overlay backgroundColor="transparent" transition="sheet" opacity="1 exit:0.99">
+          <Dim />
+        </Sheet.Overlay>
+        <Sheet.Container
+          className={Platform.OS === "web" ? "sheet-frame" : undefined}
+          accessibilityViewIsModal
+          onAccessibilityEscape={dismissible ? onClose : undefined}
+        >
+          <Sheet.Background backgroundColor={backgroundColor} borderTopLeftRadius="r6" borderTopRightRadius="r6" />
+          <View
+            flexGrow={heightPercent ? 1 : 0}
+            flexShrink={1}
+            maxHeight={Platform.OS === "web" && !full ? height - top : undefined}
+            paddingTop={offset}
+            borderTopLeftRadius="r6"
+            borderTopRightRadius="r6"
+            overflow="hidden"
+          >
+            <SheetContext value>{children}</SheetContext>
+            {!scrollsUnderInset && <Inset />}
+            {dismissible && <Handle offset={offset} onClose={onClose} />}
+          </View>
         </Sheet.Container>
       </Sheet>
     </RequestCloseContext>
   );
 }
 
+function Dim() {
+  const { value, screenSize, minY } = Sheet.useAnimatedPosition();
+  const height = screenSize - minY;
+  const [range, setRange] = useState(height);
+  if (height > 0 && (range <= 0 || height < range)) setRange(height);
+  return (
+    <Animated.View
+      pointerEvents="none"
+      style={[
+        { flex: 1, backgroundColor: "black" },
+        useAnimatedNumberStyle(
+          value,
+          /* istanbul ignore next */ (y: number) => {
+            "worklet";
+            return { opacity: range > 0 ? 0.4 * Math.min(Math.max((screenSize - y) / range, 0), 1) : 0 };
+          },
+        ),
+      ]}
+    />
+  );
+}
+
+function Handle({ offset, onClose }: { offset: number; onClose: () => void }) {
+  const { t } = useTranslation();
+  const { scrollBridge } = useSheetContext();
+  const button = { role: "button", "aria-label": t("Dismiss") } as const;
+  return (
+    <View
+      position="absolute"
+      top={offset}
+      alignSelf="center"
+      alignItems="center"
+      width="50%"
+      height="s5"
+      paddingTop="s2"
+      zIndex={1}
+      onTouchStart={() => {
+        if (scrollBridge) scrollBridge.scrollNodeTouched = false;
+      }}
+      {...(Platform.OS !== "web" && {
+        ...button,
+        onStartShouldSetResponder: () => true,
+        accessible: true,
+        accessibilityActions: [{ name: "activate" }],
+        onAccessibilityAction: onClose,
+        onAccessibilityTap: onClose,
+      })}
+    >
+      <View
+        width="3"
+        height="s2_5"
+        borderRadius="r_0"
+        backgroundColor="borderNeutralDisabled"
+        pointerEvents="none"
+        {...(Platform.OS === "web" && { ...button, onPress: onClose })}
+      />
+    </View>
+  );
+}
+
+const motion = { type: "timing", duration: 300, easing: Easing.bezier(0.32, 0.72, 0, 1) } as const;
 const RequestCloseContext = createContext<(() => void) | undefined>(undefined);
 const subscribe = (listener: () => void) => queryClient.getQueryCache().subscribe(listener);
 
@@ -131,6 +220,59 @@ export function Inset({
   const inset =
     Platform.OS === "android" ? bottom + space.s6.val : height ? space.s6.val : Math.max(bottom, space.s6.val);
   return <View height={(keyboard ? inset + height : inset) - space[offset].val} />;
+}
+
+export function ScrollArea(properties: GetProps<typeof View>) {
+  return <View {...useScrollTouch()} {...properties} />;
+}
+
+function useScrollTouch(scrollable = true) {
+  const { scrollBridge } = useSheetContext();
+  return {
+    onTouchStart() {
+      if (scrollBridge && scrollable) scrollBridge.scrollNodeTouched = true;
+    },
+    onTouchEnd({ nativeEvent }) {
+      if (scrollBridge && nativeEvent.touches.length === 0) scrollBridge.scrollNodeTouched = false;
+    },
+    onTouchCancel() {
+      if (scrollBridge) scrollBridge.scrollNodeTouched = false;
+    },
+  } satisfies Pick<GetProps<typeof View>, "onTouchCancel" | "onTouchEnd" | "onTouchStart">;
+}
+
+export function ScrollView({
+  horizontal,
+  keyboardDismissMode,
+  onLayout,
+  onContentSizeChange,
+  ...properties
+}: GetProps<typeof TamaguiScrollView>) {
+  const sizesRef = useRef({ viewport: 0, content: 0 });
+  const [overflows, setOverflows] = useState(false);
+  const scrollable = overflows || keyboardDismissMode === "on-drag";
+  const touch = useScrollTouch(scrollable);
+  const measure = (key: "content" | "viewport", size: number) => {
+    sizesRef.current[key] = size;
+    setOverflows(sizesRef.current.content > sizesRef.current.viewport + 1);
+  };
+  return (
+    <TamaguiScrollView
+      scrollEnabled={scrollable}
+      {...touch}
+      {...properties}
+      horizontal={horizontal}
+      keyboardDismissMode={keyboardDismissMode}
+      onLayout={(event) => {
+        measure("viewport", horizontal ? event.nativeEvent.layout.width : event.nativeEvent.layout.height);
+        onLayout?.(event);
+      }}
+      onContentSizeChange={(width, height) => {
+        measure("content", horizontal ? width : height);
+        onContentSizeChange?.(width, height);
+      }}
+    />
+  );
 }
 
 export function Scroll({ children }: { children: React.ReactNode }) {

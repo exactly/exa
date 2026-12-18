@@ -229,6 +229,7 @@ const tokens = createTokens({
   radius: { 0: 0, r0: 0, r1: 2, r2: 4, r2_5: 5.5, r3: 8, r4: 12, r5: 16, r6: 20, r_0: 9999 },
   size: {
     ...space,
+    s2_5: 5,
     0: 0,
     0.25: 2,
     0.5: 4,
@@ -517,6 +518,7 @@ const tamagui = createTamagui({
     slow: { type: "spring", damping: 15, stiffness: 40 },
     default: { type: "timing", duration: 512, easing: "cubic-bezier(0.7, 0, 0.3, 1)" },
     quick: { type: "spring", damping: 25, mass: 1.2, stiffness: 250 },
+    sheet: { type: "timing", duration: 300 },
     tooltip: { type: "spring", damping: 10, mass: 0.9, stiffness: 100 },
   }),
   settings: {

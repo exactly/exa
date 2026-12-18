@@ -3,14 +3,14 @@ import { useTranslation } from "react-i18next";
 
 import { useLocalSearchParams } from "expo-router";
 
-import { ScrollView, XStack, YStack } from "tamagui";
+import { XStack, YStack } from "tamagui";
 
 import { parse } from "valibot";
 
 import { MATURITY_INTERVAL } from "@exactly/lib";
 
 import AssetLogo from "./AssetLogo";
-import ModalSheet, { Inset } from "./ModalSheet";
+import ModalSheet, { Inset, ScrollView } from "./ModalSheet";
 import { X } from "../../generated/icons/X";
 import Loan from "../../utils/Loan";
 import useAsset from "../../utils/useAsset";
@@ -38,15 +38,9 @@ export default function PaymentScheduleSheet({
     return market.symbol.slice(3) === "WETH" ? "ETH" : market.symbol.slice(3);
   }, [market]);
   return (
-    <ModalSheet open={open} onClose={onClose} disableDrag scrollsUnderInset>
+    <ModalSheet open={open} onClose={onClose} scrollsUnderInset>
       <ScrollView maxHeight="web:100vh">
-        <SafeView
-          borderTopLeftRadius="r4"
-          borderTopRightRadius="r4"
-          backgroundColor="backgroundSoft"
-          paddingHorizontal="s5"
-          paddingTop="web:s7"
-        >
+        <SafeView backgroundColor="backgroundSoft" paddingHorizontal="s5" paddingTop="web:s7">
           <YStack gap="s7">
             <YStack gap="s5">
               <Text emphasized primary headline>

@@ -210,14 +210,7 @@ export default function PaymentSheet({
 
 function Frame({ children, ...properties }: YStackProps & { children: React.ReactNode }) {
   return (
-    <YStack
-      borderTopLeftRadius="r5"
-      borderTopRightRadius="r5"
-      backgroundColor="backgroundSoft"
-      paddingTop="s5"
-      paddingHorizontal="s5"
-      {...properties}
-    >
+    <YStack backgroundColor="backgroundSoft" paddingTop="s5" paddingHorizontal="s5" {...properties}>
       {children}
     </YStack>
   );
@@ -227,14 +220,7 @@ function NotAvailableView({ onClose }: { onClose: () => void }) {
   const { t } = useTranslation();
   return (
     <Frame>
-      <YStack
-        flex={1}
-        justifyContent="center"
-        alignItems="center"
-        gap="s4"
-        borderTopLeftRadius="r5"
-        borderTopRightRadius="r5"
-      >
+      <YStack flex={1} justifyContent="center" alignItems="center" gap="s4">
         <Text secondary body textAlign="center">
           {t("This payment is no longer available")}
         </Text>

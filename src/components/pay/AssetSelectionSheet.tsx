@@ -20,7 +20,7 @@ export default function AssetSelectionSheet({
 }) {
   return (
     <ModalSheet open={open} onClose={onClose} backgroundColor="backgroundMild">
-      <SafeView paddingTop="s0" fullScreen borderTopLeftRadius="r4" borderTopRightRadius="r4">
+      <SafeView paddingTop="s0" fullScreen>
         <View padded paddingTop="s6" paddingBottom="s0" fullScreen flex={1}>
           <AssetSelector
             chainId={chainId}

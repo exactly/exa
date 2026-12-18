@@ -22,7 +22,7 @@ export default function Unavailable({
   const messageRef = useRef<null | string>(null);
   return (
     <ModalSheet open={open} onClose={onClose}>
-      <YStack gap="s7" borderTopLeftRadius="r5" borderTopRightRadius="r5" backgroundColor="backgroundSoft">
+      <YStack gap="s7" backgroundColor="backgroundSoft">
         <YStack gap="s5" paddingTop="s7" paddingHorizontal="s5">
           <Text emphasized headline>
             {t("Your Exa Card is unavailable")}

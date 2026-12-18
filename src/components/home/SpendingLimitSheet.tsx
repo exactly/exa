@@ -2,15 +2,13 @@ import React from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { Pressable } from "react-native";
 
-import { XStack, YStack } from "tamagui";
+import { YStack } from "tamagui";
 
 import chain from "@exactly/common/generated/chain";
 
 import { ExternalLink } from "../../generated/icons/ExternalLink";
-import { X } from "../../generated/icons/X";
 import { presentArticle } from "../../utils/intercom";
 import reportError from "../../utils/reportError";
-import IconButton from "../shared/IconButton";
 import ModalSheet, { Scroll } from "../shared/ModalSheet";
 import Button from "../shared/StyledButton";
 import Text from "../shared/Text";
@@ -18,17 +16,14 @@ import Text from "../shared/Text";
 export default function SpendingLimitSheet({ onClose, open }: { onClose: () => void; open: boolean }) {
   const { t } = useTranslation();
   return (
-    <ModalSheet open={open} onClose={onClose} disableDrag scrollsUnderInset>
+    <ModalSheet open={open} onClose={onClose} scrollsUnderInset>
       <Scroll>
-        <YStack gap="s7" borderTopLeftRadius="r5" borderTopRightRadius="r5" backgroundColor="backgroundSoft">
+        <YStack gap="s7" backgroundColor="backgroundSoft">
           <YStack gap="s4" paddingTop="s5" paddingHorizontal="s5">
             <YStack gap="s4">
-              <XStack justifyContent="space-between" alignItems="center" gap="s3">
-                <Text emphasized headline flex={1}>
-                  {t("Spending limit")}
-                </Text>
-                <IconButton icon={X} aria-label={t("Close")} onPress={onClose} />
-              </XStack>
+              <Text emphasized headline>
+                {t("Spending limit")}
+              </Text>
               <YStack gap="s4">
                 <Text subHeadline secondary>
                   <Trans

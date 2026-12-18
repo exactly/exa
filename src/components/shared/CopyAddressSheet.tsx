@@ -43,15 +43,9 @@ export default function CopyAddressSheet({
   const { t } = useTranslation();
   const address = overrideAddress ?? accountAddress;
   return (
-    <ModalSheet open={open} onClose={onClose} disableDrag scrollsUnderInset>
+    <ModalSheet open={open} onClose={onClose} heightPercent={100} scrollsUnderInset>
       <Scroll>
-        <SafeView
-          borderTopLeftRadius="r4"
-          borderTopRightRadius="r4"
-          backgroundColor="backgroundSoft"
-          paddingHorizontal="s5"
-          paddingTop="web:s7"
-        >
+        <SafeView backgroundColor="backgroundSoft" paddingHorizontal="s5" paddingTop="s7">
           {asset ? (
             <Copied
               address={address}
