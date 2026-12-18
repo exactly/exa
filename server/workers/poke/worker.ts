@@ -2,7 +2,17 @@ import { captureException, continueTrace, startSpan, withScope } from "@sentry/n
 import { DelayedError } from "bullmq";
 import { v5 } from "uuid";
 import { object, parse, string } from "valibot";
-import { bytesToBigInt, erc20Abi, hexToBytes, parseUnits, zeroAddress, type LocalAccount } from "viem";
+import {
+  BaseError,
+  bytesToBigInt,
+  erc20Abi,
+  hexToBytes,
+  InsufficientFundsError,
+  parseUnits,
+  zeroAddress,
+  type LocalAccount,
+} from "viem";
+import { getNodeError } from "viem/utils";
 
 import { dataSuffix } from "@exactly/common/attribution";
 import exaChain, {
@@ -107,7 +117,7 @@ export default function worker({
             ],
             abi: exaAccountFactoryAbi,
           } as const;
-          const [gas, { maxFeePerGas }, gasPrice, balance, price] = await Promise.all([
+          const [gas, fees, gasPrice, balance, price] = await Promise.all([
             wallet.estimateContractGas({ ...call, account: wallet.account.address, dataSuffix }),
             wallet.estimateFeesPerGas(),
             wallet.getGasPrice(),
@@ -125,9 +135,9 @@ export default function worker({
                   },
                 ),
           ]);
-          const cost = headroom(gas) * maxFeePerGas;
-          const unaffordable = cost > balance;
-          if (unaffordable || (price !== undefined && (gas * gasPrice * price) / WAD > MAX_DEPLOY_USD)) {
+          const limit = headroom(gas);
+          const cost = limit * fees.maxFeePerGas;
+          const delay = async (unaffordable: boolean) => {
             span.setAttribute("exa.delayed", true);
             const now = Date.now();
             const data = { ...job.data, delayedAt: job.data.delayedAt ?? now };
@@ -161,12 +171,21 @@ export default function worker({
             if (changed) await job.updateData(data);
             await job.moveToDelayed(now + GAS_DELAY, token);
             throw new DelayedError();
+          };
+          if (cost > balance || (price !== undefined && (gas * gasPrice * price) / WAD > MAX_DEPLOY_USD)) {
+            await delay(cost > balance);
           }
-          await wallet.exaSend(
-            { name: "create account", op: "exa.account", attributes: { account: job.data.account } },
-            call,
-            { fees: "auto" },
-          );
+          await wallet
+            .exaSend({ name: "create account", op: "exa.account", attributes: { account: job.data.account } }, call, {
+              fees: { gas: limit, ...fees },
+              level: (_, error) =>
+                !(error instanceof BaseError && getNodeError(error, {}) instanceof InsufficientFundsError) && "error",
+            })
+            .catch(async (error: unknown) => {
+              if (error instanceof BaseError && getNodeError(error, {}) instanceof InsufficientFundsError)
+                await delay(true);
+              throw error;
+            });
           segment.track({
             event: "AccountFunded",
             userId: job.data.account,

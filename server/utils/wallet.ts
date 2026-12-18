@@ -5,12 +5,14 @@ import { env } from "node:process";
 import { setTimeout } from "node:timers/promises";
 import { nonEmpty, parse, pipe, rawTransform, regex, safeParse, string } from "valibot";
 import {
+  BaseError,
   concatHex,
   createPublicClient,
   createWalletClient,
   encodeFunctionData,
   getContractError,
   http,
+  InsufficientFundsError,
   InvalidInputRpcError,
   isHash,
   keccak256,
@@ -35,7 +37,7 @@ import {
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { estimateContractGas, estimateFeesPerGas } from "viem/actions";
-import { hashAuthorization } from "viem/utils";
+import { getNodeError, hashAuthorization } from "viem/utils";
 
 import alchemyAPIKey from "@exactly/common/alchemyAPIKey";
 import { dataSuffix } from "@exactly/common/attribution";
@@ -82,7 +84,11 @@ export function extender(
   }: {
     publicClient?: Pick<
       PublicActions<Transport, Chain>,
-      "getTransactionReceipt" | "sendRawTransaction" | "simulateContract" | "waitForTransactionReceipt"
+      | "getTransactionCount"
+      | "getTransactionReceipt"
+      | "sendRawTransaction"
+      | "simulateContract"
+      | "waitForTransactionReceipt"
     >;
     traceClient?: Pick<typeof defaultTraceClient, "traceTransaction">;
   } = {},
@@ -92,7 +98,7 @@ export function extender(
       spanOptions: Prettify<Omit<Parameters<typeof startSpan>[0], "name" | "op"> & { name: string; op: string }>,
       call: Prettify<Pick<WriteContractParameters, "abi" | "address" | "args" | "functionName">>,
       options?: {
-        fees?: "auto";
+        fees?: "auto" | { gas: bigint; maxFeePerGas: bigint; maxPriorityFeePerGas: bigint };
         ignore?: ((reason: string) => MaybePromise<boolean | TransactionReceipt | undefined>) | string[];
         level?: "error" | "warning" | ((reason: string, error: unknown) => "error" | "warning" | false) | false;
         onHash?: (hash: Hash) => MaybePromise<unknown>;
@@ -112,7 +118,7 @@ export function extender(
           });
           const txOptions = {
             type: "eip1559",
-            ...(options?.fees !== "auto" && {
+            ...(options?.fees === undefined && {
               gas: 5_000_000n,
               maxFeePerGas: 1_000_000_000n,
               maxPriorityFeePerGas: 1_000_000n,
@@ -136,7 +142,7 @@ export function extender(
                   estimateContractGas(keeper, { ...call, account: keeper.account.address, dataSuffix }).then(headroom),
                   estimateFeesPerGas(keeper),
                 ]).then(([gas, estimated]) => ({ gas, ...estimated }))
-              : {};
+              : options?.fees;
           const prepared = await startSpan({ name: "prepare transaction", op: "tx.prepare" }, () =>
             keeper.prepareTransactionRequest({ to: call.address, data, ...txOptions, ...fees, nonceManager }),
           );
@@ -149,6 +155,7 @@ export function extender(
           scope.setContext("tx", { request, prepared, hash });
           span.setAttribute("tx.hash", hash);
           const abortController = new AbortController();
+          let first = true;
           let replaced: ReplacementReason | undefined;
           const [, receiptResult] = await Promise.allSettled([
             (async () => {
@@ -159,25 +166,40 @@ export function extender(
                   ).catch(async (error: unknown) => {
                     const known = error instanceof InvalidInputRpcError && error.details === "already known";
                     if (!known && !(await publicClient.getTransactionReceipt({ hash }).catch(() => null))) {
-                      captureException(error, { level: "error" });
+                      if (
+                        first &&
+                        error instanceof BaseError &&
+                        getNodeError(error, {}) instanceof InsufficientFundsError &&
+                        (await publicClient
+                          .getTransactionCount({ address: keeper.account.address })
+                          .catch((error_: unknown) => {
+                            captureException(error_, { level: "error" });
+                          })) === prepared.nonce
+                      ) {
+                        abortController.abort(error);
+                      } else {
+                        captureException(error, { level: "error" });
+                      }
                     }
                     throw error;
                   }),
                   setTimeout(10_000, null, { signal: abortController.signal }),
                 ]);
+                first = false;
               }
             })(),
             startSpan({ name: "wait for receipt", op: "tx.wait" }, () =>
               publicClient.waitForTransactionReceipt({
                 hash,
                 confirmations: 0,
+                signal: abortController.signal,
                 onReplaced: ({ reason }) => {
                   replaced = reason;
                 },
               }),
             )
               .catch((error: unknown) => {
-                if (error instanceof WaitForTransactionReceiptTimeoutError) {
+                if (error instanceof WaitForTransactionReceiptTimeoutError || abortController.signal.aborted) {
                   startSpan(
                     { name: "nonce reset", op: "tx.reset", attributes: { "tx.nonce": prepared.nonce } },
                     (resetSpan) => {
