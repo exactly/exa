@@ -343,6 +343,7 @@ overrides:
 patchedDependencies:
   '@lifi/sdk': ee16233f297d9a6c8a8320b5dc2b4bf47b7be8b481d79e3d54108cd77775b45b
   '@pimlico/alto': d35b5e3bbd38e85c4061af41c6ffc1d3e075e7404e0dc9c4c08543af3c40c276
+  '@segment/sovran-react-native@1.1.5': 18632a13151255d5a55f56cca1c46d6eb0a11b0e4ec2df1bb1d6f1f2fcd46135
   '@tamagui/sheet': c2fc59ae5f5e686032f297b66c245ec14f4259499fd14e1ed6f08251810a44fb
   '@tamagui/web': f64e3ee48a62db577d3e3b83cef581ab57ebea8c47b6ef29b410ee90341beaa0
   embedded-postgres: cb5e37525b1810f2af136570b38d5e0cec4cc2455408896ed1943d27f3f61b38
@@ -420,10 +421,10 @@ importers:
         version: 1.84.1
       '@segment/analytics-react-native':
         specifier: ^2.24.2
-        version: 2.24.2(@react-native-async-storage/async-storage@2.2.0(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10)))(@segment/sovran-react-native@1.1.5(@react-native-async-storage/async-storage@2.2.0(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10)))(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0))(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0)
+        version: 2.24.2(@react-native-async-storage/async-storage@2.2.0(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10)))(@segment/sovran-react-native@1.1.5(patch_hash=18632a13151255d5a55f56cca1c46d6eb0a11b0e4ec2df1bb1d6f1f2fcd46135)(@react-native-async-storage/async-storage@2.2.0(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10)))(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0))(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0)
       '@segment/sovran-react-native':
         specifier: ^1.1.5
-        version: 1.1.5(@react-native-async-storage/async-storage@2.2.0(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10)))(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0)
+        version: 1.1.5(patch_hash=18632a13151255d5a55f56cca1c46d6eb0a11b0e4ec2df1bb1d6f1f2fcd46135)(@react-native-async-storage/async-storage@2.2.0(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10)))(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0)
       '@sentry/browser':
         specifier: ^10.78.0
         version: 10.78.1
@@ -21858,9 +21859,9 @@ snapshots:
     dependencies:
       tslib: 2.8.1
 
-  '@segment/analytics-react-native@2.24.2(@react-native-async-storage/async-storage@2.2.0(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10)))(@segment/sovran-react-native@1.1.5(@react-native-async-storage/async-storage@2.2.0(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10)))(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0))(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0)':
+  '@segment/analytics-react-native@2.24.2(@react-native-async-storage/async-storage@2.2.0(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10)))(@segment/sovran-react-native@1.1.5(patch_hash=18632a13151255d5a55f56cca1c46d6eb0a11b0e4ec2df1bb1d6f1f2fcd46135)(@react-native-async-storage/async-storage@2.2.0(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10)))(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0))(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0)':
     dependencies:
-      '@segment/sovran-react-native': 1.1.5(@react-native-async-storage/async-storage@2.2.0(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10)))(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0)
+      '@segment/sovran-react-native': 1.1.5(patch_hash=18632a13151255d5a55f56cca1c46d6eb0a11b0e4ec2df1bb1d6f1f2fcd46135)(@react-native-async-storage/async-storage@2.2.0(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10)))(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0)
       '@segment/tsub': 2.0.0
       '@stdlib/number-float64-base-normalize': 0.0.8
       deepmerge: 4.3.1
@@ -21888,7 +21889,7 @@ snapshots:
 
   '@segment/isodate@1.0.3': {}
 
-  '@segment/sovran-react-native@1.1.5(@react-native-async-storage/async-storage@2.2.0(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10)))(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0)':
+  '@segment/sovran-react-native@1.1.5(patch_hash=18632a13151255d5a55f56cca1c46d6eb0a11b0e4ec2df1bb1d6f1f2fcd46135)(@react-native-async-storage/async-storage@2.2.0(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10)))(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0)':
     dependencies:
       ansi-regex: 5.0.1
       deepmerge: 4.3.1
