@@ -49,6 +49,7 @@ import {
   type BaseIssue,
   type InferInput,
   type InferOutput,
+  type PicklistOptions,
 } from "valibot";
 import { formatUnits, isAddressEqual, parseUnits } from "viem";
 
@@ -369,77 +370,9 @@ export default function route({
       }),
       vValidator(
         "query",
-        variant("provider", [
-          object({
-            currency: picklist(currencies),
-            direction: optional(literal("onramp")),
-            provider: literal("manteca"),
-          }),
-          object({
-            currency: payCurrencies,
-            direction: literal("pay"),
-            provider: literal("manteca"),
-          }),
-          strictObject({ provider: optional(never()) }),
-          object({
-            currency: literal("ARS"),
-            direction: literal("offramp"),
-            provider: literal("manteca"),
-          }),
-          object({
-            currency: picklist(fiatCurrencies),
-            direction: optional(literal("onramp")),
-            provider: literal("bridge"),
-          }),
-          object({
-            currency: picklist(fiatCurrencies),
-            direction: literal("offramp"),
-            externalAccountId: ExternalAccountId,
-            provider: literal("bridge"),
-          }),
-          object({
-            address: Address,
-            currency: literal("USDC"),
-            direction: literal("offramp"),
-            network: literal("BASE"),
-            provider: literal("bridge"),
-          }),
-          object({
-            address: string(),
-            currency: literal("USDC"),
-            direction: literal("offramp"),
-            network: literal("SOLANA"),
-            provider: literal("bridge"),
-          }),
-          object({
-            address: string(),
-            currency: literal("USDC"),
-            direction: literal("offramp"),
-            memo: string(),
-            network: literal("STELLAR"),
-            provider: literal("bridge"),
-          }),
-          object({
-            address: string(),
-            currency: literal("USDT"),
-            direction: literal("offramp"),
-            network: literal("TRON"),
-            provider: literal("bridge"),
-          }),
-          object({
-            currency: literal("USDT"),
-            direction: optional(literal("onramp")),
-            network: literal("TRON"),
-            provider: literal("bridge"),
-          }),
-          object({
-            currency: literal("USDC"),
-            direction: optional(literal("onramp")),
-            network: picklist([...evmNetworks, "SOLANA", "STELLAR"]),
-            provider: literal("bridge"),
-          }),
-        ]),
+        quoteQuery(["onramp", "on"], ["offramp", "off"]),
         validatorHook(),
+        quoteQuery(["on"], ["off"]),
       ),
       async (c) => {
         const query = c.req.valid("query");
@@ -525,7 +458,7 @@ export default function route({
 
         switch (query.provider) {
           case "manteca": {
-            if (query.direction === "offramp") {
+            if (query.direction === "offramp" || query.direction === "off") {
               try {
                 const [quote, min] = await Promise.all([
                   manteca.getQuote(`USDC_${query.currency}`),
@@ -551,7 +484,10 @@ export default function route({
                 mantecaUser.exchange,
               );
               const quote = await manteca.getQuote(`USDC_${query.currency}`).catch(() => undefined);
-              return c.json({ quote: legacy(quote satisfies QuoteResponse), depositInfo }, 200);
+              return c.json(
+                { quote: query.direction === "on" ? quote : legacy(quote satisfies QuoteResponse), depositInfo },
+                200,
+              );
             } catch (error) {
               captureException(error, { level: "error", contexts: { credential } });
               if (error instanceof Error && error.message === "not supported currency") {
@@ -565,9 +501,10 @@ export default function route({
             const bridgeUser = await bridge.getCustomer(credential.bridgeId);
             if (!bridgeUser) return c.json({ code: "not started" }, 400);
             if (bridgeUser.status !== "active") return c.json({ code: "not approved" }, 400);
-            const quote = legacy((await bridge.getQuote("USD", query.currency)) satisfies QuoteResponse);
+            const price = (await bridge.getQuote("USD", query.currency)) satisfies QuoteResponse;
+            const quote = query.direction === "on" || query.direction === "off" ? price : legacy(price);
 
-            if (query.direction === "offramp") {
+            if (query.direction === "offramp" || query.direction === "off") {
               if ("network" in query) {
                 try {
                   return c.json(
@@ -2584,6 +2521,79 @@ function compact(key: string) {
   return /^[\d\s()./+-]+$/.test(key) && !/^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i.test(key)
     ? key.replaceAll(/[\s()./-]/g, "")
     : key;
+}
+
+function quoteQuery<const On extends PicklistOptions, const Off extends PicklistOptions>(on: On, off: Off) {
+  return variant("provider", [
+    object({
+      currency: picklist(currencies),
+      direction: optional(picklist(on)),
+      provider: literal("manteca"),
+    }),
+    object({
+      currency: payCurrencies,
+      direction: literal("pay"),
+      provider: literal("manteca"),
+    }),
+    strictObject({ provider: optional(never()) }),
+    object({
+      currency: literal("ARS"),
+      direction: picklist(off),
+      provider: literal("manteca"),
+    }),
+    object({
+      currency: picklist(fiatCurrencies),
+      direction: optional(picklist(on)),
+      provider: literal("bridge"),
+    }),
+    object({
+      currency: picklist(fiatCurrencies),
+      direction: picklist(off),
+      externalAccountId: ExternalAccountId,
+      provider: literal("bridge"),
+    }),
+    object({
+      address: Address,
+      currency: literal("USDC"),
+      direction: picklist(off),
+      network: literal("BASE"),
+      provider: literal("bridge"),
+    }),
+    object({
+      address: string(),
+      currency: literal("USDC"),
+      direction: picklist(off),
+      network: literal("SOLANA"),
+      provider: literal("bridge"),
+    }),
+    object({
+      address: string(),
+      currency: literal("USDC"),
+      direction: picklist(off),
+      memo: string(),
+      network: literal("STELLAR"),
+      provider: literal("bridge"),
+    }),
+    object({
+      address: string(),
+      currency: literal("USDT"),
+      direction: picklist(off),
+      network: literal("TRON"),
+      provider: literal("bridge"),
+    }),
+    object({
+      currency: literal("USDT"),
+      direction: optional(picklist(on)),
+      network: literal("TRON"),
+      provider: literal("bridge"),
+    }),
+    object({
+      currency: literal("USDC"),
+      direction: optional(picklist(on)),
+      network: picklist([...evmNetworks, "SOLANA", "STELLAR"]),
+      provider: literal("bridge"),
+    }),
+  ]);
 }
 
 const Amount = pipe(string(), maxLength(24), regex(/^\d+$|^\d+\.\d{1,6}$/), regex(/[1-9]/));
