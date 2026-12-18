@@ -1,11 +1,11 @@
-import { createMiddleware } from "hono/factory";
+import { defineMiddleware } from "hono/handler";
 import { vi } from "vitest";
 
 import AUTH_EXPIRY from "@exactly/common/AUTH_EXPIRY";
 
 vi.mock("../../middleware/auth", () => ({
   default: () =>
-    createMiddleware(async (c, next) => {
+    defineMiddleware(async (c, next) => {
       const credentialId = c.req.header("test-credential-id");
       if (!credentialId) return c.json({ code: "unauthorized", legacy: "unauthorized" }, 401);
       c.req.addValidatedData("cookie", {

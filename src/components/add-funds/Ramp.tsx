@@ -208,7 +208,7 @@ export default function Ramp() {
   const maxAmount = limits?.monthly.available ? Number(limits.monthly.available) : undefined;
   const shown = Math.round((typedCurrency === "USD" ? 1 / rate : rate) * 100) / 100;
   const amount = shown.toLocaleString(language, {
-    minimumFractionDigits: Number.isInteger(shown) ? 0 : 2,
+    minimumFractionDigits: Number.isSafeInteger(shown) ? 0 : 2,
     maximumFractionDigits: 2,
   });
   const names = deposits.map((d) => d.displayName).join(` ${t("or")} `);
@@ -219,19 +219,19 @@ export default function Ramp() {
     return value.toLocaleString(language, { style: "decimal", minimumFractionDigits: 0, maximumFractionDigits: 0 });
   }
 
-  function message(account: NonNullable<typeof deposit>) {
-    return [
-      ...(typedProvider === "manteca"
-        ? []
-        : [t("Here are my {{currency}} account details 👇", { currency: typedCurrency }), ""]),
-      t("{{currency}} via {{methods}}", { currency: typedCurrency, methods: names }),
-      depositRows(account)
-        .map(({ label, value }) => `${t(label)}: ${value}`)
-        .join("\n"),
-      "",
-      t("Powered by Exa (https://www.exactly.app)"),
-    ].join("\n");
-  }
+  const details = deposit
+    ? [
+        ...(typedProvider === "manteca"
+          ? []
+          : [t("Here are my {{currency}} account details 👇", { currency: typedCurrency }), ""]),
+        t("{{currency}} via {{methods}}", { currency: typedCurrency, methods: names }),
+        depositRows(deposit)
+          .map(({ label, value }) => `${t(label)}: ${value}`)
+          .join("\n"),
+        "",
+        t("Powered by Exa (https://www.exactly.app)"),
+      ].join("\n")
+    : "";
 
   function copyToClipboard(text: string) {
     setStringAsync(text)
@@ -325,7 +325,7 @@ export default function Ramp() {
                   <XStack alignItems="center">
                     <ShareButton
                       link
-                      onPress={() => openShare({ message: message(deposit), title: t("Share account details") })}
+                      onPress={() => openShare({ message: details, title: t("Share account details") })}
                     />
                     {(typedProvider === "bridge" || !shareSupported) && (
                       <>
@@ -335,7 +335,7 @@ export default function Ramp() {
                           hitSlop={12}
                           style={{ flex: 1 }}
                           onPress={() => {
-                            copyToClipboard(message(deposit));
+                            copyToClipboard(details);
                           }}
                         >
                           <Text emphasized footnote brand centered>

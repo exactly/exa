@@ -1,6 +1,6 @@
 import { Platform } from "react-native";
 
-import { queryOptions } from "@tanstack/react-query";
+import { noop, queryOptions } from "@tanstack/react-query";
 import { alpha3ToAlpha2 } from "i18n-iso-countries/index";
 
 import queryClient from "./queryClient";
@@ -33,6 +33,6 @@ if (typeof window !== "undefined") {
     if (Platform.OS !== "web" || document.readyState === "complete") resolve();
     else window.addEventListener("load", () => resolve(), { once: true });
   })
-    .then(() => queryClient.prefetchQuery(subdivisionsOptions))
+    .then(() => queryClient.query(subdivisionsOptions).catch(noop))
     .catch(reportError);
 }

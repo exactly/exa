@@ -99,7 +99,7 @@ export function extender(
         onReceipt?: (receipt: TransactionReceipt) => MaybePromise<unknown>;
       },
     ) =>
-      startSpan({ forceTransaction: true, ...spanOptions }, async (span) => {
+      startSpan(spanOptions, async (span) => {
         const scope = getCurrentScope();
         const account = safeParse(Address, spanOptions.attributes?.account);
         if (account.success) scope.setUser({ id: account.output });

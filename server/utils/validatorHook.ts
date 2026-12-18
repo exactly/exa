@@ -30,21 +30,23 @@ export default function validatorHook<
         .then(debug)
         .catch((error: unknown) => captureException(error));
     }
-    if (!result.success) {
-      captureException(new Error(code), {
-        fingerprint: ["{{ default }}", code],
-        contexts: { validation: { ...result, flatten: flatten(result.issues) } },
-      });
-      setContext("validation", result);
-      return c.json(
-        {
-          code,
-          legacy: code,
-          message: result.issues.length > 0 ? buildIssueMessages(result.issues) : undefined,
-        },
-        status,
-      );
+    if (result.success) {
+      return;
     }
+
+    captureException(new Error(code), {
+      fingerprint: ["{{ default }}", code],
+      contexts: { validation: { ...result, flatten: flatten(result.issues) } },
+    });
+    setContext("validation", result);
+    return c.json(
+      {
+        code,
+        legacy: code,
+        message: result.issues.length > 0 ? buildIssueMessages(result.issues) : undefined,
+      },
+      status,
+    );
   };
 }
 

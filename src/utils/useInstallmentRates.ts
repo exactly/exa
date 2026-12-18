@@ -25,7 +25,7 @@ export default function useInstallmentRates(amount?: bigint) {
     if (amount <= 0n) {
       const installments = [];
       for (let count = 1; count <= max; count++) {
-        installments.push({ count, payments: Array.from<bigint>({ length: count }).fill(0n), rate: 0n, total: 0n });
+        installments.push({ count, payments: Array.from({ length: count }, () => 0n), rate: 0n, total: 0n });
       }
       return { installments, firstMaturity };
     }

@@ -3,7 +3,7 @@ import { Trans, useTranslation } from "react-i18next";
 import { InputAccessoryView, Keyboard, Platform } from "react-native";
 
 import { notificationAsync, NotificationFeedbackType } from "expo-haptics";
-import { Redirect, useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
+import { Redirect, useFocusEffect, useIsFocused, useLocalSearchParams, useRouter } from "expo-router";
 
 import { getTokens, XStack, YStack, type TamaguiElement } from "tamagui";
 
@@ -55,7 +55,7 @@ import { APIError, getPayment, lockPayment } from "../../utils/server";
 import useAccount from "../../utils/useAccount";
 import useBeginKYC from "../../utils/useBeginKYC";
 import useCover from "../../utils/useCover";
-import useDraft from "../../utils/useDraft";
+import useDraft, { useRestore } from "../../utils/useDraft";
 import useMarkets from "../../utils/useMarkets";
 import useSingleMutation from "../../utils/useSingleMutation";
 import useTimeZone from "../../utils/useTimeZone";
@@ -81,8 +81,9 @@ export default function Pay() {
   const { qr } = useLocalSearchParams();
   const code = typeof qr === "string" ? qr : "";
   const scanned = useMemo(() => parsePay(code), [code]);
-  const restored = useDraft(`qr/pay/${code}`, (): string => amount);
+  const restored = useRestore<string>(`qr/pay/${code}`);
   const [amount, setAmount] = useState(restored ?? "");
+  useDraft(`qr/pay/${code}`, (): string => amount);
   const [submitted, setSubmitted] = useState<string>();
   const [rates, setRates] = useState(false);
   const [now, setNow] = useState(Date.now);
@@ -96,7 +97,7 @@ export default function Pay() {
   const { data: pay, isFetching: checkingAvailability } = useQuery(availabilityOptions(timeZone));
   const { data: quotes } = useQuery(quotesOptions(pay?.currencies));
   const beginKYC = useBeginKYC();
-  const [focused, setFocused] = useState(false);
+  const focused = useIsFocused();
   const inputRef = useRef<null | TamaguiElement>(null);
   const [room, setRoom] = useState(0);
   const [digits, setDigits] = useState(0);
@@ -106,7 +107,6 @@ export default function Pay() {
   const settingUpRef = useRef(false);
   useFocusEffect(
     useCallback(() => {
-      setFocused(true);
       focusedRef.current = true;
       returnAfterFunding();
       if (settingUpRef.current) {
@@ -119,7 +119,6 @@ export default function Pay() {
         queryClient.invalidateQueries({ queryKey: ["ramp", "pay", "lock"] }).catch(reportError);
       }
       return () => {
-        setFocused(false);
         focusedRef.current = false;
       };
     }, [marketsQueryKey]),
@@ -206,11 +205,9 @@ export default function Pay() {
       if (!isHex(id)) throw new Error("bad calls id");
       const hash = sliceHex(id, 0, 32);
       trace.hash = hash;
-      setSubmission({
-        at: Date.now(),
-        hash,
-        validUntil: typeof capabilities?.validUntil === "number" ? capabilities.validUntil * 1000 : undefined,
-      });
+      setSubmission(
+        sentSubmission(hash, typeof capabilities?.validUntil === "number" ? capabilities.validUntil * 1000 : undefined),
+      );
       const { status } = await traced(
         "receipt",
         { nonce: nonceKey, parent: root, tag: (receipt) => ({ "pay.receipt": receipt.status }) },
@@ -347,8 +344,8 @@ export default function Pay() {
     if (!valid || !account) throw new Error("payment not ready");
     const previous = queryClient.getQueryData<Prepared>(prepareKeyOf(locked));
     if (previous) {
-      const baseFee = await queryClient.fetchQuery(baseFeeOptions).catch(() => null);
-      if (isUsable(previous.operation, baseFee, Date.now() + 30_000)) return previous;
+      const baseFee = await queryClient.query(baseFeeOptions).catch(() => null);
+      if (isUsable(previous.operation, baseFee, 30_000)) return previous;
       tried.add(locked.code);
       refresh().catch(reportError);
       throw new MissingOperationError("user operation outdated");
@@ -401,8 +398,7 @@ export default function Pay() {
       ? { at: lockErrorAt, hash: pending, landed: true, validUntil: undefined, submittedAt: lockErrorAt }
       : undefined;
   useCover(focused && (!!tracked || !payment.isIdle));
-  const lapsed = (at: number) =>
-    !tracked?.landed && tracked?.validUntil !== undefined && at > tracked.validUntil + 60_000;
+  const lapsed = !tracked?.landed && tracked?.validUntil !== undefined && now > tracked.validUntil + 60_000;
   const hash = tracked?.hash;
   const { data: synthetic } = useQuery({
     queryKey: ["ramp", "pay", "payment", account, code, hash],
@@ -428,7 +424,7 @@ export default function Pay() {
     },
   });
   const settled =
-    tracked && synthetic && (terminal.has(synthetic.status) || (synthetic.status === "NOT_FOUND" && lapsed(now)))
+    tracked && synthetic && (terminal.has(synthetic.status) || (synthetic.status === "NOT_FOUND" && lapsed))
       ? synthetic.status
       : undefined;
   const sentKey = payment.variables?.code ? payment.variables.nonceKey : undefined;
@@ -468,7 +464,7 @@ export default function Pay() {
     if (completed && Platform.OS !== "web") notificationAsync(NotificationFeedbackType.Success).catch(reportError);
   }, [completed, refunded]);
 
-  const missing = active?.status === "NOT_FOUND" && lapsed(now);
+  const missing = active?.status === "NOT_FOUND" && lapsed;
   const onchain = useQuery({
     queryKey: ["ramp", "pay", "landed", account, sentKey],
     queryFn: () => (account && sentKey ? sent(account, sentKey) : null),
@@ -515,9 +511,9 @@ export default function Pay() {
         ? "locking"
         : small
           ? "minimum"
-          : !markets || !account
-            ? "loading"
-            : undefined
+          : markets && account
+            ? undefined
+            : "loading"
       : undefined;
   useEffect(() => {
     if (code) screen(code).setAttributes({ "pay.stage": stage, "pay.refused": refused, "pay.blocked": blocked });
@@ -1143,7 +1139,7 @@ export default function Pay() {
               const quoted = estimate;
               setSending(true);
               queryClient
-                .fetchQuery({
+                .query({
                   queryKey: ["ramp", "pay", "lock", code, value],
                   queryFn: () => lockFor(code, value),
                   retry: false,
@@ -1152,8 +1148,15 @@ export default function Pay() {
                 .then(
                   (target) => {
                     setSending(false);
-                    if (!focusedRef.current || !target.code || !markets || owed(target) > available) return;
-                    if (quoted === undefined || owed(target) * 100n > quoted * 101n) return;
+                    if (
+                      !focusedRef.current ||
+                      !target.code ||
+                      !markets ||
+                      owed(target) > available ||
+                      quoted === undefined ||
+                      owed(target) * 100n > quoted * 101n
+                    )
+                      return;
                     payment.mutate(target);
                   },
                   () => {
@@ -1200,6 +1203,10 @@ const rejections = new Set<string | undefined>([
   "unsupported currency",
 ]);
 
+function sentSubmission(hash: Hex, validUntil?: number) {
+  return { at: Date.now(), hash, validUntil };
+}
+
 function owed({ amount }: { amount: string }) {
   return (parseAmount(amount, 8) + 99n) / 100n;
 }
@@ -1216,9 +1223,10 @@ type Prepared = { operation: NonNullable<Extract<Lock, { code: string }>["operat
 const tried = new Set<string>();
 const relocked = new Set<string>();
 
-function served({ code, amount, operations: [entry, ...rest] = [] }: Extract<Lock, { code: string }>) {
+function served({ code, amount, operations = [] }: Extract<Lock, { code: string }>) {
+  const [entry, ...rest] = operations;
   const userOp = rest.length === 0 && entry?.chainId === chain.id && entry.amount === amount ? entry.userOp : undefined;
-  return userOp && !tried.has(code) && isSponsored(userOp) && isUsable(userOp, null, Date.now() + 30_000)
+  return userOp && !tried.has(code) && isSponsored(userOp) && isUsable(userOp, null, 30_000)
     ? ({ operation: userOp } satisfies Prepared)
     : undefined;
 }
@@ -1257,8 +1265,8 @@ function screen(code: string) {
   return span;
 }
 
-function cancel(code: string, status: string, error?: string) {
-  for (const [nonceKey, trace] of traces) if (trace.code === code) finish(nonceKey, status, error);
+function cancel(code: string, status: string) {
+  for (const [nonceKey, trace] of traces) if (trace.code === code) finish(nonceKey, status);
 }
 
 function finish(nonceKey: Hex, status: string, error?: string) {

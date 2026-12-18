@@ -451,7 +451,7 @@ describe("fault tolerance", () => {
     });
 
     const getNonce = vi.spyOn(nonceSource, "get");
-    [currentNonce, currentNonce + 2, currentNonce + 1].map((nonce) => getNonce.mockResolvedValueOnce(nonce));
+    for (const nonce of [currentNonce, currentNonce + 2, currentNonce + 1]) getNonce.mockResolvedValueOnce(nonce);
     const hashes: Hex[] = [];
 
     await keeper.exaSend(
@@ -747,12 +747,13 @@ describe("trace transaction retry", () => {
 vi.mock("@sentry/node", { spy: true });
 vi.mock("@google-cloud/kms", () => ({
   KeyManagementServiceClient: class {
+    close = mocks.close;
+
+    getProjectId = mocks.getProjectId;
+
     constructor() {
       mocks.instances.push(this);
     }
-
-    close = mocks.close;
-    getProjectId = mocks.getProjectId;
   },
 }));
 vi.mock("@valora/viem-account-hsm-gcp", () => ({ gcpHsmToAccount: mocks.gcpHsmToAccount }));

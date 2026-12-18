@@ -251,12 +251,12 @@ export default function route({
           await redis.set(`session:${sessionId}`, message, "PX", timeout);
           return c.json({ method: "siwe" as const, address: query.credentialId, message }, 200);
         }
-        const userName = `${business && Object.hasOwn(tenants, origin(c.req.raw)) ? "Business " : ""}${new Date().toISOString().slice(0, 16)}`;
+        const username = `${business && Object.hasOwn(tenants, origin(c.req.raw)) ? "Business " : ""}${new Date().toISOString().slice(0, 16)}`;
         const options = await generateRegistrationOptions({
           rpID: rpId,
           rpName: "exactly",
-          userName,
-          userDisplayName: userName,
+          userName: username,
+          userDisplayName: username,
           supportedAlgorithmIDs: [cose.COSEALG.ES256],
           authenticatorSelection: { residentKey: "required", userVerification: "required" },
           // TODO excludeCredentials?
@@ -506,7 +506,7 @@ export default function route({
               ...result,
               ...(webauthn && { rpId }),
               intercomToken,
-              ...(headers?.["client-platform"] === "ios" ? await walletExtension.create(id) : {}),
+              ...(headers?.["client-platform"] === "ios" && (await walletExtension.create(id))),
             } satisfies InferOutput<typeof Authentication>,
             200,
           );

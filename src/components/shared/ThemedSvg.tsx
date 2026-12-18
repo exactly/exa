@@ -31,8 +31,7 @@ function inject(xml: string, prefix: string, brandHue: number, isBaseTheme: bool
 
 function recolor(hex: string, brandHue: number) {
   const [h, s, l] = toHsl(hex);
-  if (s < 0.15 || l < 0.06 || l > 0.95 || h < tealMin || h > tealMax) return `#${hex}`;
-  return hsl(brandHue, s, l);
+  return s < 0.15 || l < 0.06 || l > 0.95 || h < tealMin || h > tealMax ? `#${hex}` : hsl(brandHue, s, l);
 }
 
 function hueOf(color: unknown) {
@@ -48,7 +47,7 @@ function toHsl(hex: string): [number, number, number] {
   const min = Math.min(r, g, b);
   const l = (max + min) / 2;
   const d = max - min;
-  const s = d === 0 ? 0 : l > 0.5 ? d / (2 - max - min) : d / (max + min);
+  const s = d === 0 ? 0 : d / (l > 0.5 ? 2 - max - min : max + min);
   const h = d === 0 ? 0 : 60 * (max === r ? ((g - b) / d + 6) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4);
   return [h, s, l];
 }

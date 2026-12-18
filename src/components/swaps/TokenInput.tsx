@@ -53,9 +53,10 @@ export default function TokenInput({
   token?: Token;
   usdValue?: number;
 }) {
-  const { Field, setFieldValue, getFieldValue } = useForm({
+  const form = useForm({
     defaultValues: { amountInput: token && amount > 0n ? formatUnits(amount, token.decimals) : "" },
   });
+  const { setFieldValue, getFieldValue } = form;
   const id = useId();
   const {
     t,
@@ -94,19 +95,21 @@ export default function TokenInput({
   }, [balance, onChange, onUseMax, setFieldValue, token]);
 
   useEffect(() => {
-    if (!isActive && token) {
-      const value = formatUnits(amount, token.decimals);
-      setFieldValue(
-        "amountInput",
-        amount > 0n
-          ? disabled
-            ? trimDecimals(value, significantDecimals)
-            : value
-          : disabled
-            ? ""
-            : getFieldValue("amountInput"),
-      );
+    if (isActive || !token) {
+      return;
     }
+
+    const value = formatUnits(amount, token.decimals);
+    setFieldValue(
+      "amountInput",
+      amount > 0n
+        ? disabled
+          ? trimDecimals(value, significantDecimals)
+          : value
+        : disabled
+          ? ""
+          : getFieldValue("amountInput"),
+    );
   }, [isActive, amount, token, disabled, significantDecimals, setFieldValue, getFieldValue]);
 
   const tokenKey = token && `${token.chainId}:${token.address.toLowerCase()}`;
@@ -177,7 +180,7 @@ export default function TokenInput({
             )}
           </View>
           <YStack flex={1}>
-            <Field name="amountInput" validators={{ onChange: pipe(string(), nonEmpty("empty")) }}>
+            <form.Field name="amountInput" validators={{ onChange: pipe(string(), nonEmpty("empty")) }}>
               {({ state: { value } }) => (
                 <View width="100%">
                   <AmountInput
@@ -233,7 +236,7 @@ export default function TokenInput({
                   )}
                 </View>
               )}
-            </Field>
+            </form.Field>
             <XStack justifyContent="space-between" alignItems="flex-start">
               {loading ? (
                 <View flex={1}>
@@ -269,7 +272,7 @@ export default function TokenInput({
 }
 
 function trimDecimals(value: string, decimals: number) {
-  const [whole, fraction = ""] = value.split(".");
+  const [whole, fraction = ""] = value.split(".", 2);
   const trimmed = fraction.slice(0, decimals).replace(/0+$/, "");
   return trimmed ? `${whole}.${trimmed}` : (whole ?? value);
 }

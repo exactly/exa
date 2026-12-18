@@ -174,10 +174,12 @@ const config = {
       visited.add(error);
       if (typeof error.query === "string" && error.cause instanceof Error) {
         for (const value of event.exception?.values ?? []) {
-          if (value.value?.startsWith("Failed query: ")) {
-            value.type = "DrizzleQueryError";
-            value.value = error.cause.message;
+          if (!value.value?.startsWith("Failed query: ")) {
+            continue;
           }
+
+          value.type = "DrizzleQueryError";
+          value.value = error.cause.message;
         }
         const { code } = /** @type {Error & { code?: unknown }} */ (error.cause);
         if (typeof code === "string") event.fingerprint ??= ["{{ default }}", code];
@@ -282,6 +284,7 @@ function conceal(value) {
  * @returns {unknown} the value, or its redaction
  */
 function redact(key, value) {
+  // eslint-disable-next-line unicorn/no-this-outside-of-class -- json replacer holder
   if (sensitive(key, value) || (["input", "issues", "message", "received", "value"].includes(key) && leaks(this))) {
     return "[redacted]";
   }
@@ -314,8 +317,9 @@ function sensitive(key, value) {
   if (key === "contact") return typeof value === "string";
   if (key === "recipient") return typeof value !== "string" || !isAddress(value, { strict: false });
   if (key === "destination") {
-    if (typeof value === "string") return !isAddress(value, { strict: false });
-    return typeof value !== "object" || value === null || Array.isArray(value);
+    return typeof value === "string"
+      ? !isAddress(value, { strict: false })
+      : typeof value !== "object" || value === null || Array.isArray(value);
   }
   return (
     key.split(".").some((part) => personal.has(part.replaceAll(/[-_]\w/g, (match) => match.slice(1).toUpperCase()))) &&

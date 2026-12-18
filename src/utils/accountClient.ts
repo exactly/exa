@@ -155,6 +155,11 @@ import type { Token } from "@lifi/sdk";
 import type { Config, SendCallsParameters } from "@wagmi/core";
 
 export default async function createAccountClient({ credentialId, factory, x, y, salt, rpId = domain }: Credential) {
+  type Payer = {
+    approvals?: { data: Hex; target: Address }[];
+    policyId?: string[];
+    token?: { address: Address; maxTokenAmount: bigint };
+  };
   const accountAddress = deriveAddress(factory, { x, y, salt });
   setUser({ id: accountAddress });
   login(accountAddress);
@@ -224,6 +229,13 @@ export default async function createAccountClient({ credentialId, factory, x, y,
     ...gasManager(alchemyGasPolicyId),
     gasEstimator,
   });
+  type Remote = {
+    account: SmartContractAccount;
+    alchemyTransport: ReturnType<typeof alchemy>;
+    readClient: SmartAccountClient<Transport, Chain, SmartContractAccount>;
+    rpc: ReturnType<typeof createAlchemyPublicRpcClient>;
+    transport: Transport;
+  };
   const crossChainAccounts = new Map<number, Promise<Remote>>();
   async function ownerPays(targetChain: Chain) {
     if (targetChain.id === chain.id || !isSiwe()) return false;
@@ -282,10 +294,9 @@ export default async function createAccountClient({ credentialId, factory, x, y,
   function planned(targetChain: Chain, calls: readonly Call[], spend?: Spend) {
     const cached = prepared;
     prepared = undefined;
-    if (cached?.key !== planKey(targetChain, calls, spend) || Date.now() - cached.at > quoteValidity) {
-      return plan(targetChain, calls, spend);
-    }
-    return cached.plan.catch(() => plan(targetChain, calls, spend));
+    return cached?.key !== planKey(targetChain, calls, spend) || Date.now() - cached.at > quoteValidity
+      ? plan(targetChain, calls, spend)
+      : cached.plan.catch(() => plan(targetChain, calls, spend));
   }
   async function plan(targetChain: Chain, calls: readonly Call[], spend?: Spend) {
     const {
@@ -321,7 +332,7 @@ export default async function createAccountClient({ credentialId, factory, x, y,
     const holdings =
       targetChain.id === chain.id
         ? undefined
-        : queryClient.ensureQueryData(balancesOptions(accountAddress)).then(
+        : queryClient.query({ ...balancesOptions(accountAddress), staleTime: "static" }).then(
             (all) => all[targetChain.id],
             () => undefined,
           );
@@ -349,7 +360,7 @@ export default async function createAccountClient({ credentialId, factory, x, y,
         }),
         balance,
         holdings,
-        queryClient.ensureQueryData(lifiChainsOptions).catch(() => undefined),
+        queryClient.query({ ...lifiChainsOptions, staleTime: "static" }).catch(() => undefined),
       ]);
     const cost =
       (BigInt(callGasLimit) + BigInt(preVerificationGas) + BigInt(verificationGasLimit)) * BigInt(maxFeePerGas);
@@ -589,7 +600,7 @@ export default async function createAccountClient({ credentialId, factory, x, y,
                 chainId: chain.id,
                 calls: [{ to: accountAddress, data: encodeFunctionData(execute) }],
                 capabilities: {
-                  ...(suffix ? { dataSuffix: { optional: true, ...capabilities?.dataSuffix, value: suffix } } : {}),
+                  ...(suffix && { dataSuffix: { optional: true, ...capabilities?.dataSuffix, value: suffix } }),
                   paymasterService: {
                     optional: true,
                     url: `${chain.rpcUrls.alchemy.http[0]}/${alchemyAPIKey}`,
@@ -605,14 +616,14 @@ export default async function createAccountClient({ credentialId, factory, x, y,
               const { hash } = await client.sendUserOperation({ uo: operation, overrides });
               return { id: concat([hash, numberToHex(chain.id, { size: 32 }), UO_MAGIC_ID]) };
             }
-            async function submit(uoStruct: UserOperationStruct, until: number) {
-              if (Date.now() >= until) throw new Error("deadline exceeded");
+            const submit = async (uoStruct: UserOperationStruct) => {
+              if (Date.now() >= deadline) throw new Error("deadline exceeded");
               const start = timestampInSeconds();
               const signed = await client.signUserOperation({ uoStruct });
               capabilities?.signed?.(start, timestampInSeconds());
-              if (Date.now() >= until) throw new Error("deadline exceeded");
+              if (Date.now() >= deadline) throw new Error("deadline exceeded");
               return { signed, hash: await client.sendRawUserOperation(signed, account.getEntryPoint().address) };
-            }
+            };
             function buildOperation() {
               return client.buildUserOperation({ uo: operation, overrides }).catch((error: unknown) => {
                 if (
@@ -637,17 +648,17 @@ export default async function createAccountClient({ credentialId, factory, x, y,
                 ? prebuilt
                 : undefined;
             const usable =
-              reused && isUsable(reused, fresh ? null : await queryClient.fetchQuery(baseFeeOptions).catch(() => null))
+              reused && isUsable(reused, fresh ? null : await queryClient.query(baseFeeOptions).catch(() => null))
                 ? reused
                 : undefined;
             if (fresh && !usable) throw new Error("prepared operation not reused");
             const { signed, hash } = usable
-              ? await submit(usable, deadline).catch(async (error: unknown) => {
+              ? await submit(usable).catch(async (error: unknown) => {
                   if (fresh || !rejected(error) || Date.now() >= deadline) throw error;
                   reportError(error, { level: "warning" });
-                  return submit(await buildOperation(), deadline);
+                  return submit(await buildOperation());
                 })
-              : await submit(await buildOperation(), deadline);
+              : await submit(await buildOperation());
             const sponsorship = "paymasterAndData" in signed ? signed.paymasterAndData : "0x";
             return {
               id: concat([hash, numberToHex(chain.id, { size: 32 }), UO_MAGIC_ID]),
@@ -689,7 +700,7 @@ export default async function createAccountClient({ credentialId, factory, x, y,
                 value > principal
                   ? await Promise.all([
                       getCrossChainAccount(targetChain).then(({ rpc }) => getBalance(rpc, { address: accountAddress })),
-                      queryClient.ensureQueryData(lifiChainsOptions).catch(() => undefined),
+                      queryClient.query({ ...lifiChainsOptions, staleTime: "static" }).catch(() => undefined),
                     ])
                   : [];
               const nativeToken = chains?.find(({ id }) => id === targetChainId)?.nativeToken;
@@ -807,7 +818,7 @@ function sponsorPolicy(targetChain: Chain) {
 async function ownerCode(chainId: number, staleTime?: number) {
   const { address } = getConnection(ownerConfig);
   if (!address) return;
-  return queryClient.fetchQuery({
+  return queryClient.query({
     ...getBytecodeQueryOptions(ownerConfig, { address, chainId }),
     ...(staleTime && { staleTime }),
   });
@@ -848,7 +859,7 @@ export function isSponsored(operation: UserOperationStruct) {
   );
 }
 
-export function isUsable(operation: UserOperationStruct, baseFeePerGas: bigint | null, at = Date.now()) {
+export function isUsable(operation: UserOperationStruct, baseFeePerGas: bigint | null, margin = 0) {
   const sponsorship =
     "paymasterAndData" in operation && isHex(operation.paymasterAndData) ? operation.paymasterAndData : "0x";
   const expiry =
@@ -856,7 +867,7 @@ export function isUsable(operation: UserOperationStruct, baseFeePerGas: bigint |
       ? undefined
       : Math.max(hexToNumber(sliceHex(sponsorship, 20, 26)), hexToNumber(sliceHex(sponsorship, 26, 32))) || undefined;
   return (
-    (expiry === undefined || expiry * 1000 >= at + 30_000) &&
+    (expiry === undefined || expiry * 1000 >= Date.now() + margin + 30_000) &&
     operation.maxFeePerGas !== undefined &&
     operation.maxPriorityFeePerGas !== undefined &&
     (baseFeePerGas === null ||
@@ -879,8 +890,14 @@ export const baseFeeOptions = queryOptions({
 });
 
 function isPrepared(value: unknown, sender: Address, nonce: bigint, callData: Hex): value is UserOperationStruct {
-  if (typeof value !== "object" || value === null) return false;
-  if (!("sender" in value) || !("nonce" in value) || !("callData" in value)) return false;
+  if (
+    typeof value !== "object" ||
+    value === null ||
+    !("sender" in value) ||
+    !("nonce" in value) ||
+    !("callData" in value)
+  )
+    return false;
   const { sender: from, nonce: sequence, callData: data } = value;
   return (
     typeof from === "string" &&
@@ -926,20 +943,6 @@ function denied(error: unknown) {
   return !authKnown && network === undefined;
 }
 
-type Remote = {
-  account: SmartContractAccount;
-  alchemyTransport: ReturnType<typeof alchemy>;
-  readClient: SmartAccountClient<Transport, Chain, SmartContractAccount>;
-  rpc: ReturnType<typeof createAlchemyPublicRpcClient>;
-  transport: Transport;
-};
-
-type Payer = {
-  approvals?: { data: Hex; target: Address }[];
-  policyId?: string[];
-  token?: { address: Address; maxTokenAmount: bigint };
-};
-
 export async function callsStatus(config: Config, id: string, chainId?: number) {
   const { status } = await callsResult(config, id, chainId);
   return status;
@@ -957,10 +960,9 @@ export async function callsResult(config: Config, id: string, chainId?: number) 
         chainId: hexToNumber(trim(sliceHex(bundle, -64, -32))),
         onReplaced: (replacement) => (reason = replacement.reason),
       });
-      if (receipt.status === "reverted" || reason === "cancelled" || reason === "replaced") {
-        return { status: "failure" as const, hash: undefined };
-      }
-      return { status: "success" as const, hash: receipt.transactionHash };
+      return receipt.status === "reverted" || reason === "cancelled" || reason === "replaced"
+        ? { status: "failure" as const, hash: undefined }
+        : { status: "success" as const, hash: receipt.transactionHash };
     }
     const { status, receipts } = await waitForCalls(config, bundle);
     return { status, hash: receipts?.at(-1)?.transactionHash };
@@ -1049,7 +1051,7 @@ export async function sendOwnerCalls({ chainId = chain.id, experimental_fallback
         let serializedTransaction = signed;
         try {
           const { r, s, v, ...transaction } = parseTransaction(signed); // eslint-disable-line @typescript-eslint/no-deprecated -- legacy transactions sign with v
-          if (r && s && v !== undefined) serializedTransaction = serializeTransaction(transaction, { r, s, v });
+          if (r && s && v !== undefined) serializedTransaction = serializeTransaction(transaction, { r, s, v }); // eslint-disable-line @typescript-eslint/no-deprecated -- legacy transactions sign with v
         } catch {} // eslint-disable-line no-empty -- chain specific transaction types go out as the wallet signed them
         return sendRawTransaction(client, { serializedTransaction }).catch(async (error: unknown) => {
           if (classifyError(error).walletRejected) throw error;

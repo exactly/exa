@@ -1,4 +1,5 @@
-import React, { useState } from "react";
+import type React from "react";
+import { useState } from "react";
 import { Pressable } from "react-native";
 
 import { AnimatePresence, XStack, YStack } from "tamagui";

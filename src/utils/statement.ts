@@ -5,6 +5,8 @@ import { format } from "date-fns";
 import { getStatement, type getStatementActivity } from "./server";
 
 export default function statement(items: Awaited<ReturnType<typeof getStatementActivity>>) {
+  type Payment = { amount: number; id: string; positionAmount: number; timestamp: string };
+  type Row = { amount: number; current: number; id: string; merchant: string; total: number };
   const cards = new Map<string, { dates: Map<string, { label: string; rows: Row[] }>; id: string; lastFour: string }>();
   const payments: Payment[] = [];
   for (const item of items) {
@@ -45,9 +47,7 @@ export default function statement(items: Awaited<ReturnType<typeof getStatementA
   }
   const grouped = [...cards.values()]
     .map(({ id, lastFour, dates }) => {
-      const days = [...dates.entries()]
-        .sort(([a], [b]) => a.localeCompare(b))
-        .map(([key, value]) => ({ key, ...value }));
+      const days = [...dates].sort(([a], [b]) => a.localeCompare(b)).map(([key, value]) => ({ key, ...value }));
       const total = days.reduce((sum, { rows }) => sum + rows.reduce((amount, row) => amount + row.amount, 0), 0);
       return { id, lastFour, dates: days, total };
     })
@@ -75,6 +75,3 @@ export async function downloadStatement(maturity: number) {
   anchor.remove();
   URL.revokeObjectURL(url);
 }
-
-type Row = { amount: number; current: number; id: string; merchant: string; total: number };
-type Payment = { amount: number; id: string; positionAmount: number; timestamp: string };

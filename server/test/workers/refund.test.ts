@@ -390,7 +390,7 @@ describe("refund worker", () => {
           source: null,
           usdAmount: 10,
           merchant: { name: "merchant", category: undefined, city: undefined, country: "AR" },
-        } as unknown,
+        },
       }),
     );
     expect(feedback).toHaveBeenCalledExactlyOnceWith({
@@ -399,10 +399,7 @@ describe("refund worker", () => {
       transaction: { id: "wh-authorized", amount: 5 },
       feedback: { type: "settlement", status: "settled" },
     });
-    expect(startSpan).toHaveBeenCalledWith(
-      expect.objectContaining({ forceTransaction: true, name: "refund worker" }),
-      expect.any(Function),
-    );
+    expect(startSpan).toHaveBeenCalledWith(expect.objectContaining({ name: "refund worker" }), expect.any(Function));
     expect(startSpan).toHaveBeenCalledWith(
       expect.objectContaining({ name: "refund", op: "queue.process" }),
       expect.any(Function),
@@ -470,7 +467,7 @@ describe("refund worker", () => {
             source: null,
             usdAmount: 10,
             merchant: { name: "merchant", category: undefined, city: undefined, country: "AR" },
-          } as unknown,
+          },
         }),
       );
       expect(feedback).toHaveBeenNthCalledWith(call, {
@@ -919,7 +916,7 @@ describe("refund worker", () => {
           updated: true,
           usdAmount: 5,
           merchant: { name: "merchant", category: undefined, city: undefined, country: "AR" },
-        } as unknown,
+        },
       }),
     );
     expect(captures()).toContainEqual([
@@ -989,7 +986,7 @@ describe("refund worker", () => {
           updated: false,
           usdAmount: 5,
           merchant: { name: "merchant", category: undefined, city: undefined, country: "AR" },
-        } as unknown,
+        },
       }),
     );
     expect(captures()).toStrictEqual([
@@ -1180,7 +1177,7 @@ describe("refund worker", () => {
           updated: false,
           usdAmount: 5,
           merchant: { name: "merchant", category: undefined, city: undefined, country: "AR" },
-        } as unknown,
+        },
       }),
     );
     expect(captures()).toStrictEqual([
@@ -1574,7 +1571,7 @@ async function jobFinished(id: string, options?: JobsOptions, data?: Partial<Ref
   const trace =
     data?.sentryTrace ??
     (data?.sentryBaggage ? undefined : startSpan({ name: "test" }, (span) => spanToTraceHeader(span)));
-  traces.add(trace?.split("-")[0] ?? "");
+  traces.add(trace?.split("-", 1)[0] ?? "");
   const result = finished(events, id);
   await queue.add(
     "refund",

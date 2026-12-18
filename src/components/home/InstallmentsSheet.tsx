@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Pressable } from "react-native";
 import { Carousel, type CarouselRef } from "react-native-reanimated-carousel";
@@ -39,9 +39,12 @@ export default function InstallmentsSheet({
   } = useTranslation();
   const { promoEnd, refund } = getPromoMonths(language);
   const [selected, setSelected] = useState(mode > 0 ? mode : 1);
-  useEffect(() => {
-    if (open) setSelected(mode > 0 ? mode : 1); // eslint-disable-line @eslint-react/set-state-in-effect
-  }, [mode, open]);
+  const opened = open ? mode : undefined;
+  const [shown, setShown] = useState(opened);
+  if (opened !== shown) {
+    setShown(opened);
+    if (open) setSelected(mode > 0 ? mode : 1);
+  }
   const carouselRef = useRef<CarouselRef>(null);
   const latest = useInstallmentRates(open ? 100_000_000n : undefined);
   const [kept, setKept] = useState(latest);

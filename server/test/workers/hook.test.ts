@@ -47,7 +47,7 @@ const events = new QueueEvents("hook", { connection: bullmq, lastEventId: await 
 const webhooks = new Map<string, unknown>();
 const own = new Set<string>();
 const traces = new Set<string>();
-const unscoped = globalThis.fetch;
+const unscoped = fetch;
 const reported: Event[] = [];
 getClient()?.on("beforeSendEvent", (event) => {
   if (event.type === undefined) reported.push(event);
@@ -248,7 +248,7 @@ describe("hook worker", () => {
       cause: { message: "::ffff:7f00:1 is not public" },
     });
     vi.spyOn(tls, "connect").mockImplementation(((parameters: tls.ConnectionOptions) => {
-      const socket = new Socket();
+      const socket = new tls.TLSSocket(new Socket());
       parameters.lookup?.(String(parameters.host), { all: true }, (error, addresses) =>
         socket.destroy(error ?? Object.assign(new Error("dialed"), { addresses })),
       );

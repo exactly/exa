@@ -16,8 +16,7 @@ export default {
            * @param {import('svgo').Config} config
            */
           prefix(_, config) {
-            if (config.path) return path.basename(config.path, ".svg");
-            return "";
+            return config.path ? path.basename(config.path, ".svg") : "";
           },
         },
       },

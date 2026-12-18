@@ -6,7 +6,7 @@ import { Redirect, useLocalSearchParams, useRouter } from "expo-router";
 import { toast } from "@tamagui/toast";
 import { ScrollView, XStack, YStack } from "tamagui";
 
-import { useForm, useStore } from "@tanstack/react-form";
+import { useForm, useSelector } from "@tanstack/react-form";
 import { useMutation } from "@tanstack/react-query";
 
 import {
@@ -27,7 +27,7 @@ import { presentArticle } from "../../utils/intercom";
 import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import { APIError, updateExternalAccount, type ErrorCode } from "../../utils/server";
-import useDraft from "../../utils/useDraft";
+import useDraft, { useRestore } from "../../utils/useDraft";
 import useIsBusiness from "../../utils/useIsBusiness";
 import IconButton from "../shared/IconButton";
 import SafeView from "../shared/SafeView";
@@ -100,7 +100,7 @@ export default function EditRecipient() {
     },
   });
 
-  const restored = useDraft(`send-funds/edit-recipient/${String(id)}`, (): Record<string, string> => form.state.values);
+  const restored = useRestore<Record<string, string>>(`send-funds/edit-recipient/${String(id)}`);
   const form = useForm({
     defaultValues: { ...defaultValues, ...restored },
     onSubmit: ({ value }) => {
@@ -110,15 +110,16 @@ export default function EditRecipient() {
       updateMutation.mutate(payload as Parameters<typeof updateExternalAccount>[1]);
     },
   });
+  useDraft(`send-funds/edit-recipient/${String(id)}`, (): Record<string, string> => form.state.values);
   function clear(path: string) {
     form.resetField(path);
     form.setFieldValue(path, defaultValues[path] ?? "", { dontUpdateMeta: true, dontValidate: true }); // cspell:ignore dont
   }
 
-  const currentCountry = useStore(form.store, ({ values }) => values.address_country ?? "");
+  const currentCountry = useSelector(form.store, ({ values }) => values.address_country ?? "");
 
-  const canContinue = useStore(form.store, ({ values, fieldMeta }) => {
-    if (fields.some((field) => fieldMeta[field.path]?.errors.some((error) => !!error))) return false;
+  const canContinue = useSelector(form.store, ({ values, fieldMeta }) => {
+    if (fields.some((field) => fieldMeta[field.path]?.errors.some(Boolean))) return false;
     const filled = (path: string) => !!values[path]?.trim();
     if (isUSD) {
       const addressTouched = address.some((f) => filled(f.path));
@@ -133,7 +134,7 @@ export default function EditRecipient() {
       const accountTouched = filled("account_routingNumber") || filled("account_checkingOrSavings");
       return accountTouched || addressComplete;
     }
-    return !fields.some((field) => !field.optional && !filled(field.path));
+    return fields.every((field) => !!field.optional || filled(field.path));
   });
 
   if (typeof currency !== "string" || !isValidCurrency(currency) || typeof id !== "string") {

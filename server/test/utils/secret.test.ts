@@ -15,13 +15,15 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@google-cloud/secret-manager", () => ({
   SecretManagerServiceClient: class {
+    accessSecretVersion = mocks.accessSecretVersion;
+
+    close = mocks.close;
+
+    getProjectId = mocks.getProjectId;
+
     constructor() {
       mocks.instances.push(this);
     }
-
-    accessSecretVersion = mocks.accessSecretVersion;
-    close = mocks.close;
-    getProjectId = mocks.getProjectId;
   },
 }));
 

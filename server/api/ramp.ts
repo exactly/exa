@@ -382,7 +382,7 @@ export default function route({
           if (
             currency !== undefined &&
             (!Intl.supportedValuesOf("currency").includes(currency) ||
-              !rawTimeZones.some(({ countryCode }) => countryCode === payCountry(currency)))
+              rawTimeZones.every(({ countryCode }) => countryCode !== payCountry(currency)))
           ) {
             return c.json({ code: "unsupported currency" }, 400);
           }
@@ -422,18 +422,17 @@ export default function route({
             "Cache-Control",
             `public, max-age=${Math.max(0, Math.ceil((expiry - Date.now()) / 1000))}, must-revalidate`,
           );
-          if (currency !== undefined) {
-            return c.json(
-              { quote: rates(quotes[0]?.[1]), depositInfo: [], min } satisfies InferOutput<typeof RampResponse>,
-              200,
-            );
-          }
-          return c.json(
-            Object.fromEntries(quotes.map(([code, { buy, sell }]) => [code, { buy, sell, min }])) satisfies InferOutput<
-              typeof PayQuotes
-            >,
-            200,
-          );
+          return currency === undefined
+            ? c.json(
+                Object.fromEntries(
+                  quotes.map(([code, { buy, sell }]) => [code, { buy, sell, min }]),
+                ) satisfies InferOutput<typeof PayQuotes>,
+                200,
+              )
+            : c.json(
+                { quote: rates(quotes[0]?.[1]), depositInfo: [], min } satisfies InferOutput<typeof RampResponse>,
+                200,
+              );
         }
         const { credentialId } = c.req.valid("cookie");
         const credential = await database.query.credentials.findFirst({
@@ -689,12 +688,10 @@ Returns \`pending\` while a verification is in review. When the provider needs m
               if (error instanceof Error && error.message === "manteca user inactive") {
                 return c.json({ code: "not approved" }, 400);
               }
-              if (
-                !(
-                  error instanceof Error &&
-                  is(picklist(["missing fields", "no document", "not supported chain id"]), error.message)
-                )
-              ) {
+              if (!(
+                error instanceof Error &&
+                is(picklist(["missing fields", "no document", "not supported chain id"]), error.message)
+              )) {
                 captureException(error, { level: "error", contexts: { credential } });
               }
               if (error instanceof Error) {
@@ -837,14 +834,12 @@ Returns \`pending\` while a verification is in review. When the provider needs m
                       })
                   : undefined;
               if (syncing(inquiry)) return c.json({ code: "pending" }, 200);
-              if (
-                !(
-                  error instanceof Error &&
-                  (error.message === "missing fields" ||
-                    error.message === "no document" ||
-                    error.message === "not available")
-                )
-              ) {
+              if (!(
+                error instanceof Error &&
+                (error.message === "missing fields" ||
+                  error.message === "no document" ||
+                  error.message === "not available")
+              )) {
                 captureException(error, { level: "error", contexts: { credential } });
               }
               if (error instanceof ServiceError && error.status === 422) return c.json({ code: "not supported" }, 400);
@@ -974,11 +969,11 @@ Whether the authenticated user can pay where the device is, and the currencies t
         setUser({ id: parse(Address, credential.account) });
         const country = c.req.valid("header")?.["time-zone"];
         const exit =
-          !credential.pandaId && !credential.otherPandaId
-            ? "kyc"
-            : parse(Address, credential.salt) === business
+          credential.pandaId || credential.otherPandaId
+            ? parse(Address, credential.salt) === business
               ? "business"
-              : undefined;
+              : undefined
+            : "kyc";
         if (exit) {
           getActiveSpan()?.setAttributes({ "pay.available": false, "pay.country": country, "pay.exit": exit });
           return c.json(availability([], []), 200);
@@ -1082,8 +1077,8 @@ Add the tax id \`tin\` of the authenticated user, an Argentine CUIT or CUIL, as 
         };
         if (
           !taxCountries(tin).includes("AR") ||
-          !payerDocuments(withTin).some(
-            ({ value }) => value.id_class.value === "tin" && value.id_issuing_country.value === "AR",
+          payerDocuments(withTin).every(
+            ({ value }) => !(value.id_class.value === "tin" && value.id_issuing_country.value === "AR"),
           )
         ) {
           return c.json({ code: "bad tax id" }, 400);
@@ -1231,10 +1226,9 @@ Start or resume the persona inquiry where the authenticated user adds a national
         if (user?.status !== "ACTIVE") return c.json({ code: "not active" }, 400);
         if (user.exchange !== offramps[currency].exchange) return c.json({ code: "not supported" }, 400);
         const destination = await manteca.getDestination(key, offramps[currency].exchange);
-        if (destination?.asset !== currency || !destination.recipientName || !destination.recipientLegalId) {
-          return c.json({ code: "invalid key" }, 400);
-        }
-        return c.json({ name: destination.recipientName, legalId: destination.recipientLegalId }, 200);
+        return destination?.asset === currency && destination.recipientName && destination.recipientLegalId
+          ? c.json({ name: destination.recipientName, legalId: destination.recipientLegalId }, 200)
+          : c.json({ code: "invalid key" }, 400);
       },
     )
     .post(
@@ -1524,9 +1518,9 @@ The response carries the \`address\` to withdraw exactly \`amount\` USDC to, the
           !tin.startsWith(holder[1]) ||
           !tin.endsWith(holder[2])
             ? "tin"
-            : !named(last.value, recipient) || !named(first.value, recipient)
-              ? "name"
-              : undefined;
+            : named(last.value, recipient) && named(first.value, recipient)
+              ? undefined
+              : "name";
         if (
           reason &&
           (!request.recipient ||
@@ -2116,7 +2110,7 @@ Returns the synthetic of the payment once the server executed it, or \`FAILED\` 
         if (!operation || !isAddressEqual(operation.sender, account)) {
           return c.json({ code: "payment not found" }, 404);
         }
-        const code = decodeNonceKey(BigInt(operation.nonce)); // eslint-disable-line @typescript-eslint/no-unnecessary-type-conversion -- viem keeps the rpc hex
+        const code = decodeNonceKey(operation.nonce);
         if (!code) return c.json({ code: "payment not found" }, 404);
         const payment = await getPayment(manteca, (id) => pay.getJob(id), {
           timestamp: () =>
@@ -2129,8 +2123,9 @@ Returns the synthetic of the payment once the server executed it, or \`FAILED\` 
           userOpHash,
         });
         if (payment?.reason) getActiveSpan()?.setAttributes({ "pay.failure": payment.reason });
-        if (payment) return c.json(payment satisfies InferOutput<typeof Payment>, 200);
-        return c.json({ code: "payment not executed" }, 404);
+        return payment
+          ? c.json(payment satisfies InferOutput<typeof Payment>, 200)
+          : c.json({ code: "payment not executed" }, 404);
       },
     )
     .post(

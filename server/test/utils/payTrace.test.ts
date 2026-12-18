@@ -49,7 +49,7 @@ describe("pay trace", () => {
     const off = getClient()?.on("spanEnd", (span) => ended.push(span));
     const before = Date.now() / 1000;
 
-    sendPayRoot("95e769be-4708-4aec-8c4a-59695da97d4a", Number.NaN, { code: SPAN_STATUS_OK }, {});
+    sendPayRoot("95e769be-4708-4aec-8c4a-59695da97d4a", NaN, { code: SPAN_STATUS_OK }, {});
     off?.();
 
     const [root] = ended.map((span) => spanToJSON(span));

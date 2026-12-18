@@ -99,8 +99,8 @@ function verify(body: string, secret: string, signature?: string) {
 
 function parse({ entry }: v.InferOutput<typeof event>) {
   return entry.flatMap(({ changes }) =>
-    changes.flatMap(({ value: { contacts, messages, metadata } }) =>
-      (messages ?? []).flatMap((message) =>
+    changes.flatMap(({ value: { contacts, messages = [], metadata } }) =>
+      messages.flatMap((message) =>
         message.text
           ? [
               {

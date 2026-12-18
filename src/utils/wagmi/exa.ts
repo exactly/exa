@@ -14,7 +14,7 @@ const others = Object.values(chains).filter(
   (c) =>
     c.id !== chain.id &&
     (alchemyChains.has(c.id) ||
-      !c.rpcUrls.default.http.some((url) => /^https?:\/\/(?:localhost|127\.0\.0\.1)[:/]/.test(url))),
+      c.rpcUrls.default.http.every((url) => !/^https?:\/\/(?:localhost|127\.0\.0\.1)[:/]/.test(url))),
 );
 
 export default createConfig({

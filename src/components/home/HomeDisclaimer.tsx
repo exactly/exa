@@ -1,4 +1,4 @@
-import React from "react";
+import type React from "react";
 import { Trans } from "react-i18next";
 
 import { XStack } from "tamagui";

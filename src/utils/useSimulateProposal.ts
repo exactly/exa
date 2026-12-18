@@ -119,7 +119,7 @@ export default function useSimulateProposal({
         (fresh?.() ?? true),
     },
   });
-  const [propose, execute] = simulation.data?.map(({ calls: [call] }) => call) ?? [];
+  const [propose, execute] = simulation.data?.map(({ calls }) => calls[0]) ?? [];
   const outdated =
     proposal.proposalType === ProposalType.CrossRepayAtMaturity
       ? proposeRequest(
@@ -170,7 +170,7 @@ export default function useSimulateProposal({
         (fresh?.() ?? true),
     },
   });
-  const [retryPropose, retryExecute] = retry.data?.map(({ calls: [call] }) => call) ?? [];
+  const [retryPropose, retryExecute] = retry.data?.map(({ calls }) => calls[0]) ?? [];
   const settled =
     fallback === undefined || (propose?.status === "success" && retryPropose?.status === "failure")
       ? { simulation, request, propose, execute }

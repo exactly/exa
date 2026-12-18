@@ -1,5 +1,4 @@
 import { Platform } from "react-native";
-import type { Environment } from "react-native-persona";
 
 import { sdk } from "@farcaster/miniapp-sdk";
 import { flush, metrics } from "@sentry/react-native";
@@ -14,7 +13,10 @@ import { isBusiness } from "./useIsBusiness";
 
 import type { UseMutationOptions } from "@tanstack/react-query";
 
-export const environment = (__DEV__ || process.env.EXPO_PUBLIC_ENV === "e2e" ? "sandbox" : "production") as Environment;
+export const environmentId =
+  __DEV__ || process.env.EXPO_PUBLIC_ENV === "e2e"
+    ? "env_9vtGYAPb8fpZBQbvUdcAcZ3P"
+    : "env_WPzAQWZDPgNAv93qWX3nirbyXhFk"; // cspell:ignore AQWZD nirby
 
 type KYCResult = { status: "cancel" } | { status: "complete" };
 type InquiryResult = KYCResult | { status: "error" };
@@ -48,7 +50,7 @@ export function startKYC() {
       const scope = isBusiness() ? "business" : "basic";
       const [{ Client }, { inquiryId, sessionToken }] = await Promise.all([
         import("persona"),
-        getKYCTokens(scope, await getRedirectURI()),
+        getRedirectURI().then((redirectURI) => getKYCTokens(scope, redirectURI)),
       ]);
       if (signal.aborted) throw signal.reason;
 
@@ -61,7 +63,7 @@ export function startKYC() {
         const client = new Client({
           inquiryId,
           sessionToken,
-          environment: environment as "production" | "sandbox", // TODO implement environmentId
+          environmentId,
           onReady: () => client.open(),
           onComplete: () => {
             signal.removeEventListener("abort", onAbort);
@@ -183,7 +185,7 @@ function startScopedInquiry(
     if (Platform.OS === "web") {
       const [{ Client }, { inquiryId, sessionToken }] = await Promise.all([
         import("persona"),
-        tokens ?? getKYCTokens(scope, await getRedirectURI()),
+        tokens ?? getRedirectURI().then((redirectURI) => getKYCTokens(scope, redirectURI)),
       ]);
       if (signal.aborted) throw signal.reason;
 
@@ -196,7 +198,7 @@ function startScopedInquiry(
         const client = new Client({
           inquiryId,
           sessionToken,
-          environment: environment as "production" | "sandbox",
+          environmentId,
           onReady: () => client.open(),
           onComplete: () => {
             signal.removeEventListener("abort", onAbort);
@@ -308,9 +310,7 @@ function handleCancel() {
 }
 
 export type KYCMutationResult =
-  | { kyc: KYCStatus; status: "blocked" }
-  | { kyc: KYCStatus; status: "complete" }
-  | { status: "cancel" };
+  { kyc: KYCStatus; status: "blocked" } | { kyc: KYCStatus; status: "complete" } | { status: "cancel" };
 
 export function kycMutationOptions(): Pick<
   UseMutationOptions<KYCMutationResult>,
@@ -319,13 +319,13 @@ export function kycMutationOptions(): Pick<
   return {
     mutationKey: ["kyc"],
     async mutationFn() {
-      const status = await queryClient.fetchQuery<KYCStatus>({ queryKey: ["kyc", "status"], staleTime: 0 });
+      const status = await queryClient.query<KYCStatus>({ queryKey: ["kyc", "status"], staleTime: 0 });
       const code = "code" in status ? status.code : undefined;
       if (code === "ok" || code === "legacy kyc") return { status: "complete", kyc: status };
       if (code !== "not started" && code !== "no kyc") return { status: "blocked", kyc: status };
       const result = await startKYC();
       if (result.status === "cancel") return { status: "cancel" };
-      const kyc = await queryClient.fetchQuery<KYCStatus>({ queryKey: ["kyc", "status"], staleTime: 0 });
+      const kyc = await queryClient.query<KYCStatus>({ queryKey: ["kyc", "status"], staleTime: 0 });
       return {
         status: "code" in kyc && (kyc.code === "ok" || kyc.code === "legacy kyc") ? "complete" : "blocked",
         kyc,

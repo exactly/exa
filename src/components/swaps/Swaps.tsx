@@ -83,7 +83,7 @@ import useBeginKYC from "../../utils/useBeginKYC";
 import { bundleId, fail, track } from "../../utils/useBridges";
 import useCover from "../../utils/useCover";
 import useDeposits, { useNetworkMarkets } from "../../utils/useDeposits";
-import useDraft from "../../utils/useDraft";
+import useDraft, { useRestore } from "../../utils/useDraft";
 import useKYC from "../../utils/useKYC";
 import useMarkets from "../../utils/useMarkets";
 import usePortfolio, { type ProtocolAsset } from "../../utils/usePortfolio";
@@ -156,14 +156,15 @@ export default function Swaps() {
   } = useQuery(balancesOptions(account));
   const [flips, setFlips] = useState(0);
   const typedRef = useRef<bigint>(undefined);
-  const restored = useDraft("swaps", (): undefined | { acknowledged: boolean; swap: Swap } => {
+  const restored = useRestore<{ acknowledged: boolean; swap: Swap }>("swaps");
+  const [acknowledged, setAcknowledged] = useState(restored?.acknowledged ?? false);
+  useDraft("swaps", (): undefined | { acknowledged: boolean; swap: Swap } => {
     const current = queryClient.getQueryData<Swap>(["swap"]);
     if (!current) return;
     const swap = typedRef.current === undefined ? current : { ...current, fromAmount: typedRef.current, whole: false };
     queryClient.setQueryData(["swap"], swap);
     return { acknowledged, swap };
   });
-  const [acknowledged, setAcknowledged] = useState(restored?.acknowledged ?? false);
   const { markets } = useMarkets();
   const beginKYC = useBeginKYC();
   const {
@@ -311,7 +312,7 @@ export default function Swaps() {
       ...(lifiTokens ?? []).filter(
         (token) =>
           (token.chainId as number) !== chain.id &&
-          reachable.has(token.chainId as number) &&
+          reachable.has(token.chainId) &&
           isSendable(allowlists[token.chainId], token.address),
       ),
     ];
@@ -762,7 +763,6 @@ export default function Swaps() {
     data: proposalEstimate,
     error: proposalEstimateError,
     isLoading: isEstimatingProposal,
-    // eslint-disable-next-line @tanstack/query/exhaustive-deps -- the trace only observes the query
   } = useQuery({
     queryKey: ["estimateCalls", fromChain, proposalCalls, proposalSpend],
     queryFn: async ({ queryKey }) => {
@@ -830,8 +830,7 @@ export default function Swaps() {
   }, [insufficientCollateral, overdrawn, prepareError]); // eslint-disable-line @eslint-react/exhaustive-deps -- query key changes every render
   const expired = useEffectEvent(() => !!route && Date.now() >= routeUpdatedAt + quoteValidity);
   useEffect(() => {
-    if (!prepareError || queued || insufficientCollateral || undeployed) return;
-    if (expired()) return;
+    if (!prepareError || queued || insufficientCollateral || undeployed || expired()) return;
     if (overdrawn && (verified !== prepareError || isInsufficientBalance)) return;
     withActiveSpan(traceRef.current ?? null, () => reportError(prepareError, { level: "warning" }));
     if (!tool || stalled || prepareError === proposalEstimateError) return;
@@ -905,25 +904,16 @@ export default function Swaps() {
         ? undefined
         : route.estimate.executionDuration + Number(proposalDelay));
 
-  const resultRef = useRef<{
-    duration?: number;
-    fromAmount: bigint;
-    fromToken?: Token;
-    networkFeeUSD?: number;
-    ownerPays?: boolean;
-    toAmount: bigint;
-    tool: string;
-    toToken?: Token;
-  }>({ fromAmount: 0n, toAmount: 0n, tool: "" });
   const {
     mutate: swap,
     data: receipt,
+    variables: sent = unsent,
     isPending: isSwapping,
     isSuccess: isSwapSuccess,
     error: writeContractError,
     reset: resetSwap,
   } = useSingleMutation({
-    mutationFn() {
+    mutationFn(snapshot: Sent) {
       if (!route) throw new Error("no route");
       const root = traceRef.current;
       stageRef.current = "sending";
@@ -944,7 +934,7 @@ export default function Swaps() {
       return sendCalls(calls, {
         parent: root,
         onSent: (bundle) => {
-          const { toAmount: amount, toToken: received, tool: used, duration: arrival } = resultRef.current;
+          const { toAmount: amount, toToken: received, tool: used, duration: arrival } = snapshot;
           if (!account || !crossChain || !received) return;
           track(
             account,
@@ -966,16 +956,6 @@ export default function Swaps() {
       });
     },
     onMutate() {
-      resultRef.current = {
-        duration,
-        fromAmount,
-        fromToken: fromToken?.token,
-        networkFeeUSD,
-        ownerPays: estimate?.owner,
-        toAmount,
-        toToken: toToken?.token,
-        tool,
-      };
       updateSwap((old) => ({ ...old, enableSimulations: false }));
     },
     onSuccess() {
@@ -1022,9 +1002,9 @@ export default function Swaps() {
     statusOptions(
       routed || crossChain ? (proposal ? executionHash : receipt?.transactionHash) : undefined,
       toChain,
-      tool || resultRef.current.tool || undefined,
+      tool || sent.tool || undefined,
       fromChain,
-      resultRef.current.duration,
+      sent.duration,
     ),
   );
   const delivered = !crossChain || routeStatus?.status === "DONE";
@@ -1490,7 +1470,7 @@ export default function Swaps() {
                               market: priced.external
                                 ? undefined
                                 : networkMarkets
-                                    .get(priced.token.chainId as number)
+                                    .get(priced.token.chainId)
                                     ?.find(({ asset }) => asset === priced.token.address)?.market,
                             },
                           });
@@ -1640,7 +1620,16 @@ export default function Swaps() {
                 loading={isSimulating && !!route && !isInsufficientBalance && !undeployed}
                 width="100%"
                 onPress={() => {
-                  swap();
+                  swap({
+                    duration,
+                    fromAmount,
+                    fromToken: fromToken?.token,
+                    networkFeeUSD,
+                    ownerPays: estimate?.owner,
+                    toAmount,
+                    toToken: toToken?.token,
+                    tool,
+                  });
                 }}
               >
                 <Button.Text>{buttonLabel}</Button.Text>
@@ -1691,12 +1680,12 @@ export default function Swaps() {
       </SafeView>
     );
   {
-    const { fromAmount: resultFromAmount, fromToken: paid } = resultRef.current;
+    const { fromAmount: resultFromAmount, fromToken: paid } = sent;
     const settled =
       routeStatus && "receiving" in routeStatus ? (routeStatus.receiving as ExtendedTransactionInfo) : undefined;
-    const received = settled?.token && settled.amount ? settled.token : resultRef.current.toToken;
+    const received = settled?.token && settled.amount ? settled.token : sent.toToken;
     if (!paid || !received) return null;
-    const resultToAmount = settled?.token && settled.amount ? BigInt(settled.amount) : resultRef.current.toAmount;
+    const resultToAmount = settled?.token && settled.amount ? BigInt(settled.amount) : sent.toAmount;
     const properties = {
       fromUsdAmount: Number(formatUnits((resultFromAmount * parseAmount(paid.priceUSD, 18)) / WAD, paid.decimals)),
       fromAmount: resultFromAmount,
@@ -1710,7 +1699,7 @@ export default function Swaps() {
         <Pending
           {...properties}
           network={crossChain ? networkName : undefined}
-          duration={resultRef.current.duration}
+          duration={sent.duration}
           onClose={() => {
             onClose();
           }}
@@ -1725,10 +1714,10 @@ export default function Swaps() {
           fee={
             ownerSent
               ? t("Paid by your wallet")
-              : resultRef.current.ownerPays
+              : sent.ownerPays
                 ? "—"
-                : resultRef.current.networkFeeUSD
-                  ? `$${resultRef.current.networkFeeUSD.toLocaleString(language, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                : sent.networkFeeUSD
+                  ? `$${sent.networkFeeUSD.toLocaleString(language, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
                   : undefined
           }
           hash={executionHash ?? receipt?.transactionHash}
@@ -1781,3 +1770,16 @@ function quotedUSD(estimate: Estimate | undefined, type: "from" | "to") {
   const quoted = type === "from" ? estimate?.fromAmountUSD : estimate?.toAmountUSD;
   return quoted === undefined ? undefined : Number(quoted) || undefined;
 }
+
+type Sent = {
+  duration?: number;
+  fromAmount: bigint;
+  fromToken?: Token;
+  networkFeeUSD?: number;
+  ownerPays?: boolean;
+  toAmount: bigint;
+  tool: string;
+  toToken?: Token;
+};
+
+const unsent: Sent = { fromAmount: 0n, toAmount: 0n, tool: "" };

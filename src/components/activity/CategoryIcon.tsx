@@ -171,8 +171,7 @@ import { Wine } from "../../generated/icons/Wine";
 import { Wrench } from "../../generated/icons/Wrench";
 
 export default function CategoryIcon({ mcc, ...properties }: IconProps & { mcc: string | undefined }) {
-  const Icon = categoryIcon(mcc);
-  return <Icon {...properties} />;
+  return React.createElement(categoryIcon(mcc), properties);
 }
 
 export function categoryIcon(mcc: string | undefined) {

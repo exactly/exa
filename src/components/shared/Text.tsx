@@ -1,4 +1,5 @@
-import React, { type ComponentPropsWithoutRef } from "react";
+import type React from "react";
+import type { ComponentPropsWithoutRef } from "react";
 import { Platform, type FontVariant } from "react-native";
 
 import { styled, Text as TamaguiText } from "tamagui";

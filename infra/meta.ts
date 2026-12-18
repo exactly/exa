@@ -19,7 +19,7 @@ const workspace = await automation.LocalWorkspace.create({ workDir: import.meta.
 const meta = await rejectSecrets("meta", workspace);
 const disabled: unknown = meta.config?.["pulumi:disable-default-providers"];
 if (!Array.isArray(disabled) || disabled.length !== 1 || disabled[0] !== "*") throw new Error("invalid meta config");
-const files = await readdir(import.meta.dirname); // eslint-disable-line security/detect-non-literal-fs-filename -- module directory
+const files = await readdir(import.meta.dirname);
 const stacks = await Promise.all(
   files
     .map((file) => /^Pulumi\.(.+)\.yaml$/.exec(file)?.[1])
@@ -340,7 +340,8 @@ const selected = await automation.LocalWorkspace.selectStack(
           },
           { dependsOn: service, provider },
         );
-        for (const stack of projectStacks.filter(({ name }) => name === target.name)) {
+        for (const stack of projectStacks) {
+          if (stack.name !== target.name) continue;
           const keyRing = new kms.KeyRing(
             `${stack.name}-signers`,
             { location: stack.location, name: `${stack.name}-signers` },
@@ -460,7 +461,7 @@ const selected = await automation.LocalWorkspace.selectStack(
             `${stack.name}-signers`,
             {
               condition: {
-                expression: `resource.type == "cloudkms.googleapis.com/CryptoKey" && resource.name.extract("/keyRings/{keyRing}/") == "${stack.name}-signers"`,
+                expression: `resource.type == "cloudkms.googleapis.com/CryptoKey" && resource.name.extract("/keyRings/{keyRing}/") == "${stack.name}-signers"`, // eslint-disable-line unicorn/no-incorrect-template-string-interpolation -- cel template
                 title: `${stack.name} signers`,
               },
               member,
@@ -473,7 +474,7 @@ const selected = await automation.LocalWorkspace.selectStack(
             `${stack.name}-secrets`,
             {
               condition: {
-                expression: `resource.type != "secretmanager.googleapis.com/Secret" || resource.name.extract("/secrets/{secret}").startsWith("${stack.name}-")`,
+                expression: `resource.type != "secretmanager.googleapis.com/Secret" || resource.name.extract("/secrets/{secret}").startsWith("${stack.name}-")`, // eslint-disable-line unicorn/no-incorrect-template-string-interpolation -- cel template
                 title: `${stack.name} secrets`,
               },
               member,

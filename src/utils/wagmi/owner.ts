@@ -22,7 +22,7 @@ const config = createConfig({
         ...connector,
         async isAuthorized(): Promise<boolean> {
           return (
-            !config.connectors.some(({ id, uid }) => id !== connector.id && uid === config.state.current) &&
+            config.connectors.every(({ id, uid }) => id === connector.id || uid !== config.state.current) &&
             connector.isAuthorized()
           );
         },

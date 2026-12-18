@@ -184,10 +184,7 @@ describe("credit worker", () => {
       ["exa.card", "credit-card"],
       ["exa.mode", 1],
     ]);
-    expect(startSpan).toHaveBeenCalledWith(
-      expect.objectContaining({ forceTransaction: true, name: "credit worker" }),
-      expect.any(Function),
-    );
+    expect(startSpan).toHaveBeenCalledWith(expect.objectContaining({ name: "credit worker" }), expect.any(Function));
     expect(startSpan).toHaveBeenCalledWith(
       expect.objectContaining({ name: "credit", op: "queue.process" }),
       expect.any(Function),
@@ -391,7 +388,7 @@ async function jobFinished(
   const sentryTrace =
     trace?.sentryTrace ??
     (trace?.sentryBaggage ? undefined : startSpan({ name: "test" }, (span) => spanToTraceHeader(span)));
-  traces.add(sentryTrace?.split("-")[0] ?? "");
+  traces.add(sentryTrace?.split("-", 1)[0] ?? "");
   const result = finished(events, current);
   const job = await queue.add(
     "credit",
@@ -476,7 +473,7 @@ async function spyScopeSetUser() {
 async function spySpanSetAttribute(id: string) {
   const { startSpan: realStartSpan } = await vi.importActual<typeof sentry>("@sentry/node");
   const setAttribute = vi.fn();
-  vi.mocked(startSpan).mockImplementation(((options, callback) =>
+  vi.mocked(startSpan).mockImplementation((options, callback) =>
     realStartSpan(options, (span) => {
       if (options.attributes?.["messaging.message.id"] !== id) return callback(span);
       const originalSetAttribute = span.setAttribute.bind(span);
@@ -485,7 +482,8 @@ async function spySpanSetAttribute(id: string) {
         return originalSetAttribute(...args);
       };
       return callback(span);
-    })) as typeof startSpan);
+    }),
+  );
   return setAttribute;
 }
 

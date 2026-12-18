@@ -47,7 +47,7 @@ export default function worker<
     name,
     (job, token) => {
       const callback = async () => {
-        const outcome = await startSpan({ name: `${job.name} worker`, forceTransaction: true }, (parent) =>
+        const outcome = await startSpan({ name: `${job.name} worker` }, (parent) =>
           startSpan(
             {
               attributes: {

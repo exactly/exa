@@ -14,7 +14,7 @@ import { Address } from "@exactly/common/validation";
 import * as schema from "../database/schema";
 
 export default async function setup() {
-  const databaseDir = "node_modules/@exactly/.postgres"; // eslint-disable-line unicorn/prevent-abbreviations
+  const databaseDir = "node_modules/@exactly/.postgres"; // eslint-disable-line unicorn/name-replacements
   await rm(databaseDir, { recursive: true, force: true });
   const postgres = new EmbeddedPostgres({
     databaseDir,

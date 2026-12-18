@@ -313,7 +313,7 @@ async function open({ client, expires }: { client?: string; expires?: number } =
   const response = await app.request(client === undefined ? "/" : `/?client=${client}`, {
     headers: {
       "test-credential-id": "events-test",
-      ...(expires === undefined ? {} : { "test-credential-expires": String(expires) }),
+      ...(expires !== undefined && { "test-credential-expires": String(expires) }),
     },
     signal: controller.signal,
   });

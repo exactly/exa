@@ -125,7 +125,7 @@ describe("address activity", () => {
 
   it("fails when a supported network disappears before handling", async () => {
     const errorConsole = vi.spyOn(console, "error").mockImplementation(() => undefined);
-    vi.mocked(activityChain).mockReturnValueOnce(activityChain("ANVIL")).mockReturnValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined -- unreachable branch
+    vi.mocked(activityChain).mockReturnValueOnce(activityChain("ANVIL")).mockReturnValueOnce(undefined);
 
     const response = await appClient.index.$post({
       ...activityPayload,
@@ -196,7 +196,7 @@ describe("address activity", () => {
               ...activityPayload.json.event.activity[1],
               toAddress: account,
               value: 0,
-              rawContract: { address: wethAddress as Address, rawValue: "0x1" },
+              rawContract: { address: wethAddress, rawValue: "0x1" },
             },
           ],
         },
@@ -573,8 +573,9 @@ describe("address activity", () => {
   it("reports market deposits without amount when prices fail", async () => {
     const error = new Error("price feed down");
     const readContract = publicClient.readContract.bind(publicClient);
-    vi.spyOn(publicClient, "readContract").mockImplementation(((parameters: Parameters<typeof readContract>[0]) =>
-      parameters.functionName === "markets" ? Promise.reject(error) : readContract(parameters)) as typeof readContract);
+    vi.spyOn(publicClient, "readContract").mockImplementation((parameters: Parameters<typeof readContract>[0]) =>
+      parameters.functionName === "markets" ? Promise.reject(error) : readContract(parameters),
+    );
     const transfer = { ...activityPayload.json.event.activity[2], rawContract: { address: wethAddress } };
 
     const response = await appClient.index.$post({
@@ -606,8 +607,8 @@ describe("address activity", () => {
 
     afterEach(() =>
       Promise.all(
-        poke.enqueue.mock.calls.map(([{ account: target, assets, chainId }]) =>
-          backlog.remove([chainId, target, ...(assets ?? [])].join("-")),
+        poke.enqueue.mock.calls.map(([{ account: target, assets = [], chainId }]) =>
+          backlog.remove([chainId, target, ...assets].join("-")),
         ),
       ),
     );
@@ -1329,7 +1330,7 @@ describe("address activity", () => {
 
       await vi.waitUntil(() => sendPushNotification.mock.calls.length > 0, 5000);
 
-      expect(globalThis.fetch).toHaveBeenCalledWith(
+      expect(fetch).toHaveBeenCalledWith(
         `${lifiURL}/tokens?chains=${optMainnet.id}`,
         expect.objectContaining({ signal: expect.any(AbortSignal) }), // eslint-disable-line @typescript-eslint/no-unsafe-assignment
       );
@@ -1351,7 +1352,7 @@ describe("address activity", () => {
 
       await vi.waitUntil(() => sendPushNotification.mock.calls.length > 0, 5000);
 
-      expect(globalThis.fetch).toHaveBeenCalledWith(
+      expect(fetch).toHaveBeenCalledWith(
         `https://li.quest/v1/tokens?chains=${optMainnet.id}`,
         expect.objectContaining({ signal: expect.any(AbortSignal) }), // eslint-disable-line @typescript-eslint/no-unsafe-assignment
       );
@@ -1604,7 +1605,7 @@ describe("address activity", () => {
 
       await vi.waitUntil(() => sendPushNotification.mock.calls.length > 0, 5000);
 
-      expect(globalThis.fetch).toHaveBeenCalledWith(
+      expect(fetch).toHaveBeenCalledWith(
         `${lifiURL}/tokens?chains=${optMainnet.id}`,
         expect.objectContaining({ signal: expect.any(AbortSignal) }), // eslint-disable-line @typescript-eslint/no-unsafe-assignment
       );
@@ -1876,7 +1877,7 @@ function received(account: Address, hash: Hash, amount: Record<string, string> |
 }
 
 function mockLifiTokens(response: Error | Record<string, { address: string; priceUSD?: string }[]> | Response) {
-  const originalFetch = globalThis.fetch;
+  const originalFetch = fetch;
   vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
     if ((input instanceof Request ? input.url : String(input)).includes("/tokens?chains=")) {
       return response instanceof Error
@@ -1902,7 +1903,7 @@ const activityPayload = {
           fromAddress: "0x3372cf7cad49a330f7b7403eaa544444d5985877",
           toAddress: "0x34716d493d69b11fd52d3242cf1eeec8585a1491",
           hash: "0x9848781a8540d8d724ed86d3565506ab35eb309b332c52fef2cef22195dd184f",
-          value: 0.000_001,
+          value: 0.000001,
           asset: "ETH",
           category: "external",
           rawContract: { rawValue: "0xe8d4a51000" },

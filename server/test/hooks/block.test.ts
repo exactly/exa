@@ -259,7 +259,9 @@ describe("initialization", () => {
     const currentHook = createBlockHook(defaults);
 
     await expect(currentHook.ready).resolves.toBeDefined();
-    expect(createWebhook.mock.calls.map(([{ name, webhook_url }]) => [name, webhook_url.split("?")[0]])).toStrictEqual([
+    expect(
+      createWebhook.mock.calls.map(([{ name, webhook_url }]) => [name, webhook_url.split("?", 1)[0]]),
+    ).toStrictEqual([
       [blockName, "https://moved.test/block"],
       [blockName, "https://moved.test/block"],
     ]);
@@ -364,8 +366,7 @@ describe("initialization", () => {
     if (!bytecode) throw new Error("missing factory");
     await anvilClient.setCode({
       address: legacyFactory,
-      bytecode: bytecode.replaceAll(
-        exaPluginAddress.slice(2).toLowerCase(),
+      bytecode: bytecode.replaceAll(exaPluginAddress.slice(2).toLowerCase(), () =>
         legacyFactoryPlugin.slice(2).toLowerCase(),
       ) as Hex,
     });
@@ -2033,10 +2034,10 @@ describe("proposal", () => {
       const error = new Error("database down");
       const select = database.select.bind(database);
       let reads = 0;
-      vi.spyOn(database, "select").mockImplementation(((...parameters: Parameters<typeof select>) => {
+      vi.spyOn(database, "select").mockImplementation((...parameters: Parameters<typeof select>) => {
         reads += 1;
         return reads === 2 ? failing(error) : select(...parameters);
-      }) as typeof select);
+      });
       const contractReads = vi.spyOn(publicClient, "readContract");
       const zadd = spyZadd();
       const executions = waitForSuccessfulProposalExecutions([proposal.args.nonce]);
@@ -2642,8 +2643,9 @@ describe("proposal", () => {
       const queued = zadd.mock.calls.find(([key, , message]) => {
         if (key !== "proposals" || typeof message !== "string") return false;
         const proposalPayload = deserialize(message);
-        if (typeof proposalPayload !== "object" || proposalPayload === null) return false;
         return (
+          typeof proposalPayload === "object" &&
+          proposalPayload !== null &&
           "account" in proposalPayload &&
           proposalPayload.account === proposal.args.account &&
           "nonce" in proposalPayload &&
@@ -3250,8 +3252,7 @@ describe("proposal", () => {
       proposals = await getLogs([hash]);
       await anvilClient.mine({ blocks: 1, interval: deploy.proposalManager.delay[anvil.id] });
       const maxUnlock = proposals.reduce((max, proposal) => {
-        if (proposal.args.unlock > max) return proposal.args.unlock;
-        return max;
+        return proposal.args.unlock > max ? proposal.args.unlock : max;
       }, 0n);
       const block = await anvilClient.getBlock();
       if (block.timestamp <= maxUnlock) {
@@ -4037,8 +4038,7 @@ describe("legacy withdraw", () => {
     const exaSend = keeper.exaSend.bind(keeper);
     vi.spyOn(keeper, "exaSend").mockImplementation((span, call, options) => {
       // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- validates non-error throwables
-      if (call.functionName === "withdraw") return Promise.reject("plain withdraw value");
-      return exaSend(span, call, options);
+      return call.functionName === "withdraw" ? Promise.reject("plain withdraw value") : exaSend(span, call, options);
     });
 
     await appClient.index.$post(legacyPayload(amount));
@@ -4188,8 +4188,9 @@ describe("legacy withdraw", () => {
       { abi: auditorAbi, address: withdrawAccount, functionName: "withdraw", args: [] },
     );
     if (vi.isMockFunction(keeper.exaSend)) throw new Error("unexpected keeper exaSend mock");
+    if (!(terminalError instanceof ContractFunctionExecutionError)) throw new Error("unexpected contract error");
     const exaSend = keeper.exaSend.bind(keeper);
-    const withdrawSend: () => ReturnType<typeof keeper.exaSend> = () => Promise.reject(terminalError as Error);
+    const withdrawSend: () => ReturnType<typeof keeper.exaSend> = () => Promise.reject(terminalError);
     vi.spyOn(keeper, "exaSend").mockImplementation((span, call, options) =>
       call.functionName === "withdraw" ? withdrawSend() : exaSend(span, call, options),
     );
@@ -4216,8 +4217,9 @@ describe("legacy withdraw", () => {
       { abi: upgradeableModularAccountAbi, address: withdrawAccount, functionName: "withdraw", args: [] },
     );
     if (vi.isMockFunction(keeper.exaSend)) throw new Error("unexpected keeper exaSend mock");
+    if (!(noProposalError instanceof ContractFunctionExecutionError)) throw new Error("unexpected contract error");
     const exaSend = keeper.exaSend.bind(keeper);
-    const withdrawSend: () => ReturnType<typeof keeper.exaSend> = () => Promise.reject(noProposalError as Error);
+    const withdrawSend: () => ReturnType<typeof keeper.exaSend> = () => Promise.reject(noProposalError);
     vi.spyOn(keeper, "exaSend").mockImplementation((span, call, options) =>
       call.functionName === "withdraw" ? withdrawSend() : exaSend(span, call, options),
     );
@@ -4757,7 +4759,7 @@ describe("pay", () => {
     const response = await appClient.index.$post(
       withLogs([
         {
-          topics: withdraw.topics as [Hex, ...Hex[]],
+          topics: withdraw.topics,
           data: withdraw.data,
           account: { address: withdraw.address },
           transaction: { hash: receipt.transactionHash },
@@ -4807,7 +4809,7 @@ describe("pay", () => {
     const response = await appClient.index.$post(
       withLogs([
         {
-          topics: withdraw.topics as [Hex, ...Hex[]],
+          topics: withdraw.topics,
           data: withdraw.data,
           account: { address: withdraw.address },
           transaction: { hash: receipt.transactionHash },
@@ -4836,7 +4838,7 @@ describe("pay", () => {
     const response = await appClient.index.$post(
       withLogs([
         {
-          topics: withdraw.topics as [Hex, ...Hex[]],
+          topics: withdraw.topics,
           data: withdraw.data,
           account: { address: withdraw.address },
           transaction: { hash: receipt.transactionHash },
@@ -4879,7 +4881,7 @@ describe("pay", () => {
       const response = await appClient.index.$post(
         withLogs([
           {
-            topics: withdraw.topics as [Hex, ...Hex[]],
+            topics: withdraw.topics,
             data: withdraw.data,
             account: { address: withdraw.address },
             transaction: { hash: receipt.transactionHash },
@@ -4949,7 +4951,7 @@ describe("pay", () => {
     const response = await appClient.index.$post(
       withLogs([
         {
-          topics: withdraw.topics as [Hex, ...Hex[]],
+          topics: withdraw.topics,
           data: withdraw.data,
           account: { address: withdraw.address },
           transaction: { hash: receipt.transactionHash },
@@ -5645,7 +5647,7 @@ describe("pay", () => {
     const response = await appClient.index.$post(
       withLogs([
         {
-          topics: withdraw.topics as [Hex, ...Hex[]],
+          topics: withdraw.topics,
           data: withdraw.data,
           account: { address: withdraw.address },
           transaction: { hash: receipt.transactionHash },
@@ -5811,7 +5813,7 @@ describe("pay", () => {
     const response = await appClient.index.$post(
       withLogs([
         {
-          topics: withdraw.topics as [Hex, ...Hex[]],
+          topics: withdraw.topics,
           data: withdraw.data,
           account: { address: withdraw.address },
           transaction: { hash: receipt.transactionHash },
@@ -6080,20 +6082,16 @@ describe("pay", () => {
   });
 
   it("reports a payment without the lock in the nonce key", async () => {
-    const {
-      account,
-      receipt,
-      operation: {
-        args: { userOpHash: unlocked },
-      },
-      withdraw,
-    } = await payOnchain("block-pay-unlocked");
+    const { account, receipt, operation, withdraw } = await payOnchain("block-pay-unlocked");
+    const unlocked = operation.args.userOpHash;
     vi.spyOn(manteca, "getSettlements").mockResolvedValue({ WALLET_ARG: [settlement] });
     const getPaymentLock = vi.spyOn(manteca, "getPaymentLock");
     const select = vi.spyOn(database, "select");
     const spans = recordSpans();
 
-    const response = await deliver(receipt, withdraw);
+    const response = await core.startSpan({ name: "POST /hooks/block", op: "http.server" }, () =>
+      deliver(receipt, withdraw),
+    );
 
     expect(response.status).toBe(200);
     expect(getPaymentLock).not.toHaveBeenCalled();
@@ -6252,14 +6250,8 @@ describe("pay", () => {
 
   it("fails a delivery of payments once when settlements fail", async () => {
     const error = new Error("manteca down");
-    const {
-      account: next,
-      receipt,
-      operation: {
-        args: { userOpHash: nextHash },
-      },
-      withdraw,
-    } = await payOnchain("block-pay-settle", code);
+    const { account: next, receipt, operation, withdraw } = await payOnchain("block-pay-settle", code);
+    const nextHash = operation.args.userOpHash;
     vi.spyOn(manteca, "getSettlements").mockRejectedValueOnce(error);
     const getPaymentLock = vi.spyOn(manteca, "getPaymentLock").mockResolvedValue(null);
     const publish = vi.spyOn(redis, "publish");
@@ -6487,7 +6479,7 @@ describe("pay", () => {
     const request = appClient.index.$post(
       withLogs([
         {
-          topics: withdraw.topics as [Hex, ...Hex[]],
+          topics: withdraw.topics,
           data: withdraw.data,
           account: { address: withdraw.address },
           transaction: { hash: receipt.transactionHash },
@@ -6507,7 +6499,7 @@ describe("pay", () => {
   it("ignores a persona failure of a payment without lock", async () => {
     const { receipt, operation, withdraw } = await payOnchain("block-pay-persona-failure", code);
     vi.spyOn(manteca, "getSettlements").mockResolvedValue({ WALLET_ARG: [settlement] });
-    vi.spyOn(manteca, "getPaymentLock").mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined
+    vi.spyOn(manteca, "getPaymentLock").mockResolvedValueOnce(undefined);
     const getAccount = vi.spyOn(persona, "getAccount").mockRejectedValueOnce(new Error("persona down"));
     vi.spyOn(manteca, "getSynthetic").mockResolvedValueOnce(null);
     const executePayment = vi.spyOn(manteca, "executePayment");
@@ -6516,7 +6508,7 @@ describe("pay", () => {
     const response = await appClient.index.$post(
       withLogs([
         {
-          topics: withdraw.topics as [Hex, ...Hex[]],
+          topics: withdraw.topics,
           data: withdraw.data,
           account: { address: withdraw.address },
           transaction: { hash: receipt.transactionHash },
@@ -6699,7 +6691,7 @@ describe("pay", () => {
         const executed = await appClient.index.$post(
           withLogs([
             {
-              topics: log.topics as [Hex, ...Hex[]],
+              topics: log.topics,
               data: log.data,
               account: { address: log.address },
               transaction: { hash: receipt.transactionHash },
@@ -6803,8 +6795,8 @@ describe("pay", () => {
         const args = command.args.map(String);
         if (
           !pending ||
-          !args.some((argument) => argument.endsWith(`:${opHash}`)) ||
-          !args.some((argument) => argument.includes('"refundReason"') && !argument.includes('"refunded"'))
+          args.every((argument) => !argument.endsWith(`:${opHash}`)) ||
+          args.every((argument) => !argument.includes('"refundReason"') || argument.includes('"refunded"'))
         ) {
           return sendCommand.call(this, command, stream);
         }
@@ -8551,12 +8543,12 @@ describe("pay", () => {
         cause: new ServiceError("Manteca", 400, "{}", "NoFunds", "Insufficient funds."),
       });
       const refundPayment = vi.spyOn(manteca, "refundPayment").mockRejectedValue(noFunds);
-      const report = (made: number, automatic = "pending") => [
+      const report = (made: number) => [
         new Error("pay refund principal underfunded", { cause: noFunds }),
         {
           level: "error",
           fingerprint: ["pay-refund-no-funds"],
-          tags: { withdraw: "none", automatic },
+          tags: { withdraw: "none", automatic: "pending" },
           contexts: { refund: { account: payer, userOpHash: opHash, amount: "2449218", attempts: made } },
         },
       ];
@@ -9853,7 +9845,7 @@ describe("pay", () => {
     });
 
     it.each([
-      ["timestamp", { timestamp: Number.NaN }, undefined],
+      ["timestamp", { timestamp: NaN }, undefined],
       ["lock expiry", { expireAt: "soon" }, undefined],
       ["refunded flag", { refunded: "1.5" as unknown as boolean }, "1.5"],
     ])("fails a check with an invalid %s", async (_, data, refunded) => {
@@ -9883,22 +9875,21 @@ describe("pay", () => {
     it("reports a check only once its attempts run out", async () => {
       const setScopeUser = await spyScopeSetUser();
       const error = new Error("pay lock valid");
-      const job = {
-        attemptsMade: attempts - 1,
-        data: { account: payer, code: recorded, timestamp },
-        id: opHash,
-        name: "pay",
-        opts: { attempts },
-      };
+      const job = new Job<Check>(
+        worker.queue,
+        "pay",
+        { account: payer, code: recorded, timestamp },
+        { attempts },
+        opHash,
+      );
+      job.attemptsMade = attempts - 1;
+      const exhausted = new Job<Check>(worker.queue, "pay", job.data, { attempts }, opHash);
+      exhausted.attemptsMade = attempts;
+      exhausted.finishedOn = Date.now();
       const publish = vi.spyOn(bullmq, "publish");
 
-      worker.queue.emit("failed", job as Job<Check>, error, "active");
-      worker.queue.emit(
-        "failed",
-        { ...job, attemptsMade: attempts, finishedOn: Date.now() } as Job<Check>,
-        error,
-        "active",
-      );
+      worker.queue.emit("failed", job, error, "active");
+      worker.queue.emit("failed", exhausted, error, "active");
 
       await vi.waitFor(() =>
         expect(publish).toHaveBeenCalledExactlyOnceWith(
@@ -9949,7 +9940,7 @@ describe("pay", () => {
       const response = await appClient.index.$post(
         withLogs([
           {
-            topics: log.topics as [Hex, ...Hex[]],
+            topics: log.topics,
             data: log.data,
             account: { address: log.address },
             transaction: { hash: receipt.transactionHash },
@@ -10024,7 +10015,7 @@ describe("pay", () => {
 
       await appClient.index.$post(withLogs([payment]));
       const first = await retry();
-      const toppedUpAt = first?.data.toppedUpAt ?? Number.NaN;
+      const toppedUpAt = first?.data.toppedUpAt ?? NaN;
 
       expect(toppedUpAt).toBe(Date.now());
       expect(first?.delay).toBe(8 * 60 * 60_000);
@@ -10070,7 +10061,7 @@ describe("pay", () => {
       );
       await checked;
       const job = await checks.getJob(opHash);
-      const toppedUpAt = job?.data.toppedUpAt ?? Number.NaN;
+      const toppedUpAt = job?.data.toppedUpAt ?? NaN;
 
       expect(toppedUpAt).toBe(Date.now());
       expect(captureException).not.toHaveBeenCalled();
@@ -10122,7 +10113,7 @@ describe("pay", () => {
       const job = await checks.getJob(opHash);
 
       expect(job?.data.toppedUpAt).toBeUndefined();
-      expect(job?.delay).toBe((job?.timestamp ?? Number.NaN) + 8 * 60 * 60_000 - Date.now());
+      expect(job?.delay).toBe((job?.timestamp ?? NaN) + 8 * 60 * 60_000 - Date.now());
       expect(manteca.getTopUp).toHaveBeenCalledExactlyOnceWith(opHash);
       expect(manteca.topUp).not.toHaveBeenCalled();
       expect(captureException).not.toHaveBeenCalled();
@@ -10186,7 +10177,7 @@ describe("pay", () => {
       );
       await checked;
       const job = await checks.getJob(opHash);
-      const toppedUpAt = job?.data.toppedUpAt ?? Number.NaN;
+      const toppedUpAt = job?.data.toppedUpAt ?? NaN;
 
       expect(job?.delay).toBe(8 * 60 * 60_000);
       expect(job?.data.reported).toBeUndefined();
@@ -10567,9 +10558,7 @@ describe("pay", () => {
 
     function mockOperation(
       operation:
-        | Error
-        | null
-        | { logs?: ReturnType<typeof receiptLog>[]; nonce?: Hex; sender?: Address; success: boolean },
+        Error | null | { logs?: ReturnType<typeof receiptLog>[]; nonce?: Hex; sender?: Address; success: boolean },
     ) {
       return vi.spyOn(publicClient, "request").mockImplementation((parameters, options) => {
         if ((parameters as { method: string }).method !== "eth_getUserOperationReceipt") {
@@ -11287,8 +11276,14 @@ function matchProposal(account: Address, nonce: bigint) {
     zrem([key, message]: unknown[]) {
       if (key !== "proposals" || typeof message !== "string") return false;
       const payload = deserialize(message);
-      if (typeof payload !== "object" || payload === null) return false;
-      return "account" in payload && payload.account === account && "nonce" in payload && payload.nonce === nonce;
+      return (
+        typeof payload === "object" &&
+        payload !== null &&
+        "account" in payload &&
+        payload.account === account &&
+        "nonce" in payload &&
+        payload.nonce === nonce
+      );
     },
   };
 }
@@ -11316,8 +11311,9 @@ function matchWithdraw(amount: bigint, account: Address, market: Address, receiv
     zrem([key, message]: unknown[]) {
       if (key !== "withdraw" || typeof message !== "string") return false;
       const payload = deserialize(message);
-      if (typeof payload !== "object" || payload === null) return false;
       return (
+        typeof payload === "object" &&
+        payload !== null &&
         "account" in payload &&
         payload.account === account &&
         "market" in payload &&

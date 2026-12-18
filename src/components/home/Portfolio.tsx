@@ -124,14 +124,14 @@ export default function Portfolio() {
                   }[tab]
                 }
               />
-              {tab !== "stocks" && averageRate !== undefined ? (
+              {tab === "stocks" || averageRate === undefined ? null : (
                 <Rate
                   rate={averageRate}
                   onPress={() => {
                     presentArticle("12633694").catch(reportError);
                   }}
                 />
-              ) : null}
+              )}
             </YStack>
           )}
           <Tabs

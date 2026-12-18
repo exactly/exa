@@ -61,7 +61,7 @@ describe("auth middleware", () => {
   it("rejects cookie with tampered expiry", async () => {
     const expires = Date.now() + 60_000;
     const cookie = await serializeSigned("credential_id", `credential.${expires}`, authSecret);
-    const tampered = cookie.replace(`.${expires}.`, `.${expires + 60_000}.`);
+    const tampered = cookie.replace(`.${expires}.`, () => `.${expires + 60_000}.`);
     expect(tampered).not.toBe(cookie);
     const response = await app.request("/", { headers: { cookie: tampered } });
     expect(response.status).toBe(401);

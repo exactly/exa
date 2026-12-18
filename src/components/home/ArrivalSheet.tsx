@@ -97,9 +97,9 @@ export default function ArrivalSheet({ focused }: { focused: boolean }) {
     .sort((a, b) => b.usdValue - a.usdValue);
   if (
     arrival &&
-    !pending.some(
+    pending.every(
       ({ chainId, address: asset }) =>
-        chainId === arrival.chainId && asset.toLowerCase() === arrival.address.toLowerCase(),
+        !(chainId === arrival.chainId && asset.toLowerCase() === arrival.address.toLowerCase()),
     )
   ) {
     setArrival(undefined);

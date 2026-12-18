@@ -150,15 +150,14 @@ export default defineConfig([
               from: getContractAddress({
                 opcode: "CREATE2",
                 from,
-                salt:
+                salt: keccak256(
                   from === createx
-                    ? keccak256(
-                        encodeAbiParameters(
-                          [{ type: "address" }, { type: "bytes32" }],
-                          [admin, encodePacked(["address", "bytes1", "bytes11"], [admin, "0x00", slice(salt, 0, 11)])],
-                        ),
+                    ? encodeAbiParameters(
+                        [{ type: "address" }, { type: "bytes32" }],
+                        [admin, encodePacked(["address", "bytes1", "bytes11"], [admin, "0x00", slice(salt, 0, 11)])],
                       )
-                    : keccak256(encodePacked(["address", "bytes32"], [admin, salt])),
+                    : encodePacked(["address", "bytes32"], [admin, salt]),
+                ),
                 bytecodeHash: "0x21c35dbe1b344a2488cf3321d6ce542f8e9f305544ff09e4993a62319a497c1f",
               }),
               nonce: 1n,
@@ -252,7 +251,7 @@ export default defineConfig([
             return chain && Boolean(known.testnet) === testnet ? [{ id, startBlock }] : [];
           });
           for (const [id] of chainContracts) {
-            if (!factoryChains.some((current) => current.id === id)) throw new Error(`missing factory chain ${id}`);
+            if (factoryChains.every((current) => current.id !== id)) throw new Error(`missing factory chain ${id}`);
           }
           const allowlists: Record<string, Record<string, string>> = { ...deploy.proposalManager.allowlist };
           if (!chain) {
@@ -275,7 +274,7 @@ export default defineConfig([
               : [],
           );
           for (const { id } of factoryChains) {
-            if (!activityChains.some(([current]) => current === id)) throw new Error(`missing activity chain ${id}`);
+            if (activityChains.every(([current]) => current !== id)) throw new Error(`missing activity chain ${id}`);
           }
           const source = alchemyChains.find(({ id }) => id === chainId)?.source;
           if (chain && !source) throw new Error("missing alchemy chain");
@@ -320,7 +319,7 @@ export default defineConfig([
                 balancerVault: loadDeployment("Balancer2Vault", false)?.address,
                 exa: loadDeployment("EXA", false)?.address,
                 flashLoanAdapter: loadDeployment("FlashLoanAdapter", false)?.address,
-                mockPlugin: loadBroadcast("Legacy", chainId, undefined, false)?.returns?.mockPlugin?.value,
+                mockPlugin: loadBroadcast("Legacy", chainId, false)?.returns?.mockPlugin?.value,
               }).map(
                 ([key, address]) =>
                   `export const ${key}Address = ${address ? `"${getAddress(address)}"` : "undefined"} as \`0x\${string}\` | undefined`,
@@ -409,13 +408,12 @@ function loadDeployment<R extends boolean = true>(
 function loadBroadcast<R extends boolean = true>(
   script: string,
   id = chainId,
-  root = "@exactly/plugin",
   required = true as R,
 ): R extends true ? Broadcast : Broadcast | undefined {
   try {
     return JSON.parse(
       readFileSync(
-        `node_modules/${root}/broadcast/${script}.s.sol/${id === moonbeamDev.id ? anvil.id : id}/run-latest.json`,
+        `node_modules/@exactly/plugin/broadcast/${script}.s.sol/${id === moonbeamDev.id ? anvil.id : id}/run-latest.json`,
         "utf8",
       ),
     ) as never;

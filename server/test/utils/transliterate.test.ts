@@ -28,7 +28,7 @@ describe("transliterate", () => {
       { text: "吕", country: "CN", surname: true, expected: "Lyu" },
       { text: "曾", country: "CN", surname: true, expected: "Zeng" },
       { text: "阿卜杜拉·艾力", country: "CN", expected: "Abudula Aili" },
-      { text: "小　明", country: "CN", expected: "Xiao Ming" },
+      { text: "小\u{3000}明", country: "CN", expected: "Xiao Ming" },
       { text: "山田さくら", country: "JP", expected: "Shantiansakura" },
       { text: "김", country: "KR", surname: true, expected: "Kim" },
       { text: "남궁", country: "KR", surname: true, expected: "Namgung" },
@@ -273,7 +273,7 @@ describe("transliterate", () => {
     });
 
     it("ignores a blank name from the document", () => {
-      expect(transliterateName("محمد", "EG", { document: "   " })).toBe("Mohamed");
+      expect(transliterateName("محمد", "EG", { document: " ".repeat(3) })).toBe("Mohamed");
     });
 
     it("romanizes the document name when the name has no letters", () => {

@@ -43,10 +43,9 @@ afterEach(() => {
 
 beforeEach(() => {
   vi.resetModules();
-  mocks.api.mockReset().mockReturnValue({
-    app: new Hono().get("/", (c) => c.json({ status: "ok" })),
-    ready: Promise.resolve(),
-  });
+  const app = new Hono();
+  app.get("/", (c) => c.json({ status: "ok" }));
+  mocks.api.mockReset().mockReturnValue({ app, ready: Promise.resolve() });
   mocks.bridge.mockReset().mockReturnValue(bridge);
   mocks.drizzle.mockReset().mockReturnValue(database);
   mocks.intercom.mockReset().mockReturnValue(intercom);
@@ -136,7 +135,7 @@ describe("api bin", () => {
       walletExtension,
     });
     const redis = mocks.api.mock.calls[0]?.[0].redis;
-    if (!(redis instanceof Redis)) throw new Error("missing redis");
+    if (!(redis instanceof Redis)) throw new TypeError("missing redis");
     expect(redis.options.maxRetriesPerRequest).toBe(20);
     expect(mocks.supervise).toHaveBeenCalledExactlyOnceWith("api", created);
     const response = await handle.app.request("/api");

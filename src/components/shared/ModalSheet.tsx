@@ -1,4 +1,5 @@
-import React, { createContext, use, useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
+import type React from "react";
+import { createContext, use, useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
 import { Keyboard, Modal, Platform } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { FullWindowOverlay } from "react-native-screens";
@@ -88,10 +89,11 @@ const subscribe = (listener: () => void) => queryClient.getQueryCache().subscrib
 
 function SheetWindow({ children }: { children: React.ReactNode }) {
   const content = <GestureHandlerRootView collapsable={false}>{children}</GestureHandlerRootView>;
-  if (Platform.OS === "ios") {
-    return <FullWindowOverlay>{content}</FullWindowOverlay>;
-  }
-  return <SheetDialog>{content}</SheetDialog>;
+  return Platform.OS === "ios" ? (
+    <FullWindowOverlay>{content}</FullWindowOverlay>
+  ) : (
+    <SheetDialog>{content}</SheetDialog>
+  );
 }
 
 function SheetDialog({ children }: { children: React.ReactNode }) {

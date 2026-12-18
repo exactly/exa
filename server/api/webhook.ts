@@ -179,13 +179,15 @@ export default function route({
           if (!source) return c.json({ code: "not found" as const }, 404);
           const config = parse(WebhookConfig, source.config);
           const webhook = config.webhooks[name];
-          if (!webhook) return c.json({ code: "not found" as const }, 404);
-          return c.json(parse(BaseWebhook, webhook) satisfies InferOutput<typeof BaseWebhook>, 200);
+          return webhook
+            ? c.json(parse(BaseWebhook, webhook) satisfies InferOutput<typeof BaseWebhook>, 200)
+            : c.json({ code: "not found" as const }, 404);
         }
-        if (!source) return c.json({} satisfies Record<string, InferOutput<typeof BaseWebhook>>, 200);
         return c.json(
-          parse(object({ ...WebhookConfig.entries, webhooks: record(string(), BaseWebhook) }), source.config)
-            .webhooks satisfies Record<string, InferOutput<typeof BaseWebhook>>,
+          source
+            ? (parse(object({ ...WebhookConfig.entries, webhooks: record(string(), BaseWebhook) }), source.config)
+                .webhooks satisfies Record<string, InferOutput<typeof BaseWebhook>>)
+            : ({} satisfies Record<string, InferOutput<typeof BaseWebhook>>),
           200,
         );
       },

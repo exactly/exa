@@ -127,7 +127,7 @@ async function jobFinished(
   trace: Pick<Poke, "sentryBaggage" | "sentryTrace"> = headers(),
 ) {
   const id = [current.chainId, current.account, ...(current.assets ?? [])].join("-");
-  if (trace.sentryTrace) traces.add(trace.sentryTrace.split("-")[0] ?? "");
+  if (trace.sentryTrace) traces.add(trace.sentryTrace.split("-", 1)[0] ?? "");
   const result = finished(events, id);
   const job = await queue.add(
     "poke",
@@ -157,7 +157,7 @@ async function spyScopeSetUser() {
   return setUser;
 }
 
-const realFetch = globalThis.fetch;
+const realFetch = fetch;
 
 function mockLifi(response = Response.json({ priceUSD: "100" })) {
   return vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
@@ -177,7 +177,7 @@ function captured(...jobs: { data: Poke }[]) {
 async function spySpanSetAttribute(id: string) {
   const { startSpan: realStartSpan } = await vi.importActual<typeof sentry>("@sentry/node");
   const setAttribute = vi.fn();
-  vi.mocked(startSpan).mockImplementation(((options, callback) =>
+  vi.mocked(startSpan).mockImplementation((options, callback) =>
     realStartSpan(options, (span) => {
       if (options.attributes?.["messaging.message.id"] !== id) return callback(span);
       const originalSetAttribute = span.setAttribute.bind(span);
@@ -186,18 +186,19 @@ async function spySpanSetAttribute(id: string) {
         return originalSetAttribute(...args);
       };
       return callback(span);
-    })) as typeof startSpan);
+    }),
+  );
   return setAttribute;
 }
 
 async function spyRechecks() {
   const { startSpan: realStartSpan } = await vi.importActual<typeof sentry>("@sentry/node");
   const rechecks: unknown[] = [];
-  vi.mocked(startSpan).mockImplementation(((options, callback) => {
+  vi.mocked(startSpan).mockImplementation((options, callback) => {
     const result = realStartSpan(options, callback);
     if (options.name === "poke recheck" && options.attributes?.account === account) rechecks.push(result);
     return result;
-  }) as typeof startSpan);
+  });
   return rechecks;
 }
 
@@ -219,7 +220,7 @@ function walletCalls() {
 
 async function traceJobs(ids: string[]) {
   for (const job of await Promise.all(ids.map((id) => queue.getJob(id)))) {
-    traces.add(job?.data.sentryTrace?.split("-")[0] ?? "");
+    traces.add(job?.data.sentryTrace?.split("-", 1)[0] ?? "");
   }
 }
 
@@ -638,10 +639,7 @@ describe("poke worker", () => {
     ]);
     await vi.waitFor(() => expect(published).toHaveBeenCalledExactlyOnceWith("activity"));
     expect(setAttribute.mock.calls.filter(([attribute]) => attribute === "exa.new")).toStrictEqual([["exa.new", true]]);
-    expect(startSpan).toHaveBeenCalledWith(
-      expect.objectContaining({ forceTransaction: true, name: "poke worker" }),
-      expect.any(Function),
-    );
+    expect(startSpan).toHaveBeenCalledWith(expect.objectContaining({ name: "poke worker" }), expect.any(Function));
     expect(startSpan).toHaveBeenCalledWith(
       expect.objectContaining({ name: "poke", op: "queue.process" }),
       expect.any(Function),
@@ -797,10 +795,9 @@ describe("poke worker", () => {
       data: unknown,
       options?: JobsOptions,
     ) {
-      if (jobName === "credit" && (data as { account?: string }).account === account) {
-        return Promise.reject(new Error("credit unavailable"));
-      }
-      return add.call(this, jobName, data, options);
+      return jobName === "credit" && (data as { account?: string }).account === account
+        ? Promise.reject(new Error("credit unavailable"))
+        : add.call(this, jobName, data, options);
     });
 
     const job = await jobFinished(
@@ -862,7 +859,7 @@ describe("poke worker", () => {
       ) {
         hidden = false;
         await mint(token2, account, usdcDeposit);
-        return 0n as never;
+        return 0n;
       }
       return readContract(parameters as never);
     });
@@ -908,7 +905,7 @@ describe("poke worker", () => {
       ) {
         hidden = false;
         await mint(token2, account, 2_000_000n);
-        return 0n as never;
+        return 0n;
       }
       return readContract(parameters as never);
     });
@@ -998,7 +995,7 @@ describe("poke worker", () => {
     vi.spyOn(QueueJob.prototype, "updateData").mockImplementation(async function (this: QueueJob, data) {
       const { account: address, sentryTrace } = data as Poke;
       if (address === account) {
-        traces.add(sentryTrace?.split("-")[0] ?? "");
+        traces.add(sentryTrace?.split("-", 1)[0] ?? "");
         if (!landed) {
           landed = true;
           await mint(token, account, deposit);
@@ -1033,7 +1030,6 @@ describe("poke worker", () => {
         name: "poke recheck",
         op: "exa.recheck",
         attributes: { account },
-        forceTransaction: true,
       }),
       expect.any(Function),
     );
@@ -1056,7 +1052,7 @@ describe("poke worker", () => {
     vi.spyOn(QueueJob.prototype, "updateData").mockImplementation(async function (this: QueueJob, data) {
       const { account: address, sentryTrace } = data as Poke;
       if (address === account) {
-        traces.add(sentryTrace?.split("-")[0] ?? "");
+        traces.add(sentryTrace?.split("-", 1)[0] ?? "");
         if (!landed) {
           landed = true;
           await mint(token, account, deposit);
@@ -1110,7 +1106,7 @@ describe("poke worker", () => {
     const { updateData } = QueueJob.prototype; // eslint-disable-line @typescript-eslint/unbound-method
     vi.spyOn(QueueJob.prototype, "updateData").mockImplementation(function (this: QueueJob, data) {
       const { account: address, sentryTrace } = data as Poke;
-      if (address === account) traces.add(sentryTrace?.split("-")[0] ?? "");
+      if (address === account) traces.add(sentryTrace?.split("-", 1)[0] ?? "");
       return updateData.call(this, data);
     });
     const poked = new Promise<void>((resolve, reject) => {
@@ -1180,9 +1176,9 @@ describe("poke worker", () => {
       error,
       { extra: { account }, level: "error", tags: { queue: "poke" }, user: { id: account } },
     ]);
-    expect(
-      recorded.filter(({ parameters: [exception] }) => exception === error).map(({ trace }) => trace),
-    ).toStrictEqual([job.data.sentryTrace?.split("-")[0]]);
+    expect(recorded.filter(({ parameters }) => parameters[0] === error).map(({ trace }) => trace)).toStrictEqual([
+      job.data.sentryTrace?.split("-", 1)[0],
+    ]);
     expect(await getWETHMarket(account)).toMatchObject({ deposited: deposit, isCollateral: true });
     expect(tracks()).toStrictEqual([[{ event: "AccountFunded", userId: account, properties: { source: null } }]]);
     expect(pushes()).toStrictEqual([]);
@@ -1210,7 +1206,7 @@ describe("poke worker", () => {
 
   it("deploys without poking on networks without the protocol", async () => {
     await anvilClient.setBalance({ address: account, value: parseEther("5") });
-    vi.spyOn(chains, "get").mockReturnValue(undefined); // eslint-disable-line unicorn/no-useless-undefined -- no previewer
+    vi.spyOn(chains, "get").mockReturnValue(undefined);
     const readContract = vi.spyOn(publicClient, "readContract");
     const add = vi.spyOn(Queue.prototype, "add");
 
@@ -1307,7 +1303,7 @@ describe("poke worker", () => {
   it("delays deploys on other chains until gas is affordable", async () => {
     const network = activityChains.get(chain.id);
     if (!network) throw new Error("missing anvil");
-    vi.spyOn(chains, "get").mockReturnValue(undefined); // eslint-disable-line unicorn/no-useless-undefined -- no previewer
+    vi.spyOn(chains, "get").mockReturnValue(undefined);
     const id = `${network.id}-${account}`;
     const keeper = walletClient.account.address;
     const funds = await publicClient.getBalance({ address: keeper });
@@ -1315,7 +1311,7 @@ describe("poke worker", () => {
     const { startSpan: realStartSpan } = await vi.importActual<typeof sentry>("@sentry/node");
     const spans: { attributes: Record<string, unknown>; name: string; op?: string; status: unknown[] }[] = [];
     let parent: (typeof spans)[number] | undefined;
-    vi.mocked(startSpan).mockImplementation(((options, callback) =>
+    vi.mocked(startSpan).mockImplementation((options, callback) =>
       realStartSpan(options, (span) => {
         const record = {
           attributes: {} as Record<string, unknown>,
@@ -1336,7 +1332,8 @@ describe("poke worker", () => {
           return setStatus(status);
         };
         return callback(span);
-      })) as typeof startSpan);
+      }),
+    );
     Object.assign(chain, { id: 1 });
 
     function delayed() {
@@ -1350,20 +1347,19 @@ describe("poke worker", () => {
       });
     }
 
-    let delayedAt: number | undefined;
     try {
       await anvilClient.setBalance({ address: keeper, value: 1n });
       const first = delayed();
       await poke.enqueue({ ...request, chainId: network.id, origin: "activity" });
       const job = await queue.getJob(id);
       if (!job) throw new Error("job not found");
-      traces.add(job.data.sentryTrace?.split("-")[0] ?? "");
+      traces.add(job.data.sentryTrace?.split("-", 1)[0] ?? "");
       await first;
 
       await expect(queue.getJobState(id)).resolves.toBe("delayed");
       expect(await publicClient.getCode({ address: account })).toBeUndefined();
       const pending = await queue.getJob(id);
-      delayedAt = pending?.data.delayedAt;
+      const delayedAt = pending?.data.delayedAt;
       expect(delayedAt).toBeTypeOf("number");
       expect(pending?.data.unaffordable).toBe(true);
 
@@ -1420,7 +1416,7 @@ describe("poke worker", () => {
   it("delays deploys the keeper cannot cover with gas headroom", async () => {
     const network = activityChains.get(chain.id);
     if (!network?.smartAccount) throw new Error("missing anvil");
-    vi.spyOn(chains, "get").mockReturnValue(undefined); // eslint-disable-line unicorn/no-useless-undefined -- no previewer
+    vi.spyOn(chains, "get").mockReturnValue(undefined);
     const id = `${network.id}-${account}`;
     const chainId = chain.id;
     const keeper = walletClient.account.address;
@@ -1461,7 +1457,7 @@ describe("poke worker", () => {
       await poke.enqueue({ ...request, chainId: network.id, origin: "activity" });
       const job = await queue.getJob(id);
       if (!job) throw new Error("job not found");
-      traces.add(job.data.sentryTrace?.split("-")[0] ?? "");
+      traces.add(job.data.sentryTrace?.split("-", 1)[0] ?? "");
       await delayed;
 
       await expect(queue.getJobState(id)).resolves.toBe("delayed");
@@ -1504,7 +1500,7 @@ describe("poke worker", () => {
   it("delays deploys on other chains while gas costs more than the ceiling", async () => {
     const network = activityChains.get(chain.id);
     if (!network) throw new Error("missing anvil");
-    vi.spyOn(chains, "get").mockReturnValue(undefined); // eslint-disable-line unicorn/no-useless-undefined -- no previewer
+    vi.spyOn(chains, "get").mockReturnValue(undefined);
     const id = `${network.id}-${account}`;
     const chainId = chain.id;
     const setAttribute = await spySpanSetAttribute(id);
@@ -1524,7 +1520,7 @@ describe("poke worker", () => {
       await poke.enqueue({ ...request, chainId: network.id, origin: "activity" });
       const job = await queue.getJob(id);
       if (!job) throw new Error("job not found");
-      traces.add(job.data.sentryTrace?.split("-")[0] ?? "");
+      traces.add(job.data.sentryTrace?.split("-", 1)[0] ?? "");
       await delayed;
 
       await expect(queue.getJobState(id)).resolves.toBe("delayed");
@@ -1557,7 +1553,7 @@ describe("poke worker", () => {
   it("deploys on testnet stacks without pricing", async () => {
     const network = activityChains.get(chain.id);
     if (!network) throw new Error("missing anvil");
-    vi.spyOn(chains, "get").mockReturnValue(undefined); // eslint-disable-line unicorn/no-useless-undefined -- no previewer
+    vi.spyOn(chains, "get").mockReturnValue(undefined);
     const chainId = chain.id;
     const fetch = mockLifi(new Response(null, { status: 500 }));
     Object.assign(chain, { id: 1 });
@@ -1576,7 +1572,7 @@ describe("poke worker", () => {
   it("prices other chains on li.quest when codegen has no lifi url", async () => {
     const network = activityChains.get(chain.id);
     if (!network) throw new Error("missing anvil");
-    vi.spyOn(chains, "get").mockReturnValue(undefined); // eslint-disable-line unicorn/no-useless-undefined -- no previewer
+    vi.spyOn(chains, "get").mockReturnValue(undefined);
     const chainId = chain.id;
     mocks.lifiURL.mockReset();
     const fetch = mockLifi();
@@ -1600,7 +1596,7 @@ describe("poke worker", () => {
   it("deploys on other chains when no native price is known", async () => {
     const network = activityChains.get(chain.id);
     if (!network) throw new Error("missing anvil");
-    vi.spyOn(chains, "get").mockReturnValue(undefined); // eslint-disable-line unicorn/no-useless-undefined -- no previewer
+    vi.spyOn(chains, "get").mockReturnValue(undefined);
     const id = `${network.id}-${account}`;
     const chainId = chain.id;
     const keeper = walletClient.account.address;
@@ -1630,7 +1626,7 @@ describe("poke worker", () => {
       await poke.enqueue({ ...request, chainId: network.id, origin: "activity" });
       const job = await queue.getJob(id);
       if (!job) throw new Error("job not found");
-      traces.add(job.data.sentryTrace?.split("-")[0] ?? "");
+      traces.add(job.data.sentryTrace?.split("-", 1)[0] ?? "");
       await first;
       await expect(jobFinished({ ...createRequest().request, chainId: 0 })).rejects.toThrow("unsupported chain 0");
 
@@ -1681,7 +1677,7 @@ describe("poke worker", () => {
   it("deploys on other chains with the last native price while li.fi fails", async () => {
     const network = activityChains.get(chain.id);
     if (!network) throw new Error("missing anvil");
-    vi.spyOn(chains, "get").mockReturnValue(undefined); // eslint-disable-line unicorn/no-useless-undefined -- no previewer
+    vi.spyOn(chains, "get").mockReturnValue(undefined);
     const chainId = chain.id;
     const next = createRequest();
     Object.assign(chain, { testnet: false });
@@ -1708,7 +1704,7 @@ describe("poke worker", () => {
   it("warns once when deploys stay delayed for twelve hours", async () => {
     const network = activityChains.get(chain.id);
     if (!network) throw new Error("missing anvil");
-    vi.spyOn(chains, "get").mockReturnValue(undefined); // eslint-disable-line unicorn/no-useless-undefined -- no previewer
+    vi.spyOn(chains, "get").mockReturnValue(undefined);
     const id = `${network.id}-${account}`;
     const chainId = chain.id;
     mockLifi(Response.json({ priceUSD: "1000000" }));
@@ -1732,7 +1728,7 @@ describe("poke worker", () => {
       await poke.enqueue({ ...request, chainId: network.id, origin: "activity" });
       const job = await queue.getJob(id);
       if (!job) throw new Error("job not found");
-      traces.add(job.data.sentryTrace?.split("-")[0] ?? "");
+      traces.add(job.data.sentryTrace?.split("-", 1)[0] ?? "");
       await first;
       expect(captures()).toStrictEqual([]);
 
@@ -1940,7 +1936,7 @@ describe("poke worker", () => {
     vi.spyOn(QueueJob.prototype, "updateData").mockImplementation(function (this: QueueJob, data) {
       const { account: address, sentryTrace } = data as Poke;
       if (address === account) {
-        traces.add(sentryTrace?.split("-")[0] ?? "");
+        traces.add(sentryTrace?.split("-", 1)[0] ?? "");
         poked = true;
       }
       return updateData.call(this, data);

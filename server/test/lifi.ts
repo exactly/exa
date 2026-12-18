@@ -89,7 +89,7 @@ export default function lifi(chains: readonly Chain[]) {
     const usdc = markets.find(({ market }) => market === marketUSDCAddress);
     const others = (allowlists[String(id)] ?? [])
       .map((address) => getAddress(address))
-      .filter((address) => !markets.some(({ asset }) => asset === address));
+      .filter((address) => markets.every(({ asset }) => asset !== address));
     if (!usdc || others.length === 0) return listed;
     const factory = await source.readContract({
       address: swapperAddress,

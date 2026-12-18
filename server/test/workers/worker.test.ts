@@ -26,7 +26,7 @@ afterEach(() => {
 
 beforeAll(() => {
   vi.resetModules();
-  for (const name of Object.keys(env)) vi.stubEnv(name, undefined); // eslint-disable-line unicorn/no-useless-undefined
+  for (const name of Object.keys(env)) vi.stubEnv(name, undefined);
 });
 
 describe("worker", () => {
@@ -381,7 +381,8 @@ describe("worker", () => {
     const failed = vi.fn();
     const bullmq = connect(redisUrl);
     const handle = worker({ attempts: 3, bullmq, failed, name, process: vi.fn(() => Promise.resolve()) });
-    const job = { attemptsMade: 0, data: {}, name, opts: {} } as Job;
+    const job = new Job(handle.queue, name, {});
+    job.opts = {};
     const stalled = new UnrecoverableError("job stalled more than allowable limit");
     const intermediate = new Error("intermediate");
     const missing = new Error("missing job");

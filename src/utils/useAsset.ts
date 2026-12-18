@@ -22,13 +22,9 @@ export default function useAsset(address?: Address, chainId = chain.id) {
     [balances, address, chainId],
   );
   const available = useMemo(() => {
-    if (markets && market) return withdrawLimit(markets, market.market);
-    return externalAsset?.amount ?? 0n;
+    return markets && market ? withdrawLimit(markets, market.market) : (externalAsset?.amount ?? 0n);
   }, [markets, market, externalAsset]);
-  const borrowAvailable = useMemo(() => {
-    if (markets && market && !externalAsset) return borrowLimit(markets, market.market);
-    return 0n;
-  }, [markets, market, externalAsset]);
+  const borrowAvailable = markets && market && !externalAsset ? borrowLimit(markets, market.market) : 0n;
 
   return {
     address,

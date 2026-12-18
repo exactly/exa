@@ -34,12 +34,12 @@ export default function RampWebView({
       if (source !== frameRef.current?.contentWindow || typeof data !== "object" || !data || !("name" in data)) return;
       if (data.name === "complete" || data.name === "fail" || data.name === "exit") {
         handleRedirect(redirectURL, data.name === "complete");
+        return;
       }
-      if (data.name === "error") {
-        onError?.();
-        const error = "error" in data && typeof data.error === "object" && data.error ? data.error : {};
-        report(uri, "code" in error ? String(error.code) : "error");
-      }
+      if (data.name !== "error") return;
+      onError?.();
+      const error = "error" in data && typeof data.error === "object" && data.error ? data.error : {};
+      report(uri, "code" in error ? String(error.code) : "error");
     };
     window.addEventListener("message", listener);
     return () => window.removeEventListener("message", listener);

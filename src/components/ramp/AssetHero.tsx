@@ -1,4 +1,4 @@
-import React from "react";
+import type React from "react";
 
 import ARS from "../../assets/images/ars.svg";
 import background from "../../assets/images/background.svg";
@@ -17,7 +17,6 @@ import ThemedSvg from "../shared/ThemedSvg";
 import View from "../shared/View";
 
 type SvgComponent = React.FC<{ height: string; viewBox?: string; width: string }>;
-type Layer = { Svg: SvgComponent; viewBox?: string };
 
 const fiat: Record<string, SvgComponent> = { ARS, BRL, EUR, GBP, MXN, USD };
 const networks: Record<string, SvgComponent> = { BASE: Base, SOLANA: Solana, STELLAR: Stellar, TRON: Tron };
@@ -37,6 +36,7 @@ export default function AssetHero({
   direction: "offramp" | "onramp";
   network?: string;
 }) {
+  type Layer = { Svg: SvgComponent; viewBox?: string };
   const isCrypto = !!network;
   const offramp = direction === "offramp";
   return (

@@ -176,7 +176,7 @@ export default function ReceivedActivity({
 }
 
 function position(id: string) {
-  const [, block = "0", , index = "0"] = id.split(":");
+  const [, block = "0", , index = "0"] = id.split(":", 4);
   return order({ blockNumber: BigInt(block), logIndex: Number(index) });
 }
 

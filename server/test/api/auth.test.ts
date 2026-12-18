@@ -1303,7 +1303,7 @@ describe("authentication", () => {
         "credential_id",
       );
       const json = parse(Authentication, await response.json());
-      const [credentialId, expires] = String(cookie.credential_id).split(".");
+      const [credentialId, expires] = String(cookie.credential_id).split(".", 2);
       expect(Number(expires)).toBe(json.auth);
       assert.ok(json.intercomToken);
       const { payload } = await jwtVerify(json.intercomToken, new TextEncoder().encode(intercomKey));
@@ -1900,7 +1900,7 @@ describe("registration", () => {
   it("consumes challenge after bad registration to prevent replay", async () => {
     vi.mocked(verifyRegistrationResponse).mockResolvedValueOnce({
       verified: false,
-    } as Awaited<ReturnType<typeof verifyRegistrationResponse>>);
+    });
 
     const firstResponse = await postRegistrationWebauthn();
     const secondResponse = await postRegistrationWebauthn();

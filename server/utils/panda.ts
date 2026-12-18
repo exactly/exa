@@ -84,10 +84,7 @@ export default function panda({ key, url }: { key: string; url: string }) {
   async function createCard(
     userId: string,
     productId:
-      | typeof BASE_PRODUCT_ID
-      | typeof CLASSIC_PRODUCT_ID
-      | typeof PLATINUM_PRODUCT_ID
-      | typeof SIGNATURE_PRODUCT_ID,
+      typeof BASE_PRODUCT_ID | typeof CLASSIC_PRODUCT_ID | typeof PLATINUM_PRODUCT_ID | typeof SIGNATURE_PRODUCT_ID,
     amount = 1_000_000,
     idempotencyKey?: string,
     source?: null | string,
@@ -118,7 +115,6 @@ export default function panda({ key, url }: { key: string; url: string }) {
         },
       }),
       "POST",
-      10_000,
     );
   }
   async function createUser(
@@ -139,7 +135,6 @@ export default function panda({ key, url }: { key: string; url: string }) {
       { "Idempotency-Key": `user:${idempotencyKey}` },
       user,
       "POST",
-      10_000,
     );
   }
   async function createCompanyApplication(
@@ -166,7 +161,6 @@ export default function panda({ key, url }: { key: string; url: string }) {
       { "Idempotency-Key": `business-application:${externalId}` },
       parse(CreateCompanyApplicationRequest, { ...company, sourceKey: "EXA", externalId }),
       "POST",
-      10_000,
     );
   }
   async function createCompanyUser(
@@ -180,7 +174,6 @@ export default function panda({ key, url }: { key: string; url: string }) {
       { "Idempotency-Key": `company-user:${idempotencyKey}` },
       parse(CreateCompanyUserRequest, user),
       "POST",
-      10_000,
     );
   }
   function getCompany(companyId: string) {
@@ -203,7 +196,7 @@ export default function panda({ key, url }: { key: string; url: string }) {
     return request(
       array(
         object({
-          address: fallback(nullish(object({ countryCode: string() })), undefined), // eslint-disable-line unicorn/no-useless-undefined
+          address: fallback(nullish(object({ countryCode: string() })), undefined),
           companyId: optional(string()),
           email: optional(string()),
           id: string(),
@@ -214,20 +207,13 @@ export default function panda({ key, url }: { key: string; url: string }) {
     );
   }
   async function getApplicationStatus(applicationId: string) {
-    return request(
-      ApplicationStatusResponse,
-      `/issuing/applications/user/${applicationId}`,
-      {},
-      undefined,
-      "GET",
-      10_000,
-    );
+    return request(ApplicationStatusResponse, `/issuing/applications/user/${applicationId}`, {}, undefined, "GET");
   }
   async function getCard(cardId: string) {
-    return await request(CardResponse, `/issuing/cards/${cardId}`, {}, undefined, "GET", 10_000);
+    return await request(CardResponse, `/issuing/cards/${cardId}`, {}, undefined, "GET");
   }
   async function getCards(userId: string) {
-    return await request(CardsResponse, `/issuing/cards?userId=${userId}&limit=100`, {}, undefined, "GET", 10_000);
+    return await request(CardsResponse, `/issuing/cards?userId=${userId}&limit=100`, {}, undefined, "GET");
   }
   async function getContracts() {
     return await request(
@@ -244,19 +230,11 @@ export default function panda({ key, url }: { key: string; url: string }) {
       {},
       undefined,
       "GET",
-      10_000,
     );
   }
   async function getPIN(cardId: string, sessionId: string) {
     try {
-      return await request(
-        PINResponse,
-        `/issuing/cards/${cardId}/pin`,
-        { SessionId: sessionId },
-        undefined,
-        "GET",
-        10_000,
-      );
+      return await request(PINResponse, `/issuing/cards/${cardId}/pin`, { SessionId: sessionId }, undefined, "GET");
     } catch (error) {
       if (error instanceof ServiceError && error.message.includes("Failed to get PIN, card does not have PIN set")) {
         return parse(PINResponse, { encryptedPin: null });
@@ -271,21 +249,13 @@ export default function panda({ key, url }: { key: string; url: string }) {
       {},
       undefined,
       "GET",
-      10_000,
     );
   }
   async function getSecrets(cardId: string, sessionId: string) {
-    return await request(
-      PANResponse,
-      `/issuing/cards/${cardId}/secrets`,
-      { SessionId: sessionId },
-      undefined,
-      "GET",
-      10_000,
-    );
+    return await request(PANResponse, `/issuing/cards/${cardId}/secrets`, { SessionId: sessionId }, undefined, "GET");
   }
   async function getUser(userId: string) {
-    return await request(UserResponse, `/issuing/users/${userId}`, {}, undefined, "GET", 10_000);
+    return await request(UserResponse, `/issuing/users/${userId}`, {}, undefined, "GET");
   }
   async function getWebhook(id: string) {
     return await request(
@@ -310,9 +280,8 @@ export default function panda({ key, url }: { key: string; url: string }) {
     headers = {},
     body?: unknown,
     method: "GET" | "PATCH" | "POST" | "PUT" = body === undefined ? "GET" : "POST",
-    timeout = 10_000,
   ) {
-    const signal = AbortSignal.timeout(timeout);
+    const signal = AbortSignal.timeout(10_000);
     return await withRetry(
       async () => {
         const response = await fetch(`${url}${path}`, {
@@ -345,14 +314,13 @@ export default function panda({ key, url }: { key: string; url: string }) {
             if (response.status === 403 && (!raw || lower.includes("not approved"))) type = "ForbiddenError";
           }
           if (message === "Not Found") {
-            const entity = path.split("/")[2]?.replace(/s$/, "");
+            const entity = path.split("/", 3)[2]?.replace(/s$/, "");
             if (entity) message = entity;
           }
           throw new ServiceError("Panda", response.status, raw, type, message);
         }
         const rawBody = await response.arrayBuffer();
-        if (rawBody.byteLength === 0) return parse(schema, {});
-        return parse(schema, JSON.parse(new TextDecoder().decode(rawBody)));
+        return parse(schema, rawBody.byteLength === 0 ? {} : JSON.parse(new TextDecoder().decode(rawBody)));
       },
       {
         signal,
@@ -371,7 +339,6 @@ export default function panda({ key, url }: { key: string; url: string }) {
       { SessionId: sessionId },
       { encryptedPin: pin },
       "PUT",
-      10_000,
     );
   }
   async function submitApplication(payload: InferInput<typeof SubmitApplicationRequest>) {
@@ -381,11 +348,10 @@ export default function panda({ key, url }: { key: string; url: string }) {
       { ...("ciphertext" in payload && { encrypted: "true" }) },
       payload,
       "POST",
-      10_000,
     );
   }
   async function updateApplication(applicationId: string, payload: InferInput<typeof UpdateApplicationRequest>) {
-    return request(object({}), `/issuing/applications/user/${applicationId}`, {}, payload, "PATCH", 10_000);
+    return request(object({}), `/issuing/applications/user/${applicationId}`, {}, payload, "PATCH");
   }
   async function updateCard(card: {
     billing?: {
@@ -405,7 +371,7 @@ export default function panda({ key, url }: { key: string; url: string }) {
     };
     status?: "active" | "canceled" | "locked" | "notActivated";
   }) {
-    return await request(CardResponse, `/issuing/cards/${card.id}`, {}, card, "PATCH", 10_000);
+    return await request(CardResponse, `/issuing/cards/${card.id}`, {}, card, "PATCH");
   }
   async function updateCompanyUser(userId: string, address: InferInput<typeof AddressSchema>) {
     return await request(
@@ -414,7 +380,6 @@ export default function panda({ key, url }: { key: string; url: string }) {
       {},
       { address: parse(AddressSchema, address) },
       "PATCH",
-      10_000,
     );
   }
   async function updateUser(user: {
@@ -435,7 +400,7 @@ export default function panda({ key, url }: { key: string; url: string }) {
     phoneCountryCode?: string;
     phoneNumber?: string;
   }) {
-    return await request(UserResponse, `/issuing/users/${user.id}`, {}, user, "PATCH", 10_000);
+    return await request(UserResponse, `/issuing/users/${user.id}`, {}, user, "PATCH");
   }
   function verify(
     userId: string,
@@ -459,7 +424,7 @@ export default function panda({ key, url }: { key: string; url: string }) {
         }
       | { authType: "siwe"; message: string; signature: string },
   ) {
-    return request(object({}), `/issuing/users/${userId}/signatures/verify`, {}, payload, "PUT", 10_000);
+    return request(object({}), `/issuing/users/${userId}/signatures/verify`, {}, payload, "PUT");
   }
 }
 
@@ -1006,7 +971,7 @@ export async function claimMutex(
     settle: (collected: boolean, replayed = false) => {
       if (holders.get(mutex) !== holder) return;
       holder.claims--;
-      const done = collected && !(replayed && incremental && !holder.sent.has(event));
+      const done = collected && (!(replayed && incremental) || holder.sent.has(event));
       if (!done && (!holder.declined || holder.claims > 0)) return;
       holders.delete(mutex);
       mutex.release();
@@ -1124,7 +1089,7 @@ export const kycStatus = [
 
 const CompanyApplicationStatusResponse = object({
   ...ApplicationReview,
-  address: fallback(nullish(object({ countryCode: string() })), undefined), // eslint-disable-line unicorn/no-useless-undefined
+  address: fallback(nullish(object({ countryCode: string() })), undefined),
   applicationStatus: optional(nullable(picklist(kycStatus))),
   externalId: optional(nullable(string())),
   id: string(),
@@ -1133,8 +1098,8 @@ const CompanyApplicationStatusResponse = object({
 const CompanyResponse = object({
   address: object({
     ...AddressSchema.entries,
-    country: fallback(AddressSchema.entries.country, undefined), // eslint-disable-line unicorn/no-useless-undefined
-    line2: fallback(AddressSchema.entries.line2, undefined), // eslint-disable-line unicorn/no-useless-undefined
+    country: fallback(AddressSchema.entries.country, undefined),
+    line2: fallback(AddressSchema.entries.line2, undefined),
   }),
 });
 

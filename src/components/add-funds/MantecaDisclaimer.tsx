@@ -45,7 +45,7 @@ export default function MantecaDisclaimer({ brief }: { brief?: boolean }) {
                   cursor="pointer"
                   onPress={() => {
                     openBrowser(
-                      `https://help.exactly.app/${language.split("-")[0] ?? "en"}/articles/13616694-fiat-on-ramp-terms-and-conditions`,
+                      `https://help.exactly.app/${language.split("-", 1)[0] ?? "en"}/articles/13616694-fiat-on-ramp-terms-and-conditions`,
                     ).catch(reportError);
                   }}
                 />

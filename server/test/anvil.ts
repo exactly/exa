@@ -481,7 +481,7 @@ async function alchemy(chain: (typeof chains)[number]) {
         const message = JSON.parse(body) as unknown;
         if (
           is(array(object({ method: optional(string()) })), message) &&
-          message.some(({ method }) => /UserOperation|EntryPoints|^pm_|^rundler_/.test(method ?? ""))
+          message.some(({ method = "" }) => /UserOperation|EntryPoints|^pm_|^rundler_/.test(method))
         ) {
           const responses = await Promise.all(
             message.map((single) =>

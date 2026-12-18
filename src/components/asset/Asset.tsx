@@ -58,7 +58,6 @@ import View from "../shared/View";
 import { defaultSwap, sameToken, type Swap } from "../swaps/Swaps";
 
 import type { Credential } from "@exactly/common/validation";
-import type { Token } from "@lifi/sdk";
 
 export default function Asset() {
   const {
@@ -144,12 +143,13 @@ export default function Asset() {
     chainId === chain.id
       ? swappable(allowlists[chain.id], markets).has(address.toLowerCase())
       : isSendable(swappable(allowlists[chainId], networkMarkets.get(chainId)), address);
-  function trade(side: "fromToken" | "toToken", selected: Token) {
+  function trade(side: "fromToken" | "toToken") {
+    if (!token) return;
     const wallet = side === "fromToken" ? !protocol : !protocol || chainId !== chain.id;
     queryClient.setQueryData<Swap>(["swap"], (old) =>
-      old && sameToken(selected, old[side]?.token) && old[side]?.external === wallet
+      old && sameToken(token, old[side]?.token) && old[side]?.external === wallet
         ? old
-        : { ...defaultSwap, [side]: { external: wallet, token: selected } },
+        : { ...defaultSwap, [side]: { external: wallet, token } },
     );
     if (navigation.getState()?.routes.some(({ name }) => name === "swaps/index")) router.dismissTo("/swaps");
     else router.push("/swaps");
@@ -220,7 +220,7 @@ export default function Asset() {
                         Icon: ArrowDownToLine,
                         supported: tradable,
                         onPress: () => {
-                          trade("toToken", token);
+                          trade("toToken");
                         },
                       },
                     ]),
@@ -237,7 +237,7 @@ export default function Asset() {
                             setSetup(true);
                             return;
                           }
-                          trade("fromToken", token);
+                          trade("fromToken");
                         },
                       },
                     ]

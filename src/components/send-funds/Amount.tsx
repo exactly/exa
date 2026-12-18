@@ -42,7 +42,7 @@ import reportError from "../../utils/reportError";
 import useAccount from "../../utils/useAccount";
 import useAllowlists from "../../utils/useAllowlists";
 import { useWithdrawableDeposits } from "../../utils/useDeposits";
-import useDraft from "../../utils/useDraft";
+import useDraft, { useRestore } from "../../utils/useDraft";
 import useIsBusiness from "../../utils/useIsBusiness";
 import usePortfolio, { type PortfolioAsset } from "../../utils/usePortfolio";
 import AmountInput from "../shared/AmountInput";
@@ -78,8 +78,9 @@ export default function Amount() {
   const destinationChain = typeof toChain === "string" ? Number(toChain) : chain.id;
 
   const inputRef = useRef<null | TamaguiElement>(null);
-  const restored = useDraft("send-funds/amount", (): Entry => entry);
+  const restored = useRestore<Entry>("send-funds/amount");
   const [entry, setEntry] = useState(restored ?? empty);
+  useDraft("send-funds/amount", (): Entry => entry);
   const mode = display === "usd" ? "usd" : "token";
   const [room, setRoom] = useState(0);
   const [digits, setDigits] = useState(0);
@@ -110,8 +111,7 @@ export default function Amount() {
       typeof toToken === "string"
         ? tokens?.find(
             (token) =>
-              token.chainId === (destinationChain as typeof token.chainId) &&
-              token.address.toLowerCase() === toToken.toLowerCase(),
+              (token.chainId as number) === destinationChain && token.address.toLowerCase() === toToken.toLowerCase(),
           )
         : undefined,
     [tokens, toToken, destinationChain],
@@ -752,7 +752,7 @@ function deliveredToken(item: PortfolioAsset) {
 }
 
 function formatAmount(value: bigint, decimals: number, digits: number) {
-  const [whole = "0", part = ""] = formatUnits(value, decimals).split(".");
+  const [whole = "0", part = ""] = formatUnits(value, decimals).split(".", 2);
   let result = `${whole}.${part.slice(0, digits)}`;
   while (result.includes(".") && (result.endsWith("0") || result.endsWith("."))) result = result.slice(0, -1);
   return result;

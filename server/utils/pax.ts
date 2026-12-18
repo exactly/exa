@@ -21,7 +21,7 @@ export default function pax({ associateKey, key, url }: { associateKey: string; 
     phone: string;
     product: string;
   }) {
-    return await request(object({}), "/api/capita", data, "POST", 10_000);
+    return await request(object({}), "/api/capita", data, "POST");
   }
 
   async function removeCapita(internalId: string): Promise<void> {
@@ -38,13 +38,12 @@ export default function pax({ associateKey, key, url }: { associateKey: string; 
     path: string,
     body?: unknown,
     method: "DELETE" | "GET" | "POST" | "PUT" = body === undefined ? "GET" : "POST",
-    timeout = 10_000,
   ) {
     const response = await fetch(`${url}${path}`, {
       method,
       headers: { "x-api-key": key, "content-type": "application/json" },
       body: body ? JSON.stringify(body) : undefined,
-      signal: AbortSignal.timeout(timeout),
+      signal: AbortSignal.timeout(10_000),
     });
 
     if (!response.ok) throw new ServiceError("Pax", response.status, await response.text());

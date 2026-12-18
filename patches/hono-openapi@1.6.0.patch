@@ -1,0 +1,61 @@
+diff --git a/dist/index.cjs b/dist/index.cjs
+index 6ff44a568e07ac693343cc2d142f955878d3d12b..67e13cdc0a2cf7c1b9078e8caa62c8503e245cba 100644
+--- a/dist/index.cjs
++++ b/dist/index.cjs
+@@ -1,7 +1,26 @@
+ 'use strict';
+ 
+ var handler = require('hono/utils/handler');
+-var url = require('hono/utils/url');
++const checkOptionalParameter = (path) => {
++  if (path.charCodeAt(path.length - 1) !== 63 || !path.includes(":")) return null;
++  const segments = path.split("/");
++  const results = [];
++  let basePath = "";
++  segments.forEach((segment) => {
++    if (segment !== "" && !/\:/.test(segment)) basePath += "/" + segment;
++    else if (/\:/.test(segment)) {
++      if (segment.charCodeAt(segment.length - 1) === 63) {
++        if (results.length === 0 && basePath === "") results.push("/");
++        else results.push(basePath);
++        const optionalSegment = segment.slice(0, -1);
++        basePath += "/" + optionalSegment;
++        results.push(basePath);
++      } else basePath += "/" + segment;
++    }
++  });
++  return results.filter((v, i, a) => a.indexOf(v) === i);
++};
++var url = { checkOptionalParameter };
+ var standardValidator = require('@hono/standard-validator');
+ var standardJson = require('@standard-community/standard-json');
+ var standardOpenapi = require('@standard-community/standard-openapi');
+diff --git a/dist/index.js b/dist/index.js
+index a9288a88e1579ae24ddb454af5d48e553d56e4a2..f10a8ff314fc2435508dbbc09242be33326d900b 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -1,5 +1,23 @@
+ import { findTargetHandler } from 'hono/utils/handler';
+-import { checkOptionalParameter } from 'hono/utils/url';
++const checkOptionalParameter = (path) => {
++  if (path.charCodeAt(path.length - 1) !== 63 || !path.includes(":")) return null;
++  const segments = path.split("/");
++  const results = [];
++  let basePath = "";
++  segments.forEach((segment) => {
++    if (segment !== "" && !/\:/.test(segment)) basePath += "/" + segment;
++    else if (/\:/.test(segment)) {
++      if (segment.charCodeAt(segment.length - 1) === 63) {
++        if (results.length === 0 && basePath === "") results.push("/");
++        else results.push(basePath);
++        const optionalSegment = segment.slice(0, -1);
++        basePath += "/" + optionalSegment;
++        results.push(basePath);
++      } else basePath += "/" + segment;
++    }
++  });
++  return results.filter((v, i, a) => a.indexOf(v) === i);
++};
+ import { sValidator } from '@hono/standard-validator';
+ import { loadVendor as loadVendor$1, toJsonSchema } from '@standard-community/standard-json';
+ import { loadVendor as loadVendor$2, toOpenAPISchema } from '@standard-community/standard-openapi';

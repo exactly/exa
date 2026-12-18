@@ -1,4 +1,4 @@
-import React from "react";
+import type React from "react";
 import { useTranslation } from "react-i18next";
 
 import { router } from "expo-router";
@@ -112,7 +112,8 @@ export default function ActivityItem({
                             [
                               item.merchant.city,
                               item.merchant.state,
-                              item.merchant.country && getName(item.merchant.country, language.split("-")[0] ?? "en"),
+                              item.merchant.country &&
+                                getName(item.merchant.country, language.split("-", 1)[0] ?? "en"),
                             ]
                               .filter((field) => field && field !== "null")
                               .join(", ")

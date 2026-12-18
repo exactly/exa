@@ -186,8 +186,7 @@ export default function hook({
                       return incl
                         .reduce<InferOutput<typeof Session>[]>((sessions, item) => {
                           const s = safeParse(Session, item);
-                          if (s.success) return [...sessions, s.output];
-                          return sessions;
+                          return s.success ? [...sessions, s.output] : sessions;
                         }, [])
                         .toSorted(
                           (a, b) =>
@@ -636,6 +635,7 @@ export default function hook({
       getActiveSpan()?.setAttribute("exa.inquiryId", personaShareToken);
 
       const account = safeParse(Address, credential.account);
+      // eslint-disable-next-line unicorn/no-unnecessary-parameters -- keeps the narrowed credential
       async function enqueueAllow(current: NonNullable<typeof credential>) {
         if (account.success)
           await Promise.all(

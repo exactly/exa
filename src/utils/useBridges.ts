@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import { AccessibilityInfo } from "react-native";
 
@@ -8,7 +8,7 @@ import { toast } from "@tamagui/toast";
 
 import { continueTrace } from "@sentry/browser";
 import { startInactiveSpan } from "@sentry/react-native";
-import { queryOptions, skipToken, useQueries, useQuery } from "@tanstack/react-query";
+import { noop, queryOptions, skipToken, useQueries, useQuery } from "@tanstack/react-query";
 import { getCallsStatus } from "@wagmi/core/actions";
 import { digits, number, object, optional, pipe, safeParse, string, transform } from "valibot";
 import { formatUnits, isHex, stringToHex } from "viem";
@@ -183,7 +183,7 @@ export default function useBridges() {
       old.flatMap((bridge) => {
         if (done.has(bridge.id)) return [];
         const update = results.get(bridge.id);
-        return update && !bridge.result ? [{ ...bridge, ...update }] : [bridge];
+        return [update && !bridge.result ? { ...bridge, ...update } : bridge];
       }),
     );
     queryClient.invalidateQueries({ queryKey: ["lifi", "balances"] }).catch(reportError);
@@ -275,7 +275,7 @@ export function formatAmount({ amount, toToken }: Pick<Bridge, "amount" | "toTok
   const value = Number(formatUnits(amount, toToken.decimals));
   return value.toLocaleString(
     language,
-    value > 0 && value < 0.000_05 ? { maximumSignificantDigits: 2 } : { maximumFractionDigits: 4 },
+    value > 0 && value < 0.00005 ? { maximumSignificantDigits: 2 } : { maximumFractionDigits: 4 },
   );
 }
 
@@ -284,15 +284,23 @@ function receivedOf(status: StatusResponse | undefined) {
   return result.success ? result.output : undefined;
 }
 
+let clock = Date.now();
+
+function tick(onChange: () => void) {
+  clock = Date.now();
+  const timer = setInterval(() => {
+    clock = Date.now();
+    onChange();
+  }, 30_000);
+  return () => clearInterval(timer);
+}
+
+function idle() {
+  return noop;
+}
+
 function useNow(active: boolean) {
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    if (!active) return;
-    setNow(Date.now()); // eslint-disable-line @eslint-react/set-state-in-effect
-    const timer = setInterval(() => setNow(Date.now()), 30_000);
-    return () => clearInterval(timer);
-  }, [active]);
-  return now;
+  return useSyncExternalStore(active ? tick : idle, () => clock);
 }
 
 export type Bridge = {

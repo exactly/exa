@@ -93,11 +93,12 @@ beforeEach(() => {
   vi.doMock("drizzle-orm/node-postgres", () => ({ drizzle: mocks.drizzle }));
   vi.doMock("ioredis", () => ({
     Redis: class {
+      quit = mocks.quit;
+
       constructor(
         readonly redisUrl: string,
         readonly options: { maxRetriesPerRequest: null },
       ) {}
-      quit = mocks.quit;
     },
   }));
   vi.doMock("../../supervise", async (importOriginal) => ({

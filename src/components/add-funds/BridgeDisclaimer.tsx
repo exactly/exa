@@ -45,7 +45,7 @@ export default function BridgeDisclaimer({ brief }: { brief?: boolean }) {
                   cursor="pointer"
                   onPress={() => {
                     openBrowser(
-                      `https://help.exactly.app/${language.split("-")[0] ?? "en"}/articles/13862897-bridge-terms-and-conditions`,
+                      `https://help.exactly.app/${language.split("-", 1)[0] ?? "en"}/articles/13862897-bridge-terms-and-conditions`,
                     ).catch(reportError);
                   }}
                 />

@@ -26,7 +26,7 @@ export default class ServiceError extends Error {
         else if (!cause.includes("<") && cause.length <= 200) detail = cause;
       }
     }
-    super(detail || `${status}`, { cause }); // eslint-disable-line @typescript-eslint/prefer-nullish-coalescing -- empty string must fall back to status
+    super(detail || String(status), { cause }); // eslint-disable-line @typescript-eslint/prefer-nullish-coalescing -- empty string must fall back to status
     this.name = `${service}${type && type !== "Error" ? type.replaceAll(/\s/g, "").replace(/Error$/, "") : status}`;
   }
 }

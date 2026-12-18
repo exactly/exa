@@ -282,10 +282,11 @@ describe("statement rendering", () => {
   });
 });
 
-function collectText(node: ReactNode): string {
+function collectText(value: ReactNode): string {
+  let node = value;
+  while (isValidElement<{ children: ReactNode }>(node)) node = node.props.children;
   if (node == null || typeof node === "boolean") return "";
   if (typeof node === "string" || typeof node === "number") return String(node);
   if (Array.isArray(node)) return node.map((element) => collectText(element as ReactNode)).join("");
-  if (isValidElement<{ children: ReactNode }>(node)) return collectText(node.props.children);
   return "";
 }

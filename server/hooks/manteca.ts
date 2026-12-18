@@ -412,7 +412,7 @@ export default function hook({
               payload.event === "SYNTHETIC_STATUS_UPDATE" ||
               payload.event === "ORDER_STATUS_UPDATE"
             ? {
-                kind: payload.event.split("_")[0]?.toLowerCase(),
+                kind: payload.event.split("_", 1)[0]?.toLowerCase(),
                 reference: payload.data.externalId,
                 status: payload.data.status?.toLowerCase(),
               }
@@ -690,7 +690,7 @@ export default function hook({
         if (
           details.status === "CANCELLED" &&
           !recipient?.refundedByRecipient &&
-          !steps.some(({ stageType, internalRefund }) => stageType === "REFUND" && internalRefund === false)
+          steps.every(({ stageType, internalRefund }) => !(stageType === "REFUND" && internalRefund === false))
         ) {
           trackPayment(checks.get(c), details.externalId, (userId, properties) =>
             segment.track({
@@ -1021,8 +1021,7 @@ export default function hook({
               },
             },
           });
-        }
-        if (payload.data.status === "EXECUTED") {
+        } else if (payload.data.status === "EXECUTED") {
           if (saved === "stored" && !body.hash) {
             captureException(new Error("pay refund hash missing"), {
               level: "warning",
@@ -1249,7 +1248,7 @@ export default function hook({
               payload.data.externalId?.startsWith(sweep.retry) ||
               (payload.data.externalId === undefined
                 ? payload.data.destination !== account
-                : !Object.values(sweep).some((prefix) => payload.data.externalId?.startsWith(prefix)))
+                : Object.values(sweep).every((prefix) => !payload.data.externalId?.startsWith(prefix)))
             ) {
               captureEvent({
                 message: "MantecaWithdrawCancelled",

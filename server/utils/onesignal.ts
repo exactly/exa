@@ -1,4 +1,4 @@
-import { createConfiguration, DefaultApi, Notification } from "@onesignal/node-onesignal";
+import { createConfiguration, DefaultApi, LanguageStringMap, Notification } from "@onesignal/node-onesignal";
 import { randomUUID } from "node:crypto";
 import { v5 } from "uuid";
 
@@ -16,8 +16,8 @@ export default function onesignal(key: string) {
     topic,
     ttl,
   }: {
-    contents: NonNullable<Notification["contents"]>;
-    headings: NonNullable<Notification["headings"]>;
+    contents: Text;
+    headings: Text;
     idempotencyKey: string;
     topic?: string;
     ttl?: number;
@@ -28,8 +28,8 @@ export default function onesignal(key: string) {
     notification.app_id = appId;
     notification.target_channel = "push";
     notification.include_aliases = { external_id: [userId] };
-    notification.headings = headings;
-    notification.contents = contents;
+    notification.headings = Object.assign(new LanguageStringMap(), headings);
+    notification.contents = Object.assign(new LanguageStringMap(), contents);
     notification.idempotency_key = idempotencyKey;
     if (ttl !== undefined) notification.ttl = ttl;
     if (topic === undefined) {
@@ -41,3 +41,5 @@ export default function onesignal(key: string) {
     return api.createNotification(notification);
   }
 }
+
+type Text = { [K in keyof LanguageStringMap]: LanguageStringMap[K] };

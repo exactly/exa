@@ -60,7 +60,7 @@ export default function PaymentScheduleSheet({
 
               {installments && maturity && market && symbol ? (
                 <YStack gap="s5">
-                  {Array.from({ length: installments }).map((_, index) => {
+                  {Array.from({ length: installments }, (_, index) => {
                     const due = Number(maturity) + index * MATURITY_INTERVAL;
                     return (
                       <XStack key={due} gap="s2" alignItems="center" justifyContent="space-between">

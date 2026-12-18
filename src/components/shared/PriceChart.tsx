@@ -1,4 +1,5 @@
-import React, { memo, useMemo, useState } from "react";
+import type React from "react";
+import { memo, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Platform } from "react-native";
 import { Stop } from "react-native-svg";
@@ -327,7 +328,9 @@ export function Trend({ chainId, address, symbol }: { address: string; chainId: 
   );
 }
 
-const Plot = memo(function Plot({
+const Plot = memo(Chart);
+
+function Chart({
   points,
   width,
   color,
@@ -381,7 +384,7 @@ const Plot = memo(function Plot({
       </LineChart>
     </LineChart.Provider>
   );
-});
+}
 
 function Change({ from, to, label }: { from: number; label: string; to: number }) {
   const {

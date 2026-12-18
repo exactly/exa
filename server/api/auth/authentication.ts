@@ -523,7 +523,7 @@ Submit the signed SIWE message to prove ownership of an Ethereum address. The se
                 ...result,
                 expires: result.auth,
                 intercomToken,
-                ...(headers?.["client-platform"] === "ios" ? await walletExtension.create(id) : {}),
+                ...(headers?.["client-platform"] === "ios" && (await walletExtension.create(id))),
               } satisfies InferOutput<typeof LegacyAuthentication>,
               200,
             );
@@ -637,7 +637,7 @@ Submit the signed SIWE message to prove ownership of an Ethereum address. The se
             auth: expires.getTime(),
             expires: expires.getTime(),
             intercomToken,
-            ...(headers?.["client-platform"] === "ios" ? await walletExtension.create(credential.id) : {}),
+            ...(headers?.["client-platform"] === "ios" && (await walletExtension.create(credential.id))),
           } satisfies InferOutput<typeof LegacyAuthentication>,
           200,
         );

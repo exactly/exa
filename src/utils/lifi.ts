@@ -1,24 +1,23 @@
 import { AppState } from "react-native";
 
 import {
+  ChainId,
   ChainType,
-  config,
-  createConfig as createLifiConfig,
-  EVM,
+  createClient,
   getChains,
   getQuote,
   getStatus,
   getToken,
   getTokens,
   getTools,
-  type ChainId,
   type Estimate,
   type ExtendedChain,
+  type SDKClient,
   type Token,
   type TokenAmount,
 } from "@lifi/sdk";
 import { base58, bech32, bech32m, createBase58check } from "@scure/base";
-import { queryOptions, skipToken, experimental_streamedQuery as streamedQuery } from "@tanstack/react-query";
+import { noop, queryOptions, skipToken, experimental_streamedQuery as streamedQuery } from "@tanstack/react-query";
 import {
   array,
   assert,
@@ -89,9 +88,7 @@ export const lifiChainsOptions = queryOptions({
   gcTime: Infinity,
   enabled: !!lifiURL,
   queryFn: async () => {
-    if (!lifiURL) return [];
-    ensureConfig();
-    return getChains({ chainTypes });
+    return lifiURL ? getChains(lifi(), { chainTypes }) : [];
   },
 });
 
@@ -101,8 +98,7 @@ export const reachOptions = queryOptions({
   gcTime: Infinity,
   queryFn: async () => {
     if (!lifiURL) return { [chain.id]: [chain.id] };
-    ensureConfig();
-    const { bridges } = await getTools();
+    const { bridges } = await getTools(lifi());
     const reach = new Map<number, Set<number>>([[chain.id, new Set([chain.id])]]);
     for (const { supportedChains } of bridges) {
       for (const { fromChainId, toChainId } of supportedChains) {
@@ -134,13 +130,12 @@ export const lifiTokensOptions = queryOptions({
       });
       return marketTokens(markets);
     }
-    ensureConfig();
-    const { tokens } = await getTokens({ chainTypes, orderBy: "volumeUSD24H" });
+    const { tokens } = await getTokens(lifi(), { chainTypes, orderBy: "volumeUSD24H" });
     const allTokens = Object.values(tokens)
       .flat()
       .filter((token) => token.verificationStatus !== "flagged")
       .sort((a, b) => Number(b.address === exaAddress) - Number(a.address === exaAddress));
-    if (!allTokens.some((token) => token.chainId === (chain.id as typeof token.chainId))) {
+    if (allTokens.every((token) => (token.chainId as number) !== chain.id)) {
       throw new Error("missing destination tokens");
     }
     return allTokens;
@@ -153,7 +148,6 @@ export function statsOptions(chainId: number, address: string) {
     staleTime: priceAge,
     meta: { reportOnce: true },
     queryFn: async () => {
-      ensureConfig();
       return parse(
         object({
           priceUSD: nullish(string()),
@@ -161,7 +155,8 @@ export function statsOptions(chainId: number, address: string) {
           volumeUSD24H: nullish(number()),
           fdvUSD: nullish(number()),
         }),
-        lifiURL ? await getToken(chainId as ChainId, address) : {},
+        // eslint-disable-next-line @typescript-eslint/no-unsafe-enum-assignment -- e2e chain is outside the enum
+        lifiURL ? await getToken(lifi(), chainId, address) : {},
       );
     },
   });
@@ -209,15 +204,14 @@ export function balancesOptions(account: Address | undefined) {
     gcTime: isServer ? Infinity : 60_000,
     enabled: !!account && !!lifiURL,
     meta: { events: ["activity", "card"] },
-    queryFn: streamedQuery({
+    queryFn: streamedQuery<Record<number, HeldToken[]>, Record<number, HeldToken[]>>({
       refetchMode: "append",
-      initialValue: {} as Record<number, HeldToken[]>,
-      reducer: (balances, chunk: Record<number, HeldToken[]>) =>
+      initialValue: {},
+      reducer: (balances, chunk) =>
         Object.fromEntries(Object.entries({ ...balances, ...chunk }).filter(([, tokens]) => tokens.length > 0)),
       async *streamFn({ queryKey, signal }) {
         if (!account) return;
-        ensureConfig();
-        const [chains, lifiTokens] = await Promise.all([config.getChains(), queryClient.fetchQuery(lifiTokensOptions)]);
+        const [chains, lifiTokens] = await Promise.all([lifiChains(), queryClient.query(lifiTokensOptions)]);
         const known =
           knownTokens.get(lifiTokens) ??
           new Map(lifiTokens.map((token) => [`${token.chainId}:${token.address.toLowerCase()}`, token]));
@@ -241,7 +235,7 @@ export function balancesOptions(account: Address | undefined) {
           if (!fresh) {
             repricing.push(
               Promise.all(
-                held.map((token) => queryClient.prefetchQuery(statsOptions(token.chainId, token.address))),
+                held.map((token) => queryClient.query(statsOptions(token.chainId, token.address)).catch(noop)),
               ).then(() => {
                 const repriced = held.map((token) => ({
                   ...token,
@@ -280,13 +274,7 @@ export function statusOptions(
     queryKey: ["lifi", "status", txHash, toChain, bridge, fromChain],
     retry: false,
     meta: { warnError: () => true },
-    queryFn:
-      txHash && trackable
-        ? () => {
-            ensureConfig();
-            return getStatus({ txHash, fromChain, toChain, bridge });
-          }
-        : skipToken,
+    queryFn: txHash && trackable ? () => getStatus(lifi(), { txHash, fromChain, toChain, bridge }) : skipToken,
     refetchInterval: ({ state }) =>
       state.data?.status === "DONE" || state.data?.status === "FAILED"
         ? false
@@ -304,28 +292,42 @@ export function chainTypeOf(receiver: string) {
   return chainTypes.find((type) => safeParse(receiverSchema(type), receiver).success);
 }
 
-let configured = false;
-function ensureConfig() {
-  if (configured || !lifiURL) return;
-  createLifiConfig({
+let lifiClient: SDKClient | undefined;
+let loading: Promise<void> | undefined;
+function lifi() {
+  if (lifiClient) return lifiClient;
+  const created = createClient({
     integrator: "exa_app",
     apiUrl: lifiURL,
     apiKey: "4bdb54aa-4f28-4c61-992a-a2fdc87b0a0b.251e33ad-ef5e-40cb-9b0f-52d634b99e8f",
     preloadChains: false,
-    providers: [EVM({ getWalletClient: () => Promise.resolve(publicClient) })],
     rpcUrls: Object.fromEntries(Object.entries(alchemyURLs).map(([id, url]) => [id, [url]])),
   });
-  config.loading = getChains({ chainTypes })
+  if (!lifiURL) return created;
+  lifiClient = created;
+  loading = getChains(created, { chainTypes })
     .then((availableChains) => {
-      config.setChains(availableChains);
+      created.setChains(availableChains);
       queryClient.setQueryData(lifiChainsOptions.queryKey, availableChains);
     })
     .catch((error: unknown) => {
-      configured = false;
+      lifiClient = undefined;
       reportError(error);
     });
-  configured = true;
-  queryClient.prefetchQuery(lifiTokensOptions).catch(reportError);
+  queryClient.query(lifiTokensOptions).catch(noop);
+  return created;
+}
+
+async function lifiChains() {
+  const current = lifi();
+  await loading;
+  return current.getChains();
+}
+
+async function lifiRpcUrls() {
+  const current = lifi();
+  await loading;
+  return current.getRpcUrls();
 }
 
 export async function getRoute(
@@ -337,7 +339,6 @@ export async function getRoute(
   receiver: Hex,
   denyExchanges?: Record<string, boolean>,
 ) {
-  ensureConfig();
   if (!lifiURL) {
     const fromAmount = await publicClient.readContract({
       abi: mockSwapperAbi,
@@ -358,8 +359,9 @@ export async function getRoute(
       ),
     };
   }
-  config.set({ integrator: "exa_app", userId: account });
-  const { estimate, transactionRequest, tool } = await getQuote({
+  const current = lifi();
+  current.config.userId = account;
+  const { estimate, transactionRequest, tool } = await getQuote(current, {
     fee: 0.0025,
     slippage: 0.015,
     integrator: "exa_app",
@@ -400,7 +402,7 @@ export function marketTokens(
   return markets.flatMap(({ asset, decimals, market, symbol, usdPrice }): Token[] => {
     const token = {
       address: asset,
-      chainId: chain.id as ChainId,
+      chainId: chain.id as ChainId, // eslint-disable-line @typescript-eslint/no-unsafe-enum-assignment -- local chains are not lifi chains
       decimals,
       name: symbol,
       priceUSD: formatUnits(usdPrice, 18),
@@ -420,7 +422,7 @@ export function allowTokens(
   if (!lifiURL) return [];
   const allowed = swappable(allowlist, markets);
   return tokens
-    .filter((token) => token.chainId === (chain.id as Token["chainId"]) && allowed.has(token.address.toLowerCase()))
+    .filter((token) => (token.chainId as number) === chain.id && allowed.has(token.address.toLowerCase()))
     .sort((a, b) => Number(b.address === exaAddress) - Number(a.address === exaAddress));
 }
 
@@ -542,7 +544,6 @@ export async function getRouteFrom({
   toChainId?: number;
   toTokenAddress: string;
 }): Promise<RouteFrom> {
-  ensureConfig();
   if (!lifiURL) {
     const from = getAddress(fromTokenAddress);
     const to = getAddress(toTokenAddress);
@@ -574,7 +575,8 @@ export async function getRouteFrom({
       },
     };
   }
-  config.set({ integrator: "exa_app", userId: fromAddress });
+  const current = lifi();
+  current.config.userId = fromAddress;
   const request = {
     fee: 0.0025,
     slippage: bridgeSlippage,
@@ -594,12 +596,12 @@ export async function getRouteFrom({
         .map(([key]) => key),
   };
   const denied = [...denyBridges];
-  let quote = await getQuote(denied.length > 0 ? { ...request, denyBridges: denied } : request);
+  let quote = await getQuote(current, denied.length > 0 ? { ...request, denyBridges: denied } : request);
   for (let attempt = 0; nativeless && BigInt(quote.transactionRequest?.value ?? 0) > 0n; attempt++) {
     const bridge = quote.includedSteps.find(({ type }) => type === "cross")?.tool;
     if (attempt >= 3 || !bridge || denied.includes(bridge)) throw new Error(nativeFeeRoute);
     denied.push(bridge);
-    quote = await getQuote({ ...request, denyBridges: denied });
+    quote = await getQuote(current, { ...request, denyBridges: denied });
   }
   const { estimate, transactionRequest, tool } = quote;
   assert(QuoteEstimate, estimate);
@@ -662,8 +664,7 @@ export function tokenAmountsToBalances(tokenAmounts: TokenAmount[]): TokenBalanc
       return { token, balance, usdValue };
     })
     .sort((a, b) => {
-      if (b.usdValue !== a.usdValue) return b.usdValue - a.usdValue;
-      return a.token.symbol.localeCompare(b.token.symbol);
+      return b.usdValue === a.usdValue ? a.token.symbol.localeCompare(b.token.symbol) : b.usdValue - a.usdValue;
     });
 }
 
@@ -713,8 +714,7 @@ export function getBridgeSources(
     .sort((a, b) => {
       const bValue = usdByChain[b.id] ?? 0;
       const aValue = usdByChain[a.id] ?? 0;
-      if (bValue !== aValue) return bValue - aValue;
-      return a.name.localeCompare(b.name);
+      return bValue === aValue ? a.name.localeCompare(b.name) : bValue - aValue;
     });
 
   const defaultChainId = chains[0]?.id;
@@ -757,6 +757,7 @@ async function* getWalletBalances(account: Address, lifiTokens: Token[], chains:
             ]);
             if (first === unsupportedMethod) unsupported.add(id);
             else if (first && typeof native === "string") {
+              type Holding = { address: string; amount: bigint };
               const held: Holding[] = [];
               const balance = BigInt(native);
               if (balance > 0n) held.push({ address: zeroAddress, amount: balance });
@@ -788,7 +789,7 @@ async function* getWalletBalances(account: Address, lifiTokens: Token[], chains:
           }
         }
         const listed = tokensByChain[id] ?? [];
-        const rpcUrls = url ? [url] : await config.getRPCUrls().then((urls) => urls[id as ChainId] ?? []);
+        const rpcUrls = url ? [url] : await lifiRpcUrls().then((urls) => (isChainId(id) ? (urls[id] ?? []) : []));
         const client = createPublicClient({
           transport: fallback(
             rpcUrls.map((rpcUrl) => http(rpcUrl, { timeout: 0, fetchOptions: { signal }, fetchFn: adaptiveFetch })),
@@ -932,8 +933,6 @@ const knownTokens = new WeakMap<Token[], Map<string, Token>>();
 const weekdays = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", weekday: "short" });
 const hours = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour: "numeric", hourCycle: "h23" });
 
-type Holding = { address: string; amount: bigint };
-
 export const tokenCorrelation = {
   ETH: "ETH",
   WETH: "ETH",
@@ -1020,7 +1019,7 @@ function legacy(input: string, ...versions: number[]) {
 }
 
 function witness(coder: typeof bech32, input: string, valid: (version: number, size: number) => boolean) {
-  const parsed = coder.decodeUnsafe(input as `${string}1${string}`);
+  const parsed = coder.decodeUnsafe(input);
   if (parsed?.prefix !== "bc") return false;
   const [version, ...program] = parsed.words;
   const bytes = coder.fromWordsUnsafe(program);
@@ -1049,3 +1048,11 @@ const QuoteTransaction = object({
   data: Hex,
   value: pipe(string(), transform(BigInt as (input: string) => bigint)),
 });
+
+function isChainId(id: number): id is ChainId {
+  return id in ChainId;
+}
+
+export function isChainType(value: string): value is ChainType {
+  return (Object.values(ChainType) as string[]).includes(value);
+}

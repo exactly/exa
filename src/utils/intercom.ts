@@ -57,7 +57,7 @@ export const { login, loginUnidentified, logout, newMessage, present, presentArt
             return Promise.resolve(true);
           },
           presentCollection: async (collectionId: string) => {
-            const base = (i18n.resolvedLanguage ?? i18n.language).split("-")[0] ?? "en";
+            const base = (i18n.resolvedLanguage ?? i18n.language).split("-", 1)[0] ?? "en";
             const language = base === "pt" ? "pt-BR" : base;
             await openBrowser(`https://intercom.help/exa-app/${language}/collections/${collectionId}`);
             return true;

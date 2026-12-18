@@ -2,7 +2,7 @@ import React, { use, useCallback, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { FadeIn, FadeOut, LinearTransition } from "react-native-reanimated";
 
-import { useFocusEffect, useRouter } from "expo-router";
+import { useFocusEffect, useIsFocused, useRouter } from "expo-router";
 
 import { toast } from "@tamagui/toast";
 import { ScrollView, YStack } from "tamagui";
@@ -96,14 +96,10 @@ export default function Home() {
   const pendingModeRef = useRef(0);
   const pendingSheetOpenRef = useRef(false);
 
-  const [focused, setFocused] = useState(false);
+  const focused = useIsFocused();
   useFocusEffect(
     useCallback(() => {
-      setFocused(true);
       check().catch(reportError);
-      return () => {
-        setFocused(false);
-      };
     }, []),
   );
 
@@ -161,8 +157,8 @@ export default function Home() {
   } = useCardLimit(card);
   const { max: maxInstallments, last: lastInstallments } = useCardInstallments();
   const { data: promoSeen } = useQuery<boolean>({ queryKey: ["settings", "promo-seen", PROMO.id] });
-  const { data: country } = useQuery<string>({ queryKey: ["user", "country"] });
-  const stocksAvailable = !restrictedCountries.has(country ?? "");
+  const { data: country = "" } = useQuery<string>({ queryKey: ["user", "country"] });
+  const stocksAvailable = !restrictedCountries.has(country);
   const promoSheetOpen = isPromoActive() && !promoSeen && !!card && card.status !== "FROZEN" && focused;
   const [abroad] =
     activity?.flatMap((item) =>
@@ -460,10 +456,12 @@ export default function Home() {
               queryClient.setQueryData(["manual-repayment-acknowledged"], true);
               if (card?.mode !== Math.min(pendingModeRef.current, maxInstallments)) changeMode(pendingModeRef.current);
               setManualRepaymentSheetOpen(false);
-              if (pendingSheetOpenRef.current) {
-                pendingSheetOpenRef.current = false;
-                setInstallmentsSheetOpen(true);
+              if (!pendingSheetOpenRef.current) {
+                return;
               }
+
+              pendingSheetOpenRef.current = false;
+              setInstallmentsSheetOpen(true);
             }}
             penaltyRate={markets?.find(({ market }) => market === marketUSDCAddress)?.penaltyRate}
           />
@@ -486,7 +484,7 @@ export default function Home() {
             }}
           />
         </ScrollView>
-        <TimeToFullDisplay record={!!markets && !!activity} />
+        <TimeToFullDisplay ready={!!markets && !!activity} />
       </View>
     </SafeView>
   );

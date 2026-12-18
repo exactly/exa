@@ -355,7 +355,9 @@ export default function hook({
                   logs: receipt.logs,
                 }).filter(({ address }) => isAddressEqual(address, entryPoint06Address));
                 for (const [index, { args, logIndex }] of operations.entries()) {
-                  if (!settled.some((p) => p.transaction?.hash === hash && isAddressEqual(p.args.owner, args.sender))) {
+                  if (
+                    settled.every((p) => !(p.transaction?.hash === hash && isAddressEqual(p.args.owner, args.sender)))
+                  ) {
                     continue;
                   }
                   const sender = v.parse(Address, args.sender);
@@ -793,7 +795,7 @@ export default function hook({
               (error: unknown) => captureException(error, { level: "error", contexts: { offramp: { id: own, hash } } }),
             );
         }
-        return startSpan({ name: "exa.execute", op: "exa.execute", forceTransaction: true }, (parent) =>
+        return startSpan({ name: "exa.execute", op: "exa.execute" }, (parent) =>
           startSpan(
             {
               name: "execute proposal",
@@ -861,7 +863,7 @@ export default function hook({
                           }),
                       ),
                     );
-                    if (!managers.some((installed) => installed !== undefined && isAddressEqual(installed, manager)))
+                    if (managers.every((installed) => installed === undefined || !isAddressEqual(installed, manager)))
                       return "unmanaged";
                   }
                   const next = await publicClient.readContract({
@@ -880,7 +882,8 @@ export default function hook({
                       abi: exaPreviewerAbi,
                       args: [account],
                     });
-                    for (const idle of pending.filter((queued) => queued.nonce < nonce)) {
+                    for (const idle of pending) {
+                      if (idle.nonce >= nonce) continue;
                       await scheduleProposal(
                         v.parse(Proposal, {
                           ...idle.proposal,
@@ -927,17 +930,15 @@ export default function hook({
                   if (synthetic === "unavailable") return synthetic;
                   const sold = synthetic && offrampAmount(synthetic);
                   const expiry = synthetic && offrampExpiry(synthetic);
-                  if (
-                    !(
-                      synthetic?.userExternalId?.toLowerCase() === account.slice(2).toLowerCase() &&
-                      synthetic.externalId === deposit.synthetic &&
-                      synthetic.status === "ACTIVE" &&
-                      !!sold &&
-                      parseUnits(sold, 6) === amount &&
-                      !!expiry &&
-                      Date.now() + 30_000 < new Date(expiry).getTime()
-                    )
-                  )
+                  if (!(
+                    synthetic?.userExternalId?.toLowerCase() === account.slice(2).toLowerCase() &&
+                    synthetic.externalId === deposit.synthetic &&
+                    synthetic.status === "ACTIVE" &&
+                    !!sold &&
+                    parseUnits(sold, 6) === amount &&
+                    !!expiry &&
+                    Date.now() + 30_000 < new Date(expiry).getTime()
+                  ))
                     return "expired";
                   const claimed = await database
                     .update(transactions)
@@ -1229,14 +1230,16 @@ export default function hook({
   }
 
   function scheduleWithdraw(message: string) {
-    const withdraw = v.parse(Withdraw, deserialize(message));
-    const { id, account, market, receiver, amount, unlock, retryCount, sentryTrace, sentryBaggage } = withdraw;
+    const { id, account, market, receiver, amount, unlock, retryCount, sentryTrace, sentryBaggage } = v.parse(
+      Withdraw,
+      deserialize(message),
+    );
     const bodySize = Buffer.byteLength(message);
 
     const processWithdraw = () =>
       withScope((scope) => {
         scope.setUser({ id: account });
-        return startSpan({ name: "exa.withdraw", op: "exa.withdraw", forceTransaction: true }, (parent) =>
+        return startSpan({ name: "exa.withdraw", op: "exa.withdraw" }, (parent) =>
           startSpan(
             {
               name: "process withdraw",
@@ -1492,7 +1495,7 @@ async function initializeAlchemy(alchemy: ReturnType<typeof createAlchemy>, sign
   const subscribed = (webhookUrl: string) => subscriptions.some(({ search }) => webhookUrl.endsWith(search));
   const created = await Promise.allSettled(
     subscriptions
-      .filter(({ search }) => !hooks.some(({ webhook_url }) => webhook_url.endsWith(search)))
+      .filter(({ search }) => hooks.every(({ webhook_url }) => !webhook_url.endsWith(search)))
       .map(async ({ query, search }) => {
         const webhook = await alchemy.createWebhook({
           name: blockName,
@@ -1523,7 +1526,7 @@ async function initializeAlchemy(alchemy: ReturnType<typeof createAlchemy>, sign
   const stale = hooks.filter(
     ({ webhook_url: current }, index) =>
       !subscribed(current) ||
-      hooks.findIndex(({ webhook_url }) => webhook_url.split("?")[1] === current.split("?")[1]) !== index,
+      hooks.findIndex(({ webhook_url }) => webhook_url.split("?", 2)[1] === current.split("?", 2)[1]) !== index,
   );
   const results = await Promise.allSettled(stale.map(({ id }) => alchemy.deleteWebhook(id)));
   const failure = results.find((result): result is PromiseRejectedResult => result.status === "rejected");

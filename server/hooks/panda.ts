@@ -176,8 +176,8 @@ export default function hook({
       getActiveSpan()?.setAttributes({ "panda.event": payload.id, "panda.transaction": payload.body.id });
       setTag("panda.resource", payload.resource);
       setTag("panda.action", payload.action);
-      const jsonBody = await c.req.json(); // eslint-disable-line @typescript-eslint/no-unsafe-assignment
-      setContext("panda", jsonBody); // eslint-disable-line @typescript-eslint/no-unsafe-argument
+      const jsonBody = await c.req.json<Record<string, unknown>>();
+      setContext("panda", jsonBody);
       getActiveSpan()?.setAttribute(SENTRY_OP, `panda.${payload.resource}.${payload.action}`);
 
       if (payload.resource !== "transaction") {
@@ -213,7 +213,7 @@ export default function hook({
             if (
               applicationStatus &&
               !(error instanceof v.ValiError) &&
-              !(error instanceof ServiceError && error.status < 500 && ![408, 429].includes(error.status))
+              (!(error instanceof ServiceError && error.status < 500) || [408, 429].includes(error.status))
             ) {
               return c.json({ code: "unexpected error" }, 569 as UnofficialStatusCode);
             }
@@ -535,11 +535,7 @@ export default function hook({
                       }
                     // falls through
                     case "InsufficientAccountLiquidity":
-                      throw new PandaError(
-                        "InsufficientAccountLiquidity",
-                        557 as UnofficialStatusCode,
-                        "INSUFFICIENT_FUNDS",
-                      );
+                      throw new PandaError("InsufficientAccountLiquidity", 557, "INSUFFICIENT_FUNDS");
                     case "InsufficientLiquidity":
                       if (
                         await startSpan({ name: "query collateral", op: "exa.collateral" }, async () => {
@@ -564,7 +560,9 @@ export default function hook({
                           ]);
                           return pending.some(
                             ({ proposal: { market, proposalType } }) =>
-                              ![ProposalType.BorrowAtMaturity, ProposalType.RollDebt].includes(proposalType) &&
+                              !new Set<number>([ProposalType.BorrowAtMaturity, ProposalType.RollDebt]).has(
+                                proposalType,
+                              ) &&
                               (marketMap &
                                 (1n << BigInt(markets.findIndex((listed) => isAddressEqual(listed, market))))) ===
                                 0n,
@@ -576,20 +574,16 @@ export default function hook({
                       ) {
                         break;
                       }
-                      throw new PandaError(
-                        "InsufficientAccountLiquidity",
-                        557 as UnofficialStatusCode,
-                        "INSUFFICIENT_FUNDS",
-                      );
+                      throw new PandaError("InsufficientAccountLiquidity", 557, "INSUFFICIENT_FUNDS");
                     case "Replay":
-                      throw new PandaError("Replay", 558 as UnofficialStatusCode);
+                      throw new PandaError("Replay", 558);
                   }
                 }
                 captureException(contractError, {
                   contexts: { tx: { call, trace } },
                   fingerprint: revertFingerprint(contractError),
                 });
-                throw new PandaError("tx reverted", 550 as UnofficialStatusCode);
+                throw new PandaError("tx reverted", 550);
               }
               if (
                 usdcTransfersToCollectors(trace).reduce(
@@ -604,13 +598,13 @@ export default function hook({
                   fingerprint: ["{{ default }}", "bad collection"],
                   contexts: { tx: { call, trace } },
                 });
-                throw new PandaError("bad collection", 551 as UnofficialStatusCode);
+                throw new PandaError("bad collection", 551);
               }
               return await authorize();
             } catch (error: unknown) {
               if (error instanceof PandaError) throw error;
               captureException(error, { contexts: { tx: { call } } });
-              throw new PandaError("unexpected error", 569 as UnofficialStatusCode);
+              throw new PandaError("unexpected error", 569);
             }
           } catch (error: unknown) {
             release();
@@ -761,7 +755,8 @@ export default function hook({
             });
             const mutex = getMutex(account);
             if (payload.action === "created") await declineMutex(mutex, payload.body.id);
-            if (payload.action === "updated") await declineMutex(mutex, payload.body.id, (incremental) => incremental);
+            else if (payload.action === "updated")
+              await declineMutex(mutex, payload.body.id, (incremental) => incremental);
             setContext("mutex", { locked: mutex?.isLocked() });
 
             const provider = payload.body.spend.declinedReason === "" ? undefined : payload.body.spend.declinedReason;
@@ -1583,7 +1578,7 @@ async function prepareCollection(
       return { functionName: "collectDebit", args: [amount, BigInt(timestamp), signature] } as const;
     }
     const now = Math.floor(Date.now() / 1000);
-    const firstMaturity = earliest(authorized) > now ? earliest(authorized) : earliest(now);
+    const firstMaturity = earliest(earliest(authorized) > now ? authorized : now);
     if (card.mode === 1 || usdAmount < card.mode || payload.action === "requested") {
       return {
         functionName: "collectCredit",

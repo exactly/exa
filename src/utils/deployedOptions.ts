@@ -14,9 +14,9 @@ export default function deployedOptions(address: Address | undefined, chainId: n
   return queryOptions({
     queryKey: ["deployed", address, chainId],
     queryFn:
-      address !== undefined && chainId !== undefined
-        ? async () => !!(await getBytecode(exaConfig, { address, chainId }))
-        : skipToken,
+      address === undefined || chainId === undefined
+        ? skipToken
+        : async () => !!(await getBytecode(exaConfig, { address, chainId })),
     staleTime: (query) => (query.state.data ? Infinity : 0),
     gcTime: Infinity,
   });

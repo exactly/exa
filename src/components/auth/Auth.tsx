@@ -63,7 +63,11 @@ export default function Auth() {
   );
   const currentItem = pages[activeIndex] ?? pages[0];
   const layout = `${width}:${fontScale}:${i18n.language}:${pages[0].title}`;
-  const [title, setTitle] = useState({ heights: {} as Record<string, number>, layout, size: 30 });
+  const [title, setTitle] = useState<{ heights: Record<string, number>; layout: string; size: number }>({
+    heights: {},
+    layout,
+    size: 30,
+  });
   if (title.layout !== layout) setTitle({ heights: {}, layout, size: 30 });
   const [subtitles, setSubtitles] = useState<Record<string, number>>({});
   const [stage, setStage] = useState<number>();
@@ -77,14 +81,14 @@ export default function Auth() {
 
   const startProgressAnimation = useCallback(() => {
     cancelAnimation(progress);
-    progress.value = 0;
-    if (playingRef.current) progress.value = withTiming(1, { duration: 5000, easing: Easing.linear });
+    progress.set(0);
+    if (playingRef.current) progress.set(withTiming(1, { duration: 5000, easing: Easing.linear }));
   }, [progress]);
 
   const handleSnapToItem = useCallback(
     (index: number) => {
       setActiveIndex(index);
-      isScrolling.value = false;
+      isScrolling.set(false);
       startProgressAnimation();
     },
     [isScrolling, startProgressAnimation],
@@ -92,19 +96,21 @@ export default function Auth() {
 
   const handleProgressChange = useCallback(
     (absoluteProgress: number) => {
-      const previousOffset = scrollOffset.value;
+      const previousOffset = scrollOffset.get();
       const delta = Math.abs(absoluteProgress - previousOffset);
-      scrollOffset.value = absoluteProgress;
+      scrollOffset.set(absoluteProgress);
 
       const nearestIndex = Math.round(absoluteProgress);
       const distanceFromRest = Math.abs(absoluteProgress - nearestIndex);
       const scrolling = distanceFromRest > 0.01 && delta > 0.001;
 
-      if (scrolling && !isScrolling.value) {
-        isScrolling.value = true;
-        cancelAnimation(progress);
-        progress.value = 0;
+      if (!scrolling || isScrolling.get()) {
+        return;
       }
+
+      isScrolling.set(true);
+      cancelAnimation(progress);
+      progress.set(0);
     },
     [scrollOffset, isScrolling, progress],
   );
@@ -327,7 +333,7 @@ export default function Auth() {
           />
         </>
       ) : null}
-      <TimeToFullDisplay record={stage !== undefined && measured} />
+      <TimeToFullDisplay ready={stage !== undefined && measured} />
     </SafeView>
   );
 }

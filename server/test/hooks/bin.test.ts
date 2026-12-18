@@ -59,8 +59,10 @@ beforeEach(() => {
   mocks.bridge.mockReset().mockReturnValue(bridge);
   mocks.closeSecrets.mockReset().mockResolvedValue();
   mocks.drizzle.mockReset().mockReturnValue(database);
+  const app = new Hono();
+  app.get("/", (c) => c.json({ status: "ok" }));
   mocks.hook.mockReset().mockReturnValue({
-    app: new Hono().get("/", (c) => c.json({ status: "ok" })),
+    app,
     close: vi.fn<() => Promise<void>>().mockResolvedValue(),
     ready: Promise.resolve(),
   });

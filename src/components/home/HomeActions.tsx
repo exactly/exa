@@ -77,7 +77,7 @@ export default function HomeActions({ deployed, funded }: { deployed: boolean; f
       if (proposalManager === null && isPending) return;
       const found = plugin ?? (await refetchPlugin());
       const proposals = await queryClient
-        .fetchQuery({
+        .query({
           ...readContractQueryOptions(exa, {
             chainId: chain.id,
             functionName: "proposals",

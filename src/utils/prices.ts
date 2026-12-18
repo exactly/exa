@@ -86,7 +86,7 @@ export function useHistory(
         body: JSON.stringify({
           ...(token.address === zeroAddress
             ? { symbol: token.symbol }
-            : { network: new URL(url).hostname.split(".")[0], address: token.address }),
+            : { network: new URL(url).hostname.split(".", 1)[0], address: token.address }),
           startTime: new Date((now - ranges[range]) * 1000).toISOString(),
           endTime: new Date(now * 1000).toISOString(),
           interval: range === "1D" ? "5m" : "1h",

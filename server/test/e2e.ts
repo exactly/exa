@@ -344,7 +344,8 @@ describe("e2e", () => {
         if (!response.ok) throw new ServiceError("Persona", response.status, await response.text());
         return response.json() as Promise<T>;
       }
-      const hostedFlow = new Hono()
+      const hostedFlow = new Hono();
+      hostedFlow
         .get("/widget", (c) => {
           const inquiry = [...inquiries.values()].find(({ id }) => id === c.req.query("inquiry-id"));
           return inquiry ? c.html(widget(inquiry.templateId)) : c.text("no inquiry", 404);
@@ -356,7 +357,8 @@ describe("e2e", () => {
           await deliver(inquiry, "completed");
           return c.json({ status: inquiry.status });
         });
-      const kyb = new Hono()
+      const kyb = new Hono();
+      kyb
         .get("/verify", (c) =>
           customers.get(c.req.query("reference-id") ?? "")?.status === "not_started"
             ? c.html(widget(BRIDGE_KYB_TEMPLATE))
@@ -416,9 +418,9 @@ describe("e2e", () => {
               Promise.allSettled(workers.map((worker) => worker.close())).then(() => bullmq.quit()),
               segment.close(),
               checks.close(),
-              Promise.resolve().then(() => unwatch?.()),
+              Promise.try(() => unwatch?.()),
               stop(),
-              Promise.resolve().then(unwatchOfframps),
+              Promise.try(unwatchOfframps),
               ...(https ? [new Promise((closed) => https.close(closed))] : []),
             ]).then(resolve, reject);
           };
@@ -469,7 +471,10 @@ describe("e2e", () => {
             headers.delete("content-length");
             headers.delete("set-cookie");
             for (const cookie of response.headers.getSetCookie()) {
-              headers.append("set-cookie", cookie.replace(/expires=[^;]+/i, `Expires=${expires.toUTCString()}`));
+              headers.append(
+                "set-cookie",
+                cookie.replace(/expires=[^;]+/i, () => `Expires=${expires.toUTCString()}`),
+              );
             }
             return Response.json(
               { ...json, auth: expires.getTime(), expires: expires.getTime() },
@@ -655,7 +660,7 @@ describe("e2e", () => {
                               relationships: { inquiryTemplate: { data: { id: string } } };
                             }[];
                           }>(`/inquiries?page[size]=1&filter[reference-id]=${id}`).then(
-                            ({ data: [inquiry] }) => inquiry && { ...inquiry, pandaId },
+                            ({ data }) => data[0] && { ...data[0], pandaId },
                           ),
                         ),
                       ),
@@ -686,11 +691,10 @@ describe("e2e", () => {
                     if (latest.attributes.status !== "completed") break;
                     await sandboxRequest(`/inquiries/${latest.id}/approve`, "POST");
                   }
-                  const {
-                    data: [approval],
-                  } = await sandboxRequest<{ data: { attributes: { payload: object } }[] }>(
+                  const { data: approvals } = await sandboxRequest<{ data: { attributes: { payload: object } }[] }>(
                     `/events?page[size]=1&filter[object-id]=${latest.id}&filter[name]=inquiry.approved`,
                   );
+                  const [approval] = approvals;
                   if (!approval) throw new Error("no approval event");
                   const { included } = await sandboxRequest<{ included: unknown[] }>(
                     `/inquiries/${latest.id}?include=sessions`,
@@ -744,12 +748,12 @@ describe("e2e", () => {
               fixed: link.fixed || (link.done && done),
               token: link.token + 1,
             });
-            return done
-              ? c.html(html`<meta http-equiv="refresh" content="0;url=${redirect}" />`)
-              : c.html(
-                  html`<meta name="viewport" content="width=device-width" />
+            return c.html(
+              done
+                ? html`<meta http-equiv="refresh" content="0;url=${redirect}" />`
+                : html`<meta name="viewport" content="width=device-width" />
                     <p>Progress saved</p>`,
-                );
+            );
           });
           app.post("/e2e/app", (c) => {
             generated = true;
@@ -914,7 +918,7 @@ vi.mock("../utils/panda", async (importOriginal: () => Promise<typeof panda>) =>
             : Promise.resolve(users.get(userId)),
         ),
       getWebhook: vi.fn().mockImplementation((id: string) =>
-        Promise.resolve().then(() => ({
+        Promise.try(() => ({
           id,
           requestBody: parse(original.Payload, webhooks.get(id)),
           requestSentAt: new Date().toISOString(),
@@ -1391,8 +1395,7 @@ vi.mock("../utils/ramps/bridge", async (importOriginal: () => Promise<typeof bri
       }),
       updateExternalAccount: vi.fn().mockImplementation(({ id: customerId }: { id: string }, id: string) => {
         const account = accounts.get(customerId)?.find((external) => external.id === id);
-        if (!account) return Promise.reject(new Error("external account not found"));
-        return Promise.resolve(account);
+        return account ? Promise.resolve(account) : Promise.reject(new Error("external account not found"));
       }),
     }),
   };
@@ -1402,7 +1405,7 @@ const pays = vi.hoisted(() => ({
   delivered: new Set<string>(),
   locks: new Map<string, InferOutput<typeof manteca.PaymentLockResponse>>(),
   refunds: new Map<string, InferOutput<typeof manteca.WithdrawResponse> & { networkId: string }>(),
-  settlement: "0x00000000000000000000000000000000000005e7" as Address,
+  settlement: "0x00000000000000000000000000000000000005e7" as const,
   synthetics: new Map<string, InferOutput<typeof manteca.SyntheticResponse>>(),
   watch: undefined as (() => void) | undefined,
   async notify(event: string, data: object) {

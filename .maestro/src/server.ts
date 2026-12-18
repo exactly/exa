@@ -36,7 +36,7 @@ export function activity(asset: Address, toAddress: Address, value: number, hash
           fromAddress: zeroAddress,
           category: asset === ethAddress ? "external" : "erc20",
           rawContract: {
-            ...(asset === ethAddress ? {} : { address: asset }),
+            ...(asset !== ethAddress && { address: asset }),
             rawValue: toHex(
               parseUnits(
                 value.toLocaleString("fullwide", { useGrouping: false, maximumFractionDigits: 18 }),

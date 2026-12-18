@@ -14,9 +14,18 @@ import { check, pipe, string } from "valibot";
 export function parseBRCode(payload: string) {
   const code = payload.trim();
   if (isStaticPix(code)) {
+    type Static = {
+      additionalData?: { txId?: string };
+      countryCode?: string;
+      merchantAccountInfo?: { key?: string };
+      merchantCity?: string;
+      merchantName?: string;
+      postalCode?: string;
+      value?: number;
+    };
     let parsed: Static;
     try {
-      parsed = parseStaticPix(code) as Static;
+      parsed = parseStaticPix(code);
     } catch {
       return;
     }
@@ -34,24 +43,30 @@ export function parseBRCode(payload: string) {
       txId: parsed.additionalData?.txId === "***" ? undefined : parsed.additionalData?.txId,
     } as const;
   }
-  if (isDynamicPix(code)) {
-    let parsed: Dynamic;
-    try {
-      parsed = parseDynamicPix(code) as Dynamic;
-    } catch {
-      return;
-    }
-    if (!parsed.merchantName) return;
-    return {
-      type: "dynamic",
-      brCode: code,
-      ownerName: parsed.merchantName,
-      city: parsed.merchantCity,
-      country: parsed.countryCode && alpha2ToAlpha3(parsed.countryCode),
-      postalCode: parsed.postalCode,
-      oneTime: parsed.pointOfInitiationMethod === PointOfInitiationMethod.OnTimeOnly,
-    } as const;
+  if (!isDynamicPix(code)) return;
+  type Dynamic = {
+    countryCode?: string;
+    merchantCity?: string;
+    merchantName?: string;
+    pointOfInitiationMethod?: PointOfInitiationMethod;
+    postalCode?: string;
+  };
+  let parsed: Dynamic;
+  try {
+    parsed = parseDynamicPix(code);
+  } catch {
+    return;
   }
+  if (!parsed.merchantName) return;
+  return {
+    type: "dynamic",
+    brCode: code,
+    ownerName: parsed.merchantName,
+    city: parsed.merchantCity,
+    country: parsed.countryCode && alpha2ToAlpha3(parsed.countryCode),
+    postalCode: parsed.postalCode,
+    oneTime: parsed.pointOfInitiationMethod === PointOfInitiationMethod.OnTimeOnly,
+  } as const;
 }
 
 function isBRCode(value: string) {
@@ -72,21 +87,3 @@ export const taxDocument = pipe(
   string(),
   check((value) => isCPF(value) || isCNPJ(value), "Invalid CPF or CNPJ"),
 );
-
-type Static = {
-  additionalData?: { txId?: string };
-  countryCode?: string;
-  merchantAccountInfo?: { key?: string };
-  merchantCity?: string;
-  merchantName?: string;
-  postalCode?: string;
-  value?: number;
-};
-
-type Dynamic = {
-  countryCode?: string;
-  merchantCity?: string;
-  merchantName?: string;
-  pointOfInitiationMethod?: PointOfInitiationMethod;
-  postalCode?: string;
-};

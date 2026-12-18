@@ -238,7 +238,7 @@ describe("createInquiry", () => {
     expect(fetchSpy.mock.calls[0]?.[1]?.method).toBe("POST");
     expect(fetchSpy.mock.calls[0]?.[1]?.headers).not.toHaveProperty("Idempotency-Key");
     const body = fetchSpy.mock.calls[0]?.[1]?.body;
-    if (typeof body !== "string") throw new Error("missing request body");
+    if (typeof body !== "string") throw new TypeError("missing request body");
     expect(JSON.parse(body)).toStrictEqual({
       data: {
         attributes: { "inquiry-template-id": "template-id", "redirect-uri": `${appOrigin}/card`, note: domain },
@@ -272,7 +272,7 @@ describe("createInquiry", () => {
 
     expect(fetchSpy).toHaveBeenCalledOnce();
     const body = fetchSpy.mock.calls[0]?.[1]?.body;
-    if (typeof body !== "string") throw new Error("missing request body");
+    if (typeof body !== "string") throw new TypeError("missing request body");
     expect(JSON.parse(body)).toStrictEqual({
       data: {
         attributes: {
@@ -1215,9 +1215,8 @@ describe("getUnknownAccount", () => {
   it("parses accounts with null fields", async () => {
     fetchSpy.mockResolvedValueOnce(Response.json(emptyAccount));
 
-    const {
-      data: [account],
-    } = await persona.getUnknownAccount("ref_123");
+    const { data: accounts } = await persona.getUnknownAccount("ref_123");
+    const [account] = accounts;
 
     expect(account?.attributes).toStrictEqual(emptyAccount.data[0]?.attributes);
   });
@@ -1243,9 +1242,8 @@ describe("getUnknownAccount", () => {
   it("keeps fields needed by strict bridge parsing", async () => {
     fetchSpy.mockResolvedValueOnce(Response.json(basicAccount));
 
-    const {
-      data: [account],
-    } = await persona.getUnknownAccount("ref_123");
+    const { data: accounts } = await persona.getUnknownAccount("ref_123");
+    const [account] = accounts;
 
     expect(safeParse(BridgeAccount, account).success).toBe(true);
   });

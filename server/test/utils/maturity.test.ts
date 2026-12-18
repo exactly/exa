@@ -513,12 +513,13 @@ describe("worker", () => {
     const { startSpan: realStartSpan } = await vi.importActual<typeof sentry>("@sentry/node");
     const traces: string[] = [];
     const processing: ReturnType<typeof spanToJSON>[] = [];
-    vi.mocked(startSpan).mockImplementation(((options, callback) =>
+    vi.mocked(startSpan).mockImplementation((options, callback) =>
       realStartSpan(options, (span) => {
         if (options.name === "check-debts worker") traces.push(spanToJSON(span).trace_id);
-        if (options.name === "maturity.worker") processing.push(spanToJSON(span));
+        else if (options.name === "maturity.worker") processing.push(spanToJSON(span));
         return callback(span);
-      })) as typeof startSpan);
+      }),
+    );
     try {
       await checkDoneAt("check-debts", maturity, "24h");
       await checkDoneAt("check-debts", maturity, "1h");

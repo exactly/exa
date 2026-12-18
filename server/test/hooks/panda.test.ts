@@ -81,7 +81,7 @@ import chain, {
 import MIN_BORROW_INTERVAL from "@exactly/common/MIN_BORROW_INTERVAL";
 import ProposalType from "@exactly/common/ProposalType";
 import { business } from "@exactly/common/tenants";
-import { Address, type Hash } from "@exactly/common/validation";
+import { Address } from "@exactly/common/validation";
 import { MATURITY_INTERVAL } from "@exactly/lib";
 import { proposalManager } from "@exactly/plugin/deploy.json";
 
@@ -430,9 +430,7 @@ describe("card operations", () => {
       });
 
       it("authorizes debit when risk assessment times out", async () => {
-        const error = new Error("timeout");
-        error.name = "TimeoutError";
-        vi.spyOn(sardine, "risk").mockRejectedValueOnce(error);
+        vi.spyOn(sardine, "risk").mockRejectedValueOnce(new DOMException("timeout", "TimeoutError"));
         const span = spyRiskSpan();
         await database
           .insert(cards)
@@ -824,7 +822,7 @@ describe("card operations", () => {
           { authorizationMethod: "Normal presentment", iso8583: { de41: "T4      " } },
           { terminal: { type: "unspecified", operator: "unspecified", id: "T4" } },
         ],
-        [{ authorizationMethod: "Normal presentment", iso8583: { de41: "        " } }, {}],
+        [{ authorizationMethod: "Normal presentment", iso8583: { de41: " ".repeat(8) } }, {}],
       ])("scores authorization card entry of %j", async (spend, entry) => {
         const cardId = `risk-entry-${JSON.stringify(spend)}`;
         const span = spyRiskSpan();
@@ -2339,7 +2337,7 @@ describe("card operations", () => {
         const off = getClient()?.on("spanEnd", (span) => spans.push(spanToJSON(span)));
         onTestFinished(() => off?.());
         onTestFinished(() => Panda.getMutex(account)?.release());
-        vi.mocked(getClient).mockReturnValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined -- typed mock
+        vi.mocked(getClient).mockReturnValueOnce(undefined);
 
         const response = await appClient.index.$post({
           ...authorization,
@@ -2660,7 +2658,7 @@ describe("card operations", () => {
         const sendPushNotification = sendPushNotificationMock;
         // @ts-expect-error mock implementation
         vi.spyOn(keeper, "exaSend").mockImplementation(async (...args) => {
-          await args[2]?.onHash?.(zeroHash as Hash);
+          await args[2]?.onHash?.(zeroHash);
         });
         const localAmount = 123_456;
         const cardId = "locale-notify";
@@ -2773,7 +2771,7 @@ describe("card operations", () => {
         sendPushNotificationMock.mockRejectedValueOnce(error);
         // @ts-expect-error mock implementation
         vi.spyOn(keeper, "exaSend").mockImplementation(async (...args) => {
-          await args[2]?.onHash?.(zeroHash as Hash);
+          await args[2]?.onHash?.(zeroHash);
         });
         const cardId = "locale-notify-error";
         await database
@@ -2807,7 +2805,7 @@ describe("card operations", () => {
         vi.spyOn(sardine, "feedback").mockRejectedValueOnce(error);
         // @ts-expect-error mock implementation
         vi.spyOn(keeper, "exaSend").mockImplementation(async (...args) => {
-          await args[2]?.onHash?.(zeroHash as Hash);
+          await args[2]?.onHash?.(zeroHash);
         });
         const cardId = "locale-feedback-error";
         await database
@@ -2970,7 +2968,7 @@ describe("card operations", () => {
         const track = vi.spyOn(segment, "track").mockReturnValue();
         const exaSend = vi.spyOn(keeper, "exaSend").mockImplementation(async (...args) => {
           const options = args[2];
-          await options?.onHash?.(zeroHash as Hash);
+          await options?.onHash?.(zeroHash);
           throw error;
         });
 
@@ -5952,9 +5950,12 @@ describe("concurrency", () => {
       const track = vi.spyOn(segment, "track");
       const { promise: lookup, resolve: look } = Promise.withResolvers<boolean>();
       const findFirst = database.query.cards.findFirst.bind(database.query.cards);
-      const finder = vi
-        .spyOn(database.query.cards, "findFirst")
-        .mockImplementationOnce(((...parameters) => lookup.then(() => findFirst(...parameters))) as typeof findFirst);
+      const finder = vi.spyOn(database.query.cards, "findFirst").mockImplementationOnce((...parameters) => {
+        const query = findFirst(...parameters);
+        const run = query.execute.bind(query);
+        query.execute = () => lookup.then(() => run());
+        return query;
+      });
       const spend = appClient.index.$post({
         ...authorization,
         json: {
@@ -6598,9 +6599,12 @@ describe("concurrency", () => {
       });
       const { promise: lookup, resolve: look } = Promise.withResolvers<boolean>();
       const findFirst = database.query.transactions.findFirst.bind(database.query.transactions);
-      const finder = vi
-        .spyOn(database.query.transactions, "findFirst")
-        .mockImplementationOnce(((...parameters) => lookup.then(() => findFirst(...parameters))) as typeof findFirst);
+      const finder = vi.spyOn(database.query.transactions, "findFirst").mockImplementationOnce((...parameters) => {
+        const query = findFirst(...parameters);
+        const run = query.execute.bind(query);
+        query.execute = () => lookup.then(() => run());
+        return query;
+      });
       const { authorizedAmount, ...completed } = authorization.json.body.spend;
       const capture = appClient.index.$post({
         ...authorization,
@@ -6668,9 +6672,12 @@ describe("concurrency", () => {
         },
       });
       const { promise: lookup, resolve: look } = Promise.withResolvers<boolean>();
-      const finder = vi
-        .spyOn(database.query.transactions, "findFirst")
-        .mockImplementationOnce((() => lookup.then(() => undefined)) as typeof database.query.transactions.findFirst);
+      const findFirst = database.query.transactions.findFirst.bind(database.query.transactions);
+      const finder = vi.spyOn(database.query.transactions, "findFirst").mockImplementationOnce((...parameters) => {
+        const query = findFirst(...parameters);
+        query.execute = () => lookup.then(() => undefined);
+        return query;
+      });
       const { authorizedAmount, ...completed } = authorization.json.body.spend;
       const capture = appClient.index.$post({
         ...authorization,
@@ -6756,8 +6763,12 @@ describe("concurrency", () => {
       });
       const { promise: lookup, resolve: look } = Promise.withResolvers<boolean>();
       const findFirst = database.query.transactions.findFirst.bind(database.query.transactions);
-      vi.spyOn(database.query.transactions, "findFirst").mockImplementationOnce(((...parameters) =>
-        lookup.then(() => findFirst(...parameters))) as typeof findFirst);
+      vi.spyOn(database.query.transactions, "findFirst").mockImplementationOnce((...parameters) => {
+        const query = findFirst(...parameters);
+        const run = query.execute.bind(query);
+        query.execute = () => lookup.then(() => run());
+        return query;
+      });
       const increment = await appClient.index.$post({
         ...authorization,
         json: {
@@ -9219,7 +9230,7 @@ describe("webhooks", () => {
   ])("acknowledges company webhooks a retry cannot fix ($error.name)", async ({ error, body }) => {
     const events = await listen(account);
     vi.spyOn(panda, "getCompanyUsers").mockRejectedValueOnce(error);
-    const response = await appClient.index.$post({ ...company, json: { ...company.json, body } as never });
+    const response = await appClient.index.$post({ ...company, json: { ...company.json, body } });
 
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
@@ -9464,7 +9475,7 @@ describe("webhooks", () => {
         blockNumber: 69n,
         logs: [],
         transactionHash: zeroHash,
-      } as TransactionReceipt);
+      });
     });
     const cardId = "receipt-enqueue-failure";
     await database
@@ -9743,7 +9754,7 @@ async function exported(json: object | string, match?: (event: Event) => boolean
       ...previous.getOptions().integrations.filter(({ name }) => ["ErrorCauses", "ExtraErrorData"].includes(name)),
       requestDataIntegration(),
       nodeContextIntegration(),
-      httpServerSpansIntegration({ ignoreStatusCodes: [] }),
+      httpServerSpansIntegration(),
       ...extra,
     ],
     dsn: "https://key@sentry.test/1",
@@ -9751,7 +9762,7 @@ async function exported(json: object | string, match?: (event: Event) => boolean
       createTransport(options, ({ body }) => {
         for (const [{ type }, item] of parseEnvelope(body)[1]) {
           if (type === "event") events.push(item as Event);
-          if (type === "span") spans.push(...(item as SerializedStreamedSpanContainer).items);
+          else if (type === "span") spans.push(...(item as SerializedStreamedSpanContainer).items);
         }
         return Promise.resolve({});
       }),
@@ -9773,7 +9784,7 @@ async function exported(json: object | string, match?: (event: Event) => boolean
     }),
   );
   await vi.waitFor(() => {
-    if (!served(spans) || (match && !events.some((event) => match(event)))) {
+    if (!served(spans) || (match && events.every((event) => !match(event)))) {
       throw new Error("not exported");
     }
   });
@@ -9947,12 +9958,12 @@ function usdcToAddress(purchaseReceipt: TransactionReceipt, address: Address) {
 function failTransactionWrites(times: number, code = "08006") {
   const insert = database.insert.bind(database);
   let failures = 0;
-  return vi.spyOn(database, "insert").mockImplementation(((table: Parameters<typeof insert>[0]) => {
+  return vi.spyOn(database, "insert").mockImplementation((table) => {
     if (table === transactions && failures++ < times) {
       throw new DrizzleQueryError("insert", [], Object.assign(new Error("write failed"), { code }));
     }
     return insert(table);
-  }) as typeof database.insert);
+  });
 }
 
 async function failCreated(cardId: string, amount: number) {
@@ -10035,8 +10046,14 @@ function spendFromPayload(
   const bodies = (payload as { bodies?: unknown }).bodies;
   if (!Array.isArray(bodies)) return undefined;
   for (const entry of bodies) {
-    if (!entry || typeof entry !== "object" || !("action" in entry) || !("body" in entry)) continue;
-    if ((entry as { action?: unknown }).action !== action) continue;
+    if (
+      !entry ||
+      typeof entry !== "object" ||
+      !("action" in entry) ||
+      !("body" in entry) ||
+      (entry as { action?: unknown }).action !== action
+    )
+      continue;
     const body = (entry as { body?: unknown }).body;
     if (!body || typeof body !== "object" || !("spend" in body)) continue;
     const spend = (body as { spend?: unknown }).spend;
@@ -10088,8 +10105,7 @@ const pandaLogger = vi.hoisted(() => vi.fn());
 
 vi.mock("debug", () => {
   const createDebug = vi.fn((namespace: string) => {
-    if (namespace === "exa:panda") return pandaLogger;
-    return vi.fn();
+    return namespace === "exa:panda" ? pandaLogger : vi.fn();
   });
   return { default: createDebug };
 });

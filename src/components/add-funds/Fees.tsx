@@ -46,7 +46,7 @@ export default function Fees({ direction }: { direction: "offramp" | "onramp" })
   const { closeTOS, handleContinue, handleTOSRedirect, isPending, providerTOSLink, redirectURL, tosLink } =
     useRampOnboarding(direction);
 
-  const [locale = "en"] = language.split("-");
+  const [locale = "en"] = language.split("-", 1);
   const termsURL = isBridge
     ? `https://help.exactly.app/${locale}/articles/13862897-bridge-terms-and-conditions`
     : `https://help.exactly.app/${locale}/articles/13616694-fiat-on-ramp-terms-and-conditions`;

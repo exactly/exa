@@ -264,7 +264,7 @@ The \`business\` and \`panda-business\` scopes need a business account, and answ
             if (!inquiry) return c.json({ code: step }, 400);
             switch (inquiry.attributes.status) {
               case "approved":
-                break;
+                continue;
               case "created":
               case "pending":
               case "expired":
@@ -674,7 +674,7 @@ The \`business\` and \`panda-business\` scopes need a business account, and answ
                   case "declined":
                     return c.json({ code: "bad kyc" }, 400);
                   case "approved":
-                    break;
+                    continue;
                   default:
                     throw new Error("unknown inquiry status");
                 }
@@ -751,8 +751,9 @@ The \`business\` and \`panda-business\` scopes need a business account, and answ
           const key = `kyc:inquiry:${attempt}`;
           if (!(await redis.set(key, "", "EX", 60, "NX"))) {
             const createdId = await redis.get(key);
-            if (!createdId) return c.json({ code: "processing" }, 409);
-            return c.json(await generateInquiryTokens(createdId, persona), 200);
+            return createdId
+              ? c.json(await generateInquiryTokens(createdId, persona), 200)
+              : c.json({ code: "processing" }, 409);
           }
           const generation = Number(await redis.getex(`${key}:generation`, "EX", 86_400)); // cspell:ignore getex
           const { data } = await persona
@@ -1021,11 +1022,11 @@ The admin should add a member using [addMember method](https://www.better-auth.c
 
         const siweMessage = parseSiweMessage(payload.verify.message);
 
-        if (siweMessage.domain !== new URL(origin(c.req.raw)).host)
-          return c.json({ code: "no permission", message: "invalid domain" }, 403);
-
         if (!siweMessage.chainId || !chains.has(siweMessage.chainId))
           return c.json({ code: "bad chain", message: `unsupported chain ${siweMessage.chainId ?? "none"}` }, 400);
+
+        if (siweMessage.domain !== new URL(origin(c.req.raw)).host)
+          return c.json({ code: "no permission", message: "invalid domain" }, 403);
 
         const { verify, ...body } = payload;
         const hash =
@@ -1218,8 +1219,7 @@ async function isLegacy(
       factory: parse(Address, factory),
       factoryData: accountInit({ ...decodePublicKey(publicKey), salt }),
     });
-    if (installedPlugin.length === 0) return false;
-    if (installedPlugin.includes(exaPluginAddress)) return false;
+    if (installedPlugin.length === 0 || installedPlugin.includes(exaPluginAddress)) return false;
     const [legacyKYC, inquiry] = await Promise.all([
       persona.getInquiry(credentialId, CRYPTOMATE_TEMPLATE),
       persona.getInquiry(credentialId, PANDA_TEMPLATE),

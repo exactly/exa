@@ -22,7 +22,7 @@ const token = (
 if (!token) throw new Error("bad asset");
 
 const minimum = Number(atLeast ?? 0);
-if (Number.isNaN(minimum)) throw new Error("bad atLeast");
+if (Number.isNaN(minimum)) throw new TypeError("bad atLeast");
 const start = numberToHex(Number(fromBlock ?? 0));
 output.nextBlock = hexToNumber(anvil("eth_blockNumber", [], network)) + 1;
 if (fromBlock !== undefined) {

@@ -176,17 +176,19 @@ export default function usePortfolio(options?: {
     (chainId: number, address: string) => {
       if (chainId !== network) {
         return (
-          !deposits.some((a) => a.chainId === chainId && a.asset === address) ||
+          deposits.every((a) => !(a.chainId === chainId && a.asset === address)) ||
           crossChainAssets.some((a) => a.chainId === chainId && a.address === address && (a.amount ?? 0n) > 0n)
         );
       }
       if (!markets) return false;
-      return !markets.some(
+      return markets.every(
         (m) =>
-          m.asset === address &&
-          (!m.isFrozen ||
-            (protocolAssets.some((a) => a.asset === address) &&
-              !externalAssets.some((a) => a.address === address && (a.amount ?? 0n) > 0n))),
+          !(
+            m.asset === address &&
+            (!m.isFrozen ||
+              (protocolAssets.some((a) => a.asset === address) &&
+                externalAssets.every((a) => !(a.address === address && (a.amount ?? 0n) > 0n))))
+          ),
       );
     },
     [crossChainAssets, deposits, externalAssets, markets, network, protocolAssets],
