@@ -30,6 +30,7 @@ import { APIError, updateExternalAccount, type ErrorCode } from "../../utils/ser
 import useDraft from "../../utils/useDraft";
 import useIsBusiness from "../../utils/useIsBusiness";
 import IconButton from "../shared/IconButton";
+import KeyboardView from "../shared/KeyboardView";
 import SafeView from "../shared/SafeView";
 import SelectSheet from "../shared/SelectSheet";
 import Button from "../shared/StyledButton";
@@ -144,95 +145,97 @@ export default function EditRecipient() {
 
   return (
     <SafeView fullScreen backgroundColor="backgroundMild">
-      <View gap="s5" fullScreen padded>
-        <XStack gap="s3_5" justifyContent="space-between" alignItems="center">
-          <IconButton
-            icon={ArrowLeft}
-            aria-label={t("Back")}
-            onBack={() => {
-              if (router.canGoBack()) router.back();
-              else router.replace("/send-funds");
-            }}
-          />
-          <Text emphasized subHeadline primary>
-            {t("Edit beneficiary")}
-          </Text>
-          <IconButton
-            icon={CircleHelp}
-            aria-label={t("Help")}
-            onPress={() => {
-              presentArticle(business ? "18925774" : "8950801").catch(reportError);
-            }}
-          />
-        </XStack>
+      <KeyboardView>
+        <View gap="s5" fullScreen padded>
+          <XStack gap="s3_5" justifyContent="space-between" alignItems="center">
+            <IconButton
+              icon={ArrowLeft}
+              aria-label={t("Back")}
+              onBack={() => {
+                if (router.canGoBack()) router.back();
+                else router.replace("/send-funds");
+              }}
+            />
+            <Text emphasized subHeadline primary>
+              {t("Edit beneficiary")}
+            </Text>
+            <IconButton
+              icon={CircleHelp}
+              aria-label={t("Help")}
+              onPress={() => {
+                presentArticle(business ? "18925774" : "8950801").catch(reportError);
+              }}
+            />
+          </XStack>
 
-        <ScrollView flex={1} showsVerticalScrollIndicator={false}>
-          <YStack flex={1} gap="s5">
-            <YStack gap="s2">
-              <Text title3 emphasized primary>
-                {isUSD ? t("Update details") : t("Update address")}
-              </Text>
-              <Text footnote color="uiNeutralPlaceholder">
-                {isUSD
-                  ? t("Update the account details and/or the address. At least one is required.")
-                  : t("Enter the beneficiary's complete new address. This replaces the current one.")}
-              </Text>
-            </YStack>
-
-            {sections.map((section) => (
-              <YStack key={section.title ?? "address"} gap="s4">
-                {section.title && (
-                  <YStack gap="s1">
-                    <Text emphasized footnote color="uiNeutralSecondary">
-                      {t(section.title)}
-                    </Text>
-                    {section.subtitle && (
-                      <Text caption color="uiNeutralPlaceholder">
-                        {t(section.subtitle)}
-                      </Text>
-                    )}
-                  </YStack>
-                )}
-                {section.fields.map((field) => (
-                  <form.Field key={field.path} name={field.path} validators={{ onChange: validator(field) }}>
-                    {({ state: { value, meta }, handleChange }) => (
-                      <Field
-                        label={t(field.label)}
-                        optional={field.optional}
-                        error={meta.isTouched && typeof meta.errors[0] === "string" ? meta.errors[0] : undefined}
-                      >
-                        <FieldInput
-                          field={field}
-                          value={value}
-                          country={currentCountry}
-                          onChange={handleChange}
-                          onOpen={() => {
-                            setOpenSelect(field.path);
-                          }}
-                        />
-                      </Field>
-                    )}
-                  </form.Field>
-                ))}
+          <ScrollView flex={1} showsVerticalScrollIndicator={false}>
+            <YStack flex={1} gap="s5">
+              <YStack gap="s2">
+                <Text title3 emphasized primary>
+                  {isUSD ? t("Update details") : t("Update address")}
+                </Text>
+                <Text footnote color="uiNeutralPlaceholder">
+                  {isUSD
+                    ? t("Update the account details and/or the address. At least one is required.")
+                    : t("Enter the beneficiary's complete new address. This replaces the current one.")}
+                </Text>
               </YStack>
-            ))}
-          </YStack>
-        </ScrollView>
 
-        <Button
-          primary
-          disabled={!canContinue || updateMutation.isPending}
-          loading={updateMutation.isPending}
-          onPress={() => {
-            form.handleSubmit().catch(reportError);
-          }}
-        >
-          <Button.Text>{t("Save changes")}</Button.Text>
-          <Button.Icon>
-            <ArrowRight />
-          </Button.Icon>
-        </Button>
-      </View>
+              {sections.map((section) => (
+                <YStack key={section.title ?? "address"} gap="s4">
+                  {section.title && (
+                    <YStack gap="s1">
+                      <Text emphasized footnote color="uiNeutralSecondary">
+                        {t(section.title)}
+                      </Text>
+                      {section.subtitle && (
+                        <Text caption color="uiNeutralPlaceholder">
+                          {t(section.subtitle)}
+                        </Text>
+                      )}
+                    </YStack>
+                  )}
+                  {section.fields.map((field) => (
+                    <form.Field key={field.path} name={field.path} validators={{ onChange: validator(field) }}>
+                      {({ state: { value, meta }, handleChange }) => (
+                        <Field
+                          label={t(field.label)}
+                          optional={field.optional}
+                          error={meta.isTouched && typeof meta.errors[0] === "string" ? meta.errors[0] : undefined}
+                        >
+                          <FieldInput
+                            field={field}
+                            value={value}
+                            country={currentCountry}
+                            onChange={handleChange}
+                            onOpen={() => {
+                              setOpenSelect(field.path);
+                            }}
+                          />
+                        </Field>
+                      )}
+                    </form.Field>
+                  ))}
+                </YStack>
+              ))}
+            </YStack>
+          </ScrollView>
+
+          <Button
+            primary
+            disabled={!canContinue || updateMutation.isPending}
+            loading={updateMutation.isPending}
+            onPress={() => {
+              form.handleSubmit().catch(reportError);
+            }}
+          >
+            <Button.Text>{t("Save changes")}</Button.Text>
+            <Button.Icon>
+              <ArrowRight />
+            </Button.Icon>
+          </Button>
+        </View>
+      </KeyboardView>
 
       {openField &&
         (openField.kind === "country" || openField.kind === "select" || openField.kind === "subdivision") && (

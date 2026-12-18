@@ -51,6 +51,7 @@ import { APIError, createExternalAccount, type ErrorCode } from "../../utils/ser
 import useDraft from "../../utils/useDraft";
 import useIsBusiness from "../../utils/useIsBusiness";
 import IconButton from "../shared/IconButton";
+import KeyboardView from "../shared/KeyboardView";
 import SafeView from "../shared/SafeView";
 import SelectSheet from "../shared/SelectSheet";
 import Button from "../shared/StyledButton";
@@ -222,135 +223,137 @@ export default function NewRecipient() {
 
   return (
     <SafeView fullScreen backgroundColor="backgroundMild">
-      <View gap="s5" fullScreen padded>
-        <XStack gap="s3_5" justifyContent="space-between" alignItems="center">
-          <IconButton
-            icon={ArrowLeft}
-            aria-label={t("Back")}
-            onClose={() => {
-              if (step > 1) {
-                router.setParams({ step: step > 2 ? String(step - 1) : undefined });
+      <KeyboardView>
+        <View gap="s5" fullScreen padded>
+          <XStack gap="s3_5" justifyContent="space-between" alignItems="center">
+            <IconButton
+              icon={ArrowLeft}
+              aria-label={t("Back")}
+              onClose={() => {
+                if (step > 1) {
+                  router.setParams({ step: step > 2 ? String(step - 1) : undefined });
+                  return;
+                }
+                if (router.canGoBack()) router.back();
+                else router.replace("/send-funds");
+              }}
+            />
+            <Text emphasized subHeadline primary>
+              {t("Send / {{currency}}", { currency })}
+            </Text>
+            <IconButton
+              icon={CircleHelp}
+              aria-label={t("Help")}
+              onPress={() => {
+                presentArticle(business ? "18925774" : "8950801").catch(reportError);
+              }}
+            />
+          </XStack>
+
+          {totalSteps > 1 && (
+            <XStack gap="s2" justifyContent="center">
+              {steps.map((_, index) => (
+                <View
+                  // eslint-disable-next-line @eslint-react/no-array-index-key -- stable order, fixed length
+                  key={index}
+                  width="s8"
+                  height="s2"
+                  borderRadius="r1"
+                  backgroundColor={index + 1 <= step ? "interactiveBaseBrandDefault" : "borderNeutralSoft"}
+                />
+              ))}
+            </XStack>
+          )}
+
+          <ScrollView flex={1} showsVerticalScrollIndicator={false}>
+            <YStack flex={1} gap="s5">
+              <YStack gap="s2">
+                <XStack gap="s2" alignItems="center">
+                  <Text title3 emphasized primary>
+                    {t(currentStep.title)}
+                  </Text>
+                  {info && (
+                    <IconButton
+                      icon={Info}
+                      size={getTokens().iconSize.md.val}
+                      color="interactiveBaseBrandDefault"
+                      aria-label={t("More info")}
+                      onPress={() => {
+                        setOpenInfo(true);
+                      }}
+                    />
+                  )}
+                </XStack>
+                {currentStep.subtitle && (
+                  <Text footnote color="uiNeutralPlaceholder">
+                    {t(currentStep.subtitle)}
+                  </Text>
+                )}
+              </YStack>
+
+              <YStack gap="s4">
+                {currentStep.fields.map((field) => (
+                  <form.Field key={field.path} name={field.path} validators={{ onChange: validator(field) }}>
+                    {({ state: { value, meta }, handleChange }) => {
+                      function change(next: string) {
+                        handleChange(next);
+                        if (next === value) return;
+                        if (field.kind === "option" || field.path === "account_pixKey") clear("reference");
+                        if (field.path === "account_pixKey") setAmount(undefined);
+                      }
+                      const code = field.path === "account_pixKey" ? parseBRCode(value) : undefined;
+                      const error = meta.isTouched ? meta.errors[0] : value ? validator(field)({ value }) : undefined;
+                      const input = code ? (
+                        <BRCodeField value={value} name={code.ownerName} />
+                      ) : (
+                        <FieldInput
+                          field={field}
+                          value={value}
+                          country={currentCountry}
+                          onChange={change}
+                          onOpen={() => {
+                            setOpenSelect(field.path);
+                          }}
+                        />
+                      );
+                      return field.kind === "option" ? (
+                        input
+                      ) : (
+                        <Field
+                          label={t(field.label)}
+                          optional={field.optional}
+                          error={typeof error === "string" ? error : undefined}
+                        >
+                          {input}
+                          {field.path === "account_pixKey" && <AccountHint value={value} code={code} />}
+                        </Field>
+                      );
+                    }}
+                  </form.Field>
+                ))}
+              </YStack>
+            </YStack>
+          </ScrollView>
+
+          <Button
+            primary
+            disabled={!canContinue || createMutation.isPending}
+            loading={createMutation.isPending}
+            onPress={() => {
+              if (!isLastStep) {
+                router.setParams({ step: String(step + 1) });
                 return;
               }
-              if (router.canGoBack()) router.back();
-              else router.replace("/send-funds");
+              form.handleSubmit().catch(reportError);
             }}
-          />
-          <Text emphasized subHeadline primary>
-            {t("Send / {{currency}}", { currency })}
-          </Text>
-          <IconButton
-            icon={CircleHelp}
-            aria-label={t("Help")}
-            onPress={() => {
-              presentArticle(business ? "18925774" : "8950801").catch(reportError);
-            }}
-          />
-        </XStack>
-
-        {totalSteps > 1 && (
-          <XStack gap="s2" justifyContent="center">
-            {steps.map((_, index) => (
-              <View
-                // eslint-disable-next-line @eslint-react/no-array-index-key -- stable order, fixed length
-                key={index}
-                width="s8"
-                height="s2"
-                borderRadius="r1"
-                backgroundColor={index + 1 <= step ? "interactiveBaseBrandDefault" : "borderNeutralSoft"}
-              />
-            ))}
-          </XStack>
-        )}
-
-        <ScrollView flex={1} showsVerticalScrollIndicator={false}>
-          <YStack flex={1} gap="s5">
-            <YStack gap="s2">
-              <XStack gap="s2" alignItems="center">
-                <Text title3 emphasized primary>
-                  {t(currentStep.title)}
-                </Text>
-                {info && (
-                  <IconButton
-                    icon={Info}
-                    size={getTokens().iconSize.md.val}
-                    color="interactiveBaseBrandDefault"
-                    aria-label={t("More info")}
-                    onPress={() => {
-                      setOpenInfo(true);
-                    }}
-                  />
-                )}
-              </XStack>
-              {currentStep.subtitle && (
-                <Text footnote color="uiNeutralPlaceholder">
-                  {t(currentStep.subtitle)}
-                </Text>
-              )}
-            </YStack>
-
-            <YStack gap="s4">
-              {currentStep.fields.map((field) => (
-                <form.Field key={field.path} name={field.path} validators={{ onChange: validator(field) }}>
-                  {({ state: { value, meta }, handleChange }) => {
-                    function change(next: string) {
-                      handleChange(next);
-                      if (next === value) return;
-                      if (field.kind === "option" || field.path === "account_pixKey") clear("reference");
-                      if (field.path === "account_pixKey") setAmount(undefined);
-                    }
-                    const code = field.path === "account_pixKey" ? parseBRCode(value) : undefined;
-                    const error = meta.isTouched ? meta.errors[0] : value ? validator(field)({ value }) : undefined;
-                    const input = code ? (
-                      <BRCodeField value={value} name={code.ownerName} />
-                    ) : (
-                      <FieldInput
-                        field={field}
-                        value={value}
-                        country={currentCountry}
-                        onChange={change}
-                        onOpen={() => {
-                          setOpenSelect(field.path);
-                        }}
-                      />
-                    );
-                    return field.kind === "option" ? (
-                      input
-                    ) : (
-                      <Field
-                        label={t(field.label)}
-                        optional={field.optional}
-                        error={typeof error === "string" ? error : undefined}
-                      >
-                        {input}
-                        {field.path === "account_pixKey" && <AccountHint value={value} code={code} />}
-                      </Field>
-                    );
-                  }}
-                </form.Field>
-              ))}
-            </YStack>
-          </YStack>
-        </ScrollView>
-
-        <Button
-          primary
-          disabled={!canContinue || createMutation.isPending}
-          loading={createMutation.isPending}
-          onPress={() => {
-            if (!isLastStep) {
-              router.setParams({ step: String(step + 1) });
-              return;
-            }
-            form.handleSubmit().catch(reportError);
-          }}
-        >
-          <Button.Text>{t("Continue")}</Button.Text>
-          <Button.Icon>
-            <ArrowRight />
-          </Button.Icon>
-        </Button>
-      </View>
+          >
+            <Button.Text>{t("Continue")}</Button.Text>
+            <Button.Icon>
+              <ArrowRight />
+            </Button.Icon>
+          </Button>
+        </View>
+      </KeyboardView>
 
       {openField &&
         (openField.kind === "country" || openField.kind === "select" || openField.kind === "subdivision") && (
