@@ -8,7 +8,6 @@ config:
   exa:databases:
     database: { connections: 200, tier: db-custom-1-3840 }
     indexer: { connections: 80, tier: db-g1-small }
-  exa:databasesStandby: true
   exa:disabled: [bridge, business, chat, pax, pay]
   exa:mockfiMinimum: 1
   exa:whatsappPhoneNumberId: "1287864854409817"
