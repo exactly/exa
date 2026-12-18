@@ -55,7 +55,7 @@ import parsePay from "@exactly/common/pay";
 import { Address, type Hash } from "@exactly/common/validation";
 
 import { transactions } from "../../database/schema";
-import { isMissingOrNull, mantecaCountries } from "../persona";
+import { getAllowedMantecaIds, isMissingOrNull, mantecaCountries } from "../persona";
 import publicClient from "../publicClient";
 import ServiceError from "../ServiceError";
 
@@ -392,12 +392,14 @@ export default function manteca(key: string, url: string) {
         onramp: { currencies },
         offramp: {
           currencies:
-            countryCode && (isDevelopment() || countryExchange(countryCode) === "ARGENTINA") ? ["ARS" as const] : [],
+            countryCode && getAllowedMantecaIds(countryCode)
+              ? offrampCurrencies(isDevelopment() ? "ARGENTINA" : countryExchange(countryCode))
+              : [],
         },
         status: "NOT_STARTED" as const,
       };
     }
-    const sellable = { currencies: mantecaUser.exchange === "ARGENTINA" ? ["ARS" as const] : [] };
+    const sellable = { currencies: offrampCurrencies(mantecaUser.exchange) };
     const status = classify("user", userStatuses, mantecaUser.status, "UNKNOWN");
     if (status === "ACTIVE") {
       const exchange = mantecaUser.exchange;
@@ -2087,6 +2089,12 @@ export function decodeNonceKey(nonce: bigint) {
   if (!key.startsWith(nonceKeyPrefix)) return;
   const id = key.slice(nonceKeyPrefix.length);
   return `${id.slice(0, 8)}-${id.slice(8, 12)}-${id.slice(12, 16)}-${id.slice(16, 20)}-${id.slice(20)}`;
+}
+
+export const offrampFiats = Object.keys(offramps) as [keyof typeof offramps, ...(keyof typeof offramps)[]];
+
+export function offrampCurrencies(exchange?: (typeof exchanges)[number]) {
+  return offrampFiats.filter((currency) => offramps[currency].exchange === exchange);
 }
 
 export function countryExchange(country: string) {

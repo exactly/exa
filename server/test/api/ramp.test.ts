@@ -986,11 +986,27 @@ describe("ramp api", () => {
         expect(getQuote).toHaveBeenCalledExactlyOnceWith("USDC_ARS");
       });
 
-      it("returns 400 for an offramp currency other than ars", async () => {
+      it.each(["BRL", "COP"] as const)("quotes the offramp in %s", async (currency) => {
+        const quote = { buy: "5.52", sell: "5.41" };
+        const getQuote = vi.spyOn(manteca, "getQuote").mockResolvedValueOnce(quote);
+        vi.spyOn(manteca, "getMinimum").mockResolvedValueOnce("0.1");
+
+        const response = await appClient.quote.$get(
+          { query: { provider: "manteca", currency, direction: "off" } },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual({ quote, depositInfo: [], min: "0.1" });
+        expect(getQuote).toHaveBeenCalledExactlyOnceWith(`USDC_${currency}`);
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("returns 400 for an offramp currency manteca can't pay out", async () => {
         const getQuote = vi.spyOn(manteca, "getQuote");
 
         const response = await appClient.quote.$get(
-          { query: { provider: "manteca", currency: "BRL", direction: "offramp" as "pay" } },
+          { query: { provider: "manteca", currency: "USD", direction: "offramp" as "pay" } },
           { headers: { "test-credential-id": "ramp-test" } },
         );
 
@@ -5646,6 +5662,73 @@ describe("ramp api", () => {
       expect(manteca.getDestination).not.toHaveBeenCalled();
     });
 
+    it.each([
+      ["BRL", "COLOMBIA"],
+      ["COP", "BRAZIL"],
+      ["ARS", "BRAZIL"],
+    ] as const)("returns not supported for %s to a user in %s", async (currency, exchange) => {
+      vi.spyOn(manteca, "getUser").mockResolvedValueOnce({ ...mantecaUser, exchange });
+      const getDestination = vi.spyOn(manteca, "getDestination");
+
+      const response = await appClient.to.$get(
+        { query: { currency, key: { ARS: cbu, BRL: "12345678909", COP: "@alias" }[currency] } },
+        { headers: { "test-credential-id": "ramp-test" } },
+      );
+
+      expect(response.status).toBe(400);
+      await expect(response.json()).resolves.toStrictEqual({ code: "not supported" });
+      expect(getDestination).not.toHaveBeenCalled();
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    describe.each([
+      {
+        currency: "BRL",
+        exchange: "BRAZIL",
+        typed: " 123.456.789-09 ",
+        key: "12345678909",
+        found: { accountType: "PIX", recipientName: "Maria Silva", recipientLegalId: "***.456.789-**" },
+      },
+      {
+        currency: "COP",
+        exchange: "COLOMBIA",
+        typed: "@Maria01",
+        key: "@Maria01",
+        found: { accountType: "BREB", recipientName: "Maria Gomez", recipientLegalId: "10******78" },
+      },
+    ] as const)("in $currency", ({ currency, exchange, typed, key, found }) => {
+      const resolved = { exchange, asset: currency, destination: key, ...found };
+
+      function get(result: Awaited<ReturnType<typeof manteca.getDestination>> = resolved) {
+        vi.spyOn(manteca, "getUser").mockResolvedValueOnce({ ...mantecaUser, exchange });
+        vi.spyOn(manteca, "getDestination").mockResolvedValueOnce(result);
+        return appClient.to.$get(
+          { query: { currency, key: typed } },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+      }
+
+      it("returns the holder of the compacted key", async () => {
+        const response = await get();
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual({
+          name: found.recipientName,
+          legalId: found.recipientLegalId,
+        });
+        expect(manteca.getDestination).toHaveBeenCalledExactlyOnceWith(key, exchange);
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("returns invalid key for a key manteca resolves in another currency", async () => {
+        const response = await get({ ...resolved, exchange: "ARGENTINA", asset: "ARS" });
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "invalid key" });
+        expect(captureException).not.toHaveBeenCalled();
+      });
+    });
+
     it("returns not supported for a user outside argentina", async () => {
       const response = await lookup({ user: { ...mantecaUser, exchange: "BRAZIL" } });
 
@@ -5740,7 +5823,10 @@ describe("ramp api", () => {
 
     it.each([
       ["a malformed key", { currency: "ARS", key: "x" }],
-      ["a currency other than ars", { currency: "USD", key: cbu }],
+      ["a malformed pix key", { currency: "BRL", key: "x" }],
+      ["a malformed bre-b key", { currency: "COP", key: "x" }],
+      ["a currency manteca can't pay out", { currency: "USD", key: cbu }],
+      ["no currency", { key: cbu }],
     ])("returns bad request for %s", async (_, query) => {
       const getDestination = vi.spyOn(manteca, "getDestination");
 
@@ -5752,6 +5838,10 @@ describe("ramp api", () => {
       expect(response.status).toBe(400);
       await expect(response.json()).resolves.toMatchObject({ code: "bad request" });
       expect(getDestination).not.toHaveBeenCalled();
+      expect(captureNodeException).toHaveBeenCalledExactlyOnceWith(new Error("bad request"), {
+        fingerprint: ["{{ default }}", "bad request"],
+        contexts: { validation: expect.objectContaining({ success: false }) as unknown },
+      });
     });
   });
 

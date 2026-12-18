@@ -1131,7 +1131,7 @@ describe("manteca utils", () => {
 
       const result = await manteca.getProvider(account, "AR");
 
-      expect(result.offramp).toStrictEqual({ currencies: [] });
+      expect(result.offramp).toStrictEqual({ currencies: ["BRL"] });
       expect(result.status).toBe("ONBOARDING");
     });
 
@@ -1548,31 +1548,58 @@ describe("manteca utils", () => {
       expect(result.offramp).toStrictEqual({ currencies: ["ARS"] });
     });
 
-    it("lists no offramp currency to an active user outside argentina", async () => {
+    it.each([
+      ["brl", "BRAZIL", ["BRL"], ["BRL"]],
+      ["cop", "COLOMBIA", [], ["COP"]],
+    ] as const)("lists %s for offramp to an active user in its country", async (_, exchange, onramp, offramp) => {
       vi.spyOn(globalThis, "fetch")
-        .mockResolvedValueOnce(mockFetchResponse({ ...mockActiveUser, exchange: "BRAZIL" }))
+        .mockResolvedValueOnce(mockFetchResponse({ ...mockActiveUser, exchange }))
         .mockResolvedValueOnce(mockFetchResponse([]));
 
       const result = await manteca.getProvider(account, "AR");
 
-      expect(result).toStrictEqual({ onramp: { currencies: ["BRL"] }, offramp: { currencies: [] }, status: "ACTIVE" });
-    });
-
-    it("lists no offramp currency before onboarding outside argentina", async () => {
-      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({
-        ok: false,
-        status: 404,
-        text: () => Promise.resolve("USER_NF"),
-      } as Response);
-
-      const result = await manteca.getProvider(account, "BR");
-
       expect(result).toStrictEqual({
-        onramp: { currencies: ["BRL"] },
-        offramp: { currencies: [] },
-        status: "NOT_STARTED",
+        onramp: { currencies: onramp },
+        offramp: { currencies: offramp },
+        status: "ACTIVE",
       });
+      expect(captureException).not.toHaveBeenCalled();
     });
+
+    it("lists no offramp currency to an active user where manteca has no offramp", async () => {
+      vi.spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchResponse({ ...mockActiveUser, exchange: "MEXICO" }))
+        .mockResolvedValueOnce(mockFetchResponse([]));
+
+      const result = await manteca.getProvider(account, "AR");
+
+      expect(result).toStrictEqual({ onramp: { currencies: [] }, offramp: { currencies: [] }, status: "ACTIVE" });
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["BR", ["BRL"], ["BRL"]],
+      ["CO", [], []],
+      ["MX", [], []],
+    ] as const)(
+      "lists the offramp currency of %s before onboarding only where manteca onboards",
+      async (country, onramp, offramp) => {
+        vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({
+          ok: false,
+          status: 404,
+          text: () => Promise.resolve("USER_NF"),
+        } as Response);
+
+        const result = await manteca.getProvider(account, country);
+
+        expect(result).toStrictEqual({
+          onramp: { currencies: onramp },
+          offramp: { currencies: offramp },
+          status: "NOT_STARTED",
+        });
+        expect(captureException).not.toHaveBeenCalled();
+      },
+    );
 
     it("returns NOT_AVAILABLE for unsupported chain id", async () => {
       chainMock.id = 1;

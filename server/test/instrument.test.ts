@@ -756,6 +756,28 @@ describe("instrument", () => {
       });
     });
 
+    it.each([
+      ["BRL", "maria%40mail.com"],
+      ["BRL", "%2B5511987654321"],
+      ["COP", "%40maria01"],
+    ])("filters the %s offramp key %s out of the request", (currency, key) => {
+      expect(
+        process({
+          type: "transaction",
+          request: {
+            url: `https://exa.test/api/ramp/to?currency=${currency}&key=${key}`,
+            query_string: `currency=${currency}&key=${key}`,
+          },
+        }),
+      ).toStrictEqual({
+        type: "transaction",
+        request: {
+          url: `https://exa.test/api/ramp/to?currency=${currency}&key=[Filtered]`,
+          query_string: `currency=${currency}&key=[Filtered]`,
+        },
+      });
+    });
+
     it("keeps the body of other requests", () => {
       expect(process({ request: { url: "https://exa.test/a", data: { b: "1" } } })).toStrictEqual({
         request: { url: "https://exa.test/a", data: { b: "1" } },

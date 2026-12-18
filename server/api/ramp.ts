@@ -101,6 +101,7 @@ import {
   licenseWins,
   offramp,
   offrampExpiry,
+  offrampFiats,
   offrampOrder,
   offrampPrice,
   offramps,
@@ -444,7 +445,7 @@ export default function route({
 
         switch (query.provider) {
           case "manteca": {
-            if (query.direction === "offramp" || query.direction === "off") {
+            if (query.direction !== undefined && query.direction !== "onramp" && query.direction !== "on") {
               try {
                 const [quote, min] = await Promise.all([
                   manteca.getQuote(`USDC_${query.currency}`),
@@ -1181,7 +1182,7 @@ Start or resume the persona inquiry where the authenticated user adds a national
       describeRoute({
         summary: "Get offramp recipient",
         description:
-          "Get the holder of `key`, the account an offramp to `currency` pays out to: a CBU, CVU or alias for ARS. The response has the holder's `name` and masked `legalId` as manteca resolves them, the same `recipient` an offramp to an account held by someone else sends. It answers for any holder, not only the user. A user without an approved kyc returns `400` with `no kyc`. Only users with an active manteca account in the country of `currency` can look up a key. A key manteca can't pay out in `currency`, or one it returns without a holder name or tax id, returns `400` with `invalid key`.",
+          "Get the holder of `key`, the account an offramp to `currency` pays out to: a CBU, CVU or alias for ARS, a pix key for BRL or a bre-b key for COP, as `POST /ramp/off` takes them. The response has the holder's `name` and masked `legalId` as manteca resolves them, the same `recipient` an offramp to an account held by someone else sends. It answers for any holder, not only the user. A user without an approved kyc returns `400` with `no kyc`. Only users with an active manteca account in the country of `currency` can look up a key. A key manteca can't pay out in `currency`, or one it returns without a holder name or tax id, returns `400` with `invalid key`.",
         tags: ["Ramp"],
         security: [{ credentialAuth: [] }],
         responses: {
@@ -1212,7 +1213,15 @@ Start or resume the persona inquiry where the authenticated user adds a national
           },
         },
       }),
-      vValidator("query", object({ currency: literal("ARS"), key: OfframpDestination }), validatorHook()),
+      vValidator(
+        "query",
+        variant("currency", [
+          object({ currency: literal("ARS"), key: OfframpDestination }),
+          object({ currency: literal("BRL"), key: PixKey }),
+          object({ currency: literal("COP"), key: BrebKey }),
+        ]),
+        validatorHook(),
+      ),
       async (c) => {
         const { credentialId } = c.req.valid("cookie");
         const { currency, key } = c.req.valid("query");
@@ -1228,7 +1237,7 @@ Start or resume the persona inquiry where the authenticated user adds a national
         const user = await manteca.getUser(account);
         if (user?.status !== "ACTIVE") return c.json({ code: "not active" }, 400);
         if (user.exchange !== offramps[currency].exchange) return c.json({ code: "not supported" }, 400);
-        const destination = await manteca.getDestination(key, offramps[currency].exchange);
+        const destination = await manteca.getDestination(payoutKey(currency, key), offramps[currency].exchange);
         if (destination?.asset !== currency || !destination.recipientName || !destination.recipientLegalId) {
           return c.json({ code: "invalid key" }, 400);
         }
@@ -1344,7 +1353,7 @@ The response carries the \`address\` to withdraw exactly \`amount\` USDC to, the
         const span = getActiveSpan();
         const root = span && getRootSpan(span);
         const key = request.to ?? request.destination;
-        const payee = request.currency === "ARS" ? key : compact(key);
+        const payee = payoutKey(request.currency, key);
         const credential = await database.query.credentials.findFirst({
           where: eq(credentials.id, credentialId),
           columns: { account: true, salt: true },
@@ -2503,6 +2512,10 @@ function words(name: string) {
     .filter(Boolean);
 }
 
+function payoutKey(currency: keyof typeof offramps, key: string) {
+  return currency === "ARS" ? key : compact(key);
+}
+
 function compact(key: string) {
   return /^[\d\s()./+-]+$/.test(key) && !/^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i.test(key)
     ? key.replaceAll(/[\s()./-]/g, "")
@@ -2526,7 +2539,7 @@ function quoteQuery<const On extends PicklistOptions, const Off extends Picklist
       : [object({ currency: payCurrencies, direction: literal("pay"), provider: literal("manteca") })]),
     strictObject({ provider: optional(never()) }),
     object({
-      currency: literal("ARS"),
+      currency: OfframpCurrency,
       direction: picklist(off),
       provider: literal("manteca"),
     }),
@@ -2589,10 +2602,12 @@ const Amount = pipe(string(), maxLength(24), regex(/^\d+$|^\d+\.\d{1,6}$/), rege
 
 const OfframpDestination = pipe(string(), trim(), regex(/^(?:(?!000)\d{22}|000\d{19}|[\d.a-z-]{6,20})$/i));
 
+const OfframpCurrency = picklist(offrampFiats);
+
 const OfframpResponse = object({
   address: Address,
   amount: string(),
-  currency: picklist(["ARS", "BRL", "COP"]),
+  currency: OfframpCurrency,
   price: string(),
   expireAt: string(),
 });
@@ -2847,7 +2862,7 @@ const ProviderSides = object({
     object({
       provider: literal("manteca"),
       on: optional(MantecaOnramp),
-      off: optional(object({ currencies: array(picklist(currencies)) })),
+      off: optional(object({ currencies: array(OfframpCurrency) })),
       status: ProviderStatus,
     }),
   ),
