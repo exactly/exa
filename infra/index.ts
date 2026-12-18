@@ -274,8 +274,10 @@ if (targets.api) {
                   [
                     {
                       expr: {
-                        expression:
+                        expression: [
                           "request.path.urlDecode() == '/api/ramp/quote' && request.query.urlDecode().contains('direction=pay')",
+                          "request.path.urlDecode() == '/api/ramp/quote' && !request.query.matches('^provider=|&provider=')",
+                        ].join(" || "),
                       },
                     },
                     60,
