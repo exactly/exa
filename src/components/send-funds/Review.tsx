@@ -78,7 +78,7 @@ export default function Review() {
       if (!fiatCurrency || !contactString) throw new Error("invalid params");
       return getRampQuote({
         provider: "bridge",
-        direction: "offramp",
+        direction: "off",
         currency: fiatCurrency,
         externalAccountId: contactString,
       });
