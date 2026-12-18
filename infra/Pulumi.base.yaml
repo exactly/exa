@@ -5,6 +5,7 @@ config:
   exa:alertChannel: "#monitoring"
   exa:apiMinimum: 1
   exa:appOrigins: https://business.exactly.app
+  exa:databases: production
   exa:disabled: [bridge, chat, manteca, maturity, mockfi, pax, pay]
   exa:personaMinimum: 1
   exa:pokeMinimum: 1
