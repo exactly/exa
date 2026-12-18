@@ -151,6 +151,8 @@ export default function TokenInput({
               {t("MAX")}
             </Text>
           </View>
+        ) : onUseMax ? (
+          <Skeleton height={26} width={45} />
         ) : null}
       </XStack>
       <YStack gap="s3_5">
@@ -258,7 +260,12 @@ export default function TokenInput({
                     {`${balanceAmount} ${token.symbol}`}
                   </Text>
                 </YStack>
-              ) : null}
+              ) : (
+                <YStack alignItems="flex-end" gap="s1">
+                  <Skeleton height={18} width={100} />
+                  <Skeleton height={17} width={60} />
+                </YStack>
+              )}
             </XStack>
           </YStack>
         </XStack>
