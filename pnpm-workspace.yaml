@@ -51,7 +51,7 @@ catalog:
   "@nx/eslint": *nx
   "@nx/eslint-plugin": *nx
   "@nx/js": *nx
-  "@sentry/core": &sentry ^10.71.0
+  "@sentry/core": &sentry ^11.25.0
   "@sentry/node": *sentry
   "@sentry/profiling-node": *sentry
   tamagui: &tamagui ^3.2.0
@@ -88,10 +88,13 @@ overrides:
   "@modelcontextprotocol/server@2.0.0": ^2.3.1
   "@opentelemetry/core@<2.8.0": ^2.12.0
   "@opentelemetry/sdk-node@<0.217.0": ^0.223.0
-  "@sentry/core@10": "catalog:"
-  "@sentry/node@9": "catalog:"
-  "@sentry/node@10": "catalog:"
-  "@sentry/profiling-node@10": "catalog:"
+  "@sentry/browser@10": &sentry10 ^10.78.0
+  "@sentry/core@10": *sentry10
+  "@sentry/node@9": *sentry10
+  "@sentry/node@10": *sentry10
+  "@sentry/profiling-node@10": *sentry10
+  "@sentry/react@10": *sentry10
+  "@sentry/types@10": *sentry10
   "@tamagui/core": "catalog:"
   "@tamagui/web": "catalog:"
   "@valora/viem-account-hsm-gcp@1.2.19>@google-cloud/kms": ^6.0.0
