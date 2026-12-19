@@ -1,5 +1,6 @@
-import type { PluginConfigType as BuildPropertiesConfig } from "expo-build-properties/build/pluginConfig";
+import buildProperties from "expo-build-properties/plugin";
 import type { FontProps } from "expo-font/plugin/build/withFonts";
+import splashScreen from "expo-splash-screen/plugin";
 
 import { AndroidConfig, withAndroidManifest, withAppBuildGradle, type ConfigPlugin } from "expo/config-plugins";
 import { env } from "node:process";
@@ -29,12 +30,6 @@ export default {
     permissions: ["android.permission.CAMERA"],
     userInterfaceStyle: "automatic",
     versionCode,
-    splash: {
-      backgroundColor: "#FCFCFC",
-      image: "src/assets/splash.png",
-      resizeMode: "contain",
-      dark: { backgroundColor: "#1D1D1D", image: "src/assets/splash-dark.png" },
-    },
   },
   ios: {
     icon: "src/assets/icon.png",
@@ -52,26 +47,31 @@ export default {
       NSLocationWhenInUseUsageDescription: "Exa uses your location to verify your identity.",
     },
     userInterfaceStyle: "automatic",
-    splash: {
-      backgroundColor: "#FCFCFC",
-      image: "src/assets/splash.png",
-      resizeMode: "contain",
-      dark: { backgroundColor: "#1D1D1D", image: "src/assets/splash-dark.png" },
-    },
   },
   web: { output: "static", favicon: "src/assets/favicon.png" },
   plugins: [
-    [
-      "expo-build-properties",
-      {
-        android: {
-          packagingOptions: { pickFirst: ["**/libcrypto.so"] },
-          extraMavenRepos: ["https://sdk.withpersona.com/android/releases"],
-          usesCleartextTraffic: local,
-        },
-      } satisfies BuildPropertiesConfig,
-    ],
+    buildProperties({
+      android: {
+        packagingOptions: { pickFirst: ["**/libcrypto.so"] },
+        extraMavenRepos: ["https://sdk.withpersona.com/android/releases"],
+        usesCleartextTraffic: local,
+      },
+    }),
+    splashScreen({
+      backgroundColor: "#FCFCFC",
+      image: "src/assets/splash.png",
+      resizeMode: "contain",
+      imageWidth: 200,
+      dark: { backgroundColor: "#1D1D1D", image: "src/assets/splash-dark.png" },
+      ios: { enableFullScreenImage_legacy: true },
+    }),
     "expo-camera",
+    [
+      "expo-dev-client",
+      env.EXPO_PUBLIC_ENV === "e2e"
+        ? { launchMode: "most-recent", toolsButton: false, skipOnboarding: true, showMenuAtLaunch: false }
+        : {},
+    ],
     [
       "expo-font",
       {
@@ -110,6 +110,7 @@ export default {
       "onesignal-expo-plugin",
       {
         mode: env.NODE_ENV === "production" ? "production" : "development",
+        iPhoneDeploymentTarget: "16.4",
         smallIcons: ["src/assets/notifications_default.png"],
         largeIcons: ["src/assets/notifications_default_large.png"],
       },
