@@ -24,9 +24,9 @@ import { Address } from "@exactly/common/validation";
 import { MATURITY_INTERVAL } from "@exactly/lib";
 
 import database, { credentials } from "../../database";
-import createMaturity, { closeQueue, reminders, setup } from "../../utils/maturity";
 import createOnesignal from "../../utils/onesignal";
 import { bullmq, close as closeRedis } from "../../utils/redis";
+import maturityWorker, { reminders } from "../../workers/maturity/worker";
 import { finished, tip } from "../redis";
 
 import type * as publicClientModule from "../../utils/publicClient";
@@ -36,8 +36,6 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("../../utils/publicClient", () => ({ default: { readContract: mocks.readContract } }));
-
-setup(createOnesignal("onesignal"));
 
 type Window = "1h" | "24h";
 type CheckDebts = { window: Window };
@@ -55,6 +53,8 @@ const notificationQueue = new Queue<{
   window: Window;
 }>("maturity-notifications", { connection: bullmq });
 const coordinatorEvents = new QueueEvents("maturity", { connection: bullmq, lastEventId: await tip(bullmq, queue) });
+const worker = maturityWorker({ bullmq, database, onesignal: createOnesignal("onesignal") });
+await worker.ready;
 const USDC = 1_000_000n;
 
 function insertAccounts(accounts: Address[]) {
@@ -315,7 +315,7 @@ describe("worker", () => {
         coordinatorEvents.close(),
         queue.close(),
         notificationQueue.close(),
-        closeQueue(),
+        worker.close(),
       ])),
       ...(await Promise.allSettled([closeRedis()])),
     ];
@@ -350,10 +350,12 @@ describe("worker", () => {
     const setGlobalConcurrency = vi
       .spyOn(Queue.prototype, "setGlobalConcurrency")
       .mockRejectedValueOnce(new Error("redis error"));
+    const started = maturityWorker({ bullmq, database, onesignal: createOnesignal("onesignal") });
     try {
-      await createMaturity(createOnesignal("onesignal")).ready;
+      await started.ready;
     } finally {
       setGlobalConcurrency.mockRestore();
+      await started.close();
     }
 
     const schedulers = await queue.getJobSchedulers();
@@ -365,10 +367,12 @@ describe("worker", () => {
       .spyOn(Queue.prototype, "setGlobalConcurrency")
       .mockRejectedValueOnce(new Error("redis error"))
       .mockRejectedValueOnce(new Error("redis down"));
+    const started = maturityWorker({ bullmq, database, onesignal: createOnesignal("onesignal") });
     try {
-      await expect(createMaturity(createOnesignal("onesignal")).ready).rejects.toThrow("redis down");
+      await expect(started.ready).rejects.toThrow("redis down");
     } finally {
       setGlobalConcurrency.mockRestore();
+      await started.close();
     }
 
     expect(await queue.getJobSchedulers()).toHaveLength(0);
@@ -380,7 +384,7 @@ describe("worker", () => {
     const upsertJobScheduler = vi.spyOn(Queue.prototype, "upsertJobScheduler");
     vi.spyOn(Date, "now").mockReturnValue((maturity - 25 * 3600) * 1000);
     try {
-      await reminders();
+      await reminders(queue);
       expect(upsertJobScheduler).toHaveBeenCalledWith(
         "check-debts-24h",
         {
@@ -417,7 +421,7 @@ describe("worker", () => {
         offset: -3600 * 1000,
       });
       expect(scheduler1h?.template?.data).toStrictEqual({ window: "1h" });
-      await reminders();
+      await reminders(queue);
       expect(await queue.getJobSchedulers()).toHaveLength(2);
     } finally {
       upsertJobScheduler.mockRestore();
@@ -1157,7 +1161,7 @@ describe("worker", () => {
     const maturity = nextMaturity();
     vi.spyOn(Date, "now").mockReturnValue((maturity - 2 * 3600) * 1000);
     try {
-      await reminders();
+      await reminders(queue);
       const scheduler24h = await queue.getJobScheduler("check-debts-24h");
       expect(scheduler24h).toMatchObject({
         every: MATURITY_INTERVAL * 1000,
@@ -1181,7 +1185,7 @@ describe("worker", () => {
     const now = maturity - remaining;
     vi.spyOn(Date, "now").mockReturnValue(now * 1000);
     try {
-      const jobs = await reminders();
+      const jobs = await reminders(queue);
 
       expect(jobs).toHaveLength(2);
       expect(jobs.map((job) => job.data.window).toSorted()).toStrictEqual(["1h", "24h"]);
@@ -1206,11 +1210,11 @@ describe("worker", () => {
       await queue.pause();
       vi.spyOn(Date, "now").mockReturnValue((maturity - scheduledBefore) * 1000);
       try {
-        await reminders();
+        await reminders(queue);
         vi.mocked(addBreadcrumb).mockClear();
         vi.mocked(Date.now).mockReturnValue((maturity - remaining) * 1000);
 
-        await reminders();
+        await reminders(queue);
 
         expect(vi.mocked(addBreadcrumb)).not.toHaveBeenCalled();
       } finally {
@@ -1224,7 +1228,7 @@ describe("worker", () => {
     const maturity = nextMaturity();
     vi.spyOn(Date, "now").mockReturnValue((maturity - 30 * 60) * 1000);
     try {
-      await reminders();
+      await reminders(queue);
       const scheduler24h = await queue.getJobScheduler("check-debts-24h");
       expect(scheduler24h).toMatchObject({
         every: MATURITY_INTERVAL * 1000,

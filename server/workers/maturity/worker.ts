@@ -6,6 +6,7 @@ import {
   spanToBaggageHeader,
   spanToTraceHeader,
   startSpan,
+  withIsolationScope,
 } from "@sentry/node";
 import { Queue, Worker, type Job } from "bullmq";
 import { v5 } from "uuid";
@@ -16,29 +17,51 @@ import chain, { marketAbi, marketUSDCAddress } from "@exactly/common/generated/c
 import { Address } from "@exactly/common/validation";
 import { MATURITY_INTERVAL } from "@exactly/lib";
 
-import publicClient from "./publicClient";
-import { bullmq as connection } from "./redis";
-import database, { credentials } from "../database";
-import t from "../i18n";
+import { credentials } from "../../database/schema";
+import t from "../../i18n";
+import { own } from "../../supervise";
+import publicClient from "../../utils/publicClient";
 
-import type createOnesignal from "./onesignal";
+import type * as schema from "../../database/schema";
+import type createOnesignal from "../../utils/onesignal";
+import type { NodePgDatabase } from "drizzle-orm/node-postgres";
+import type { Redis } from "ioredis";
 
-export default function start(onesignal: ReturnType<typeof createOnesignal>) {
-  setup(onesignal);
-  return { ready: Promise.all([reminders().catch(reminders), notificationQueue.waitUntilReady()]), close: closeQueue };
+export default function worker({
+  bullmq,
+  database,
+  onesignal,
+}: {
+  bullmq: Redis;
+  database: NodePgDatabase<typeof schema>;
+  onesignal: ReturnType<typeof createOnesignal>;
+}) {
+  const queue = new Queue<CheckDebts | ScanChunk>(queueName, { connection: bullmq, defaultJobOptions });
+  const notificationQueue = new Queue<SendMaturityReminders>(notificationQueueName, {
+    connection: bullmq,
+    defaultJobOptions,
+  });
+  const workers = [
+    createWorker({ bullmq, database, notificationQueue, queue }),
+    createNotificationWorker({ bullmq, onesignal }),
+  ];
+  return own(
+    { ready: Promise.all([reminders(queue).catch(() => reminders(queue)), notificationQueue.waitUntilReady()]) },
+    ...workers.map((target) => () => target.close()),
+    () => queue.close(),
+    () => notificationQueue.close(),
+  );
 }
-
-export function setup(onesignal: ReturnType<typeof createOnesignal>) {
-  ({ sendPushNotification } = onesignal);
-  if (workers.length === 0) workers = [createWorker(), createNotificationWorker()];
-}
-
-let sendPushNotification: ReturnType<typeof createOnesignal>["sendPushNotification"];
-let workers: readonly Worker[] = [];
 
 const queueName = "maturity";
 const notificationQueueName = "maturity-notifications";
 const chunkSize = 768;
+const defaultJobOptions = {
+  attempts: 3,
+  backoff: { type: "exponential", delay: 1000 },
+  removeOnComplete: { age: 31 * 86_400, count: 100_000 },
+  removeOnFail: { age: 7 * 86_400, count: 10_000 },
+};
 const windowSchema = picklist(["1h", "24h"]);
 
 const traceSchema = { sentryBaggage: optional(string()), sentryTrace: optional(string()) };
@@ -97,32 +120,24 @@ function processJob<T extends { sentryBaggage?: string; sentryTrace?: string }, 
       ),
     );
   }
-  return job.data.sentryTrace || job.data.sentryBaggage
-    ? continueTrace({ sentryTrace: job.data.sentryTrace, baggage: job.data.sentryBaggage }, callback)
-    : callback();
+  return withIsolationScope(() =>
+    job.data.sentryTrace || job.data.sentryBaggage
+      ? continueTrace({ sentryTrace: job.data.sentryTrace, baggage: job.data.sentryBaggage }, callback)
+      : callback(),
+  );
 }
 
-const queue = new Queue<CheckDebts | ScanChunk>(queueName, {
-  connection,
-  defaultJobOptions: {
-    attempts: 3,
-    backoff: { type: "exponential", delay: 1000 },
-    removeOnComplete: { age: 31 * 86_400, count: 100_000 },
-    removeOnFail: { age: 7 * 86_400, count: 10_000 },
-  },
-});
-
-const notificationQueue = new Queue<SendMaturityReminders>(notificationQueueName, {
-  connection,
-  defaultJobOptions: {
-    attempts: 3,
-    backoff: { type: "exponential", delay: 1000 },
-    removeOnComplete: { age: 31 * 86_400, count: 100_000 },
-    removeOnFail: { age: 7 * 86_400, count: 10_000 },
-  },
-});
-
-function createWorker() {
+function createWorker({
+  bullmq,
+  database,
+  notificationQueue,
+  queue,
+}: {
+  bullmq: Redis;
+  database: NodePgDatabase<typeof schema>;
+  notificationQueue: Queue<SendMaturityReminders>;
+  queue: Queue<CheckDebts | ScanChunk>;
+}) {
   return observe(
     new Worker<CheckDebts | ScanChunk>(
       queueName,
@@ -136,7 +151,12 @@ function createWorker() {
               const registered = await database.query.credentials
                 .findMany({ columns: { account: true }, orderBy: credentials.account })
                 .then((rows) => rows.map(({ account }) => parse(Address, account)));
-              const chunks = await scanChunks(maturity, check.window, Math.ceil(registered.length / chunkSize) + 1);
+              const chunks = await scanChunks(
+                queue,
+                maturity,
+                check.window,
+                Math.ceil(registered.length / chunkSize) + 1,
+              );
               const planned = new Set(chunks.flatMap((chunk) => chunk ?? []));
               const next = chunks.findLastIndex(Boolean) + 1;
               const accounts = registered.filter((account) => !planned.has(account));
@@ -266,13 +286,19 @@ function createWorker() {
             }
           }
         }),
-      { connection, concurrency: 3 },
+      { connection: bullmq, concurrency: 3 },
     ),
     queueName,
   );
 }
 
-function createNotificationWorker() {
+function createNotificationWorker({
+  bullmq,
+  onesignal,
+}: {
+  bullmq: Redis;
+  onesignal: ReturnType<typeof createOnesignal>;
+}) {
   return observe(
     new Worker<SendMaturityReminders>(
       notificationQueueName,
@@ -292,7 +318,7 @@ function createNotificationWorker() {
                 const batch = reminder.accounts.slice(offset, offset + 50);
                 const results = await Promise.allSettled(
                   batch.map((userId) =>
-                    sendPushNotification({
+                    onesignal.sendPushNotification({
                       userId,
                       headings: t("Payment due soon"),
                       contents: t(
@@ -335,27 +361,13 @@ function createNotificationWorker() {
             }
           }
         }),
-      { connection, concurrency: 3 },
+      { connection: bullmq, concurrency: 3 },
     ),
     notificationQueueName,
   );
 }
 
-export async function closeQueue() {
-  const results = await Promise.allSettled([
-    ...workers.map((target) => target.close()),
-    queue.close(),
-    notificationQueue.close(),
-  ]);
-  const errors = results.flatMap((result) =>
-    result.status === "rejected"
-      ? [result.reason instanceof Error ? result.reason : new Error(String(result.reason))]
-      : [],
-  );
-  if (errors.length > 0) throw new AggregateError(errors, "closing maturity queue failed");
-}
-
-export async function reminders() {
+export async function reminders(queue: Queue<CheckDebts | ScanChunk>) {
   await queue.setGlobalConcurrency(3);
   const [scheduled24h, scheduled1h] = await Promise.all([
     queue.getJobScheduler("check-debts-24h"),
@@ -408,6 +420,7 @@ function observe<T>(target: Worker<T>, name: typeof notificationQueueName | type
 }
 
 async function scanChunks(
+  queue: Queue<CheckDebts | ScanChunk>,
   maturity: number,
   window: CheckDebts["window"],
   width: number,
@@ -420,7 +433,7 @@ async function scanChunks(
         .then((chunk) => chunk && parse(scanChunkSchema, chunk.data).accounts),
     ),
   );
-  return batch.some(Boolean) ? [...batch, ...(await scanChunks(maturity, window, width, offset + width))] : [];
+  return batch.some(Boolean) ? [...batch, ...(await scanChunks(queue, maturity, window, width, offset + width))] : [];
 }
 
 function scanJobId(maturity: number, window: CheckDebts["window"], index: number) {
