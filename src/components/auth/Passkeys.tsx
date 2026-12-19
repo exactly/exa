@@ -12,6 +12,7 @@ import { X } from "../../generated/icons/X";
 import openBrowser from "../../utils/openBrowser";
 import reportError from "../../utils/reportError";
 import useAuth from "../../utils/useAuth";
+import Animation from "../shared/Animation";
 import IconButton from "../shared/IconButton";
 import Image from "../shared/Image";
 import SafeView from "../shared/SafeView";
@@ -44,13 +45,21 @@ export default function Passkeys() {
           />
         </View>
         <View justifyContent="center" alignItems="center" flexGrow={1} flexShrink={1}>
-          <Image
-            source={passkeys}
-            contentFit="contain"
-            width="100%"
+          <Animation
+            name="passkey"
+            width="60%"
             aspectRatio={1}
             flexShrink={1}
-            paddingHorizontal="s5"
+            fallback={
+              <Image
+                source={passkeys}
+                contentFit="contain"
+                width="100%"
+                aspectRatio={1}
+                flexShrink={1}
+                paddingHorizontal="s5"
+              />
+            }
           />
           <View gap="s5" justifyContent="center">
             <Text emphasized title brand centered>

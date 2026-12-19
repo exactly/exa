@@ -191,6 +191,7 @@ patchedDependencies:
   eslint-config-universe: patches/eslint-config-universe.patch
   expo-modules-autolinking: patches/expo-modules-autolinking.patch
   hono@4.13.18: patches/hono@4.13.18.patch
+  number-flow-react-native@0.5.1: patches/number-flow-react-native@0.5.1.patch
   nx: patches/nx.patch
   prool@0.2.17: patches/prool@0.2.17.patch
   react-native-persona: patches/react-native-persona.patch

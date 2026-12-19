@@ -89,7 +89,7 @@ onFlowComplete:
 - runFlow:
     when: { true: "${!pay}" }
     commands:
-      - assertVisible: "\\$0\\.00"
+      - runFlow: { file: assertAria.yaml, env: { aria: "\\$0\\.00" } }
       - inputText: "009999"
       - assertVisible: "9999"
       - assertVisible: Insufficient balance. Try a different amount.

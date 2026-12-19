@@ -36,6 +36,7 @@ import useAccount from "../../utils/useAccount";
 import useAsset from "../../utils/useAsset";
 import useBridges, { dismiss, formatAmount, useChainName } from "../../utils/useBridges";
 import usePendingOperations from "../../utils/usePendingOperations";
+import Animation from "../shared/Animation";
 import AssetLogo from "../shared/AssetLogo";
 import { describe, palette, Progress, progressOf, short, toneOf, useLogoSize } from "../shared/BridgeBanner";
 import ChainLogo from "../shared/ChainLogo";
@@ -198,9 +199,16 @@ export default function PendingProposals() {
           <View flex={1}>
             {count === 0 && bridges.length === 0 && (
               <YStack alignItems="center" justifyContent="center" gap="s4" paddingTop="s4">
-                <Text textAlign="center" color="uiNeutralSecondary" emphasized headline>
-                  🙌
-                </Text>
+                <Animation
+                  name="empty"
+                  width="s12"
+                  height="s12"
+                  fallback={
+                    <Text textAlign="center" color="uiNeutralSecondary" emphasized headline>
+                      🙌
+                    </Text>
+                  }
+                />
                 <Text textAlign="center" color="uiNeutralSecondary" footnote>
                   {t("There are no pending operations!")}
                 </Text>

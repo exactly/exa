@@ -19,6 +19,7 @@ import { isValidCurrency } from "../../utils/currencies";
 import { startAddressKYC, startMantecaKYC } from "../../utils/persona";
 import queryClient, { APIError } from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
+import Animation from "../shared/Animation";
 import IconButton from "../shared/IconButton";
 import SafeView from "../shared/SafeView";
 import Button from "../shared/StyledButton";
@@ -179,9 +180,12 @@ export default function KYC() {
           <View flex={1} gap="s4_5">
             <YStack flex={1} padding="s4" gap="s6">
               <YStack flex={1} justifyContent="center">
-                <View width="100%" aspectRatio={1} justifyContent="center" alignItems="center">
-                  <ThemedSvg xml={faceId} width="100%" height="100%" />
-                </View>
+                <Animation
+                  name="passkey"
+                  width="100%"
+                  aspectRatio={1}
+                  fallback={<ThemedSvg xml={faceId} width="100%" height="100%" />}
+                />
                 <YStack gap="s4" alignSelf="center">
                   <Text title emphasized textAlign="center" color="interactiveTextBrandDefault">
                     {update
