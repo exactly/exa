@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { donateIntentAsync } from "expo-app-intents";
 import { useRouter } from "expo-router";
 
 import { getTokens, XStack, YStack } from "tamagui";
@@ -9,6 +10,7 @@ import { useQuery } from "@tanstack/react-query";
 
 import RateSheet, { availabilityOptions, flag } from "./RateSheet";
 import { ChevronRight } from "../../generated/icons/ChevronRight";
+import reportError from "../../utils/reportError";
 import scannedReceiver from "../../utils/scannedReceiver";
 import useTimeZone from "../../utils/useTimeZone";
 import Scanner, { ScanError } from "../send-funds/Scanner";
@@ -23,6 +25,10 @@ export default function Scan() {
   const timeZone = useTimeZone();
   const { data: pay } = useQuery(availabilityOptions(timeZone));
   const flags = pay?.currencies.map((currency) => flag(currency)).join("") ?? "";
+
+  useEffect(() => {
+    donateIntentAsync("payWithQR").catch(reportError);
+  }, []);
 
   useEffect(() => {
     if (!invalid) return;
