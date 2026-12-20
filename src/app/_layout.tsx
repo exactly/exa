@@ -48,8 +48,7 @@ import { WagmiProvider } from "wagmi";
 import domain from "@exactly/common/domain";
 import chain from "@exactly/common/generated/chain";
 
-import SplineSansRegular from "../assets/fonts/SplineSans-Regular.otf";
-import SplineSansSemiBold from "../assets/fonts/SplineSans-SemiBold.otf";
+import SplineSans from "../assets/fonts/SplineSans.ttf";
 import SplineSansMonoMedium from "../assets/fonts/SplineSansMono-Medium.otf";
 import AppIcon from "../assets/icon.png";
 import LaunchContext from "../components/context/LaunchContext";
@@ -299,8 +298,7 @@ export default wrap(function RootLayout() {
 
   useServerFonts({
     "SplineSansMono-Medium": SplineSansMonoMedium as FontSource,
-    "SplineSans-Regular": SplineSansRegular as FontSource,
-    "SplineSans-SemiBold": SplineSansSemiBold as FontSource,
+    "Spline Sans": { uri: SplineSans, weight: "300 700" },
   });
   useServerAssets([AppIcon]);
   useEffect(() => {

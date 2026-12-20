@@ -254,10 +254,9 @@ function Label({
     <G transform={`translate(${x} ${y})`}>
       <Text
         {...properties}
-        fontFamily={
-          Platform.OS === "web" ? "Helvetica, Arial, sans-serif" : strong ? "SplineSans-SemiBold" : "SplineSans-Regular"
-        }
-        fontWeight={Platform.OS === "web" && strong ? 600 : undefined}
+        fontFamily={Platform.OS === "web" ? "Helvetica, Arial, sans-serif" : "Spline Sans"}
+        fontFeatureSettings="'ss01', 'ss02', 'ss03'"
+        fontWeight={strong ? 600 : 400}
       />
     </G>
   );
