@@ -86,11 +86,17 @@ export default {
     [
       "expo-font",
       {
-        fonts: [
-          "src/assets/fonts/SplineSansMono-Medium.otf",
-          "src/assets/fonts/SplineSans-Regular.otf",
-          "src/assets/fonts/SplineSans-SemiBold.otf",
-        ],
+        fonts: ["src/assets/fonts/SplineSansMono-Medium.otf"],
+        android: {
+          fonts: [
+            {
+              fontFamily: "Spline Sans",
+              path: "src/assets/fonts/SplineSans.ttf",
+              fontDefinitions: [300, 400, 500, 600, 700].map((weight) => ({ weight })),
+            },
+          ],
+        },
+        ios: { fonts: ["src/assets/fonts/SplineSans.ttf"] },
       } satisfies FontProps,
     ],
     "expo-asset",
