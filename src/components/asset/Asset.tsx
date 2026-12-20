@@ -28,7 +28,6 @@ import {
   isSendable,
   isStock,
   lifiTokensOptions,
-  marketOpen,
   statsOptions,
   stockAbi,
   swappable,
@@ -40,6 +39,7 @@ import useAccount from "../../utils/useAccount";
 import useAllowlists from "../../utils/useAllowlists";
 import useDeposits, { useNetworkMarkets } from "../../utils/useDeposits";
 import useInsets from "../../utils/useInsets";
+import useMarketOpen from "../../utils/useMarketOpen";
 import usePortfolio from "../../utils/usePortfolio";
 import exaConfig from "../../utils/wagmi/exa";
 import Amount from "../shared/Amount";
@@ -71,6 +71,7 @@ export default function Asset() {
   const params = safeParse(Search, useLocalSearchParams());
   const { data: tokens } = useQuery(lifiTokensOptions);
   const allowlists = useAllowlists();
+  const open = useMarketOpen();
   const { data: deposits } = useDeposits();
   const { markets, externalAssets, crossChainAssets, isExternal, isBalancesPending } = usePortfolio({ deposits });
   const { data: country } = useQuery<string>({ queryKey: ["user", "country"] });
@@ -185,7 +186,7 @@ export default function Asset() {
         contentContainerStyle={{ paddingBottom: insets.bottom }}
       >
         <View padded gap="s4_5" backgroundColor="backgroundSoft" paddingBottom="s5">
-          <MarketClosedBanner open={stock && !marketOpen()} />
+          <MarketClosedBanner open={stock && !open} />
           {priced ? (
             <PriceChart
               key={`${chainId}:${address}`}

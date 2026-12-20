@@ -10,7 +10,7 @@ import PaymentDetails from "./PaymentDetails";
 import PurchaseDetails from "./PurchaseDetails";
 import TransactionDetails from "./TransactionDetails";
 import { Info } from "../../../generated/icons/Info";
-import isProcessing from "../../../utils/isProcessing";
+import { useProcessing } from "../../../utils/isProcessing";
 import overcharge from "../../../utils/overcharge";
 import LocalCurrencySheet from "../../home/LocalCurrencySheet";
 import Text from "../../shared/Text";
@@ -29,7 +29,7 @@ export default function CardActivity({
     i18n: { language },
   } = useTranslation();
   const [learn, setLearn] = useState(false);
-  const processing = country === "US" && isProcessing(item.timestamp);
+  const processing = useProcessing(country === "US" ? item.timestamp : undefined);
   const refund = item.usdAmount < 0;
   const extra =
     item.usdAmount > 0 && "markup" in item && item.markup && !("status" in item && item.status === "declined")

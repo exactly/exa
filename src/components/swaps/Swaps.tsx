@@ -64,7 +64,6 @@ import {
   isStock,
   lifiChainsOptions,
   lifiTokensOptions,
-  marketOpen,
   marketTokens,
   quoteValidity,
   restrictedCountries,
@@ -86,6 +85,7 @@ import useCover from "../../utils/useCover";
 import useDeposits, { useNetworkMarkets } from "../../utils/useDeposits";
 import useDraft from "../../utils/useDraft";
 import useKYC from "../../utils/useKYC";
+import useMarketOpen from "../../utils/useMarketOpen";
 import useMarkets from "../../utils/useMarkets";
 import usePortfolio, { type ProtocolAsset } from "../../utils/usePortfolio";
 import useReserve from "../../utils/useReserve";
@@ -183,6 +183,7 @@ export default function Swaps() {
   const { data: country } = useQuery<string>({ queryKey: ["user", "country"] });
   const restricted = restrictedCountries.has(country ?? "");
   const allowlists = useAllowlists();
+  const open = useMarketOpen();
   const {
     data: lifiTokens,
     error: tokensError,
@@ -1425,9 +1426,7 @@ export default function Swaps() {
                 <View padded>
                   <YStack paddingBottom="s3" gap="s4_5">
                     <MarketClosedBanner
-                      open={
-                        [fromToken, toToken].some((side) => !!side && isStock(allowlists, side.token)) && !marketOpen()
-                      }
+                      open={[fromToken, toToken].some((side) => !!side && isStock(allowlists, side.token)) && !open}
                     />
                     <AnimatedView layout={LinearTransition} gap="s4_5">
                       <YStack>
