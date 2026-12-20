@@ -1,0 +1,47 @@
+appId: ${APP_ID ?? "app.exactly"}
+---
+- evalScript: ${output.scrolledHit = 0; output.scrolledMiss = 0; output.topHit = 0; output.topMiss = 0; output.late = 0}
+- repeat:
+    times: 20
+    commands:
+      - runFlow: { file: ../subflows/scrollTo.yaml, env: { element: Latest activity, center: true } }
+      - runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Home } }
+      - evalScript: ${output.hit = false}
+      - tapOn: { text: Send, enabled: true }
+      - extendedWaitUntil: { visible: Bank transfers, timeout: 3000, optional: true }
+      - runFlow:
+          when: { visible: Bank transfers }
+          commands:
+            - evalScript: ${output.scrolledHit = output.scrolledHit + 1; output.hit = true}
+            - runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Back } }
+      - runFlow:
+          when: { true: "${!output.hit}" }
+          commands:
+            - evalScript: ${output.scrolledMiss = output.scrolledMiss + 1}
+            - extendedWaitUntil: { visible: Bank transfers, timeout: 5000, optional: true }
+            - runFlow:
+                when: { visible: Bank transfers }
+                commands:
+                  - evalScript: ${output.late = output.late + 1}
+                  - runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Back } }
+      - runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Home } }
+      - evalScript: ${output.hit = false}
+      - tapOn: { text: Send, enabled: true }
+      - extendedWaitUntil: { visible: Bank transfers, timeout: 3000, optional: true }
+      - runFlow:
+          when: { visible: Bank transfers }
+          commands:
+            - evalScript: ${output.topHit = output.topHit + 1; output.hit = true}
+            - runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Back } }
+      - runFlow:
+          when: { true: "${!output.hit}" }
+          commands:
+            - evalScript: ${output.topMiss = output.topMiss + 1}
+            - extendedWaitUntil: { visible: Bank transfers, timeout: 5000, optional: true }
+            - runFlow:
+                when: { visible: Bank transfers }
+                commands:
+                  - evalScript: ${output.late = output.late + 1}
+                  - runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Back } }
+- evalScript: ${console.log("send stress " + JSON.stringify([output.scrolledHit, output.scrolledMiss, output.topHit, output.topMiss, output.late]))}
+- assertTrue: ${output.scrolledMiss == 0 && output.topMiss == 0}

@@ -17,6 +17,7 @@ tags: [critical]
 - runFlow: ../subflows/onboarding.yaml
 - runFlow: ../subflows/accounts.yaml
 - runFlow: ../subflows/assertBenefits.yaml
+- runFlow: ../stress/sendAfterHome.yaml
 - runFlow: ../subflows/ach.yaml
 - runFlow: ../subflows/storeCoverage.yaml
 - runFlow: ../subflows/updates.yaml
