@@ -28,7 +28,11 @@ export default {
   orientation: "portrait",
   android: {
     package: "app.exactly",
-    adaptiveIcon: { foregroundImage: "src/assets/icon-adaptive.png", backgroundColor: "#1D1D1D" },
+    adaptiveIcon: {
+      foregroundImage: "src/assets/icon-adaptive.png",
+      monochromeImage: "src/assets/icon-adaptive.png",
+      backgroundColor: "#1D1D1D",
+    },
     intentFilters: [
       {
         action: "VIEW",
@@ -42,7 +46,7 @@ export default {
     versionCode,
   },
   ios: {
-    icon: "src/assets/icon.png",
+    icon: "src/assets/exa.icon",
     bundleIdentifier: "app.exactly",
     associatedDomains: [`applinks:${associatedDomain}`, `webcredentials:${associatedDomain}`],
     appleTeamId: env.APPLE_TEAM_ID,
