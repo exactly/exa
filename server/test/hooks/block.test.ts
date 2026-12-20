@@ -2176,14 +2176,14 @@ describe("proposal", () => {
           [ProposalType.Withdraw, 1n, "0x", proposal.args.unlock],
         ),
       };
-      const { simulateContract } = publicClient;
-      vi.spyOn(publicClient, "simulateContract").mockImplementation((parameters) => {
+      const { estimateContractGas } = publicClient;
+      vi.spyOn(publicClient, "estimateContractGas").mockImplementation((parameters) => {
         if (
           parameters.functionName !== "executeProposal" ||
           parameters.args?.[0] !== nonce ||
           !isAddressEqual(parameters.address, bobAccount)
         ) {
-          return simulateContract(parameters);
+          return estimateContractGas(parameters);
         }
         // eslint-disable-next-line @typescript-eslint/only-throw-error -- returns error
         throw getContractError(
@@ -2263,14 +2263,14 @@ describe("proposal", () => {
           ],
         ),
       };
-      const { simulateContract } = publicClient;
-      vi.spyOn(publicClient, "simulateContract").mockImplementation((parameters) => {
+      const { estimateContractGas } = publicClient;
+      vi.spyOn(publicClient, "estimateContractGas").mockImplementation((parameters) => {
         if (
           parameters.functionName !== "executeProposal" ||
           parameters.args?.[0] !== nonce ||
           !isAddressEqual(parameters.address, bobAccount)
         ) {
-          return simulateContract(parameters);
+          return estimateContractGas(parameters);
         }
         // eslint-disable-next-line @typescript-eslint/only-throw-error -- returns error
         throw getContractError(
@@ -2532,7 +2532,7 @@ describe("proposal", () => {
       const match = matchProposal(proposal.args.account, proposal.args.nonce);
       const errorAbi = [{ type: "error", name: "NonceTooLow", inputs: [] }] as const;
       const removals = waitForRemovals([match]);
-      vi.spyOn(publicClient, "simulateContract").mockImplementationOnce(() => {
+      vi.spyOn(publicClient, "estimateContractGas").mockImplementationOnce(() => {
         // eslint-disable-next-line @typescript-eslint/only-throw-error -- returns error
         throw getContractError(
           new RawContractError({ data: encodeErrorResult({ abi: errorAbi, errorName: "NonceTooLow" }) }),
@@ -2567,7 +2567,7 @@ describe("proposal", () => {
       const proposal = proposals[0]!; // eslint-disable-line @typescript-eslint/no-non-null-assertion
       const match = matchProposal(proposal.args.account, proposal.args.nonce);
       const removals = waitForRemovals([match]);
-      vi.spyOn(publicClient, "simulateContract").mockImplementationOnce(() => {
+      vi.spyOn(publicClient, "estimateContractGas").mockImplementationOnce(() => {
         // eslint-disable-next-line @typescript-eslint/only-throw-error -- returns error
         throw getContractError(
           new RawContractError({ data: encodeErrorResult({ abi: proposalManagerAbi, errorName: "NoProposal" }) }),
@@ -2606,7 +2606,7 @@ describe("proposal", () => {
       const setUser = await spyScopeSetUser();
       const proposal = proposals[0]!; // eslint-disable-line @typescript-eslint/no-non-null-assertion
       const match = matchProposal(proposal.args.account, proposal.args.nonce);
-      const { simulateContract } = publicClient;
+      const { estimateContractGas } = publicClient;
       const add: (key: string, score: number, member: string) => Promise<number> = redis.zadd.bind(redis);
       const zadd = vi.spyOn<{ zadd: typeof add }, "zadd">(Redis.prototype, "zadd");
       const removals = waitForRemovals([match]);
@@ -2615,8 +2615,8 @@ describe("proposal", () => {
       const exaSendSpy = vi
         .spyOn(keeper, "exaSend")
         .mockImplementation((span, call, options) => exaSend(span, call, options));
-      vi.spyOn(publicClient, "simulateContract").mockImplementation((params) => {
-        if (params.functionName !== "executeProposal") return simulateContract(params);
+      vi.spyOn(publicClient, "estimateContractGas").mockImplementation((params) => {
+        if (params.functionName !== "executeProposal") return estimateContractGas(params);
         zadd.mockImplementationOnce(async (...args) => {
           await add(...args);
           return add(...args);
@@ -2684,7 +2684,7 @@ describe("proposal", () => {
       const setUser = await spyScopeSetUser();
       const proposal = proposals[0]!; // eslint-disable-line @typescript-eslint/no-non-null-assertion
       const match = matchProposal(proposal.args.account, proposal.args.nonce);
-      const simulateContract = vi.spyOn(publicClient, "simulateContract");
+      const estimateContractGas = vi.spyOn(publicClient, "estimateContractGas");
       vi.mocked(continueTrace).mockImplementationOnce(() => {
         throw new ContractFunctionExecutionError(
           new ContractFunctionRevertedError({
@@ -2733,7 +2733,7 @@ describe("proposal", () => {
         typeof hint === "object" && "fingerprint" in hint && Array.isArray(hint.fingerprint) ? [hint.fingerprint] : [],
       );
 
-      expect(simulateContract).not.toHaveBeenCalledWith(
+      expect(estimateContractGas).not.toHaveBeenCalledWith(
         expect.objectContaining({ functionName: "executeProposal", args: [proposal.args.nonce] }),
       );
       expect(captureExceptionFingerprints).toEqual([
@@ -2752,7 +2752,7 @@ describe("proposal", () => {
     it("fingerprints outer catch by signature", async () => {
       const proposal = proposals[0]!; // eslint-disable-line @typescript-eslint/no-non-null-assertion
       const match = matchProposal(proposal.args.account, proposal.args.nonce);
-      const simulateContract = vi.spyOn(publicClient, "simulateContract");
+      const estimateContractGas = vi.spyOn(publicClient, "estimateContractGas");
       vi.mocked(continueTrace).mockImplementationOnce(() => {
         // eslint-disable-next-line @typescript-eslint/only-throw-error -- returns error
         throw getContractError(new RawContractError({ data: "0x12345678" }), {
@@ -2800,7 +2800,7 @@ describe("proposal", () => {
         typeof hint === "object" && "fingerprint" in hint && Array.isArray(hint.fingerprint) ? [hint.fingerprint] : [],
       );
 
-      expect(simulateContract).not.toHaveBeenCalledWith(
+      expect(estimateContractGas).not.toHaveBeenCalledWith(
         expect.objectContaining({ functionName: "executeProposal", args: [proposal.args.nonce] }),
       );
       expect(captureExceptionFingerprints).toEqual([["{{ default }}", "0x12345678"]]);
@@ -2813,7 +2813,7 @@ describe("proposal", () => {
     it("fingerprints outer catch as unknown contract revert", async () => {
       const proposal = proposals[0]!; // eslint-disable-line @typescript-eslint/no-non-null-assertion
       const match = matchProposal(proposal.args.account, proposal.args.nonce);
-      const simulateContract = vi.spyOn(publicClient, "simulateContract");
+      const estimateContractGas = vi.spyOn(publicClient, "estimateContractGas");
       vi.mocked(continueTrace).mockImplementationOnce(() => {
         // eslint-disable-next-line @typescript-eslint/only-throw-error -- returns error
         throw getContractError(new RawContractError({ data: "0x" }), {
@@ -2861,7 +2861,7 @@ describe("proposal", () => {
         typeof hint === "object" && "fingerprint" in hint && Array.isArray(hint.fingerprint) ? [hint.fingerprint] : [],
       );
 
-      expect(simulateContract).not.toHaveBeenCalledWith(
+      expect(estimateContractGas).not.toHaveBeenCalledWith(
         expect.objectContaining({ functionName: "executeProposal", args: [proposal.args.nonce] }),
       );
       expect(captureExceptionFingerprints).toEqual([["{{ default }}", "unknown"]]);
@@ -2873,7 +2873,7 @@ describe("proposal", () => {
 
     it("fingerprints outer catch as unknown", async () => {
       const proposal = proposals[0]!; // eslint-disable-line @typescript-eslint/no-non-null-assertion
-      const simulateContract = vi.spyOn(publicClient, "simulateContract");
+      const estimateContractGas = vi.spyOn(publicClient, "estimateContractGas");
       const error = new Error("nonce reset failed");
       vi.mocked(continueTrace).mockImplementationOnce(() => {
         throw error;
@@ -2916,7 +2916,7 @@ describe("proposal", () => {
         typeof hint === "object" && "fingerprint" in hint && Array.isArray(hint.fingerprint) ? [hint.fingerprint] : [],
       );
 
-      expect(simulateContract).not.toHaveBeenCalledWith(
+      expect(estimateContractGas).not.toHaveBeenCalledWith(
         expect.objectContaining({ functionName: "executeProposal", args: [proposal.args.nonce] }),
       );
       expect(captureExceptionFingerprints).toEqual([["{{ default }}", "unknown"]]);
@@ -2931,7 +2931,7 @@ describe("proposal", () => {
       const match = matchProposal(proposal.args.account, proposal.args.nonce);
       const errorAbi = [{ type: "error", name: "NonceTooLow", inputs: [] }] as const;
       const removals = waitForRemovals([match]);
-      vi.spyOn(publicClient, "simulateContract")
+      vi.spyOn(publicClient, "estimateContractGas")
         .mockImplementationOnce(() => {
           // eslint-disable-next-line @typescript-eslint/only-throw-error -- returns error
           throw getContractError(new RawContractError({ data: "0x" }), {
@@ -3003,7 +3003,7 @@ describe("proposal", () => {
     it("fingerprints with inner selector", async () => {
       const proposal = proposals[0]!; // eslint-disable-line @typescript-eslint/no-non-null-assertion
 
-      vi.spyOn(publicClient, "simulateContract").mockImplementationOnce(() => {
+      vi.spyOn(publicClient, "estimateContractGas").mockImplementationOnce(() => {
         // eslint-disable-next-line @typescript-eslint/only-throw-error -- returns error
         throw getContractError(
           new RawContractError({
@@ -3050,7 +3050,7 @@ describe("proposal", () => {
     it("fingerprints zero data errors", async () => {
       const proposal = proposals[0]!; // eslint-disable-line @typescript-eslint/no-non-null-assertion
 
-      vi.spyOn(publicClient, "simulateContract").mockImplementationOnce(() => {
+      vi.spyOn(publicClient, "estimateContractGas").mockImplementationOnce(() => {
         // eslint-disable-next-line @typescript-eslint/only-throw-error -- returns error
         throw getContractError(new RawContractError({ data: "0x" }), {
           abi: [],
@@ -3093,7 +3093,7 @@ describe("proposal", () => {
     it("fingerprints non-contract errors", async () => {
       const proposal = proposals[0]!; // eslint-disable-line @typescript-eslint/no-non-null-assertion
 
-      vi.spyOn(publicClient, "simulateContract").mockImplementationOnce(() => {
+      vi.spyOn(publicClient, "estimateContractGas").mockImplementationOnce(() => {
         throw new Error("test");
       });
 
@@ -3137,7 +3137,7 @@ describe("proposal", () => {
     it("fingerprints unknown signatures", async () => {
       const proposal = proposals[0]!; // eslint-disable-line @typescript-eslint/no-non-null-assertion
 
-      vi.spyOn(publicClient, "simulateContract").mockImplementationOnce(() => {
+      vi.spyOn(publicClient, "estimateContractGas").mockImplementationOnce(() => {
         // eslint-disable-next-line @typescript-eslint/only-throw-error -- returns error
         throw getContractError(new RawContractError({ data: "0x12345678" }), {
           abi: [],
@@ -3287,9 +3287,9 @@ describe("proposal", () => {
         },
       ];
       const notNextAbi = [{ type: "error", name: "NotNext", inputs: [] }] as const;
-      const { simulateContract } = publicClient;
+      const { estimateContractGas } = publicClient;
       let injected = false;
-      vi.spyOn(publicClient, "simulateContract").mockImplementation((params) => {
+      vi.spyOn(publicClient, "estimateContractGas").mockImplementation((params) => {
         if (
           !injected &&
           params.functionName === "executeProposal" &&
@@ -3303,7 +3303,7 @@ describe("proposal", () => {
             { abi: notNextAbi, address: bobAccount, functionName: "executeProposal", args: [another.args.nonce] },
           );
         }
-        return simulateContract(params);
+        return estimateContractGas(params);
       });
 
       const proposalExecutions = waitForSuccessfulProposalExecutions([
@@ -3388,7 +3388,7 @@ describe("legacy withdraw", () => {
   const withdrawAccount = deriveAddress(exaAccountFactoryAddress, { x: padHex(withdrawOwner), y: zeroHash });
   const withdrawMarket = getAddress(padHex("0xbeef", { size: 20 }));
   const withdrawReceiver = getAddress(padHex("0xcafe", { size: 20 }));
-  const { simulateContract } = publicClient;
+  const { estimateContractGas } = publicClient;
 
   beforeAll(async () => {
     await database.insert(credentials).values({
@@ -3744,8 +3744,8 @@ describe("legacy withdraw", () => {
       }),
       { abi: auditorAbi, address: withdrawAccount, functionName: "withdraw", args: [] },
     );
-    vi.spyOn(publicClient, "simulateContract").mockImplementation(async (params) => {
-      if (params.functionName !== "withdraw") return simulateContract(params);
+    vi.spyOn(publicClient, "estimateContractGas").mockImplementation(async (params) => {
+      if (params.functionName !== "withdraw") return estimateContractGas(params);
       // eslint-disable-next-line @typescript-eslint/only-throw-error -- returns error
       throw insufficientAccountLiquidityError;
     });
@@ -3776,8 +3776,8 @@ describe("legacy withdraw", () => {
       }),
       { abi: upgradeableModularAccountAbi, address: withdrawAccount, functionName: "withdraw", args: [] },
     );
-    vi.spyOn(publicClient, "simulateContract").mockImplementation(async (params) => {
-      if (params.functionName !== "withdraw") return simulateContract(params);
+    vi.spyOn(publicClient, "estimateContractGas").mockImplementation(async (params) => {
+      if (params.functionName !== "withdraw") return estimateContractGas(params);
       // eslint-disable-next-line @typescript-eslint/only-throw-error -- returns error
       throw noProposalError;
     });
@@ -3811,8 +3811,8 @@ describe("legacy withdraw", () => {
       }),
       { abi: upgradeableModularAccountAbi, address: withdrawAccount, functionName: "withdraw", args: [] },
     );
-    vi.spyOn(publicClient, "simulateContract").mockImplementation(async (params) => {
-      if (params.functionName !== "withdraw") return simulateContract(params);
+    vi.spyOn(publicClient, "estimateContractGas").mockImplementation(async (params) => {
+      if (params.functionName !== "withdraw") return estimateContractGas(params);
       // eslint-disable-next-line @typescript-eslint/only-throw-error -- returns error
       throw runtimeValidationFunctionMissingError;
     });
@@ -3997,8 +3997,8 @@ describe("legacy withdraw", () => {
     const amount = 1_625_000n;
     const match = matchWithdraw(amount, withdrawAccount, withdrawMarket, withdrawReceiver);
     const zrem = vi.spyOn(Redis.prototype, "zrem");
-    vi.spyOn(publicClient, "simulateContract").mockImplementation(async (params) => {
-      if (params.functionName !== "withdraw") return simulateContract(params);
+    vi.spyOn(publicClient, "estimateContractGas").mockImplementation(async (params) => {
+      if (params.functionName !== "withdraw") return estimateContractGas(params);
       throw new Error("plain withdraw error");
     });
 
@@ -4131,8 +4131,8 @@ describe("legacy withdraw", () => {
     const amount = 1_955_000n;
     const match = matchWithdraw(amount, withdrawAccount, withdrawMarket, withdrawReceiver);
     const zrem = vi.spyOn(Redis.prototype, "zrem");
-    vi.spyOn(publicClient, "simulateContract").mockImplementation(async (params) => {
-      if (params.functionName !== "withdraw") return simulateContract(params);
+    vi.spyOn(publicClient, "estimateContractGas").mockImplementation(async (params) => {
+      if (params.functionName !== "withdraw") return estimateContractGas(params);
       // eslint-disable-next-line @typescript-eslint/only-throw-error -- returns error
       throw getContractError(
         new RawContractError({
@@ -4238,8 +4238,8 @@ describe("legacy withdraw", () => {
   });
 
   it("fingerprints withdraw wrapped errors with inner selector", async () => {
-    vi.spyOn(publicClient, "simulateContract").mockImplementation(async (params) => {
-      if (params.functionName !== "withdraw") return simulateContract(params);
+    vi.spyOn(publicClient, "estimateContractGas").mockImplementation(async (params) => {
+      if (params.functionName !== "withdraw") return estimateContractGas(params);
       // eslint-disable-next-line @typescript-eslint/only-throw-error -- returns error
       throw getContractError(
         new RawContractError({
@@ -4291,8 +4291,8 @@ describe("legacy withdraw", () => {
   });
 
   it("fingerprints withdraw revert by reason", async () => {
-    vi.spyOn(publicClient, "simulateContract").mockImplementation(async (params) => {
-      if (params.functionName !== "withdraw") return simulateContract(params);
+    vi.spyOn(publicClient, "estimateContractGas").mockImplementation(async (params) => {
+      if (params.functionName !== "withdraw") return estimateContractGas(params);
       throw new ContractFunctionExecutionError(
         new ContractFunctionRevertedError({
           abi: [],
@@ -4341,8 +4341,8 @@ describe("legacy withdraw", () => {
   });
 
   it("fingerprints withdraw revert by signature", async () => {
-    vi.spyOn(publicClient, "simulateContract").mockImplementation(async (params) => {
-      if (params.functionName !== "withdraw") return simulateContract(params);
+    vi.spyOn(publicClient, "estimateContractGas").mockImplementation(async (params) => {
+      if (params.functionName !== "withdraw") return estimateContractGas(params);
       // eslint-disable-next-line @typescript-eslint/only-throw-error -- returns error
       throw getContractError(new RawContractError({ data: "0x12345678" }), {
         abi: [],
@@ -4390,8 +4390,8 @@ describe("legacy withdraw", () => {
   });
 
   it("fingerprints withdraw revert by unknown contract data", async () => {
-    vi.spyOn(publicClient, "simulateContract").mockImplementation(async (params) => {
-      if (params.functionName !== "withdraw") return simulateContract(params);
+    vi.spyOn(publicClient, "estimateContractGas").mockImplementation(async (params) => {
+      if (params.functionName !== "withdraw") return estimateContractGas(params);
       // eslint-disable-next-line @typescript-eslint/only-throw-error -- returns error
       throw getContractError(new RawContractError({ data: "0x" }), {
         abi: [],
@@ -4439,8 +4439,8 @@ describe("legacy withdraw", () => {
   });
 
   it("fingerprints withdraw revert as unknown", async () => {
-    vi.spyOn(publicClient, "simulateContract").mockImplementation(async (params) => {
-      if (params.functionName !== "withdraw") return simulateContract(params);
+    vi.spyOn(publicClient, "estimateContractGas").mockImplementation(async (params) => {
+      if (params.functionName !== "withdraw") return estimateContractGas(params);
       throw new Error("withdraw failed");
     });
 

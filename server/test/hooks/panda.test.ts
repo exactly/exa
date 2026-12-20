@@ -3495,7 +3495,7 @@ describe("card operations", () => {
       });
 
       it("fails with unexpected error", async () => {
-        vi.spyOn(publicClient, "simulateContract").mockRejectedValue(new Error("Unexpected Error"));
+        vi.spyOn(publicClient, "estimateContractGas").mockRejectedValue(new Error("Unexpected Error"));
 
         const cardId = "unexpected";
         await database

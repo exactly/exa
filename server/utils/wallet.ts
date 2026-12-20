@@ -34,7 +34,7 @@ import {
   type WriteContractParameters,
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { estimateContractGas, estimateFeesPerGas } from "viem/actions";
+import { estimateFeesPerGas } from "viem/actions";
 import { hashAuthorization } from "viem/utils";
 
 import alchemyAPIKey from "@exactly/common/alchemyAPIKey";
@@ -86,7 +86,11 @@ export function extender(
   }: {
     publicClient?: Pick<
       PublicActions<Transport, Chain>,
-      "getTransactionReceipt" | "sendRawTransaction" | "simulateContract" | "waitForTransactionReceipt"
+      | "estimateContractGas"
+      | "getBalance"
+      | "getTransactionReceipt"
+      | "sendRawTransaction"
+      | "waitForTransactionReceipt"
     >;
     traceClient?: Pick<typeof defaultTraceClient, "traceTransaction">;
   } = {},
@@ -114,33 +118,31 @@ export function extender(
             "tx.from": keeper.account.address,
             "tx.to": call.address,
           });
-          const txOptions = {
-            type: "eip1559",
-            ...(options?.fees !== "auto" && {
-              gas: 5_000_000n,
-              maxFeePerGas: 1_000_000_000n,
-              maxPriorityFeePerGas: 1_000_000n,
-            }),
-          } as const;
-          const { request: writeRequest } = await startSpan({ name: "eth_call", op: "tx.simulate" }, () =>
-            publicClient.simulateContract({ account: keeper.account, dataSuffix, ...txOptions, ...call }),
-          );
+          const limit =
+            options?.fees === "auto"
+              ? undefined
+              : ({ gas: 5_000_000n, maxFeePerGas: 1_000_000_000n, maxPriorityFeePerGas: 1_000_000n } as const);
+          const txOptions = { type: "eip1559", ...limit } as const;
+          const [gas, estimated] = await Promise.all([
+            startSpan({ name: "eth_estimateGas", op: "tx.simulate" }, () =>
+              publicClient.estimateContractGas({ ...txOptions, ...call, account: keeper.account.address, dataSuffix }),
+            ),
+            limit ? undefined : estimateFeesPerGas(keeper),
+            limit &&
+              publicClient.getBalance({ address: keeper.account.address }).then((balance) => {
+                if (balance < limit.gas * limit.maxFeePerGas) throw new Error("insufficient balance");
+              }),
+          ]);
           const {
             abi: _,
-            account: __,
-            address: ___,
+            address: __,
             ...request
-          } = { from: writeRequest.account.address, to: writeRequest.address, ...writeRequest };
+          } = { from: keeper.account.address, to: call.address, dataSuffix, ...txOptions, ...call };
           scope.setContext("tx", { request });
+          if (limit && gas > limit.gas) throw new Error("gas limit exceeded");
           const encoded = encodeFunctionData(call);
           const data = dataSuffix ? concatHex([encoded, dataSuffix]) : encoded;
-          const fees =
-            options?.fees === "auto"
-              ? await Promise.all([
-                  estimateContractGas(keeper, { ...call, account: keeper.account.address, dataSuffix }).then(headroom),
-                  estimateFeesPerGas(keeper),
-                ]).then(([gas, estimated]) => ({ gas, ...estimated }))
-              : {};
+          const fees = estimated ? { gas: headroom(gas), ...estimated } : {};
           const prepared = await startSpan({ name: "prepare transaction", op: "tx.prepare" }, () =>
             keeper.prepareTransactionRequest({ to: call.address, data, ...txOptions, ...fees, nonceManager }),
           );

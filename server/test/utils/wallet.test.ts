@@ -17,7 +17,7 @@ import {
   ResourceNotFoundRpcError,
   RpcRequestError,
 } from "viem";
-import { privateKeyToAccount } from "viem/accounts";
+import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { waitForTransactionReceipt as waitForReceipt } from "viem/actions";
 import { recoverAuthorizationAddress } from "viem/utils";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
@@ -555,6 +555,43 @@ describe("fault tolerance", () => {
   });
 });
 
+describe("gas limit", () => {
+  it("rejects a call over the fixed gas limit before sending it", async () => {
+    const burner = padHex("0xb0b2753", { size: 20 });
+    await anvilClient.setCode({ address: burner, bytecode: "0x620400005b600190038060045700" });
+    const nonce = await publicClient.getTransactionCount({ address: keeper.account.address });
+
+    await expect(
+      keeper.exaSend(
+        { name: "test burn", op: "test.burn" },
+        { address: burner, abi: auditorAbi, functionName: "enterMarket", args: [marketUSDCAddress] },
+      ),
+    ).rejects.toThrow("gas limit exceeded");
+    expect(captureException).toHaveBeenCalledWith(
+      expect.objectContaining({ message: "gas limit exceeded" }),
+      expect.objectContaining({ level: "error", fingerprint: ["{{ default }}", "unknown"] }),
+    );
+    await expect(publicClient.getTransactionCount({ address: keeper.account.address })).resolves.toBe(nonce);
+  });
+
+  it("rejects a call the keeper cannot pay the fixed gas limit for", async () => {
+    const poor = source.default(privateKeyToAccount(generatePrivateKey()));
+    await anvilClient.setBalance({ address: poor.account.address, value: 10n ** 15n });
+
+    await expect(
+      poor.exaSend(
+        { name: "test transfer", op: "test.transfer" },
+        { address: auditorAddress, abi: auditorAbi, functionName: "enterMarket", args: [marketUSDCAddress] },
+      ),
+    ).rejects.toThrow("insufficient balance");
+    expect(captureException).toHaveBeenCalledWith(
+      expect.objectContaining({ message: "insufficient balance" }),
+      expect.objectContaining({ level: "error", fingerprint: ["{{ default }}", "unknown"] }),
+    );
+    await expect(publicClient.getTransactionCount({ address: poor.account.address })).resolves.toBe(0);
+  });
+});
+
 describe("user identity", () => {
   it("captures sentry user and tx context when account attribute is valid address", async () => {
     const account = auditorAddress;
@@ -607,7 +644,7 @@ describe("user identity", () => {
 
 describe("level option", () => {
   it("defaults to error", async () => {
-    vi.spyOn(publicClient, "simulateContract").mockImplementationOnce(() => {
+    vi.spyOn(publicClient, "estimateContractGas").mockImplementationOnce(() => {
       throw new Error("operational failure");
     });
     await expect(
@@ -623,7 +660,7 @@ describe("level option", () => {
   });
 
   it("captures with static warning level", async () => {
-    vi.spyOn(publicClient, "simulateContract").mockImplementationOnce(() => {
+    vi.spyOn(publicClient, "estimateContractGas").mockImplementationOnce(() => {
       throw new Error("test warning");
     });
     await expect(
@@ -640,7 +677,7 @@ describe("level option", () => {
   });
 
   it("suppresses capture with false", async () => {
-    vi.spyOn(publicClient, "simulateContract").mockImplementationOnce(() => {
+    vi.spyOn(publicClient, "estimateContractGas").mockImplementationOnce(() => {
       throw new Error("suppressed");
     });
     await expect(
@@ -658,7 +695,7 @@ describe("level option", () => {
       new RawContractError({ data: encodeErrorResult({ abi: auditorAbi, errorName: "InsufficientShortfall" }) }),
       { address: auditorAddress, abi: auditorAbi, functionName: "enterMarket", args: [marketUSDCAddress] },
     );
-    vi.spyOn(publicClient, "simulateContract").mockImplementationOnce(() => {
+    vi.spyOn(publicClient, "estimateContractGas").mockImplementationOnce(() => {
       throw contractError; // eslint-disable-line @typescript-eslint/only-throw-error -- returns error
     });
     const levelFunction = vi
@@ -676,7 +713,7 @@ describe("level option", () => {
   });
 
   it("suppresses capture when level function returns false", async () => {
-    vi.spyOn(publicClient, "simulateContract").mockImplementationOnce(() => {
+    vi.spyOn(publicClient, "estimateContractGas").mockImplementationOnce(() => {
       // eslint-disable-next-line @typescript-eslint/only-throw-error -- returns error
       throw getContractError(
         new RawContractError({ data: encodeErrorResult({ abi: auditorAbi, errorName: "InsufficientShortfall" }) }),
@@ -838,7 +875,7 @@ async function replace(
 }
 
 function failSend(attributes?: Record<string, string>) {
-  vi.spyOn(publicClient, "simulateContract").mockImplementationOnce(() => {
+  vi.spyOn(publicClient, "estimateContractGas").mockImplementationOnce(() => {
     throw new Error("operational failure");
   });
   return keeper.exaSend(

@@ -24,13 +24,13 @@ import { v5 } from "uuid";
 import * as v from "valibot";
 import {
   BaseError,
-  CallExecutionError,
   ContractFunctionExecutionError,
   ContractFunctionZeroDataError,
   decodeEventLog,
   DecodeLogDataMismatch,
   DecodeLogTopicsMismatch,
   encodeErrorResult,
+  EstimateGasExecutionError,
   ExecutionRevertedError,
   formatUnits,
   getAbiItem,
@@ -1342,7 +1342,7 @@ export default function hook({
             if (
               chain.id === optimismSepolia.id &&
               error instanceof BaseError &&
-              error.cause instanceof CallExecutionError &&
+              error.cause instanceof EstimateGasExecutionError &&
               error.cause.cause instanceof ExecutionRevertedError
             ) {
               return redis.zrem("withdraw", message);
