@@ -22,7 +22,7 @@ export default function Animation({
 }: AnimationProperties) {
   const reduced = useReducedMotion();
   const theme = useTheme();
-  const [settled, setSettled] = useState<{ failed: boolean; name: AnimationName }>();
+  const [settled, setSettled] = useState<{ failed: boolean; file?: RiveFile; name: AnimationName }>();
   const [slow, setSlow] = useState(false);
   useEffect(() => {
     if (reduced) return;
@@ -32,14 +32,16 @@ export default function Animation({
       setSlow(false);
     };
   }, [name, reduced]);
-  const riveFile = reduced ? undefined : files.get(name);
+  const riveFile = reduced ? undefined : ((settled?.name === name ? settled.file : undefined) ?? files.get(name));
   useEffect(() => {
     if (reduced) return;
     let live = true;
     load(name).then(
-      () => {
+      (file) => {
         if (live)
-          setSettled((previous) => (previous?.name === name && !previous.failed ? previous : { name, failed: false }));
+          setSettled((previous) =>
+            previous?.name === name && previous.file === file ? previous : { name, file, failed: false },
+          );
       },
       (error: unknown) => {
         reportError(error);
