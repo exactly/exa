@@ -749,6 +749,7 @@
   "Paid to <em>{{recipient}}</em>": "Pago para <em>{{recipient}}</em>",
   "Pay {{recipient}}": "Pagar {{recipient}}",
   "Pay with QR": "Pagar com QR",
+  "Pay with QR is not available for your account.": "Pagar com QR não está disponível para sua conta.",
   "Pay with QR in": "Pague com QR em",
   "Pay with QR in {{countries}}": "Pague com QR em {{countries}}",
   "Argentina": "Argentina",
