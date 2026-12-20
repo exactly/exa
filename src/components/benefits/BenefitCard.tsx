@@ -18,12 +18,7 @@ type BenefitCardProperties = {
 export default memo(function BenefitCard({ benefit, onPress }: BenefitCardProperties) {
   const { t } = useTranslation();
   const BenefitLogo = benefit.logo;
-  const tap = useMemo(
-    () =>
-      /* istanbul ignore next */
-      Gesture.Tap().runOnJS(true).onEnd(onPress),
-    [onPress],
-  );
+  const tap = useMemo(() => Gesture.Tap().runOnJS(true).onEnd(onPress), [onPress]);
   return (
     <GestureDetector gesture={tap}>
       <YStack

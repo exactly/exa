@@ -297,19 +297,19 @@ function PayModeToggle({
   useEffect(() => {
     progress.value = withTiming(isDebit ? 0 : 1, { duration: 512, easing: Easing.bezier(0.7, 0, 0.3, 1) });
   }, [isDebit, progress]);
-  /* istanbul ignore next */
-  const pillStyle = useAnimatedStyle(() => ({
-    backgroundColor: interpolateColor(
-      progress.value,
-      [0, 1],
-      [theme.cardDebitInteractive.val, theme.cardCreditInteractive.val],
-    ),
-    transform: [{ translateX: interpolate(progress.value, [0, 1], [0, width / 2]) }],
-  }));
-  /* istanbul ignore next */
+  const pillStyle = useAnimatedStyle(
+    /* istanbul ignore next */ () => ({
+      backgroundColor: interpolateColor(
+        progress.value,
+        [0, 1],
+        [theme.cardDebitInteractive.val, theme.cardCreditInteractive.val],
+      ),
+      transform: [{ translateX: interpolate(progress.value, [0, 1], [0, width / 2]) }],
+    }),
+  );
   useAnimatedReaction(
-    () => progress.value,
-    (value) => {
+    /* istanbul ignore next */ () => progress.value,
+    /* istanbul ignore next */ (value) => {
       scheduleOnRN(setNowColor, interpolateColor(value, [0, 1], [theme.cardDebitText.val, neutral]));
       scheduleOnRN(setLaterColor, interpolateColor(value, [0, 1], [neutral, theme.cardCreditText.val]));
       scheduleOnRN(

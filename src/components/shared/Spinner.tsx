@@ -19,8 +19,9 @@ export default function Spinner({
   useEffect(() => {
     rotation.value = withRepeat(withTiming(360, { duration: 6000, easing: Easing.linear }), -1);
   }, [rotation]);
-  /* istanbul ignore next */
-  const rStyle = useAnimatedStyle(() => ({ transform: [{ rotate: `${String(rotation.value)}deg` }] }));
+  const rStyle = useAnimatedStyle(
+    /* istanbul ignore next */ () => ({ transform: [{ rotate: `${String(rotation.value)}deg` }] }),
+  );
   return (
     <AnimatedView
       backgroundColor={backgroundColor}

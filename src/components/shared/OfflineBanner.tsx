@@ -67,15 +67,15 @@ export default function OfflineBanner({ children }: { children: ReactNode }) {
     rotation.value =
       reloading && update ? withRepeat(withTiming(360, { duration: 1000, easing: Easing.linear }), -1) : 0;
   }, [reloading, rotation, update]);
-  /* istanbul ignore next */
-  const spin = useAnimatedStyle(() => ({ transform: [{ rotate: `${String(rotation.value)}deg` }] }));
+  const spin = useAnimatedStyle(
+    /* istanbul ignore next */ () => ({ transform: [{ rotate: `${String(rotation.value)}deg` }] }),
+  );
   const offset = useSharedValue(0);
   const target = shown ? height : 0;
   useEffect(() => {
     offset.value = withTiming(target);
   }, [offset, target]);
-  /* istanbul ignore next */
-  const spacer = useAnimatedStyle(() => ({ height: offset.value }));
+  const spacer = useAnimatedStyle(/* istanbul ignore next */ () => ({ height: offset.value }));
   return (
     <View flex={1}>
       <AnimatedView style={spacer} />

@@ -13,12 +13,14 @@ type ListItemProperties = {
 };
 
 function ListItem({ item, animationValue }: ListItemProperties) {
-  /* istanbul ignore next */
-  const rImageStyle = useAnimatedStyle(() => {
-    const animatedScale = interpolate(animationValue.value, [-1, 0, 1], [0.7, 1, 0.7], Extrapolation.CLAMP);
-    const interpolatedOpacity = interpolate(animationValue.value, [-1, 0, 1], [0.3, 1, 0.3], Extrapolation.CLAMP);
-    return { transform: [{ scale: animatedScale }], opacity: interpolatedOpacity };
-  }, [animationValue]);
+  const rImageStyle = useAnimatedStyle(
+    /* istanbul ignore next */ () => {
+      const animatedScale = interpolate(animationValue.value, [-1, 0, 1], [0.7, 1, 0.7], Extrapolation.CLAMP);
+      const interpolatedOpacity = interpolate(animationValue.value, [-1, 0, 1], [0.3, 1, 0.3], Extrapolation.CLAMP);
+      return { transform: [{ scale: animatedScale }], opacity: interpolatedOpacity };
+    },
+    [animationValue],
+  );
 
   return (
     <AnimatedView

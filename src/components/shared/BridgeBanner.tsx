@@ -201,12 +201,13 @@ export function Progress({
     if (reduced) return;
     shimmer.value = withRepeat(withTiming(1, { duration: 1500, easing: Easing.inOut(Easing.ease) }), -1);
   }, [reduced, shimmer]);
-  /* istanbul ignore next */
-  const fill = useAnimatedStyle(() => ({ width: `${progress.value * 100}%` }));
-  /* istanbul ignore next */
-  const glow = useAnimatedStyle(() => ({ transform: [{ translateX: `${shimmer.value * 433 - 100}%` }] }));
-  /* istanbul ignore next */
-  const segment = useAnimatedStyle(() => ({ transform: [{ translateX: `${shimmer.value * 357 - 100}%` }] }));
+  const fill = useAnimatedStyle(/* istanbul ignore next */ () => ({ width: `${progress.value * 100}%` }));
+  const glow = useAnimatedStyle(
+    /* istanbul ignore next */ () => ({ transform: [{ translateX: `${shimmer.value * 433 - 100}%` }] }),
+  );
+  const segment = useAnimatedStyle(
+    /* istanbul ignore next */ () => ({ transform: [{ translateX: `${shimmer.value * 357 - 100}%` }] }),
+  );
   return (
     <View
       height="s1"

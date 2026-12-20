@@ -709,8 +709,7 @@ export default function Confirm() {
     reset();
   }
 
-  /* istanbul ignore next */
-  const fillStyle = useAnimatedStyle(() => ({ width: `${hold.value * 100}%` }));
+  const fillStyle = useAnimatedStyle(/* istanbul ignore next */ () => ({ width: `${hold.value * 100}%` }));
 
   const sendReady = useMemo(() => {
     if (
@@ -1412,12 +1411,15 @@ export default function Confirm() {
                   : {
                       onPressIn: () => {
                         impactAsync(ImpactFeedbackStyle.Light).catch(reportError);
-                        /* istanbul ignore next */
                         hold.value = withSequence(
                           withTiming(1, { duration: 1500, easing: Easing.linear }),
-                          withTiming(1, { duration: 120 }, (finished) => {
-                            if (finished) scheduleOnRN(held);
-                          }),
+                          withTiming(
+                            1,
+                            { duration: 120 },
+                            /* istanbul ignore next */ (finished) => {
+                              if (finished) scheduleOnRN(held);
+                            },
+                          ),
                         );
                       },
                       onPressOut: () => {

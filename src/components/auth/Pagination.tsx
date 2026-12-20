@@ -33,26 +33,30 @@ function PaginationComponent({
   progress?: SharedValue<number>;
   scrollOffset: SharedValue<number>;
 }) {
-  /* istanbul ignore next */
-  const rContainerStyle = useAnimatedStyle(() => {
-    const distance = calculateDistance(scrollOffset.value, index, length);
-    const width = interpolate(distance, [0, 1, 2], [24, 8, 8], Extrapolation.CLAMP);
-    return { width };
-  }, [scrollOffset, index, length]);
+  const rContainerStyle = useAnimatedStyle(
+    /* istanbul ignore next */ () => {
+      const distance = calculateDistance(scrollOffset.value, index, length);
+      const width = interpolate(distance, [0, 1, 2], [24, 8, 8], Extrapolation.CLAMP);
+      return { width };
+    },
+    [scrollOffset, index, length],
+  );
 
-  /* istanbul ignore next */
-  const rFillStyle = useAnimatedStyle(() => {
-    if (!progress) return { width: "0%", backgroundColor: activeColor };
-    if (isScrolling?.value) return { width: "0%", backgroundColor: activeColor };
+  const rFillStyle = useAnimatedStyle(
+    /* istanbul ignore next */ () => {
+      if (!progress) return { width: "0%", backgroundColor: activeColor };
+      if (isScrolling?.value) return { width: "0%", backgroundColor: activeColor };
 
-    const distance = calculateDistance(scrollOffset.value, index, length);
-    const isSettled = distance < 0.05;
+      const distance = calculateDistance(scrollOffset.value, index, length);
+      const isSettled = distance < 0.05;
 
-    return {
-      width: isSettled ? `${progress.value * 100}%` : "0%",
-      backgroundColor: activeColor,
-    };
-  }, [scrollOffset, progress, isScrolling, index, length, activeColor]);
+      return {
+        width: isSettled ? `${progress.value * 100}%` : "0%",
+        backgroundColor: activeColor,
+      };
+    },
+    [scrollOffset, progress, isScrolling, index, length, activeColor],
+  );
 
   return (
     <AnimatedView style={[styles.dot, rContainerStyle]} backgroundColor="uiNeutralTertiary">

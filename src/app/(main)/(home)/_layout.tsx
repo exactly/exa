@@ -158,111 +158,125 @@ export default function HomeLayout() {
       };
     }, [attending, attention]),
   );
-  /* istanbul ignore next */
-  const haloStyle = useAnimatedStyle(() => {
-    const progress = interpolate(attention.value * 10_000, [0, 1200], [0, 1], "clamp");
-    const grow = Easing.out(Easing.ease)(progress);
-    return {
-      opacity: attention.value === 0 ? 0 : 0.45 * (1 - grow),
-      transform: [{ scale: button > 0 ? 1 + (28 * grow) / button : 1 }],
-    };
-  });
-  /* istanbul ignore next */
-  const scanStyle = useAnimatedStyle(() => {
-    const progress = interpolate(attention.value * 10_000, [0, 1200], [0, 1], "clamp");
-    return {
-      opacity: attention.value === 0 ? 0 : interpolate(progress, [0, 0.15, 0.85, 1], [0, 1, 1, 0]),
-      transform: [{ translateY: 40 * Easing.inOut(Easing.ease)(progress) }],
-    };
-  });
-  /* istanbul ignore next */
-  const iconStyle = useAnimatedStyle(() => {
-    const elapsed = attention.value * 10_000;
-    const move = Easing.bezierFn(0.7, 0, 0.3, 1);
-    return {
+  const haloStyle = useAnimatedStyle(
+    /* istanbul ignore next */ () => {
+      const progress = interpolate(attention.value * 10_000, [0, 1200], [0, 1], "clamp");
+      const grow = Easing.out(Easing.ease)(progress);
+      return {
+        opacity: attention.value === 0 ? 0 : 0.45 * (1 - grow),
+        transform: [{ scale: button > 0 ? 1 + (28 * grow) / button : 1 }],
+      };
+    },
+  );
+  const scanStyle = useAnimatedStyle(
+    /* istanbul ignore next */ () => {
+      const progress = interpolate(attention.value * 10_000, [0, 1200], [0, 1], "clamp");
+      return {
+        opacity: attention.value === 0 ? 0 : interpolate(progress, [0, 0.15, 0.85, 1], [0, 1, 1, 0]),
+        transform: [{ translateY: 40 * Easing.inOut(Easing.ease)(progress) }],
+      };
+    },
+  );
+  const iconStyle = useAnimatedStyle(
+    /* istanbul ignore next */ () => {
+      const elapsed = attention.value * 10_000;
+      const move = Easing.bezierFn(0.7, 0, 0.3, 1);
+      return {
+        transform: [
+          {
+            scale:
+              1 +
+              0.1 *
+                (elapsed <= 480
+                  ? move(elapsed / 480)
+                  : elapsed <= 1200
+                    ? 1 - move(Math.max(0, elapsed - 720) / 480)
+                    : 0),
+          },
+        ],
+      };
+    },
+  );
+  const tabsStyle = useAnimatedStyle(
+    /* istanbul ignore next */ () => {
+      const move = Easing.bezierFn(0.7, 0, 0.3, 1);
+      return {
+        opacity: 1 - Easing.ease(enter.value) + Easing.ease(leave.value),
+        transform: [{ translateY: reduced ? 0 : 10 * (move(enter.value) - move(leave.value)) }],
+      };
+    },
+  );
+  const pillStyle = useAnimatedStyle(
+    /* istanbul ignore next */ () => {
+      const move = Easing.bezierFn(0.7, 0, 0.3, 1);
+      return {
+        opacity: (reduced ? Easing.ease(enter.value) : 1) * (1 - Easing.ease(leave.value)),
+        transform: [
+          { translateY: reduced ? 0 : `${100 * (1 - move(enter.value))}%` },
+          { translateY: reduced ? 0 : 10 * move(leave.value) },
+        ],
+      };
+    },
+  );
+  const brandStyle = useAnimatedStyle(/* istanbul ignore next */ () => ({ opacity: 1 - Easing.ease(swap.value) }));
+  const badgeStyle = useAnimatedStyle(
+    /* istanbul ignore next */ () => {
+      const move = Easing.bezierFn(0.7, 0, 0.3, 1);
+      const out = Math.max(0, badge.value - 1);
+      return {
+        opacity: Easing.ease(Math.min(1, badge.value)) - Easing.ease(out),
+        transform: [{ translateY: reduced ? 0 : 14 * (1 - move(Math.min(1, badge.value))) - 14 * move(out) }],
+      };
+    },
+  );
+  const textStyle = useAnimatedStyle(
+    /* istanbul ignore next */ () => {
+      const progress = interpolate(reveal.value * 570, [0, 450], [0, 1], "clamp");
+      return {
+        opacity: Easing.ease(progress),
+        transform: [{ translateY: reduced ? 0 : 10 * (1 - Easing.bezierFn(0.7, 0, 0.3, 1)(progress)) }],
+      };
+    },
+  );
+  const flagsStyle = useAnimatedStyle(
+    /* istanbul ignore next */ () => {
+      const progress = interpolate(reveal.value * 570, [60, 510], [0, 1], "clamp");
+      return {
+        opacity: Easing.ease(progress),
+        transform: [{ translateY: reduced ? 0 : 10 * (1 - Easing.bezierFn(0.7, 0, 0.3, 1)(progress)) }],
+      };
+    },
+  );
+  const arrowStyle = useAnimatedStyle(
+    /* istanbul ignore next */ () => {
+      const progress = interpolate(reveal.value * 570, [120, 570], [0, 1], "clamp");
+      return {
+        opacity: Easing.ease(progress),
+        transform: [
+          { translateY: reduced ? 0 : 10 * (1 - Easing.bezierFn(0.7, 0, 0.3, 1)(progress)) },
+          { translateX: 4 * Easing.bezierFn(0.42, 0, 0.58, 1)(Math.max(0, 1 - Math.abs(nudge.value - 0.3) / 0.3)) },
+        ],
+      };
+    },
+  );
+  const shimmerStyle = useAnimatedStyle(
+    /* istanbul ignore next */ () => ({
       transform: [
         {
-          scale:
-            1 +
-            0.1 *
-              (elapsed <= 480 ? move(elapsed / 480) : elapsed <= 1200 ? 1 - move(Math.max(0, elapsed - 720) / 480) : 0),
+          translateX: `${-100 + 350 * Easing.bezierFn(0.42, 0, 0.58, 1)(Math.min(1, shimmer.value / 0.55))}%`,
         },
       ],
-    };
-  });
-  /* istanbul ignore next */
-  const tabsStyle = useAnimatedStyle(() => {
-    const move = Easing.bezierFn(0.7, 0, 0.3, 1);
-    return {
-      opacity: 1 - Easing.ease(enter.value) + Easing.ease(leave.value),
-      transform: [{ translateY: reduced ? 0 : 10 * (move(enter.value) - move(leave.value)) }],
-    };
-  });
-  /* istanbul ignore next */
-  const pillStyle = useAnimatedStyle(() => {
-    const move = Easing.bezierFn(0.7, 0, 0.3, 1);
-    return {
-      opacity: (reduced ? Easing.ease(enter.value) : 1) * (1 - Easing.ease(leave.value)),
-      transform: [
-        { translateY: reduced ? 0 : `${100 * (1 - move(enter.value))}%` },
-        { translateY: reduced ? 0 : 10 * move(leave.value) },
-      ],
-    };
-  });
-  /* istanbul ignore next */
-  const brandStyle = useAnimatedStyle(() => ({ opacity: 1 - Easing.ease(swap.value) }));
-  /* istanbul ignore next */
-  const badgeStyle = useAnimatedStyle(() => {
-    const move = Easing.bezierFn(0.7, 0, 0.3, 1);
-    const out = Math.max(0, badge.value - 1);
-    return {
-      opacity: Easing.ease(Math.min(1, badge.value)) - Easing.ease(out),
-      transform: [{ translateY: reduced ? 0 : 14 * (1 - move(Math.min(1, badge.value))) - 14 * move(out) }],
-    };
-  });
-  /* istanbul ignore next */
-  const textStyle = useAnimatedStyle(() => {
-    const progress = interpolate(reveal.value * 570, [0, 450], [0, 1], "clamp");
-    return {
-      opacity: Easing.ease(progress),
-      transform: [{ translateY: reduced ? 0 : 10 * (1 - Easing.bezierFn(0.7, 0, 0.3, 1)(progress)) }],
-    };
-  });
-  /* istanbul ignore next */
-  const flagsStyle = useAnimatedStyle(() => {
-    const progress = interpolate(reveal.value * 570, [60, 510], [0, 1], "clamp");
-    return {
-      opacity: Easing.ease(progress),
-      transform: [{ translateY: reduced ? 0 : 10 * (1 - Easing.bezierFn(0.7, 0, 0.3, 1)(progress)) }],
-    };
-  });
-  /* istanbul ignore next */
-  const arrowStyle = useAnimatedStyle(() => {
-    const progress = interpolate(reveal.value * 570, [120, 570], [0, 1], "clamp");
-    return {
-      opacity: Easing.ease(progress),
-      transform: [
-        { translateY: reduced ? 0 : 10 * (1 - Easing.bezierFn(0.7, 0, 0.3, 1)(progress)) },
-        { translateX: 4 * Easing.bezierFn(0.42, 0, 0.58, 1)(Math.max(0, 1 - Math.abs(nudge.value - 0.3) / 0.3)) },
-      ],
-    };
-  });
-  /* istanbul ignore next */
-  const shimmerStyle = useAnimatedStyle(() => ({
-    transform: [
-      {
-        translateX: `${-100 + 350 * Easing.bezierFn(0.42, 0, 0.58, 1)(Math.min(1, shimmer.value / 0.55))}%`,
-      },
-    ],
-  }));
-  /* istanbul ignore next */
-  const ringStyle = useAnimatedStyle(() => {
-    const progress = Easing.bezierFn(0, 0, 0.58, 1)(Math.min(1, ring.value / 0.8));
-    return {
-      opacity: ring.value === 0 ? 0 : 0.7 * (1 - progress),
-      transform: [{ scale: 1 + 0.45 * progress }],
-    };
-  });
+    }),
+  );
+  const ringStyle = useAnimatedStyle(
+    /* istanbul ignore next */ () => {
+      const progress = Easing.bezierFn(0, 0, 0.58, 1)(Math.min(1, ring.value / 0.8));
+      return {
+        opacity: ring.value === 0 ? 0 : 0.7 * (1 - progress),
+        transform: [{ scale: 1 + 0.45 * progress }],
+      };
+    },
+  );
   const names = (pay?.currencies ?? []).map((currency) =>
     currency === "ARS" ? t("Argentina") : currency === "BRL" ? t("Brazil") : currency,
   );

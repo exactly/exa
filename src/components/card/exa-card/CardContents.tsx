@@ -41,12 +41,13 @@ export default function CardContents({
   } = useTranslation();
 
   const rotation = useSharedValue(0);
-  /* istanbul ignore next */
-  const rStyle = useAnimatedStyle(() => {
-    rotation.value += 1;
-    const rotationValue = `${rotation.value % 360}deg`;
-    return { transform: [{ rotate: rotationValue }] };
-  });
+  const rStyle = useAnimatedStyle(
+    /* istanbul ignore next */ () => {
+      rotation.value += 1;
+      const rotationValue = `${rotation.value % 360}deg`;
+      return { transform: [{ rotate: rotationValue }] };
+    },
+  );
   return (
     <XStack
       height={160}
