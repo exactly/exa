@@ -17,7 +17,7 @@ import { parse, safeParse } from "valibot";
 import { BaseError, encodeFunctionData, erc20Abi, formatUnits, getAddress, maxUint256, zeroAddress } from "viem";
 import { AccountNotDeployedError } from "viem/account-abstraction";
 import { base } from "viem/chains";
-import { useReadContract, useSimulateContract } from "wagmi";
+import { useReadContract } from "wagmi";
 import { hashFn } from "wagmi/query";
 
 import chain, { alchemyChains, factoryChains } from "@exactly/common/generated/chain";
@@ -93,6 +93,7 @@ import useSend from "../../utils/useSend";
 import useSimulateProposal from "../../utils/useSimulateProposal";
 import useSingleMutation from "../../utils/useSingleMutation";
 import exaConfig from "../../utils/wagmi/exa";
+import useEstimateContractGas from "../../utils/wagmi/useEstimateContractGas";
 import AnimatedView from "../shared/AnimatedView";
 import Checkbox from "../shared/Checkbox";
 import IconButton from "../shared/IconButton";
@@ -647,7 +648,7 @@ export default function Swaps() {
     data: externalSwap,
     error: externalSwapError,
     isPending: isSimulatingExternalSwap,
-  } = useSimulateContract({
+  } = useEstimateContractGas({
     address: account,
     chainId: chain.id,
     functionName: "swap",

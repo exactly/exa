@@ -36,7 +36,7 @@ import {
   zeroAddress as viemZeroAddress,
   zeroHash,
 } from "viem";
-import { useReadContract, useSimulateContract } from "wagmi";
+import { useReadContract } from "wagmi";
 
 import chain, { alchemyChains, proposalManagerAddress } from "@exactly/common/generated/chain";
 import { proposalManagerAbi } from "@exactly/common/generated/hooks";
@@ -87,6 +87,7 @@ import useSend from "../../utils/useSend";
 import useSimulateProposal from "../../utils/useSimulateProposal";
 import useSingleMutation from "../../utils/useSingleMutation";
 import exa from "../../utils/wagmi/exa";
+import useEstimateContractGas from "../../utils/wagmi/useEstimateContractGas";
 import AnimatedView from "../shared/AnimatedView";
 import AssetLogo from "../shared/AssetLogo";
 import ChainLogo from "../shared/ChainLogo";
@@ -434,7 +435,7 @@ export default function Confirm() {
     error: erc20TransferError,
     isFetching: isErc20TransferSimulating,
     refetch: refetchErc20Transfer,
-  } = useSimulateContract({
+  } = useEstimateContractGas({
     address: externalAddress,
     chainId: payChain,
     abi: parseAbi(["function transfer(address to, uint256 amount)"]),

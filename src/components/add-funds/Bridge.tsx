@@ -30,7 +30,7 @@ import {
   zeroAddress,
 } from "viem";
 import { mainnet } from "viem/chains";
-import { useCapabilities, useEnsName, useReadContract, useSendCalls, useSimulateContract } from "wagmi";
+import { useCapabilities, useEnsName, useReadContract, useSendCalls } from "wagmi";
 
 import chain, { chains as protocols } from "@exactly/common/generated/chain";
 import shortenHex from "@exactly/common/shortenHex";
@@ -84,6 +84,7 @@ import useReserve from "../../utils/useReserve";
 import useSingleMutation from "../../utils/useSingleMutation";
 import exaConfig from "../../utils/wagmi/exa";
 import ownerConfig from "../../utils/wagmi/owner";
+import useEstimateContractGas from "../../utils/wagmi/useEstimateContractGas";
 import AssetLogo from "../shared/AssetLogo";
 import ChainLogo from "../shared/ChainLogo";
 import GradientScrollView from "../shared/GradientScrollView";
@@ -757,7 +758,7 @@ export default function Bridge() {
     data: transferSimulation,
     error: transferSimulationError,
     isPending: isSimulatingTransfer,
-  } = useSimulateContract({
+  } = useEstimateContractGas({
     config: senderConfig,
     account: senderAddress,
     chainId: transferSimulationEnabled ? source.chain : undefined,
