@@ -5,6 +5,7 @@ import { normalize, toCoinType } from "viem/ens";
 
 import alchemyAPIKey from "@exactly/common/alchemyAPIKey";
 import chain, { alchemyChains } from "@exactly/common/generated/chain";
+import multicall3 from "@exactly/common/multicall3";
 
 export default function ensOptions(name: string | undefined, chainId: number) {
   return queryOptions({
@@ -36,5 +37,5 @@ export function ensName(input: string) {
 const alchemyURL = alchemyChains.get(mainnet.id)?.rpcUrls.alchemy.http[0];
 export const client = createPublicClient({
   chain: mainnet,
-  transport: alchemyURL && alchemyAPIKey ? fallback([http(`${alchemyURL}/${alchemyAPIKey}`), http()]) : http(),
+  transport: alchemyURL ? fallback([multicall3(http(`${alchemyURL}/${alchemyAPIKey}`)), http()]) : http(),
 });

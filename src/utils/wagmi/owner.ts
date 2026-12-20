@@ -10,6 +10,7 @@ import { createConfig, createStorage, custom, injected } from "wagmi";
 import alchemyAPIKey from "@exactly/common/alchemyAPIKey";
 import { dataSuffix } from "@exactly/common/attribution";
 import chain, { alchemyChains } from "@exactly/common/generated/chain";
+import multicall3 from "@exactly/common/multicall3";
 
 import publicClient from "../publicClient";
 
@@ -33,7 +34,10 @@ const config = createConfig({
   transports: {
     ...Object.fromEntries(Object.values(chains).map((c) => [c.id, http()])),
     ...Object.fromEntries(
-      [...alchemyChains.values()].map(({ id, rpcUrls }) => [id, http(`${rpcUrls.alchemy.http[0]}/${alchemyAPIKey}`)]),
+      [...alchemyChains.values()].map(({ id, rpcUrls }) => [
+        id,
+        multicall3(http(`${rpcUrls.alchemy.http[0]}/${alchemyAPIKey}`)),
+      ]),
     ),
     [chain.id]: custom(publicClient),
   },

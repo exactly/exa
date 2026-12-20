@@ -123,6 +123,7 @@ import { dataSuffix } from "@exactly/common/attribution";
 import deriveAddress from "@exactly/common/deriveAddress";
 import domain from "@exactly/common/domain";
 import chain, { alchemyChains, upgradeableModularAccountAbi } from "@exactly/common/generated/chain";
+import multicall3 from "@exactly/common/multicall3";
 import {
   LONGEST_ORIGIN,
   P256_N,
@@ -240,7 +241,7 @@ export default async function createAccountClient({ credentialId, factory, x, y,
   function getCrossChainAccount(targetChain: Chain) {
     const cached = crossChainAccounts.get(targetChain.id);
     if (cached) return cached;
-    const alchemyTransport = alchemy({ apiKey: alchemyAPIKey });
+    const alchemyTransport = multicall3(alchemy({ apiKey: alchemyAPIKey }));
     const targetClient = createAlchemyPublicRpcClient({ chain: targetChain, transport: alchemyTransport });
     const targetTransport = custom(targetClient);
     const promise = toSmartContractAccount({
