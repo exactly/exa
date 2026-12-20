@@ -38,14 +38,6 @@ export default function KYC() {
   const directionKey = offramp ? "offramp" : "onramp";
   const intentKey = onboardingIntentKey(isBridge ? "bridge" : "manteca", directionKey);
   const isAddress = kycCode === "invalid address";
-  const storedTokens = kycCode
-    ? queryClient.getQueryData<{ inquiryId: string; sessionToken: string }>([
-        "ramp",
-        "kyc-tokens",
-        provider,
-        directionKey,
-      ])
-    : undefined;
   const update = !!kycCode && kycCode !== "missing fields";
   const undocumented = kycCode === "no document";
   const abortRef = useRef<AbortController>(undefined);
@@ -112,7 +104,14 @@ export default function KYC() {
       }
 
       let reason = kycCode;
-      let tokens = storedTokens;
+      let tokens = kycCode
+        ? queryClient.getQueryData<{ inquiryId: string; sessionToken: string }>([
+            "ramp",
+            "kyc-tokens",
+            provider,
+            directionKey,
+          ])
+        : undefined;
       if (!tokens && kycCode) {
         if (!queryClient.getQueryData(intentKey)) {
           root.setStatus({ code: 2, message: "permission_denied" }).end();
