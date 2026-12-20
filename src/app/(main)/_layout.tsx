@@ -11,6 +11,7 @@ import { enablePrompt } from "../../utils/onesignal";
 import useBackgroundColor from "../../utils/useBackgroundColor";
 import useBeginKYC from "../../utils/useBeginKYC";
 import useEvents from "../../utils/useEvents";
+import useIntents from "../../utils/useIntents";
 import useIsBusiness from "../../utils/useIsBusiness";
 
 import type { KYCStatus } from "../../utils/server";
@@ -19,6 +20,7 @@ export default function AppLayout() {
   const business = useIsBusiness();
   useBackgroundColor();
   useEvents();
+  useIntents();
   const { mutate: beginKYC, isPending: beginning } = useBeginKYC();
   useEffect(() => {
     enablePrompt();
