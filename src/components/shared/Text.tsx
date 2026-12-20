@@ -8,13 +8,16 @@ import { useQuery } from "@tanstack/react-query";
 export const tabular: FontVariant[] =
   Platform.OS === "web" ? ["tabular-nums"] : ["stylistic-one", "stylistic-two", "stylistic-three", "tabular-nums"];
 
+export const alternates = Platform.OS === "web" ? { fontFeatureSettings: "'ss01', 'ss02'" } : {};
+
 const StyledText = styled(TamaguiText, {
   fontFamily: "body",
   fontVariant: ["stylistic-one", "stylistic-two", "stylistic-three"],
+  ...alternates,
   ...(Platform.OS === "web" && { lineHeight: "normal", letterSpacing: "4" }),
   defaultVariants: { primary: true },
   variants: {
-    emphasized: { true: { fontWeight: "bold" } },
+    emphasized: { true: { fontWeight: "600" } },
     primary: { true: { color: "uiNeutralPrimary" } },
     secondary: { true: { color: "uiNeutralSecondary" } },
     largeTitle: { true: { fontSize: 36, lineHeight: "47px", letterSpacing: -0.072 } },
@@ -30,9 +33,15 @@ const StyledText = styled(TamaguiText, {
     caption2: { true: { fontSize: 12, lineHeight: "16px", letterSpacing: -0.024 } },
     brand: { true: { color: "interactiveBaseBrandDefault" } },
     centered: { true: { textAlign: "center" } },
-    pill: { true: { fontWeight: "bold", paddingHorizontal: "s2", paddingVertical: "s1", borderRadius: "r2" } },
+    pill: { true: { fontWeight: "600", paddingHorizontal: "s2", paddingVertical: "s1", borderRadius: "r2" } },
     strikeThrough: { true: { textDecorationLine: "line-through" } },
-    mono: { true: { fontFamily: "mono", fontVariant: [] as FontVariant[] } },
+    mono: {
+      true: {
+        fontFamily: "mono",
+        fontVariant: [] as FontVariant[],
+        ...(Platform.OS === "web" && { fontFeatureSettings: "normal" }),
+      },
+    },
     tabular: { true: { fontVariant: tabular } },
   } as const,
 });

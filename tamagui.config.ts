@@ -334,12 +334,7 @@ const sizes = {
   16: 134,
 };
 const body = createFont({
-  family: "SplineSans-Regular",
-  face: {
-    400: { normal: "SplineSans-Regular" },
-    600: { normal: "SplineSans-SemiBold" },
-    700: { normal: "SplineSans-SemiBold" },
-  },
+  family: "Spline Sans",
   size: sizes,
   lineHeight: {
     ...(Object.fromEntries(Object.entries(sizes).map(([k, v]) => [k, Math.round(v * 1.3)])) as typeof sizes),
