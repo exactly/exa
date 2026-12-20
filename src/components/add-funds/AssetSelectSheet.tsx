@@ -90,7 +90,7 @@ export default function AssetSelectSheet({
       <SafeView paddingTop="s0" fullScreen>
         <View padded paddingTop="s6" paddingBottom="s0" flex={1} gap="s4_5">
           <XStack alignItems="center" justifyContent="center">
-            <Text fontSize={15} fontWeight="bold" textAlign="center" paddingHorizontal="s6">
+            <Text fontSize={15} emphasized textAlign="center" paddingHorizontal="s6">
               {displayLabel}
             </Text>
             <IconButton position="absolute" right="s0" icon={X} aria-label={t("Close")} onPress={handleClose} />
