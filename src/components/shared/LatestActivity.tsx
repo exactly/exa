@@ -41,7 +41,7 @@ export default function LatestActivity({
             }}
           >
             <XStack gap="s1" alignItems="center">
-              <Text color="interactiveTextBrandDefault" emphasized footnote fontWeight="bold">
+              <Text color="interactiveTextBrandDefault" emphasized footnote>
                 {t("View all")}
               </Text>
               <ChevronRight size={14} color="interactiveTextBrandDefault" strokeWidth={2.5} />

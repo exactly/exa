@@ -169,7 +169,7 @@ export default function PendingProposals() {
             }}
           />
           <View flexDirection="row" alignItems="center">
-            <Text color="uiNeutralSecondary" fontSize={15} fontWeight="bold">
+            <Text color="uiNeutralSecondary" fontSize={15} emphasized>
               {t("Pending operations")}
             </Text>
           </View>

@@ -122,7 +122,7 @@ export default function Passkeys() {
                 }}
                 textAlign="center"
                 fontSize={13}
-                fontWeight="bold"
+                emphasized
                 color="interactiveBaseBrandDefault"
               >
                 {t("Learn more about passkeys")}
