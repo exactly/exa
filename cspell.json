@@ -74,6 +74,7 @@
     "dieguezguille",
     "dismissable",
     "domerrors",
+    "donatable",
     "drawables",
     "ecommerce",
     "eexxxaa",
@@ -283,6 +284,10 @@
     "zxing"
   ],
   "overrides": [
+    {
+      "filename": "app-intents/**/*.*strings",
+      "language": "en,es,pt"
+    },
     {
       "filename": "**/i18n/**/es.json",
       "language": "en,es",
