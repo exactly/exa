@@ -21,10 +21,11 @@ import { ChevronRight } from "../../generated/icons/ChevronRight";
 import { TrendingDown } from "../../generated/icons/TrendingDown";
 import { TrendingUp } from "../../generated/icons/TrendingUp";
 import { date } from "../../i18n";
-import { isStock, marketOpen, statsOptions } from "../../utils/lifi";
+import { isStock, statsOptions } from "../../utils/lifi";
 import { defaultRange, ranges, useFeed, useHistory } from "../../utils/prices";
 import reportError from "../../utils/reportError";
 import useAllowlists from "../../utils/useAllowlists";
+import useMarketOpen from "../../utils/useMarketOpen";
 
 import type { Token } from "@lifi/sdk";
 
@@ -46,7 +47,8 @@ export default function PriceChart({
   const theme = useTheme();
   const allowlists = useAllowlists();
   const [picked, setPicked] = useState<keyof typeof ranges>();
-  const range = picked ?? defaultRange(allowlists, token);
+  const open = useMarketOpen();
+  const range = picked ?? defaultRange(allowlists, token, open);
   const [width, setWidth] = useState(0);
   const [selected, setSelected] = useState(-1);
   const formats = useMemo(
@@ -60,7 +62,7 @@ export default function PriceChart({
   const invertible = !!useFeed(token, true);
   const inverse = invertible && flipped;
   const { data, isError, isPlaceholderData, refetch } = useHistory(token, range, { inverse: invertible });
-  const closed = !!useFeed(token) && isStock(allowlists, token) && !marketOpen();
+  const closed = !!useFeed(token) && isStock(allowlists, token) && !open;
   const { data: onchain } = useQuery({
     ...statsOptions(token.chainId, token.address),
     enabled: closed,
@@ -260,7 +262,7 @@ export function PriceSummary({ token, onPress }: { onPress: () => void; token: T
     t,
     i18n: { language },
   } = useTranslation();
-  const range = defaultRange(useAllowlists(), token);
+  const range = defaultRange(useAllowlists(), token, useMarketOpen());
   const { data, isError } = useHistory(token, range, { count: 2 });
   const first = data?.points[0];
   const last = data?.points.at(-1);
