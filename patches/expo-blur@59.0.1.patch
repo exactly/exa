@@ -1,0 +1,14 @@
+diff --git a/ios/BlurEffectView.swift b/ios/BlurEffectView.swift
+index dcd87d6bd454a34be7a7c8b4ed29ffe12c74cbd2..b31bd291b1994bbfeb0705f090eb2cef981f1cf4 100644
+--- a/ios/BlurEffectView.swift
++++ b/ios/BlurEffectView.swift
+@@ -75,6 +75,9 @@ final class BlurEffectView: UIVisualEffectView {
+     animator = UIViewPropertyAnimator(duration: 1, curve: .linear) { [unowned self] in
+       self.effect = visualEffect
+     }
++    // Keep the animator active when the app goes to the background. Without this, iOS finishes the animator
++    // and the effect stays at full intensity when the app returns.
++    animator?.pausesOnCompletion = true
+     animator?.fractionComplete = CGFloat(intensity)
+   }
+ }
