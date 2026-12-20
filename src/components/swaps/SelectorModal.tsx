@@ -213,7 +213,7 @@ export default function TokenSelectModal({
         <SafeView paddingTop="s0" fullScreen>
           <View paddingTop="s6" fullScreen flex={1} gap="s4_5">
             <XStack alignItems="center" justifyContent="center" marginHorizontal="s4">
-              <Text fontSize={20} fontWeight="bold" textAlign="center" paddingHorizontal="s6">
+              <Text fontSize={20} emphasized textAlign="center" paddingHorizontal="s6">
                 {title ?? t("Select token")}
               </Text>
               <IconButton position="absolute" right="s0" icon={X} aria-label={t("Close")} onPress={close} />
