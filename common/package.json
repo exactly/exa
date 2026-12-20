@@ -122,7 +122,10 @@
         }
       },
       "git:unshallow": {
-        "command": "git fetch --unshallow --filter=blob:none || true",
+        "dependsOn": [
+          "prepare:git"
+        ],
+        "command": "[ \"$(git rev-parse --is-shallow-repository)\" = false ] || git fetch --unshallow --filter=blob:none",
         "cache": false,
         "options": {
           "cwd": "{projectRoot}"
