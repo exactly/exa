@@ -1,6 +1,6 @@
 import React from "react";
 import { useTranslation } from "react-i18next";
-import { PixelRatio, Platform, Pressable } from "react-native";
+import { Platform, Pressable, useWindowDimensions } from "react-native";
 
 import Button from "./StyledButton";
 import Text from "./Text";
@@ -20,6 +20,7 @@ export default function ShareButton({
   onPress: () => Promise<unknown>;
 }) {
   const { t } = useTranslation();
+  const { fontScale } = useWindowDimensions();
   if (!supported) return null;
   function share() {
     onPress().catch((error: unknown) => {
@@ -43,7 +44,7 @@ export default function ShareButton({
     <Button secondary flex={1} disabled={disabled} onPress={share}>
       <Button.Text>{t("Share")}</Button.Text>
       <Button.Icon>
-        <Share size={18 * PixelRatio.getFontScale()} />
+        <Share size={18 * fontScale} />
       </Button.Icon>
     </Button>
   );
