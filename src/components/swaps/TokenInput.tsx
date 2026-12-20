@@ -192,7 +192,7 @@ export default function TokenInput({
                     placeholder={token ? formatUnits(amount, token.decimals) : String(amount)}
                     color={isDanger ? "uiErrorSecondary" : isActive ? "uiNeutralPrimary" : "uiNeutralPlaceholder"}
                     fontSize={28}
-                    fontWeight="bold"
+                    fontWeight="600"
                     letterSpacing={-0.2}
                     textAlign="left"
                     enterKeyHint="done"

@@ -119,7 +119,7 @@ export default function Amount({
 }
 
 const font: TextStyle = {
-  fontFamily: "SplineSans-Regular",
+  fontFamily: "Spline Sans",
   fontVariant: tabular,
   includeFontPadding: false,
 };

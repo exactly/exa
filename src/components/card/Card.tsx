@@ -386,7 +386,7 @@ export default function Card() {
             <View flex={1} gap="s5" paddingBottom="s5">
               <View alignItems="center" gap="s4" width="100%" backgroundColor="backgroundSoft" padded>
                 <XStack gap="s3_5" justifyContent="space-between" alignItems="center" width="100%">
-                  <Text fontSize={20} fontWeight="bold">
+                  <Text fontSize={20} emphasized>
                     {t("My Exa Card")}
                   </Text>
                   <View display="flex" flexDirection="row" alignItems="center" gap="s4">
@@ -619,7 +619,7 @@ export default function Card() {
                     </XStack>
                   </YStack>
                   {revealError && (
-                    <Text color="uiErrorPrimary" fontWeight="bold">
+                    <Text color="uiErrorPrimary" emphasized>
                       {revealError.message}
                     </Text>
                   )}

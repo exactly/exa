@@ -3,9 +3,10 @@ import { useTranslation } from "react-i18next";
 import { Pressable } from "react-native";
 import { FadeIn, FadeOut } from "react-native-reanimated";
 
-import { Text, View } from "tamagui";
+import { View } from "tamagui";
 
 import AnimatedView from "./AnimatedView";
+import Text from "./Text";
 import { AlertTriangle } from "../../generated/icons/AlertTriangle";
 import { ChevronRight } from "../../generated/icons/ChevronRight";
 import { presentArticle } from "../../utils/intercom";
@@ -48,7 +49,7 @@ export default function LiquidationAlert() {
           }}
         >
           <View flexDirection="row" gap="s1" alignItems="center">
-            <Text color="interactiveOnBaseErrorSoft" fontSize={15} fontWeight="bold">
+            <Text color="interactiveOnBaseErrorSoft" fontSize={15} emphasized>
               {t("Learn more")}
             </Text>
             <ChevronRight size={14} color="interactiveOnBaseErrorSoft" fontWeight="bold" />

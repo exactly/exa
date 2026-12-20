@@ -104,7 +104,7 @@ export default function AssetSelector({
                 <View flexDirection="row" gap="s3_5" alignItems="center" maxWidth="50%">
                   <AssetLogo chainId={asset.chainId} symbol={symbol} width={32} height={32} />
                   <View gap="s2" alignItems="flex-start" flexShrink={1}>
-                    <Text fontSize={15} fontWeight="bold" color="uiNeutralPrimary" numberOfLines={1}>
+                    <Text fontSize={15} emphasized color="uiNeutralPrimary" numberOfLines={1}>
                       {symbol}
                     </Text>
                     <Text fontSize={12} color="uiNeutralSecondary" numberOfLines={1}>
@@ -114,7 +114,7 @@ export default function AssetSelector({
                 </View>
                 <View gap="s2" flex={1}>
                   <View flexDirection="row" alignItems="center" justifyContent="flex-end">
-                    <Text fontSize={15} fontWeight="bold" textAlign="right" color="uiNeutralPrimary">
+                    <Text fontSize={15} emphasized textAlign="right" color="uiNeutralPrimary">
                       {`$${asset.usdValue.toLocaleString(language, { style: "decimal", minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
                     </Text>
                   </View>

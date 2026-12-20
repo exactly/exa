@@ -38,7 +38,7 @@ export default function ChainLogo({
         alignItems="center"
         justifyContent="center"
       >
-        <Text fontSize={size * 0.4} fontWeight="bold" color="uiNeutralSecondary">
+        <Text fontSize={size * 0.4} emphasized color="uiNeutralSecondary">
           {name ? name.slice(0, 2).toUpperCase() : "—"}
         </Text>
       </YStack>
