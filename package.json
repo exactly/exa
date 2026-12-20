@@ -84,6 +84,7 @@
     "date-fns": "^4.1.0",
     "eventsource-parser": "^3.1.1",
     "expo": "^59.0.5",
+    "expo-app-intents": "~0.6.4",
     "expo-application": "~59.0.0",
     "expo-asset": "~59.0.2",
     "expo-blur": "~59.0.1",
