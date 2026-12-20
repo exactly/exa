@@ -149,8 +149,9 @@ export default {
           return configWithManifest;
         },
       )) satisfies ConfigPlugin,
+    "expo-app-intents",
   ],
-  experiments: { typedRoutes: true },
+  experiments: { typedRoutes: true, inlineModules: { watchedDirectories: ["app-intents"] } },
   extra: { eas: { projectId: "06bc0158-d23b-430b-a7e8-802df03c450b" } },
   updates: {
     url: local

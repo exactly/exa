@@ -1,3 +1,5 @@
+import { deleteDonationsAsync } from "expo-app-intents";
+
 import { disconnect, getConnection } from "@wagmi/core";
 
 import { clear as clearClipboard } from "./clipboard";
@@ -14,6 +16,7 @@ export default async function logout() {
   migrateContacts(getConnection(exaConfig).address);
   await Promise.all([queryClient.cancelQueries(), logoutIntercom()]);
   clearClipboard().catch(reportError);
+  deleteDonationsAsync({ intent: "payWithQR" }).catch(reportError);
   logoutOnesignal();
   resetSegment();
   queryClient.getMutationCache().clear();
