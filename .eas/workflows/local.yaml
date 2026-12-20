@@ -301,6 +301,7 @@ jobs:
       - uses: eas/repack
         id: repack
         with: { platform: ios, source_app_path: "${{ steps.download.outputs.artifact_path }}" }
+        env: { NODE_OPTIONS: --max-old-space-size=8192 }
       - name: prepare device
         run: |
           xcrun simctl bootstatus "${{ steps.simulator.outputs.udid }}" -b
