@@ -86,4 +86,4 @@ appId: ${APP_ID ?? "app.exactly"}
 - assertVisible: Other assets and USDC on other networks don’t count toward this limit.
 - tapOn: Close
 - runFlow: { file: tapAria.yaml, env: { aria: Exa Card } }
-- assertVisible: My Exa Card
+- scrollUntilVisible: { element: My Exa Card, direction: UP }
