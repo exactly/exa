@@ -94,6 +94,7 @@ function TabItem({
 }
 
 export default function HomeLayout() {
+  "use no memo"; // HACK expo-router only gives tab screens their new params when this layout renders its content again
   const { NavigationContent, state } = useTabsWithTriggers({
     triggers: tabs.map(({ name, href }) => ({ type: "internal", name, href })),
   });
