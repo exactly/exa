@@ -21,7 +21,7 @@ jobs:
       STACK: ${{ inputs.stack }}
     steps:
       - uses: actions/checkout@v7
-        with: { persist-credentials: false }
+        with: { fetch-depth: 0, fetch-tags: true, persist-credentials: false }
       - run: echo ::add-matcher::.github/matcher.json
         name: matcher
       - id: account
