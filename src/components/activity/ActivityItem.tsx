@@ -15,7 +15,7 @@ import { titleCase } from "title-case";
 
 import ActivityIcon from "./ActivityIcon";
 import payState from "./payState";
-import isProcessing from "../../utils/isProcessing";
+import { useProcessing } from "../../utils/isProcessing";
 import { offrampAmount, offrampState } from "../../utils/offramp";
 import overcharge from "../../utils/overcharge";
 import Text from "../shared/Text";
@@ -47,11 +47,8 @@ export default function ActivityItem({
   const declined =
     (item.type === "panda" && item.status === "declined") || pay === "failed" || offramp?.state === "failed";
   const refundFailed = pay === "refundFailed";
-  const processing =
-    (item.type === "panda" && !declined && country === "US" && isProcessing(item.timestamp)) ||
-    pay === "processing" ||
-    pay === "refunding" ||
-    offramp?.state === "processing";
+  const pending = useProcessing(item.type === "panda" && !declined && country === "US" ? item.timestamp : undefined);
+  const processing = pending || pay === "processing" || pay === "refunding" || offramp?.state === "processing";
   const refund = (item.type === "panda" && item.usdAmount < 0) || pay === "refunded";
   const {
     t,
