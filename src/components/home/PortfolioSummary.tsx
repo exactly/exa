@@ -10,14 +10,13 @@ import { useQuery } from "@tanstack/react-query";
 
 import { ChevronRight } from "../../generated/icons/ChevronRight";
 import { getTokenLogoURI } from "../../utils/assetLogos";
-import { selectBalance } from "../../utils/isProcessing";
+import { useProcessingBalance } from "../../utils/isProcessing";
 import reportError from "../../utils/reportError";
 import Amount from "../shared/Amount";
 import AssetLogo from "../shared/AssetLogo";
 import Skeleton from "../shared/Skeleton";
 import Text from "../shared/Text";
 
-import type { ActivityItem } from "../../utils/queryClient";
 import type { PortfolioAsset } from "../../utils/usePortfolio";
 
 export default function PortfolioSummary({
@@ -38,11 +37,7 @@ export default function PortfolioSummary({
     i18n: { language },
   } = useTranslation();
 
-  const { data: processingBalance } = useQuery<ActivityItem[], Error, number>({
-    queryKey: ["activity"],
-    enabled: country === "US",
-    select: selectBalance,
-  });
+  const processingBalance = useProcessingBalance(country === "US");
 
   const uniqueAssets = assets.filter(
     (asset, index, all) => all.findIndex(({ symbol }) => symbol === asset.symbol) === index,
