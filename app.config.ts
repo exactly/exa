@@ -44,6 +44,7 @@ export default {
       ITSAppUsesNonExemptEncryption: false,
       CFBundleAllowMixedLocalizations: true,
       NSCameraUsageDescription: "Exa uses the camera to scan QR codes and verify your identity.",
+      NSFaceIDUsageDescription: "Exa uses Face ID to unlock the app.",
       NSLocationWhenInUseUsageDescription: "Exa uses your location to verify your identity.",
     },
     userInterfaceStyle: "automatic",
@@ -86,6 +87,7 @@ export default {
       { supportedLocales: ["en", "es", "es-AR", "es-CR", "es-GT", "es-HN", "es-NI", "es-PY", "es-SV", "es-UY", "pt"] },
     ],
     "expo-router",
+    "expo-secure-store",
     [
       "@intercom/intercom-react-native",
       {
