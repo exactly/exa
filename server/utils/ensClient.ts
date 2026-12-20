@@ -1,17 +1,7 @@
-import { mainnet } from "@account-kit/infra";
-import { parse } from "valibot";
-import { createPublicClient, http } from "viem";
+import { mainnet, type Chain } from "viem/chains";
 
-import alchemyAPIKey from "@exactly/common/alchemyAPIKey";
+import { alchemyChains } from "@exactly/common/generated/chain";
 
-import { captureRequests, Requests } from "./publicClient";
+import { alchemyClient } from "./publicClient";
 
-export default createPublicClient({
-  chain: mainnet,
-  transport: http(`${mainnet.rpcUrls.alchemy?.http[0]}/${alchemyAPIKey}`, {
-    batch: true,
-    async onFetchRequest(request) {
-      captureRequests(parse(Requests, await request.json()));
-    },
-  }),
-});
+export default alchemyClient(alchemyChains.get(mainnet.id) as Chain);

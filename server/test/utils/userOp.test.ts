@@ -170,7 +170,7 @@ describe("prepare user op", () => {
       ["eth_call", "eth_getBlockByNumber"],
       ["eth_estimateUserOperationGas", "rundler_maxPriorityFeePerGas"], // cspell:ignore rundler
     ]);
-    expect(batches(fetched)).toStrictEqual([["eth_call", "eth_call"], ["pm_getPaymasterData"]]);
+    expect(batches(fetched)).toStrictEqual([["eth_call", "eth_simulateV1"], ["pm_getPaymasterData"]]);
     expect(BigInt(operation.callGasLimit)).toBeGreaterThan(0n);
   });
 

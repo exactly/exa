@@ -40,6 +40,7 @@ import { hashAuthorization } from "viem/utils";
 import alchemyAPIKey from "@exactly/common/alchemyAPIKey";
 import { dataSuffix } from "@exactly/common/attribution";
 import chain from "@exactly/common/generated/chain";
+import multicall3 from "@exactly/common/multicall3";
 import revertReason from "@exactly/common/revertReason";
 import stack from "@exactly/common/stack";
 import { Address, type Hash } from "@exactly/common/validation";
@@ -57,13 +58,15 @@ if (!chain.rpcUrls.alchemy.http[0]) throw new Error("missing alchemy rpc url");
 export default function wallet(account: LocalAccount, network: Chain = chain) {
   const url = network.rpcUrls.alchemy?.http[0];
   if (!url) throw new Error("missing alchemy rpc url");
-  const transport = http(`${url}/${alchemyAPIKey}`, {
-    ...(network.id === chain.id && { batch: true }),
-    async onFetchRequest(request) {
-      const body: unknown = await request.clone().json();
-      captureRequests(Array.isArray(body) ? parse(Requests, body) : [parse(Request, body)]);
-    },
-  });
+  const transport = multicall3(
+    http(`${url}/${alchemyAPIKey}`, {
+      ...(network.id === chain.id && { batch: true }),
+      async onFetchRequest(request) {
+        const body: unknown = await request.clone().json();
+        captureRequests(Array.isArray(body) ? parse(Requests, body) : [parse(Request, body)]);
+      },
+    }),
+  );
   const publicClient = createPublicClient({
     chain: network,
     transport,
@@ -71,6 +74,7 @@ export default function wallet(account: LocalAccount, network: Chain = chain) {
   }).extend(traceActions);
   return createWalletClient({ chain: network, transport, account })
     .extend(publicActions)
+    .extend(() => ({ readContract: publicClient.readContract }))
     .extend((keeper) => extender(keeper, { publicClient, traceClient: publicClient }));
 }
 

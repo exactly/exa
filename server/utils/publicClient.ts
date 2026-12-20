@@ -5,6 +5,7 @@ import { createPublicClient, http, type Chain, type HttpTransportConfig, type Pu
 
 import alchemyAPIKey from "@exactly/common/alchemyAPIKey";
 import chain, { alchemyChains, chains } from "@exactly/common/generated/chain";
+import multicall3 from "@exactly/common/multicall3";
 
 const publicClient = alchemyClient(chain);
 export default publicClient;
@@ -21,13 +22,15 @@ export function alchemyClient<C extends Chain>(
   if (!url) throw new Error("missing alchemy rpc url");
   return createPublicClient({
     chain: network,
-    transport: http(`${url}/${alchemyAPIKey}`, {
-      ...options,
-      batch: true,
-      async onFetchRequest(request) {
-        captureRequests(parse(Requests, await request.json()));
-      },
-    }),
+    transport: multicall3(
+      http(`${url}/${alchemyAPIKey}`, {
+        ...options,
+        batch: true,
+        async onFetchRequest(request) {
+          captureRequests(parse(Requests, await request.json()));
+        },
+      }),
+    ),
   });
 }
 

@@ -68,6 +68,20 @@ describe("wallet", () => {
     expect(source.default(owner).account).toBe(owner);
     expect(source.default(owner, chain).account).toBe(owner);
   });
+
+  it("reads without the keeper as sender", async () => {
+    const owner = privateKeyToAccount(padHex("0x1234"));
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+
+    await expect(
+      source.default(owner).readContract({ address: auditorAddress, abi: auditorAbi, functionName: "allMarkets" }),
+    ).resolves.toContain(marketUSDCAddress);
+    expect(
+      await Promise.all(
+        fetchSpy.mock.calls.map(([input, init]) => new Request(input, init).json() as Promise<RpcBody | RpcBody[]>),
+      ).then((bodies) => bodies.flat().map(({ method, params: [{ from, to }] }) => ({ method, from, to }))),
+    ).toStrictEqual([{ method: "eth_call", from: undefined, to: "0xca11bde05977b3631167028862be2a173976ca11" }]);
+  });
 });
 
 describe("legacy", () => {
@@ -832,3 +846,5 @@ function failSend(attributes?: Record<string, string>) {
     { address: auditorAddress, abi: auditorAbi, functionName: "enterMarket", args: [marketUSDCAddress] },
   );
 }
+
+type RpcBody = { method: string; params: [{ from?: string; to?: string }] };
