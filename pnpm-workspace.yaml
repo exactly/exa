@@ -189,6 +189,7 @@ patchedDependencies:
   "@tamagui/web": patches/@tamagui__web.patch
   embedded-postgres: patches/embedded-postgres.patch
   eslint-config-universe: patches/eslint-config-universe.patch
+  expo-blur@59.0.1: patches/expo-blur@59.0.1.patch
   expo-modules-autolinking: patches/expo-modules-autolinking.patch
   hono@4.13.18: patches/hono@4.13.18.patch
   nitro-core@0.37.2: patches/nitro-core@0.37.2.patch
