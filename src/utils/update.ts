@@ -2,6 +2,7 @@ import { Appearance, AppState, Image, Platform } from "react-native";
 import { makeMutable } from "react-native-reanimated";
 import { scheduleOnUI } from "react-native-worklets";
 
+import { requireNativeModule, type NativeModule } from "expo";
 import Constants from "expo-constants";
 import type { Props as SplashProperties } from "expo-splash-screen/plugin";
 import {
@@ -46,6 +47,18 @@ let resuming: string | undefined;
 let idle = false;
 let quieted: (() => void) | undefined;
 const covers = new Set<symbol>();
+export const visits = new Set<symbol>();
+const prompts = new Set<symbol>();
+export const privacy =
+  Platform.OS === "web"
+    ? undefined
+    : requireNativeModule<
+        InstanceType<typeof NativeModule<{ enter: (event: { away: number }) => void; leave: () => void }>> & {
+          excuse: (excused: boolean) => void;
+          protect: (enabled: boolean) => Promise<void>;
+          reveal: () => Promise<void>;
+        }
+      >("Privacy");
 const drafts = new Map<string, () => unknown>();
 const uncovered = new Set<() => void>();
 const halted = makeMutable(false);
@@ -91,12 +104,42 @@ export function cover({ native = false } = {}) {
           else if (away) uncover();
         })
       : undefined;
+  if (subscription) {
+    visits.add(id);
+    setTimeout(() => {
+      if (!away) visits.delete(id);
+    }, 3000);
+  }
   function uncover() {
     subscription?.remove();
     covers.delete(id);
+    visits.delete(id);
     for (const listener of uncovered) listener();
   }
   return uncover;
+}
+
+export function visit({ lock = false } = {}) {
+  const id = Symbol("visit");
+  if (Platform.OS === "android" && lock && Platform.Version < 30) visits.add(id);
+  prompts.add(id);
+  queryClient.setQueryData(["lock", "prompt"], Infinity);
+  privacy?.excuse(true);
+  let grace: ReturnType<typeof setTimeout> | undefined;
+  const subscription = AppState.addEventListener("change", (status) => {
+    clearTimeout(grace);
+    if (status === "active") grace = setTimeout(end, 3000);
+  });
+  function end() {
+    if (!prompts.delete(id)) return;
+    clearTimeout(grace);
+    subscription.remove();
+    visits.delete(id);
+    if (prompts.size > 0) return;
+    queryClient.setQueryData(["lock", "prompt"], Date.now());
+    privacy?.excuse(false);
+  }
+  return end;
 }
 
 export function draft(key: string, snapshot: () => unknown) {
@@ -237,7 +280,7 @@ async function restart(route: string | undefined, fixed: boolean, boot: boolean,
       written.push(key);
     }
     await freeze().catch((error: unknown) => {
-      if (written.length > 0) throw error;
+      if (written.some((key) => key !== "lock")) throw error;
       reportError(error);
     });
     if ((fixed || !route || current === at) && !busy() && away()) {
