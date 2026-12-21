@@ -9,6 +9,7 @@ import {
   padHex,
   parseAbi,
   RpcRequestError,
+  zeroHash,
   type EIP1193Parameters,
   type Hex,
 } from "viem";
@@ -16,6 +17,8 @@ import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { foundry } from "viem/chains";
 import { beforeEach, describe, expect, it } from "vitest";
 
+import alchemyAPIKey from "@exactly/common/alchemyAPIKey";
+import chain from "@exactly/common/generated/chain";
 import multicall3 from "@exactly/common/multicall3";
 
 import anvilClient from "../anvilClient";
@@ -170,6 +173,28 @@ describe("multicall3 transport", () => {
 
     await expect(rpcError(kit.call({ to: account }))).resolves.toMatchObject({ url: alchemyRpcUrl });
     await expect(rpcError(kit.call({ account: sender, to: account }))).resolves.toMatchObject({ url: alchemyRpcUrl });
+  });
+
+  it("blocks what alchemy blocks when the key is in the url", async () => {
+    const account = padHex("0xacc9", { size: 20 });
+    await anvilClient.setCode({ address: account, bytecode: "0x602a60005260206000f3" });
+    const url = `${chain.rpcUrls.alchemy.http[0]}/${alchemyAPIKey}`;
+    const raw = createPublicClient({ chain, transport: http(url) });
+    const keyed = createPublicClient({ chain, transport: multicall3(http(url)) });
+    const blocked = `Address ${account.toLowerCase()} is not whitelisted`;
+
+    await expect(raw.call({ to: account })).rejects.toThrow(blocked);
+    await expect(raw.getCode({ address: account })).rejects.toThrow(blocked);
+    await expect(raw.getStorageAt({ address: account, slot: zeroHash })).rejects.toThrow(blocked);
+    await expect(raw.getLogs({ address: account })).rejects.toThrow(blocked);
+    await expect(keyed.getStorageAt({ address: account, slot: zeroHash })).rejects.toThrow(blocked);
+    await expect(keyed.call({ to: account })).resolves.toStrictEqual({ data: padHex("0x2a", { size: 32 }) });
+    await expect(keyed.getCode({ address: account })).resolves.toBe("0x602a60005260206000f3");
+    await expect(keyed.getLogs({ address: account })).resolves.toStrictEqual([]);
+    const batched = createPublicClient({ chain, transport: http(url, { batch: true }) });
+    const listed = batched.getCode({ address: multicall3Address });
+    await expect(batched.getCode({ address: account })).rejects.toThrow(blocked);
+    await expect(listed).resolves.toBeDefined();
   });
 
   it("sends calls to multicall3, deployless calls and gas estimates as they are", async () => {

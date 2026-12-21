@@ -13,6 +13,7 @@ import {
   decodeFunctionData,
   encodeErrorResult,
   encodeFunctionData,
+  getAbiItem,
   hexToBytes,
   http,
   HttpRequestError,
@@ -22,6 +23,7 @@ import {
   multicall3Abi,
   padHex,
   publicActions,
+  toFunctionSelector,
   toHex,
   walletActions,
   zeroAddress,
@@ -682,11 +684,12 @@ describe("allow backfill at scale", () => {
     await worker.ready;
     await addBulk.settled();
 
+    const aggregate3 = toFunctionSelector(getAbiItem({ abi: multicall3Abi, name: "aggregate3" }));
     expect(multicall3).toBeDefined();
     expect(
       Math.max(
         ...calls.flatMap(({ data, to }) => {
-          if (to !== multicall3 || !data) return [];
+          if (to !== multicall3 || !data?.startsWith(aggregate3)) return [];
           const call = decodeFunctionData({ abi: multicall3Abi, data });
           return call.functionName === "aggregate3" ? [call.args[0].length] : [];
         }),

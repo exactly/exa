@@ -5,7 +5,7 @@ import { Agent, createServer, request } from "node:http";
 import { env, stderr, stdout } from "node:process";
 import { text } from "node:stream/consumers";
 import { Instance } from "prool";
-import { array, is, literal, object, optional, parse, string, tuple } from "valibot";
+import { array, is, literal, nullable, object, optional, parse, string, tuple, union, unknown } from "valibot";
 import {
   concat,
   createTestClient,
@@ -479,6 +479,34 @@ async function alchemy(chain: (typeof chains)[number]) {
     text(incoming)
       .then(async (body) => {
         const message = JSON.parse(body) as unknown;
+        if (incoming.url !== "/") {
+          const entries = Array.isArray(message) ? (message as unknown[]) : [message];
+          const blocked = entries.map((entry) => unlisted(chain, entry));
+          if (blocked.some(Boolean)) {
+            const responses = await Promise.all(
+              entries.map(async (entry, index) => {
+                const address = blocked[index];
+                if (!address) {
+                  const response = await fetch(`http://localhost:${port}`, {
+                    method: "POST",
+                    headers: { "content-type": "application/json" },
+                    body: JSON.stringify(entry),
+                  });
+                  return response.json();
+                }
+                return {
+                  jsonrpc: "2.0",
+                  id: (entry as { id?: unknown }).id,
+                  error: { code: -32_600, message: `Address ${address} is not whitelisted` },
+                };
+              }),
+            );
+            outgoing
+              .writeHead(Array.isArray(message) ? 200 : 403, { "content-type": "application/json" })
+              .end(JSON.stringify(Array.isArray(message) ? responses : responses[0]));
+            return;
+          }
+        }
         if (
           is(array(object({ method: optional(string()) })), message) &&
           message.some(({ method }) => /UserOperation|EntryPoints|^pm_|^rundler_/.test(method ?? ""))
@@ -603,6 +631,34 @@ async function alchemy(chain: (typeof chains)[number]) {
     },
   };
 }
+
+function unlisted(chain: (typeof chains)[number], entry: unknown) {
+  if (!is(object({ method: string(), params: optional(array(unknown())) }), entry)) return;
+  const multicall3 = (chain.contracts?.multicall3?.address ?? defaultMulticall3).toLowerCase();
+  const [first] = entry.params ?? [];
+  switch (entry.method) {
+    case "eth_call": {
+      const to = is(object({ to: optional(nullable(string())) }), first) ? first.to?.toLowerCase() : undefined;
+      return to && to !== multicall3 ? to : undefined;
+    }
+    case "eth_getCode":
+    case "eth_getStorageAt": {
+      const address = is(string(), first) ? first.toLowerCase() : undefined;
+      return address && address !== multicall3 ? address : undefined;
+    }
+    case "eth_getLogs": {
+      const filter = is(object({ address: optional(nullable(union([string(), array(string())]))) }), first)
+        ? first.address
+        : undefined;
+      const addresses = (typeof filter === "string" ? [filter] : (filter ?? [])).map((address) =>
+        address.toLowerCase(),
+      );
+      return addresses.length > 0 && !addresses.includes(multicall3) ? addresses[0] : undefined;
+    }
+  }
+}
+
+const defaultMulticall3 = "0xca11bde05977b3631167028862be2a173976ca11";
 
 function snapshot(index: number) {
   return `generated/anvil${index === 0 ? "" : index + 1}.json`;
