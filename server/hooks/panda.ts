@@ -251,7 +251,10 @@ export default function hook({
           }
           if (payload.resource !== "card" || payload.action !== "notification") {
             if (!user) return c.json({ code: "user not found" }, 404);
-            if (payload.resource === "user") emit(redis, v.parse(Address, user.account), "kyc");
+            if (payload.resource === "user") {
+              getActiveSpan()?.setAttribute("panda.application", payload.body.applicationStatus);
+              emit(redis, v.parse(Address, user.account), "kyc");
+            }
             try {
               await webhook.enqueue({ account: v.parse(Address, user.account) }, payload.id);
             } catch (error: unknown) {

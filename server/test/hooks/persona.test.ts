@@ -5,7 +5,7 @@ import * as sardine from "../mocks/sardine";
 import * as segment from "../mocks/segment";
 import "../mocks/sentry";
 
-import { captureException, captureMessage, setUser } from "@sentry/node";
+import { captureException, captureMessage, setUser, spanToJSON, startSpan } from "@sentry/node";
 import { eq, sql } from "drizzle-orm";
 import { testClient } from "hono/testing";
 import { v5 } from "uuid";
@@ -263,6 +263,32 @@ describe("with reference", () => {
     await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
     await vi.waitFor(() => expect(events).toHaveBeenCalledExactlyOnceWith("kyc"));
     expect(segment.track).not.toHaveBeenCalled();
+  });
+
+  it("traces the status of an inquiry", async () => {
+    const { data, status } = await startSpan({ name: "hook" }, async (span) => {
+      const response = await appClient.index.$post({
+        header: { "persona-signature": "t=1,v1=sha256" },
+        json: {
+          data: {
+            ...payPayload.data,
+            attributes: {
+              payload: {
+                data: { ...payPayload.data.attributes.payload.data, attributes: { status: "declined", referenceId } },
+              },
+            },
+          },
+        } as never,
+      });
+      return { data: spanToJSON(span).data, status: response.status };
+    });
+
+    expect(status).toBe(200);
+    expect(data).toMatchObject({
+      "exa.inquiryId": payPayload.data.attributes.payload.data.id,
+      "persona.status": "declined",
+      "sentry.op": "persona.inquiry.status",
+    });
   });
 
   it("ignores status changes of inquiries without credential", async () => {
@@ -701,6 +727,56 @@ describe("persona hook", () => {
       ),
       product: "travel insurance",
     });
+  });
+
+  it.each([
+    {
+      name: "traces inquiry, review and hook times",
+      times: {
+        startedAt: "2026-12-18T18:36:43.000Z",
+        completedAt: "2026-12-18T18:41:08.000Z",
+        decisionedAt: "2026-12-18T18:41:10.500Z",
+      },
+      expected: { inquiry: 265, review: 2.5, hook: 1.5 },
+    },
+    {
+      name: "creates panda user with malformed times",
+      times: { startedAt: "yesterday", completedAt: "2026-12-18 18:41", decisionedAt: null },
+      expected: { inquiry: undefined, review: undefined, hook: undefined },
+    },
+  ])("$name", async ({ times, expected }) => {
+    vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-18T18:41:12.000Z"));
+
+    const { data, status } = await startSpan({ name: "hook" }, async (span) => {
+      const response = await appClient.index.$post({
+        header: { "persona-signature": "t=1,v1=sha256" },
+        json: {
+          data: {
+            ...validPayload.data,
+            attributes: {
+              payload: {
+                ...validPayload.data.attributes.payload,
+                included: [...validPayload.data.attributes.payload.included],
+                data: {
+                  ...validPayload.data.attributes.payload.data,
+                  attributes: { ...validPayload.data.attributes.payload.data.attributes, ...times },
+                },
+              },
+            },
+          },
+        },
+      });
+      return { data: spanToJSON(span).data, status: response.status };
+    });
+
+    expect(status).toBe(200);
+    expect(panda.createUser).toHaveBeenCalledOnce();
+    expect(data["exa.inquiryId"]).toBe("inq_123");
+    expect({
+      inquiry: data["persona.inquiry.seconds"],
+      review: data["persona.review.seconds"],
+      hook: data["persona.hook.seconds"],
+    }).toStrictEqual(expected);
   });
 
   it("creates panda user without pax config", async () => {

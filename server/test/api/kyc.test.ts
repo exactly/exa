@@ -4,7 +4,7 @@ import "../mocks/persona";
 import * as segment from "../mocks/segment";
 import "../mocks/sentry";
 
-import { captureException } from "@sentry/node";
+import { captureException, spanToJSON, startSpan } from "@sentry/node";
 import canonicalize from "canonicalize";
 import { eq } from "drizzle-orm";
 import { testClient } from "hono/testing";
@@ -553,10 +553,13 @@ describe("authenticated", () => {
           .mockResolvedValueOnce(PANDA_TEMPLATE);
         const createInquiry = vi.spyOn(persona, "createInquiry").mockResolvedValueOnce(inquiry);
 
-        const response = await appClient.index.$post(
-          { json: { scope: "basic" } },
-          { headers: { "test-credential-id": "bob" } },
-        );
+        const { data, response } = await startSpan({ name: "kyc" }, async (span) => ({
+          response: await appClient.index.$post(
+            { json: { scope: "basic" } },
+            { headers: { "test-credential-id": "bob" } },
+          ),
+          data: spanToJSON(span).data,
+        }));
 
         expect(getPendingInquiryTemplate).toHaveBeenCalledWith("bob", "basic");
         expect(createInquiry).toHaveBeenCalledWith(
@@ -572,6 +575,7 @@ describe("authenticated", () => {
           inquiryId: resumeTemplate.data.id,
         });
         expect(response.status).toBe(200);
+        expect(data["exa.inquiryId"]).toBe(resumeTemplate.data.id);
       });
 
       it("returns session token when resuming created inquiry", async () => {

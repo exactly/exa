@@ -20,6 +20,7 @@ import {
   setUser,
   spanToJSON,
   startNewTrace,
+  startSpan,
 } from "@sentry/node";
 import { E_TIMEOUT, Mutex, withTimeout } from "async-mutex";
 import { DrizzleQueryError, eq } from "drizzle-orm";
@@ -9005,15 +9006,19 @@ describe("webhooks", () => {
   it("enqueues user updated webhooks", async () => {
     const events = await listen(account);
     const id = crypto.randomUUID();
-    const response = await appClient.index.$post({
-      ...userUpdated,
-      json: { ...userUpdated.json, id, body: { ...userUpdated.json.body, id: "cred" } },
-    });
+    const { data, response } = await startSpan({ name: "hook" }, async (span) => ({
+      response: await appClient.index.$post({
+        ...userUpdated,
+        json: { ...userUpdated.json, id, body: { ...userUpdated.json.body, id: "cred" } },
+      }),
+      data: spanToJSON(span).data,
+    }));
 
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
     expect(setUser).toHaveBeenCalledExactlyOnceWith({ id: account });
     expect(hookQueue.enqueue).toHaveBeenCalledExactlyOnceWith({ account }, id);
+    expect(data["panda.application"]).toBe("pending");
     await vi.waitFor(() => expect(events).toHaveBeenCalledExactlyOnceWith("kyc"));
     expect(captureException).not.toHaveBeenCalled();
   });

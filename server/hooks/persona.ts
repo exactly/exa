@@ -136,6 +136,9 @@ export default function hook({
                       status: literal("approved"),
                       referenceId: string(),
                       note: nullish(string()),
+                      startedAt: nullish(string()),
+                      completedAt: nullish(string()),
+                      decisionedAt: nullish(string()),
                       emailAddress: string(),
                       phoneNumber: string(),
                       birthdate: string(),
@@ -369,7 +372,11 @@ export default function hook({
         payload.template === "status" ||
         (payload.template === "representative" && (!isBase || payload.data.attributes.status !== "approved"))
       ) {
-        getActiveSpan()?.setAttribute(SEMANTIC_ATTRIBUTE_SENTRY_OP, "persona.inquiry.status");
+        getActiveSpan()?.setAttributes({
+          [SEMANTIC_ATTRIBUTE_SENTRY_OP]: "persona.inquiry.status",
+          "exa.inquiryId": payload.data.id,
+          "persona.status": payload.data.attributes.status,
+        });
         const credential = await database.query.credentials.findFirst({
           columns: { account: true, salt: true, source: true },
           where: eq(credentials.id, payload.data.attributes.referenceId),
@@ -639,7 +646,14 @@ export default function hook({
         return c.json({ code: "no credential" }, 200);
       }
       setUser({ id: credential.account });
-      getActiveSpan()?.setAttribute("exa.inquiryId", personaShareToken);
+      const completed = Date.parse(attributes.completedAt ?? "");
+      const decisioned = Date.parse(attributes.decisionedAt ?? "");
+      getActiveSpan()?.setAttributes({
+        "exa.inquiryId": personaShareToken,
+        "persona.inquiry.seconds": (completed - Date.parse(attributes.startedAt ?? "")) / 1000 || undefined,
+        "persona.review.seconds": (decisioned - completed) / 1000 || undefined,
+        "persona.hook.seconds": (Date.now() - decisioned) / 1000 || undefined,
+      });
 
       const account = safeParse(Address, credential.account);
       async function enqueueAllow(current: NonNullable<typeof credential>) {
