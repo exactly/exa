@@ -48,7 +48,7 @@ import { credentials, walletAddresses } from "../database/schema";
 import { origin } from "../utils/appOrigin";
 import clientIP from "../utils/clientIP";
 import decodePublicKey from "../utils/decodePublicKey";
-import { Application, UpdateApplicationRequest as ApplicationUpdate, BusinessApplicationError } from "../utils/panda";
+import { UpdateApplicationRequest as ApplicationUpdate, BusinessApplicationError } from "../utils/panda";
 import {
   BUSINESS_PANDA_REPRESENTATIVE_TEMPLATE,
   BUSINESS_TEMPLATE,
@@ -77,8 +77,6 @@ Object.assign(debug, { inspectOpts: { depth: undefined } });
 
 const MAX_FAILED_INQUIRIES = 3;
 const UNSETTLED_STATUSES = new Set([401, 408, 409, 429, 502, 503, 504]);
-
-const canonicalize = import("canonicalize").then(({ default: serialize }) => serialize);
 
 const KYCStatusResponse = object({
   code: pipe(string(), metadata({ examples: ["ok"] })),
@@ -801,7 +799,7 @@ Submit information for KYC application.
 
 **Encrypted kyc payload**
 
-When the payload includes the \`ciphertext\` field (alongside \`key\`, \`iv\`, \`tag\`), it is treated as encrypted. Encryption is auto-detected from the payload shape.
+The payload must be encrypted. Requests with an unencrypted payload are rejected.
 
 The steps to encrypt are:
 
@@ -967,19 +965,13 @@ The admin should add a member using [addMember method](https://www.better-auth.c
       }),
       vValidator(
         "json",
-        union([
-          object({
-            ...Application.entries,
-            verify: object({ message: string(), signature: Hex, walletAddress: Address, chainId: number() }),
-          }),
-          object({
-            key: string(),
-            iv: string(),
-            ciphertext: string(),
-            tag: string(),
-            verify: object({ message: string(), signature: Hex, walletAddress: Address, chainId: number() }),
-          }),
-        ]),
+        object({
+          key: string(),
+          iv: string(),
+          ciphertext: string(),
+          tag: string(),
+          verify: object({ message: string(), signature: Hex, walletAddress: Address, chainId: number() }),
+        }),
         validatorHook({ debug }),
       ),
       async (c) => {
@@ -1028,16 +1020,7 @@ The admin should add a member using [addMember method](https://www.better-auth.c
           return c.json({ code: "bad chain", message: `unsupported chain ${siweMessage.chainId ?? "none"}` }, 400);
 
         const { verify, ...body } = payload;
-        const hash =
-          "ciphertext" in body
-            ? sha256(Buffer.from(body.ciphertext, "base64"))
-            : await canonicalize.then((serialize) => {
-                const canon = serialize(body);
-                if (!canon) throw new Error("bad body");
-                return sha256(Buffer.from(canon, "utf8"));
-              });
-
-        const expected = `I apply for KYC approval on behalf of address ${parse(Address, credential.account)} with payload hash ${hash}`;
+        const expected = `I apply for KYC approval on behalf of address ${parse(Address, credential.account)} with payload hash ${sha256(Buffer.from(body.ciphertext, "base64"))}`;
         if (siweMessage.statement !== expected) {
           return c.json(
             {

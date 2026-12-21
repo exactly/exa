@@ -5,7 +5,6 @@ import * as segment from "../mocks/segment";
 import "../mocks/sentry";
 
 import { captureException } from "@sentry/node";
-import canonicalize from "canonicalize";
 import { eq } from "drizzle-orm";
 import { testClient } from "hono/testing";
 import crypto from "node:crypto";
@@ -3670,6 +3669,33 @@ describe("authenticated", () => {
       });
 
       describe("submit", () => {
+        const publicKey = `-----BEGIN PUBLIC KEY-----
+MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAyZixoAuo015iMt+JND0y
+usAvU2iJhtKRM+7uAxd8iXq7Z/3kXlGmoOJAiSNfpLnBAG0SCWslNCBzxf9+2p5t
+HGbQUkZGkfrYvpAzmXKsoCrhWkk1HKk9f7hMHsyRlOmXbFmIgQHggEzEArjhkoXD
+pl2iMP1ykCY0YAS+ni747DqcDOuFqLrNA138AxLNZdFsySHbxn8fzcfd3X0J/m/T
+2dZuy6ChfDZhGZxSJMjJcintFyXKv7RkwrYdtXuqD3IQYakY3u6R1vfcKVZl0yGY
+S2kN/NOykbyVL4lgtUzf0IfkwpCHWOrrpQA4yKk3kQRAenP7rOZThdiNNzz4U2BE
+2wIDAQAB
+-----END PUBLIC KEY-----`;
+
+        function encrypt(payload: string) {
+          const aesKey = crypto.randomBytes(32);
+          const iv = crypto.randomBytes(12);
+          const cipher = crypto.createCipheriv("aes-256-gcm", aesKey, iv);
+          const ciphertext = Buffer.concat([cipher.update(payload, "utf8"), cipher.final()]);
+          const key = crypto.publicEncrypt(
+            { key: publicKey, padding: crypto.constants.RSA_PKCS1_OAEP_PADDING, oaepHash: "sha256" },
+            aesKey,
+          );
+          return {
+            key: key.toString("base64"),
+            iv: iv.toString("base64"),
+            ciphertext: ciphertext.toString("base64"),
+            tag: cipher.getAuthTag().toString("base64"),
+          };
+        }
+
         beforeAll(async () => {
           await database.insert(sources).values([
             {
@@ -3687,7 +3713,8 @@ describe("authenticated", () => {
           const credential = await database.query.credentials.findFirst({
             where: eq(credentials.id, account),
           });
-          const statement = `I apply for KYC approval on behalf of address ${getAddress(credential?.account ?? "")} with payload hash ${sha256(Buffer.from(canonicalize(applicationPayload) ?? "", "utf8"))}`;
+          const encrypted = encrypt(JSON.stringify(applicationPayload));
+          const statement = `I apply for KYC approval on behalf of address ${getAddress(credential?.account ?? "")} with payload hash ${sha256(Buffer.from(encrypted.ciphertext, "base64"))}`;
           const message = createSiweMessage({
             statement,
             resources: ["https://exactly.github.io/exa"],
@@ -3724,7 +3751,7 @@ describe("authenticated", () => {
           } as Response);
 
           const response = await appClient.application.$post(
-            { json: { ...applicationPayload, verify } },
+            { json: { ...encrypted, verify } },
             { headers: { "test-credential-id": account, SessionID: "fakeSession" } },
           );
 
@@ -3737,56 +3764,13 @@ describe("authenticated", () => {
           expect(response.status).toBe(200);
           expect(updatedCredential?.pandaId).toBe("pandaId");
           expect(mockFetch).toHaveBeenCalledWith(
-            expect.stringContaining(`/issuing/applications/user`),
+            expect.stringContaining("/issuing/applications/user"),
             expect.objectContaining({
               method: "POST",
+              headers: expect.objectContaining({ encrypted: "true" }), // eslint-disable-line @typescript-eslint/no-unsafe-assignment
             }),
           );
-          expect(JSON.parse(body as string)).toStrictEqual(applicationPayload);
-          await expect(response.json()).resolves.toStrictEqual({ status: "approved" });
-        });
-
-        it("accepts postal codes with hyphens and spaces", async () => {
-          const payload = {
-            ...applicationPayload,
-            address: { ...applicationPayload.address, postalCode: "09751-000", countryCode: "BR" },
-          };
-          const credential = await database.query.credentials.findFirst({
-            where: eq(credentials.id, account),
-          });
-          const statement = `I apply for KYC approval on behalf of address ${getAddress(credential?.account ?? "")} with payload hash ${sha256(Buffer.from(canonicalize(payload) ?? "", "utf8"))}`;
-          const message = createSiweMessage({
-            statement,
-            resources: ["https://exactly.github.io/exa"],
-            nonce: generateSiweNonce(),
-            uri: `https://${domain}`,
-            address: owner.address,
-            chainId: chain.id,
-            scheme: "https",
-            version: "1",
-            domain,
-          });
-          const signature = await owner.signMessage({ message });
-          const verify = { message, signature, walletAddress: owner.address, chainId: chain.id };
-
-          await database.update(credentials).set({ pandaId: null }).where(eq(credentials.id, account));
-          const mockFetch = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({
-            ok: true,
-            status: 200,
-            arrayBuffer: () =>
-              Promise.resolve(
-                new TextEncoder().encode(JSON.stringify({ id: "pandaId", applicationStatus: "approved" })).buffer,
-              ),
-          } as Response);
-
-          const response = await appClient.application.$post(
-            { json: { ...payload, verify } },
-            { headers: { "test-credential-id": account, SessionID: "fakeSession" } },
-          );
-
-          const body = mockFetch.mock.calls[0]?.[1]?.body;
-          expect(response.status).toBe(200);
-          expect(JSON.parse(body as string)).toStrictEqual(payload);
+          expect(JSON.parse(body as string)).toStrictEqual(encrypted);
           await expect(response.json()).resolves.toStrictEqual({ status: "approved" });
         });
 
@@ -3815,7 +3799,8 @@ describe("authenticated", () => {
         ])("answers $status to signatures for $name", async ({ chainId, edit, status, body }) => {
           await database.update(credentials).set({ source: null }).where(eq(credentials.id, account));
           const credential = await database.query.credentials.findFirst({ where: eq(credentials.id, account) });
-          const statement = `I apply for KYC approval on behalf of address ${getAddress(credential?.account ?? "")} with payload hash ${sha256(Buffer.from(canonicalize(applicationPayload) ?? "", "utf8"))}`;
+          const encrypted = encrypt(JSON.stringify(applicationPayload));
+          const statement = `I apply for KYC approval on behalf of address ${getAddress(credential?.account ?? "")} with payload hash ${sha256(Buffer.from(encrypted.ciphertext, "base64"))}`;
           const message = edit(
             createSiweMessage({
               statement,
@@ -3840,7 +3825,7 @@ describe("authenticated", () => {
             .mockResolvedValueOnce({ id: "pandaId", applicationStatus: "approved" });
 
           const response = await appClient.application.$post(
-            { json: { ...applicationPayload, verify } },
+            { json: { ...encrypted, verify } },
             { headers: { "test-credential-id": account, SessionID: "fakeSession" } },
           );
 
@@ -3863,7 +3848,8 @@ describe("authenticated", () => {
           const credential = await database.query.credentials.findFirst({
             where: eq(credentials.id, account),
           });
-          const statement = `I apply for KYC approval on behalf of address ${getAddress(credential?.account ?? "")} with payload hash ${sha256(Buffer.from(canonicalize(applicationPayload) ?? "", "utf8"))}`;
+          const encrypted = encrypt(JSON.stringify(applicationPayload));
+          const statement = `I apply for KYC approval on behalf of address ${getAddress(credential?.account ?? "")} with payload hash ${sha256(Buffer.from(encrypted.ciphertext, "base64"))}`;
           const message = createSiweMessage({
             statement,
             resources: ["https://exactly.github.io/exa"],
@@ -3887,7 +3873,7 @@ describe("authenticated", () => {
           const submitApplication = vi.spyOn(panda, "submitApplication");
 
           const response = await appClient.application.$post(
-            { json: { ...applicationPayload, verify } },
+            { json: { ...encrypted, verify } },
             { headers: { "test-credential-id": account, SessionID: "fakeSession" } },
           );
 
@@ -3912,11 +3898,11 @@ describe("authenticated", () => {
           });
         });
 
-        it("returns 400 if terms of service are not accepted", async () => {
+        it("returns 400 when payload is not encrypted", async () => {
           const credential = await database.query.credentials.findFirst({
             where: eq(credentials.id, account),
           });
-          const statement = `I apply for KYC approval on behalf of address ${getAddress(credential?.account ?? "")} with payload hash ${sha256(Buffer.from(canonicalize(applicationPayload) ?? "", "utf8"))}`;
+          const statement = `I apply for KYC approval on behalf of address ${getAddress(credential?.account ?? "")} with payload hash ${sha256(Buffer.from(JSON.stringify(applicationPayload), "utf8"))}`;
           const message = createSiweMessage({
             statement,
             resources: ["https://exactly.github.io/exa"],
@@ -3928,27 +3914,53 @@ describe("authenticated", () => {
             version: "1",
             domain,
           });
-          const signature = await owner.signMessage({ message });
-
           const verify = {
             message,
-            signature,
+            signature: await owner.signMessage({ message }),
             walletAddress: owner.address,
             chainId: chain.id,
           };
-          const response = await appClient.application.$post(
-            { json: { ...applicationPayload, verify, isTermsOfServiceAccepted: false } },
-            { headers: { "test-credential-id": account, SessionID: "fakeSession" } },
-          );
+          const submitApplication = vi.spyOn(panda, "submitApplication");
+
+          const response = await app.request("/application", {
+            method: "POST",
+            headers: { "content-type": "application/json", "test-credential-id": account, SessionID: "fakeSession" },
+            body: JSON.stringify({ ...applicationPayload, verify }),
+          });
 
           expect(response.status).toBe(400);
+          await expect(response.json()).resolves.toStrictEqual({
+            code: "bad request",
+            legacy: "bad request",
+            message: ["key", "iv", "ciphertext", "tag"].map(
+              (key) => `${key} Invalid key: Expected "${key}" but received undefined`,
+            ),
+          });
+          expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("bad request"), {
+            fingerprint: ["{{ default }}", "bad request"],
+            contexts: {
+              validation: {
+                issues: ["key", "iv", "ciphertext", "tag"].map((path) => ({
+                  type: "object",
+                  expected: `"${path}"`,
+                  path,
+                })),
+              },
+            },
+          });
+          expect(JSON.stringify(vi.mocked(captureException).mock.calls)).not.toContain(applicationPayload.nationalId);
+          expect(submitApplication).not.toHaveBeenCalled();
+          await expect(
+            database.query.credentials.findFirst({ columns: { pandaId: true }, where: eq(credentials.id, account) }),
+          ).resolves.toStrictEqual({ pandaId: null });
         });
 
         it("returns 403 when siwe domain does not match expected domain", async () => {
           const credential = await database.query.credentials.findFirst({
             where: eq(credentials.id, account),
           });
-          const statement = `I apply for KYC approval on behalf of address ${getAddress(credential?.account ?? "")} with payload hash ${sha256(Buffer.from(canonicalize(applicationPayload) ?? "", "utf8"))}`;
+          const encrypted = encrypt(JSON.stringify(applicationPayload));
+          const statement = `I apply for KYC approval on behalf of address ${getAddress(credential?.account ?? "")} with payload hash ${sha256(Buffer.from(encrypted.ciphertext, "base64"))}`;
           const message = createSiweMessage({
             statement,
             resources: ["https://exactly.github.io/exa"],
@@ -3965,7 +3977,7 @@ describe("authenticated", () => {
           const submitApplication = vi.spyOn(panda, "submitApplication");
 
           const response = await appClient.application.$post(
-            { json: { ...applicationPayload, verify } },
+            { json: { ...encrypted, verify } },
             { headers: { "test-credential-id": account, SessionID: "fakeSession" } },
           );
 
@@ -3978,7 +3990,8 @@ describe("authenticated", () => {
           const credential = await database.query.credentials.findFirst({
             where: eq(credentials.id, account),
           });
-          const expected = `I apply for KYC approval on behalf of address ${getAddress(credential?.account ?? "")} with payload hash ${sha256(Buffer.from(canonicalize(applicationPayload) ?? "", "utf8"))}`;
+          const encrypted = encrypt(JSON.stringify(applicationPayload));
+          const expected = `I apply for KYC approval on behalf of address ${getAddress(credential?.account ?? "")} with payload hash ${sha256(Buffer.from(encrypted.ciphertext, "base64"))}`;
           const statement = "I apply for KYC approval with a tampered payload";
           const message = createSiweMessage({
             statement,
@@ -3996,7 +4009,7 @@ describe("authenticated", () => {
           const submitApplication = vi.spyOn(panda, "submitApplication");
 
           const response = await appClient.application.$post(
-            { json: { ...applicationPayload, verify } },
+            { json: { ...encrypted, verify } },
             { headers: { "test-credential-id": account, SessionID: "fakeSession" } },
           );
 
@@ -4008,41 +4021,48 @@ describe("authenticated", () => {
           expect(submitApplication).not.toHaveBeenCalled();
         });
 
-        describe("with encrypted payload", () => {
-          const publicKey = `-----BEGIN PUBLIC KEY-----
-MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAyZixoAuo015iMt+JND0y
-usAvU2iJhtKRM+7uAxd8iXq7Z/3kXlGmoOJAiSNfpLnBAG0SCWslNCBzxf9+2p5t
-HGbQUkZGkfrYvpAzmXKsoCrhWkk1HKk9f7hMHsyRlOmXbFmIgQHggEzEArjhkoXD
-pl2iMP1ykCY0YAS+ni747DqcDOuFqLrNA138AxLNZdFsySHbxn8fzcfd3X0J/m/T
-2dZuy6ChfDZhGZxSJMjJcintFyXKv7RkwrYdtXuqD3IQYakY3u6R1vfcKVZl0yGY
-S2kN/NOykbyVL4lgtUzf0IfkwpCHWOrrpQA4yKk3kQRAenP7rOZThdiNNzz4U2BE
-2wIDAQAB
------END PUBLIC KEY-----`;
+        it("returns 403 no organization", async () => {
+          const credential = await database.query.credentials.findFirst({
+            where: eq(credentials.id, account),
+          });
+          const encrypted = encrypt(JSON.stringify(applicationPayload));
+          const statement = `I apply for KYC approval on behalf of address ${getAddress(credential?.account ?? "")} with payload hash ${sha256(Buffer.from(encrypted.ciphertext, "base64"))}`;
+          const message = createSiweMessage({
+            statement,
+            resources: ["https://exactly.github.io/exa"],
+            nonce: generateSiweNonce(),
+            uri: `https://${domain}`,
+            address: outsider.address,
+            chainId: chain.id,
+            scheme: "https",
+            version: "1",
+            domain,
+          });
 
-          function encrypt(payload: string) {
-            const aesKey = crypto.randomBytes(32);
-            const iv = crypto.randomBytes(12);
-            const cipher = crypto.createCipheriv("aes-256-gcm", aesKey, iv);
-            const ciphertext = Buffer.concat([cipher.update(payload, "utf8"), cipher.final()]);
-            const tag = cipher.getAuthTag();
-            const key = crypto.publicEncrypt(
-              {
-                key: publicKey,
-                padding: crypto.constants.RSA_PKCS1_OAEP_PADDING,
-                oaepHash: "sha256",
+          const response = await appClient.application.$post(
+            {
+              json: {
+                ...encrypted,
+                verify: {
+                  message,
+                  signature: await outsider.signMessage({ message }),
+                  walletAddress: outsider.address,
+                  chainId: chain.id,
+                },
               },
-              aesKey,
-            );
+            },
+            { headers: { "test-credential-id": account, SessionID: "fakeSession" } },
+          );
 
-            return { key, iv, ciphertext, tag };
-          }
+          expect(response.status).toBe(403);
+        });
 
-          it("returns ok when payload is valid", async () => {
-            const credential = await database.query.credentials.findFirst({
-              where: eq(credentials.id, account),
-            });
-            const encryptedPayload = encrypt(JSON.stringify(applicationPayload));
-            const statement = `I apply for KYC approval on behalf of address ${getAddress(credential?.account ?? "")} with payload hash ${sha256(encryptedPayload.ciphertext)}`;
+        it("returns 403 no permission when organization role is not kyc", async () => {
+          await database.update(organizations).set({ role: null }).where(eq(organizations.id, organizationId));
+          try {
+            const credential = await database.query.credentials.findFirst({ where: eq(credentials.id, account) });
+            const encrypted = encrypt(JSON.stringify(applicationPayload));
+            const statement = `I apply for KYC approval on behalf of address ${getAddress(credential?.account ?? "")} with payload hash ${sha256(Buffer.from(encrypted.ciphertext, "base64"))}`;
             const message = createSiweMessage({
               statement,
               resources: ["https://exactly.github.io/exa"],
@@ -4054,96 +4074,15 @@ S2kN/NOykbyVL4lgtUzf0IfkwpCHWOrrpQA4yKk3kQRAenP7rOZThdiNNzz4U2BE
               version: "1",
               domain,
             });
-            const signature = await owner.signMessage({ message });
-
-            const verify = {
-              message,
-              signature,
-              walletAddress: owner.address,
-              chainId: chain.id,
-            };
-
-            await database.update(credentials).set({ pandaId: null }).where(eq(credentials.id, account));
-            const mockFetch = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({
-              ok: true,
-              status: 200,
-              arrayBuffer: () =>
-                Promise.resolve(
-                  new TextEncoder().encode(
-                    JSON.stringify({
-                      id: "pandaId",
-                      applicationStatus: "approved",
-                    }),
-                  ).buffer,
-                ),
-            } as Response);
 
             const response = await appClient.application.$post(
               {
                 json: {
-                  key: encryptedPayload.key.toString("base64"),
-                  iv: encryptedPayload.iv.toString("base64"),
-                  ciphertext: encryptedPayload.ciphertext.toString("base64"),
-                  tag: encryptedPayload.tag.toString("base64"),
-                  verify,
-                },
-              },
-              { headers: { "test-credential-id": account, SessionID: "fakeSession" } },
-            );
-
-            const updatedCredential = await database.query.credentials.findFirst({
-              where: eq(credentials.id, account),
-            });
-            const calls = mockFetch.mock.calls;
-            const body = calls[0]?.[1]?.body;
-
-            expect(response.status).toBe(200);
-            expect(updatedCredential?.pandaId).toBe("pandaId");
-            expect(mockFetch).toHaveBeenCalledWith(
-              expect.stringContaining("/issuing/applications/user"),
-              expect.objectContaining({
-                method: "POST",
-                headers: expect.objectContaining({ encrypted: "true" }), // eslint-disable-line @typescript-eslint/no-unsafe-assignment
-              }),
-            );
-            expect(JSON.parse(body as string)).toStrictEqual({
-              key: encryptedPayload.key.toString("base64"),
-              iv: encryptedPayload.iv.toString("base64"),
-              ciphertext: encryptedPayload.ciphertext.toString("base64"),
-              tag: encryptedPayload.tag.toString("base64"),
-            });
-            await expect(response.json()).resolves.toStrictEqual({ status: "approved" });
-          });
-
-          it("returns 403 no organization", async () => {
-            const credential = await database.query.credentials.findFirst({
-              where: eq(credentials.id, account),
-            });
-            const encryptedPayload = encrypt(JSON.stringify(applicationPayload));
-            const statement = `I apply for KYC approval on behalf of address ${getAddress(credential?.account ?? "")} with payload hash ${sha256(encryptedPayload.ciphertext)}`;
-            const message = createSiweMessage({
-              statement,
-              resources: ["https://exactly.github.io/exa"],
-              nonce: generateSiweNonce(),
-              uri: `https://${domain}`,
-              address: outsider.address,
-              chainId: chain.id,
-              scheme: "https",
-              version: "1",
-              domain,
-            });
-
-            const response = await appClient.application.$post(
-              {
-                json: {
-                  key: encryptedPayload.key.toString("base64"),
-                  iv: encryptedPayload.iv.toString("base64"),
-                  ciphertext: encryptedPayload.ciphertext.toString("base64"),
-                  tag: encryptedPayload.tag.toString("base64"),
+                  ...encrypted,
                   verify: {
                     message,
-                    signature: await outsider.signMessage({ message }),
-                    walletAddress: outsider.address,
+                    signature: await owner.signMessage({ message }),
+                    walletAddress: owner.address,
                     chainId: chain.id,
                   },
                 },
@@ -4152,50 +4091,10 @@ S2kN/NOykbyVL4lgtUzf0IfkwpCHWOrrpQA4yKk3kQRAenP7rOZThdiNNzz4U2BE
             );
 
             expect(response.status).toBe(403);
-          });
-
-          it("returns 403 no permission when organization role is not kyc", async () => {
-            await database.update(organizations).set({ role: null }).where(eq(organizations.id, organizationId));
-            try {
-              const credential = await database.query.credentials.findFirst({ where: eq(credentials.id, account) });
-              const encryptedPayload = encrypt(JSON.stringify(applicationPayload));
-              const statement = `I apply for KYC approval on behalf of address ${getAddress(credential?.account ?? "")} with payload hash ${sha256(encryptedPayload.ciphertext)}`;
-              const message = createSiweMessage({
-                statement,
-                resources: ["https://exactly.github.io/exa"],
-                nonce: generateSiweNonce(),
-                uri: `https://${domain}`,
-                address: owner.address,
-                chainId: chain.id,
-                scheme: "https",
-                version: "1",
-                domain,
-              });
-
-              const response = await appClient.application.$post(
-                {
-                  json: {
-                    key: encryptedPayload.key.toString("base64"),
-                    iv: encryptedPayload.iv.toString("base64"),
-                    ciphertext: encryptedPayload.ciphertext.toString("base64"),
-                    tag: encryptedPayload.tag.toString("base64"),
-                    verify: {
-                      message,
-                      signature: await owner.signMessage({ message }),
-                      walletAddress: owner.address,
-                      chainId: chain.id,
-                    },
-                  },
-                },
-                { headers: { "test-credential-id": account, SessionID: "fakeSession" } },
-              );
-
-              expect(response.status).toBe(403);
-              await expect(response.json()).resolves.toStrictEqual({ code: "no permission" });
-            } finally {
-              await database.update(organizations).set({ role: "kyc" }).where(eq(organizations.id, organizationId));
-            }
-          });
+            await expect(response.json()).resolves.toStrictEqual({ code: "no permission" });
+          } finally {
+            await database.update(organizations).set({ role: "kyc" }).where(eq(organizations.id, organizationId));
+          }
         });
 
         describe("panda errors", () => {
@@ -4206,7 +4105,8 @@ S2kN/NOykbyVL4lgtUzf0IfkwpCHWOrrpQA4yKk3kQRAenP7rOZThdiNNzz4U2BE
             const credential = await database.query.credentials.findFirst({
               where: eq(credentials.id, account),
             });
-            const statement = `I apply for KYC approval on behalf of address ${getAddress(credential?.account ?? "")} with payload hash ${sha256(Buffer.from(canonicalize(applicationPayload) ?? "", "utf8"))}`;
+            const encrypted = encrypt(JSON.stringify(applicationPayload));
+            const statement = `I apply for KYC approval on behalf of address ${getAddress(credential?.account ?? "")} with payload hash ${sha256(Buffer.from(encrypted.ciphertext, "base64"))}`;
             const message = createSiweMessage({
               statement,
               resources: ["https://exactly.github.io/exa"],
@@ -4223,7 +4123,7 @@ S2kN/NOykbyVL4lgtUzf0IfkwpCHWOrrpQA4yKk3kQRAenP7rOZThdiNNzz4U2BE
             await database.update(credentials).set({ pandaId: null }).where(eq(credentials.id, account));
 
             const response = await appClient.application.$post(
-              { json: { ...applicationPayload, verify } },
+              { json: { ...encrypted, verify } },
               { headers: { "test-credential-id": account, SessionID: "fakeSession" } },
             );
 
@@ -4242,7 +4142,8 @@ S2kN/NOykbyVL4lgtUzf0IfkwpCHWOrrpQA4yKk3kQRAenP7rOZThdiNNzz4U2BE
             const credential = await database.query.credentials.findFirst({
               where: eq(credentials.id, account),
             });
-            const statement = `I apply for KYC approval on behalf of address ${getAddress(credential?.account ?? "")} with payload hash ${sha256(Buffer.from(canonicalize(applicationPayload) ?? "", "utf8"))}`;
+            const encrypted = encrypt(JSON.stringify(applicationPayload));
+            const statement = `I apply for KYC approval on behalf of address ${getAddress(credential?.account ?? "")} with payload hash ${sha256(Buffer.from(encrypted.ciphertext, "base64"))}`;
             const message = createSiweMessage({
               statement,
               resources: ["https://exactly.github.io/exa"],
@@ -4259,7 +4160,7 @@ S2kN/NOykbyVL4lgtUzf0IfkwpCHWOrrpQA4yKk3kQRAenP7rOZThdiNNzz4U2BE
             await database.update(credentials).set({ pandaId: null }).where(eq(credentials.id, account));
 
             const response = await appClient.application.$post(
-              { json: { ...applicationPayload, verify } },
+              { json: { ...encrypted, verify } },
               { headers: { "test-credential-id": account, SessionID: "fakeSession" } },
             );
 
@@ -4278,7 +4179,8 @@ S2kN/NOykbyVL4lgtUzf0IfkwpCHWOrrpQA4yKk3kQRAenP7rOZThdiNNzz4U2BE
             const credential = await database.query.credentials.findFirst({
               where: eq(credentials.id, account),
             });
-            const statement = `I apply for KYC approval on behalf of address ${getAddress(credential?.account ?? "")} with payload hash ${sha256(Buffer.from(canonicalize(applicationPayload) ?? "", "utf8"))}`;
+            const encrypted = encrypt(JSON.stringify(applicationPayload));
+            const statement = `I apply for KYC approval on behalf of address ${getAddress(credential?.account ?? "")} with payload hash ${sha256(Buffer.from(encrypted.ciphertext, "base64"))}`;
             const message = createSiweMessage({
               statement,
               resources: ["https://exactly.github.io/exa"],
@@ -4295,7 +4197,7 @@ S2kN/NOykbyVL4lgtUzf0IfkwpCHWOrrpQA4yKk3kQRAenP7rOZThdiNNzz4U2BE
             await database.update(credentials).set({ pandaId: null }).where(eq(credentials.id, account));
 
             const response = await appClient.application.$post(
-              { json: { ...applicationPayload, verify } },
+              { json: { ...encrypted, verify } },
               { headers: { "test-credential-id": account, SessionID: "fakeSession" } },
             );
 
@@ -4307,7 +4209,8 @@ S2kN/NOykbyVL4lgtUzf0IfkwpCHWOrrpQA4yKk3kQRAenP7rOZThdiNNzz4U2BE
             const credential = await database.query.credentials.findFirst({
               where: eq(credentials.id, account),
             });
-            const statement = `I apply for KYC approval on behalf of address ${getAddress(credential?.account ?? "")} with payload hash ${sha256(Buffer.from(canonicalize(applicationPayload) ?? "", "utf8"))}`;
+            const encrypted = encrypt(JSON.stringify(applicationPayload));
+            const statement = `I apply for KYC approval on behalf of address ${getAddress(credential?.account ?? "")} with payload hash ${sha256(Buffer.from(encrypted.ciphertext, "base64"))}`;
             const message = createSiweMessage({
               statement,
               resources: ["https://exactly.github.io/exa"],
@@ -4324,7 +4227,7 @@ S2kN/NOykbyVL4lgtUzf0IfkwpCHWOrrpQA4yKk3kQRAenP7rOZThdiNNzz4U2BE
             await database.update(credentials).set({ pandaId: null }).where(eq(credentials.id, account));
 
             const response = await appClient.application.$post(
-              { json: { ...applicationPayload, verify } },
+              { json: { ...encrypted, verify } },
               { headers: { "test-credential-id": account, SessionID: "fakeSession" } },
             );
 

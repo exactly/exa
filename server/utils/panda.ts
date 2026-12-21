@@ -22,7 +22,6 @@ import {
   nullish,
   number,
   object,
-  omit,
   optional,
   parse,
   partial,
@@ -375,14 +374,7 @@ export default function panda({ key, url }: { key: string; url: string }) {
     );
   }
   async function submitApplication(payload: InferInput<typeof SubmitApplicationRequest>) {
-    return request(
-      ApplicationResponse,
-      "/issuing/applications/user",
-      { ...("ciphertext" in payload && { encrypted: "true" }) },
-      payload,
-      "POST",
-      10_000,
-    );
+    return request(ApplicationResponse, "/issuing/applications/user", { encrypted: "true" }, payload, "POST", 10_000);
   }
   async function updateApplication(applicationId: string, payload: InferInput<typeof UpdateApplicationRequest>) {
     return request(object({}), `/issuing/applications/user/${applicationId}`, {}, payload, "PATCH", 10_000);
@@ -1199,61 +1191,40 @@ const CompanyUserResponse = object({
   walletAddress: nullish(string()),
 });
 
-export const Application = object({
-  email: pipe(
-    string(),
-    email("Invalid email address"),
-    metadata({ description: "Email address", examples: ["user@domain.com"] }),
-  ),
-  lastName: pipe(string(), maxLength(50), metadata({ description: "The person's last name" })),
-  firstName: pipe(string(), maxLength(50), metadata({ description: "The person's first name" })),
-  nationalId: pipe(string(), maxLength(50), metadata({ description: "The person's national ID" })),
-  birthDate: pipe(BirthDate, metadata({ description: "Birth date (YYYY-MM-DD)", examples: ["1970-01-01"] })),
-  countryOfIssue: pipe(
-    string(),
-    length(2),
-    regex(/^[A-Z]{2}$/i, "Must be exactly 2 letters"),
-    metadata({ description: "The person's country of issue of their national id, as a 2-letter country code" }),
-  ),
-  phoneCountryCode: pipe(
-    string(),
-    minLength(1),
-    maxLength(3),
-    regex(/^\d{1,3}$/, "Must be a valid country code"),
-    metadata({ description: "The user's phone country code" }),
-  ),
-  phoneNumber: pipe(
-    string(),
-    minLength(1),
-    maxLength(15),
-    regex(/^\d{1,15}$/, "Must be a valid phone number"),
-    metadata({ description: "The user's phone number" }),
-  ),
-  address: pipe(AddressSchema, metadata({ description: "The person's address" })),
-  ipAddress: pipe(
-    union([pipe(string(), maxLength(50), ipv4()), pipe(string(), maxLength(50), ipv6())]),
-    metadata({ description: "The user's IP address (IPv4 or IPv6)" }),
-  ),
-  occupation: pipe(string(), maxLength(50), metadata({ description: "The user's occupation" })),
-  annualSalary: pipe(string(), maxLength(50), metadata({ description: "The user's annual salary" })),
-  accountPurpose: pipe(string(), maxLength(50), metadata({ description: "The user's account purpose" })),
-  expectedMonthlyVolume: pipe(string(), maxLength(50), metadata({ description: "The user's expected monthly volume" })),
-  isTermsOfServiceAccepted: pipe(
-    boolean(),
-    literal(true),
-    metadata({ description: "Whether the user has accepted the terms of service" }),
-  ),
-});
+export const UpdateApplicationRequest = partial(
+  object({
+    lastName: pipe(string(), maxLength(50), metadata({ description: "The person's last name" })),
+    firstName: pipe(string(), maxLength(50), metadata({ description: "The person's first name" })),
+    nationalId: pipe(string(), maxLength(50), metadata({ description: "The person's national ID" })),
+    birthDate: pipe(BirthDate, metadata({ description: "Birth date (YYYY-MM-DD)", examples: ["1970-01-01"] })),
+    countryOfIssue: pipe(
+      string(),
+      length(2),
+      regex(/^[A-Z]{2}$/i, "Must be exactly 2 letters"),
+      metadata({ description: "The person's country of issue of their national id, as a 2-letter country code" }),
+    ),
+    ipAddress: pipe(
+      union([pipe(string(), maxLength(50), ipv4()), pipe(string(), maxLength(50), ipv6())]),
+      metadata({ description: "The user's IP address (IPv4 or IPv6)" }),
+    ),
+    occupation: pipe(string(), maxLength(50), metadata({ description: "The user's occupation" })),
+    annualSalary: pipe(string(), maxLength(50), metadata({ description: "The user's annual salary" })),
+    accountPurpose: pipe(string(), maxLength(50), metadata({ description: "The user's account purpose" })),
+    expectedMonthlyVolume: pipe(
+      string(),
+      maxLength(50),
+      metadata({ description: "The user's expected monthly volume" }),
+    ),
+    isTermsOfServiceAccepted: pipe(
+      boolean(),
+      literal(true),
+      metadata({ description: "Whether the user has accepted the terms of service" }),
+    ),
+    address: AddressSchema,
+  }),
+);
 
-export const SubmitApplicationRequest = union([
-  Application,
-  object({ key: string(), iv: string(), ciphertext: string(), tag: string() }),
-]);
-
-export const UpdateApplicationRequest = object({
-  ...partial(omit(Application, ["email", "phoneCountryCode", "phoneNumber", "address"])).entries,
-  address: optional(AddressSchema),
-});
+export const SubmitApplicationRequest = object({ key: string(), iv: string(), ciphertext: string(), tag: string() });
 
 const ApplicationResponse = object({
   id: pipe(string(), maxLength(50)),
