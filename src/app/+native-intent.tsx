@@ -2,26 +2,59 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Platform } from "react-native";
 
 import { createURL, getInitialURL, getLinkingURL } from "expo-linking";
+import { extractExpoPathFromURL } from "expo-router/build/fork/extractPathFromURL";
 
 import { object, parse, string } from "valibot";
 
+import domain from "@exactly/common/domain";
+import links from "@exactly/common/links";
+
+import queryClient from "../utils/queryClient";
 import reportError from "../utils/reportError";
 
 const KEY = "update.route";
 const Marker = object({ path: string(), route: string() });
 
 export function redirectSystemPath({ path, initial }: { initial: boolean; path: string }) {
-  if (!initial) return path;
+  let target: string | undefined;
+  try {
+    const extracted = extractExpoPathFromURL([], path);
+    const url = new URL(extracted.startsWith("/") ? extracted : `/${extracted}`, "file:");
+    const segments = decodeURIComponent(url.pathname)
+      .split("/")
+      .filter((segment) => segment !== "" && segment !== "." && !/^\(.*\)$/.test(segment));
+    if (
+      !url.host &&
+      !url.searchParams.has("ref") &&
+      !segments.includes("..") &&
+      (segments[0] === undefined || linkable.has(segments[0]))
+    ) {
+      const query = String(new URLSearchParams([...url.searchParams].filter(([key]) => parameters.has(key))));
+      target = `/${segments.map((segment) => encodeURIComponent(segment)).join("/")}${query ? `?${query}` : ""}`;
+    }
+  } catch {} // eslint-disable-line no-empty -- untrusted url
+  if (!initial) {
+    if (!target) browse(path);
+    if (queryClient.getQueryData(["credential"])) return target ? home(target) : "";
+    if (target && target !== "/") queryClient.setQueryData<string>(["deeplink"], home(target));
+    else queryClient.removeQueries({ queryKey: ["deeplink"] });
+    return target ?? "";
+  }
   return AsyncStorage.getItem(KEY)
     .then(async (saved) => {
-      if (saved === null) return path;
-      await AsyncStorage.removeItem(KEY);
-      const marker = parse(Marker, JSON.parse(saved));
-      return marker.path === path ? marker.route : path;
+      if (saved !== null) {
+        await AsyncStorage.removeItem(KEY);
+        const marker = parse(Marker, JSON.parse(saved));
+        if (marker.path === path) return marker.route;
+      }
+      if (target && target !== "/")
+        queryClient.setQueryData<string>(["deeplink"], (previous) => previous ?? home(target));
+      if (!target) browse(path);
+      return target ?? "/";
     })
     .catch((error: unknown) => {
       reportError(error);
-      return path;
+      return target ?? "/";
     });
 }
 
@@ -33,3 +66,25 @@ export async function remember(route: string) {
 export function forget() {
   return AsyncStorage.removeItem(KEY);
 }
+
+function home(target: string) {
+  return target === "/" || target.startsWith("/?") ? `/(main)/(home)${target.slice(1)}` : target;
+}
+
+function browse(path: string) {
+  let url: URL;
+  try {
+    url = new URL(path);
+  } catch {
+    return;
+  }
+  if (url.protocol !== "https:" || url.hostname !== domain || returns.has(url.pathname.replace(/\/$/, ""))) return;
+  import("../utils/openBrowser")
+    .then(({ default: openBrowser }) => openBrowser(`https://${domain}${url.pathname}${url.search}${url.hash}`))
+    .catch(reportError);
+}
+
+const returns = new Set(["/add-funds", "/business", "/send-funds"]);
+
+const linkable = new Set<string>(links);
+const parameters = new Set(["maturity", "support", "tab"]);
