@@ -48,6 +48,7 @@ import SplineSansRegular from "../assets/fonts/SplineSans-Regular.otf";
 import SplineSansSemiBold from "../assets/fonts/SplineSans-SemiBold.otf";
 import SplineSansMonoMedium from "../assets/fonts/SplineSansMono-Medium.otf";
 import AppIcon from "../assets/icon.png";
+import ScreenLockPrompt from "../components/auth/ScreenLockPrompt";
 import ThemeProvider, { isBaseTheme } from "../components/context/ThemeProvider";
 import Error from "../components/shared/Error";
 import { handlesBack } from "../components/shared/IconButton";
@@ -220,6 +221,7 @@ init({
   ],
   beforeSend: (event, hint) => {
     let androidPasskey = false;
+    let passkeyConstraint = false;
     let knownInfo = false;
     let knownWarning = false;
     let revert = false;
@@ -233,6 +235,7 @@ init({
       if (classification.knownWarning) knownWarning = true;
       if (classification.revert) revert = true;
       if (classification.androidPasskey) androidPasskey = true;
+      if (classification.passkeyConstraint) passkeyConstraint = true;
       event.fingerprint ??= classification.fingerprint;
     }
     if (knownWarning) event.level = "warning";
@@ -247,7 +250,11 @@ init({
     }
     if (androidPasskey && Platform.OS === "android") {
       return getEnrolledLevelAsync().then(
-        (lock) => ({ ...event, tags: { ...event.tags, "passkey.lock": SecurityLevel[lock] ?? String(lock) } }),
+        (lock) => ({
+          ...event,
+          ...(passkeyConstraint && lock === SecurityLevel.NONE && { level: "warning" as const }),
+          tags: { ...event.tags, "passkey.lock": SecurityLevel[lock] ?? String(lock) },
+        }),
         () => event,
       );
     }
@@ -474,6 +481,7 @@ function Navigator() {
         </Stack>
       </OfflineBanner>
       <WalletSwitchSheet />
+      <ScreenLockPrompt />
     </>
   );
 }

@@ -192,6 +192,7 @@ function classify({ code, endpoint, message, name, reason, revert, rpc, status }
   const knownInfo = network !== undefined || hostObject;
   const known = knownWarning || knownInfo;
   const androidPasskey = code !== undefined && androidPasskeyCodes.has(code);
+  const passkeyConstraint = message?.startsWith("androidx.credentials.exceptions.domerrors.ConstraintError") ?? false;
   const keyed =
     androidPasskey && message !== undefined
       ? [
@@ -231,6 +232,7 @@ function classify({ code, endpoint, message, name, reason, revert, rpc, status }
     knownWarning,
     network,
     passkeyCancelled,
+    passkeyConstraint,
     passkeyKnown,
     passkeyNotAllowed,
     passkeyWarning,

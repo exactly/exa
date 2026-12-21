@@ -130,16 +130,18 @@ export default function useAuth(onSuccess?: (credential: Credential) => unknown)
         openSettings(() => Linking.sendIntent("android.settings.SYNC_SETTINGS"));
       },
       onLock: () => {
-        openSettings(() =>
-          Linking.sendIntent("android.app.action.SET_NEW_PASSWORD").catch(() =>
-            Linking.sendIntent("android.settings.SECURITY_SETTINGS"),
-          ),
-        );
+        openSettings(openLockSettings);
       },
     },
     ...mutation,
     isPending: useIsMutating({ mutationKey: ["auth"] }) > 0,
   };
+}
+
+export function openLockSettings() {
+  return Linking.sendIntent("android.app.action.SET_NEW_PASSWORD").catch(() =>
+    Linking.sendIntent("android.settings.SECURITY_SETTINGS"),
+  );
 }
 
 export const isPasskeyEnabled = chain.id !== base.id || Object.hasOwn(tenants, origin);
@@ -151,11 +153,7 @@ function handleError(
   auth: boolean,
   lock?: null | SecurityLevel,
 ): Promise<void> | undefined {
-  if (
-    lock === undefined &&
-    error instanceof Error &&
-    error.message.startsWith("androidx.credentials.exceptions.domerrors.ConstraintError")
-  ) {
+  if (lock === undefined && classifyError(error).passkeyConstraint) {
     return getEnrolledLevelAsync().then(
       (level) => handleError(error, onIssue, t, auth, level),
       (lookupError: unknown) => {
