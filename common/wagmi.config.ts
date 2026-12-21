@@ -34,6 +34,7 @@ import factoryChainBlocks from "./factoryChains.json" with { type: "json" };
 import factoryVersion from "./factoryVersion.json" with { type: "json" };
 
 const chainId = Number(env.CHAIN_ID ?? String(env.EAS_BUILD_RUNNER === "eas-build" ? optimism.id : optimismSepolia.id));
+const anvilAlchemy = `${anvil.rpcUrls.default.http[0]}/alchemy`;
 const networks = new Map<Chain, string>([
   [base, "base"],
   [baseSepolia, "base-sepolia"],
@@ -204,9 +205,7 @@ export default defineConfig([
             if (!alchemy && !slug) return [];
             const alchemyNetwork = networkConfig[c.id]?.network;
             if (!alchemyNetwork) return [];
-            const url = chain
-              ? (alchemy?.http[0] ?? `https://${slug}.g.alchemy.com/v2`)
-              : anvil.rpcUrls.default.http[0];
+            const url = chain ? (alchemy?.http[0] ?? `https://${slug}.g.alchemy.com/v2`) : anvilAlchemy;
             const name = Object.entries(chains).find(([, v]) => isDeepStrictEqual(v, { ...c, rpcUrls }))?.[0];
             if (!name && (c.formatters ?? c.serializers ?? c.fees)) throw new Error(`lossy chain ${c.id}`);
             return [
@@ -223,7 +222,7 @@ export default defineConfig([
           for (const [id, network] of Object.entries(slugs)) {
             if (alchemyChains.some((c) => c.id === Number(id))) continue;
             const [name, known] = Object.entries(chains).find(([, c]) => c.id === Number(id)) ?? [];
-            const url = chain ? `https://${network}.g.alchemy.com/v2` : anvil.rpcUrls.default.http[0];
+            const url = chain ? `https://${network}.g.alchemy.com/v2` : anvilAlchemy;
             const alchemyNetwork = networkConfig[id]?.network;
             if (!alchemyNetwork) throw new Error(`missing alchemy network ${id}`);
             alchemyChains.push({
@@ -235,7 +234,10 @@ export default defineConfig([
                 : JSON.stringify({
                     id: Number(id),
                     name: network,
-                    rpcUrls: { default: { http: [url] }, alchemy: { http: [url] } },
+                    rpcUrls: {
+                      default: { http: [chain ? url : anvil.rpcUrls.default.http[0]] },
+                      alchemy: { http: [url] },
+                    },
                     alchemyNetwork,
                     ...chainFields(id),
                   }),
@@ -260,7 +262,7 @@ export default defineConfig([
               { id: anvil.id, source: "chain" },
               {
                 id: moonbeamDev.id,
-                source: `defineChain(${JSON.stringify({ ...moonbeamDev, name: "Anvil2", blockTime: optimism.blockTime, smartAccount: true, contracts: { multicall3: { address: optimism.contracts.multicall3.address } }, rpcUrls: { ...moonbeamDev.rpcUrls, alchemy: moonbeamDev.rpcUrls.default }, alchemyNetwork: "ANVIL2", ...chainFields(moonbeamDev.id) })})`,
+                source: `defineChain(${JSON.stringify({ ...moonbeamDev, name: "Anvil2", blockTime: optimism.blockTime, smartAccount: true, contracts: { multicall3: { address: optimism.contracts.multicall3.address } }, rpcUrls: { ...moonbeamDev.rpcUrls, alchemy: { http: [`${moonbeamDev.rpcUrls.default.http[0]}/alchemy`] } }, alchemyNetwork: "ANVIL2", ...chainFields(moonbeamDev.id) })})`,
               },
             );
             allowlists[moonbeamDev.id] = { "0x345108DA76464B8115ABcDBf0E8C969c470aE02c": "USDC.e" };
@@ -346,7 +348,7 @@ export default defineConfig([
                     "chain.smartAccount = true",
                     "chain.testnet = true",
                     `chain.blockTime = ${optimism.blockTime}`,
-                    `chain.rpcUrls.alchemy = { http: ["${anvil.rpcUrls.default.http[0]}"] }`,
+                    `chain.rpcUrls.alchemy = { http: ["${anvilAlchemy}"] }`,
                     'chain.alchemyNetwork = "ANVIL"',
                     ...Object.entries(chainFields(anvil.id)).map(
                       ([key, value]) => `chain.${key} = ${JSON.stringify(value)}`,
