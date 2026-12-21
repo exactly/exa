@@ -12,7 +12,6 @@ import { continueTrace, getTraceData } from "@sentry/browser";
 import { timestampInSeconds } from "@sentry/core";
 import { startInactiveSpan, type Span } from "@sentry/react-native";
 import { skipToken, useQuery } from "@tanstack/react-query";
-import { waitForCallsStatus } from "@wagmi/core/actions";
 import {
   BaseError,
   encodeFunctionData,
@@ -60,6 +59,7 @@ import useMarkets from "../../utils/useMarkets";
 import useSingleMutation from "../../utils/useSingleMutation";
 import useTimeZone from "../../utils/useTimeZone";
 import exa from "../../utils/wagmi/exa";
+import waitForCalls from "../../utils/waitForCalls";
 import AmountInput from "../shared/AmountInput";
 import AssetLogo from "../shared/AssetLogo";
 import IconButton from "../shared/IconButton";
@@ -224,7 +224,7 @@ export default function Pay() {
       const { status } = await traced(
         "receipt",
         { nonce: nonceKey, parent: root, tag: (receipt) => ({ "pay.receipt": receipt.status }) },
-        () => waitForCallsStatus(exa, { id }),
+        () => waitForCalls(exa, id),
       ).catch((error: unknown) => {
         reportError(error);
         return { status: "pending" };
