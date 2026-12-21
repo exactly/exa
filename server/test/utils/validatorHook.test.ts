@@ -1,7 +1,7 @@
 import "../mocks/sentry";
 
-import { captureException } from "@sentry/node";
-import { flatten, number, object, optional, safeParse, string, type InferOutput } from "valibot";
+import { captureException, setContext } from "@sentry/node";
+import { number, object, optional, safeParse, string, union, type InferOutput } from "valibot";
 import { describe, expect, it, vi } from "vitest";
 
 import validatorHook from "../../utils/validatorHook";
@@ -54,7 +54,7 @@ describe("validation error hook", () => {
       expect(mockDebug).toHaveBeenCalledWith("text-payload");
       expect(captureException).toHaveBeenCalledWith(new Error("bad request"), {
         fingerprint: ["{{ default }}", "bad request"],
-        contexts: { validation: { ...result, flatten: flatten(result.issues) } },
+        contexts: { validation: { issues: [{ type: "object", expected: '"name"', path: "name" }] } },
       });
       expect(mockContext.json).toHaveBeenCalledWith(
         expect.objectContaining({ code: "bad request", legacy: "bad request" }),
@@ -71,12 +71,59 @@ describe("validation error hook", () => {
 
       expect(captureException).toHaveBeenCalledWith(new Error("bad request"), {
         fingerprint: ["{{ default }}", "bad request"],
-        contexts: { validation: { ...result, flatten: flatten(result.issues) } },
+        contexts: { validation: { issues: [{ type: "object", expected: '"name"', path: "name" }] } },
       });
       expect(mockContext.json).toHaveBeenCalledWith(
         expect.objectContaining({ code: "bad request", legacy: "bad request" }),
         400,
       );
+    });
+
+    it("keeps the request input out of sentry", () => {
+      const hook = validatorHook();
+
+      const result = safeParse(TestSchema, { name: "123456789", optional: "secret" });
+      if (result.success) throw new Error("validation should fail");
+      hook(result, mockContext);
+
+      const validation = { issues: [{ type: "number", expected: "number", path: "optional" }] };
+      expect(vi.mocked(captureException).mock.lastCall).toStrictEqual([
+        new Error("bad request"),
+        { fingerprint: ["{{ default }}", "bad request"], contexts: { validation } },
+      ]);
+      expect(vi.mocked(setContext).mock.lastCall).toStrictEqual(["validation", validation]);
+    });
+
+    it("keeps the failed branches of a union without their input", () => {
+      const hook = validatorHook();
+
+      const result = safeParse(object({ data: union([object({ a: string() }), object({ b: number() })]) }), {
+        data: { a: 1, b: "secret" },
+      });
+      if (result.success) throw new Error("validation should fail");
+      hook(result, mockContext);
+
+      expect(vi.mocked(captureException).mock.lastCall).toStrictEqual([
+        new Error("bad request"),
+        {
+          fingerprint: ["{{ default }}", "bad request"],
+          contexts: {
+            validation: {
+              issues: [
+                {
+                  type: "union",
+                  expected: "Object",
+                  path: "data",
+                  issues: [
+                    { type: "string", expected: "string", path: "a" },
+                    { type: "number", expected: "number", path: "b" },
+                  ],
+                },
+              ],
+            },
+          },
+        },
+      ]);
     });
 
     it("should return custom error code and message when provided", () => {
@@ -94,7 +141,7 @@ describe("validation error hook", () => {
 
       expect(captureException).toHaveBeenCalledWith(new Error(customErrorMessage), {
         fingerprint: ["{{ default }}", customErrorMessage],
-        contexts: { validation: { ...result, flatten: flatten(result.issues) } },
+        contexts: { validation: { issues: [{ type: "object", expected: '"name"', path: "name" }] } },
       });
     });
 

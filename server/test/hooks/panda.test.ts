@@ -9503,9 +9503,8 @@ describe("sentry events", () => {
 
     expect(status).toBe(400);
     const event = events.find(({ type }) => type === undefined);
-    expect(event?.contexts?.validation).toMatchObject({
-      issues: [{ input: "[redacted]", received: "[redacted]", message: "[redacted]" }],
-      flatten: { nested: { "body.firstName": "[redacted]" } },
+    expect(event?.contexts?.validation).toStrictEqual({
+      issues: [{ type: "string", expected: "string", path: "body.firstName" }],
     });
     expect(JSON.stringify(events)).not.toContain("1234567");
   });
