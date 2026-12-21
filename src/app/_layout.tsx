@@ -419,7 +419,7 @@ function Navigator() {
     const path = queryClient.getQueryData<string>(["deeplink"]);
     if (path) {
       queryClient.removeQueries({ queryKey: ["deeplink"] });
-      if (!authenticatedRef.current && path !== href) router.replace(path as Href);
+      if (path !== href) router.replace(path as Href);
     }
     authenticatedRef.current = true;
     signedRef.current = true;
