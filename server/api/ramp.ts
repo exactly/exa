@@ -40,7 +40,6 @@ import {
   string,
   toLowerCase,
   transform,
-  trim,
   tuple,
   union,
   url,
@@ -60,6 +59,7 @@ import chain, {
   marketAbi,
   marketUSDCAddress,
 } from "@exactly/common/generated/chain";
+import { BrebKey, CbuKey, compact, offrampReach, PixKey } from "@exactly/common/offramp";
 import parsePay from "@exactly/common/pay";
 import ProposalType, { decodeWithdraw } from "@exactly/common/ProposalType";
 import { business } from "@exactly/common/tenants";
@@ -1220,7 +1220,7 @@ Start or resume the persona inquiry where the authenticated user adds a national
       vValidator(
         "query",
         variant("currency", [
-          object({ currency: literal("ARS"), key: OfframpDestination }),
+          object({ currency: literal("ARS"), key: CbuKey }),
           object({ currency: literal("BRL"), key: PixKey }),
           object({ currency: literal("COP"), key: BrebKey }),
         ]),
@@ -1319,13 +1319,13 @@ The response carries the \`address\` to withdraw exactly \`amount\` USDC to, the
           object({
             ...OfframpRequest,
             currency: literal("ARS"),
-            destination: OfframpDestination,
+            destination: CbuKey,
             to: optional(never()),
           }),
           object({
             ...OfframpRequest,
             currency: literal("ARS"),
-            to: OfframpDestination,
+            to: CbuKey,
             destination: optional(never()),
           }),
           object({ ...OfframpRequest, currency: literal("BRL"), destination: PixKey, to: optional(never()) }),
@@ -1345,7 +1345,7 @@ The response carries the \`address\` to withdraw exactly \`amount\` USDC to, the
           return c.json({ code: "bad offramp" }, 400);
         },
         variant("currency", [
-          object({ ...OfframpRequest, currency: literal("ARS"), to: OfframpDestination }),
+          object({ ...OfframpRequest, currency: literal("ARS"), to: CbuKey }),
           object({ ...OfframpRequest, currency: literal("BRL"), to: PixKey }),
           object({ ...OfframpRequest, currency: literal("COP"), to: BrebKey }),
         ]),
@@ -2495,9 +2495,9 @@ function availability(
   return { available: false, currencies: payable, ...(step && { step }) };
 }
 
-const reach =
-  (((proposalManager.delay as Record<number, number>)[chain.id] ?? proposalManager.delay.default) + 10 + 30 + 180) *
-  1000;
+const reach = offrampReach(
+  (proposalManager.delay as Record<number, number>)[chain.id] ?? proposalManager.delay.default,
+);
 
 const unwrapped = new WeakSet<PromiseSettledResult<unknown>>();
 
@@ -2551,12 +2551,6 @@ function words(name: string) {
 
 function payoutKey(currency: keyof typeof offramps, key: string) {
   return currency === "ARS" ? key : compact(key);
-}
-
-function compact(key: string) {
-  return /^[\d\s()./+-]+$/.test(key) && !/^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i.test(key)
-    ? key.replaceAll(/[\s()./-]/g, "")
-    : key;
 }
 
 function quoteQuery<const On extends PicklistOptions, const Off extends PicklistOptions>(
@@ -2637,8 +2631,6 @@ function quoteQuery<const On extends PicklistOptions, const Off extends Picklist
 
 const Amount = pipe(string(), maxLength(24), regex(/^\d+$|^\d+\.\d{1,6}$/), regex(/[1-9]/));
 
-const OfframpDestination = pipe(string(), trim(), regex(/^(?:(?!000)\d{22}|000\d{19}|[\d.a-z-]{6,20})$/i));
-
 const OfframpCurrency = picklist(offrampFiats);
 
 const OfframpResponse = object({
@@ -2679,24 +2671,6 @@ const Recipient = optional(
 );
 
 const OfframpRequest = { id: pipe(string(), uuid(), toLowerCase()), amount: Amount, recipient: Recipient };
-
-const PixKey = pipe(
-  string(),
-  trim(),
-  maxLength(77),
-  check((key) =>
-    /^(?:\d{11}|\+55\d{10,11}|[\w.+-]+@[\w-]+\.[\w.-]+|[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12})$/i.test(
-      compact(key),
-    ),
-  ),
-);
-
-const BrebKey = pipe(
-  string(),
-  trim(),
-  maxLength(92),
-  check((key) => /^(?:@[\da-z]{3,30}|\+57\d{10}|\d{5,18}|[\w.+-]+@[\w-]+\.[\w.-]+)$/i.test(compact(key))),
-);
 
 const BalancePending = object({ code: literal("balance pending"), amount: string() });
 
