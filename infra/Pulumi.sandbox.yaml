@@ -4,6 +4,7 @@ config:
   exa:activityMinimum: 1
   exa:alertChannel: "#monitoring"
   exa:apiMinimum: 1
+  exa:appOrigins: https://ggm.exactly.app
   exa:blockMinimum: 1
   exa:disabled: [bridge, business, chat, pax, pay]
   exa:mockfiMinimum: 1
