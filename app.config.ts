@@ -17,6 +17,8 @@ if (env.APP_DOMAIN) env.EXPO_PUBLIC_DOMAIN = env.APP_DOMAIN;
 env.EXPO_PUBLIC_INTERCOM_APP_ID ??=
   env.APP_DOMAIN === "web.exactly.app" || env.APP_DOMAIN === "base.exactly.app" ? "eknd6y0s" : "pxd0wo85"; // cspell:ignore eknd6y0s
 const local = env.APP_DOMAIN === "localhost" || env.APP_DOMAIN === "exa.localhost";
+const domain = env.APP_DOMAIN ?? "sandbox.exactly.app";
+const associatedDomain = local ? "exa.localhost?mode=developer" : domain;
 
 export default {
   name: "Exa",
@@ -27,6 +29,14 @@ export default {
   android: {
     package: "app.exactly",
     adaptiveIcon: { foregroundImage: "src/assets/icon-adaptive.png", backgroundColor: "#1D1D1D" },
+    intentFilters: [
+      {
+        action: "VIEW",
+        autoVerify: true,
+        category: ["BROWSABLE", "DEFAULT"], // cspell:ignore browsable
+        data: [{ scheme: "https", host: domain }],
+      },
+    ],
     permissions: ["android.permission.CAMERA"],
     userInterfaceStyle: "automatic",
     versionCode,
@@ -34,9 +44,7 @@ export default {
   ios: {
     icon: "src/assets/icon.png",
     bundleIdentifier: "app.exactly",
-    associatedDomains: [
-      `webcredentials:${local ? "exa.localhost?mode=developer" : (env.APP_DOMAIN ?? "sandbox.exactly.app")}`,
-    ],
+    associatedDomains: [`applinks:${associatedDomain}`, `webcredentials:${associatedDomain}`],
     appleTeamId: env.APPLE_TEAM_ID,
     supportsTablet: false,
     buildNumber: String(versionCode),
