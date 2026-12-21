@@ -574,13 +574,16 @@ export async function getCredential() {
 
 export function createCredential(hints?: string[]) {
   return register(hints).catch(async (error: unknown) => {
-    if (
-      Platform.OS !== "android" ||
-      !(error instanceof Error && "code" in error && error.code === "Passkey Create" && error.message === "Interrupted")
-    ) {
-      throw error;
-    }
-    reportError(error, { level: "warning", fingerprint: ["Passkey Create", "Interrupted", "retried"] });
+    const reason =
+      Platform.OS === "android" && error instanceof Error && "code" in error && error.code === "Passkey Create"
+        ? error.message === "Interrupted"
+          ? "Interrupted"
+          : error.message.startsWith("androidx.credentials.exceptions.domerrors.InvalidStateError")
+            ? "InvalidStateError"
+            : undefined
+        : undefined;
+    if (!reason) throw error;
+    reportError(error, { level: "warning", fingerprint: ["Passkey Create", reason, "retried"] });
     if (AppState.currentState !== "active") {
       await new Promise<void>((resolve) => {
         const subscription = AppState.addEventListener("change", (state) => {
