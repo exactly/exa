@@ -14,11 +14,18 @@ export default async function waitForCalls(config: Config, id: string) {
 }
 
 export function publicClient(config: Config, id: string) {
-  if (!isHex(id) || size(id) < 96 || !id.endsWith(TX_MAGIC_ID.slice(2))) return;
-  const chainId = hexToNumber(trim(sliceHex(id, -64, -32)));
-  const client = getPublicClient(config, { chainId });
-  if (!client) throw new Error(`unsupported chain ${chainId}`);
+  const bundle = parseBundle(id);
+  if (bundle?.magic !== TX_MAGIC_ID) return;
+  const client = getPublicClient(config, { chainId: bundle.chainId });
+  if (!client) throw new Error(`unsupported chain ${bundle.chainId}`);
   return client;
+}
+
+export function parseBundle(id: string) {
+  if (!isHex(id) || size(id) < 96) return;
+  const magic = sliceHex(id, -32);
+  if (magic !== TX_MAGIC_ID && magic !== UO_MAGIC_ID) return;
+  return { chainId: hexToNumber(trim(sliceHex(id, -64, -32))), magic };
 }
 
 export const TX_MAGIC_ID = "0x5792579257925792579257925792579257925792579257925792579257925792";

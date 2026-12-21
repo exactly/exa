@@ -5,6 +5,8 @@ import revertReason from "@exactly/common/revertReason";
 import rpcFingerprint from "@exactly/common/rpcFingerprint";
 import stableMessage from "@exactly/common/stableMessage";
 
+import { parseBundle } from "./waitForCalls";
+
 export default function reportError(error: unknown, hint?: Parameters<typeof captureException>[1]) {
   const span = error instanceof Error ? requestSpans.get(error) : undefined;
   return span ? withActiveSpan(span, () => report(error, hint)) : report(error, hint);
@@ -191,6 +193,10 @@ function classify({ code, endpoint, message, name, reason, revert, rpc, status }
     message === "Error connecting to Web Authentication service." ||
     message === "wallet reconnection timeout";
   const hostObject = message !== undefined && missingHostObject.test(message);
+  const bundle =
+    name === "WaitForCallsStatusTimeoutError"
+      ? parseBundle(/"(0x[\da-f]+)"/i.exec(message ?? "")?.[1] ?? "")
+      : undefined;
   const knownInfo = network !== undefined || hostObject;
   const known = knownWarning || knownInfo;
   const androidPasskey = code !== undefined && androidPasskeyCodes.has(code);
@@ -216,6 +222,9 @@ function classify({ code, endpoint, message, name, reason, revert, rpc, status }
     (authKnown ? (keyed ?? [message ?? "unknown"]) : undefined) ??
     (rpc && network === undefined ? rpc : undefined) ??
     (hostObject ? ["MissingHostObject"] : undefined) ??
+    (name === "WaitForCallsStatusTimeoutError"
+      ? [name, ...(bundle ? [String(bundle.chainId), bundle.magic] : [])]
+      : undefined) ??
     (code === undefined || code === "ERR_UNKNOWN"
       ? network === undefined
         ? message === undefined
