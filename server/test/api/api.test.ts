@@ -444,7 +444,35 @@ describe("web", () => {
 
     expect(responses).toStrictEqual([
       [200, { origins: [...origins.slice(1), ...related, appOrigin] }],
-      [200, { webcredentials: { apps: ["665NDX7LBZ.app.exactly"] } }],
+      [
+        200,
+        {
+          applinks: {
+            details: [
+              {
+                appIDs: ["665NDX7LBZ.app.exactly"],
+                components: [
+                  { "/": "*", "?": { ref: "?*" }, exclude: true },
+                  { "/": "/" },
+                  ...[
+                    "activity",
+                    "calculator",
+                    "card",
+                    "defi",
+                    "getting-started",
+                    "pay-mode",
+                    "payment-history",
+                    "portfolio",
+                    "settings",
+                    "statement",
+                  ].flatMap((link) => [{ "/": `/${link}` }, { "/": `/${link}/*` }]),
+                ],
+              },
+            ],
+          },
+          webcredentials: { apps: ["665NDX7LBZ.app.exactly"] },
+        },
+      ],
       [
         200,
         [
