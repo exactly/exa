@@ -96,14 +96,9 @@ export default function Home() {
   const pendingModeRef = useRef(0);
   const pendingSheetOpenRef = useRef(false);
 
-  const [focused, setFocused] = useState(false);
   useFocusEffect(
     useCallback(() => {
-      setFocused(true);
       check().catch(reportError);
-      return () => {
-        setFocused(false);
-      };
     }, []),
   );
 
@@ -160,21 +155,14 @@ export default function Home() {
     period: cardLimitPeriod,
   } = useCardLimit(card);
   const { max: maxInstallments, last: lastInstallments } = useCardInstallments();
-  const { data: promoSeen } = useQuery<boolean>({ queryKey: ["settings", "promo-seen", PROMO.id] });
   const { data: country } = useQuery<string>({ queryKey: ["user", "country"] });
   const stocksAvailable = !restrictedCountries.has(country ?? "");
-  const promoSheetOpen = isPromoActive() && !promoSeen && !!card && card.status !== "FROZEN" && focused;
   const [abroad] =
     activity?.flatMap((item) =>
       item.type === "panda" && item.markup && item.usdAmount > 0 && item.status !== "declined" && item.merchant.country
         ? [item.merchant.country]
         : [],
     ) ?? [];
-  const { data: localCurrencySeen } = useQuery<boolean>({
-    queryKey: ["settings", "local-currency", abroad],
-    enabled: !!abroad,
-  });
-  const localCurrencyOpen = !!abroad && localCurrencySeen === false && focused && !promoSheetOpen;
   const { mutate: mutateMode } = useMutation({
     ...cardModeMutationOptions,
     onSuccess: (_data, mode) => {
@@ -434,16 +422,11 @@ export default function Home() {
             }}
             onModeChange={handleModeChange}
           />
-          <LocalCurrencySheet
-            open={localCurrencyOpen}
-            onClose={() => queryClient.setQueryData(["settings", "local-currency", abroad], true)}
+          <Announcements
+            abroad={abroad}
+            promoted={!!card && card.status !== "FROZEN"}
+            onPromoPress={openInstallments}
           />
-          <PromoSheet
-            open={promoSheetOpen}
-            onClose={() => queryClient.setQueryData(["settings", "promo-seen", PROMO.id], true)}
-            onActionPress={openInstallments}
-          />
-          <ArrivalSheet focused={focused && !promoSheetOpen && !localCurrencyOpen} />
           <CreditLimitSheet
             open={creditLimitSheetOpen}
             onClose={() => {
@@ -489,5 +472,46 @@ export default function Home() {
         <TimeToFullDisplay record={!!markets && !!activity} />
       </View>
     </SafeView>
+  );
+}
+
+function Announcements({
+  abroad,
+  promoted,
+  onPromoPress,
+}: {
+  abroad?: string;
+  onPromoPress: () => void;
+  promoted: boolean;
+}) {
+  const [focused, setFocused] = useState(false);
+  useFocusEffect(
+    useCallback(() => {
+      setFocused(true);
+      return () => {
+        setFocused(false);
+      };
+    }, []),
+  );
+  const { data: promoSeen } = useQuery<boolean>({ queryKey: ["settings", "promo-seen", PROMO.id] });
+  const promoSheetOpen = isPromoActive() && !promoSeen && promoted && focused;
+  const { data: localCurrencySeen } = useQuery<boolean>({
+    queryKey: ["settings", "local-currency", abroad],
+    enabled: !!abroad,
+  });
+  const localCurrencyOpen = !!abroad && localCurrencySeen === false && focused && !promoSheetOpen;
+  return (
+    <>
+      <LocalCurrencySheet
+        open={localCurrencyOpen}
+        onClose={() => queryClient.setQueryData(["settings", "local-currency", abroad], true)}
+      />
+      <PromoSheet
+        open={promoSheetOpen}
+        onClose={() => queryClient.setQueryData(["settings", "promo-seen", PROMO.id], true)}
+        onActionPress={onPromoPress}
+      />
+      <ArrivalSheet focused={focused && !promoSheetOpen && !localCurrencyOpen} />
+    </>
   );
 }
