@@ -332,7 +332,11 @@ function ProposalItem({ chainId, proposal }: { chainId: number; proposal: Propos
     proposalType === ProposalType.Redeem && market && market.totalFloatingDepositShares > 0n
       ? (proposal.amount * market.totalFloatingDepositAssets) / market.totalFloatingDepositShares
       : proposal.amount;
-  const usdValue = market ? (amount * market.usdPrice) / BigInt(10 ** market.decimals) : 0n;
+  const price =
+    proposalType === ProposalType.Withdraw || proposalType === ProposalType.Redeem
+      ? market?.displayPrice
+      : market?.usdPrice;
+  const usdValue = market && price !== undefined ? (amount * price) / BigInt(10 ** market.decimals) : 0n;
 
   const renderMaturity = () => {
     if (!decoded) return null;

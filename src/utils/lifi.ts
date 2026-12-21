@@ -59,6 +59,7 @@ import {
 import { base } from "viem/chains";
 
 import alchemyAPIKey from "@exactly/common/alchemyAPIKey";
+import dollars from "@exactly/common/dollars";
 import chain, {
   alchemyChains,
   auditorAddress,
@@ -143,7 +144,9 @@ export const lifiTokensOptions = queryOptions({
     if (!allTokens.some((token) => token.chainId === (chain.id as typeof token.chainId))) {
       throw new Error("missing destination tokens");
     }
-    return allTokens;
+    return allTokens.map(
+      (token): PricedToken => (dollars.has(token.coinKey ?? "") ? { ...token, displayPrice: "1" } : token),
+    );
   },
 });
 
@@ -200,7 +203,9 @@ export function isRestricted(
   return restrictedCountries.has(country ?? "") && isStock(allowlists, token);
 }
 
-export type HeldToken = TokenAmount & { at: number };
+export type PricedToken = Token & { displayPrice?: string };
+
+export type HeldToken = PricedToken & TokenAmount & { at: number };
 
 export function balancesOptions(account: Address | undefined) {
   return queryOptions({
@@ -397,7 +402,7 @@ export function isSendable(allowlist: ReadonlySet<string> | undefined, address: 
 export function marketTokens(
   markets: readonly { asset: string; decimals: number; market: string; symbol: string; usdPrice: bigint }[],
 ) {
-  return markets.flatMap(({ asset, decimals, market, symbol, usdPrice }): Token[] => {
+  return markets.flatMap(({ asset, decimals, market, symbol, usdPrice }): PricedToken[] => {
     const token = {
       address: asset,
       chainId: chain.id as ChainId,
@@ -405,6 +410,7 @@ export function marketTokens(
       name: symbol,
       priceUSD: formatUnits(usdPrice, 18),
       symbol,
+      ...(dollars.has(symbol) && { displayPrice: "1" }),
     };
     return market === marketWETHAddress
       ? [token, { ...token, address: zeroAddress, name: "ETH", symbol: "ETH" }]
@@ -652,12 +658,12 @@ const liquidityCodes = new Set([
 
 export type TokenBalance = { balance: bigint; token: Token; usdValue: number };
 
-export function tokenAmountsToBalances(tokenAmounts: TokenAmount[]): TokenBalance[] {
+export function tokenAmountsToBalances(tokenAmounts: (PricedToken & TokenAmount)[]): TokenBalance[] {
   return tokenAmounts
-    .filter((token): token is TokenAmount & { amount: bigint } => !!token.amount && token.amount > 0n)
+    .filter((token): token is PricedToken & TokenAmount & { amount: bigint } => !!token.amount && token.amount > 0n)
     .map((token) => {
       const balance = token.amount;
-      const rawUsd = Number(formatUnits(balance, token.decimals)) * Number(token.priceUSD);
+      const rawUsd = Number(formatUnits(balance, token.decimals)) * Number(token.displayPrice ?? token.priceUSD);
       const usdValue = Number.isFinite(rawUsd) && rawUsd > 0 ? rawUsd : 0;
       return { token, balance, usdValue };
     })

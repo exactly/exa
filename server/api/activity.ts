@@ -55,6 +55,7 @@ import {
 } from "viem";
 import { entryPoint06Abi, entryPoint06Address } from "viem/account-abstraction";
 
+import dollars from "@exactly/common/dollars";
 import fixedRate from "@exactly/common/fixedRate";
 import chain, {
   debtManagerAddress,
@@ -221,7 +222,15 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
       const [markets, plugins] = await Promise.all([
         publicClient
           .readContract({ address: exaPreviewerAddress, functionName: "markets", abi: exaPreviewerAbi })
-          .then((p) => new Map<Hex, (typeof p)[number]>(p.map((m) => [m.market.toLowerCase() as Hex, m]))),
+          .then(
+            (p) =>
+              new Map<Hex, (typeof p)[number] & { displayPrice: bigint }>(
+                p.map((m) => [
+                  m.market.toLowerCase() as Hex,
+                  { ...m, displayPrice: dollars.has(m.symbol) ? WAD : m.usdPrice },
+                ]),
+              ),
+          ),
         !ignore("repay") || !ignore("sent") || !ignore("pay") || !ignore("received")
           ? publicClient
               .getContractEvents({
@@ -1379,21 +1388,24 @@ export const InstallmentsActivity = pipe(
 
 export const OnchainActivity = object({
   args: object({ assets: bigint() }),
-  market: object({ decimals: number(), symbol: string(), usdPrice: bigint() }),
+  market: object({ decimals: number(), displayPrice: bigint(), symbol: string(), usdPrice: bigint() }),
   blockNumber: bigint(),
   transactionHash: Hash,
   transactionIndex: number(),
   logIndex: number(),
 });
 
-function transformActivity({
-  args: { assets: value },
-  market: { decimals, symbol, usdPrice },
-  blockNumber,
-  transactionHash,
-  transactionIndex,
-  logIndex,
-}: InferOutput<typeof OnchainActivity>) {
+function transformActivity(
+  {
+    args: { assets: value },
+    market: { decimals, symbol },
+    blockNumber,
+    transactionHash,
+    transactionIndex,
+    logIndex,
+  }: InferOutput<typeof OnchainActivity>,
+  usdPrice: bigint,
+) {
   const baseUnit = 10 ** decimals;
   return {
     id: `${chain.id}:${blockNumber}:${transactionIndex}:${logIndex}`,
@@ -1407,13 +1419,16 @@ function transformActivity({
 
 export const DepositActivity = pipe(
   OnchainActivity,
-  transform((activity) => ({ ...transformActivity(activity), type: "received" as const })),
+  transform((activity) => ({
+    ...transformActivity(activity, activity.market.displayPrice),
+    type: "received" as const,
+  })),
 );
 
 export const RepayActivity = pipe(
   object({ ...OnchainActivity.entries, args: object({ assets: bigint(), positionAssets: bigint() }) }),
   transform((activity) => ({
-    ...transformActivity(activity),
+    ...transformActivity(activity, activity.market.usdPrice),
     positionAmount: Number(activity.args.positionAssets) / 10 ** activity.market.decimals,
     type: "repay" as const,
   })),
@@ -1422,7 +1437,7 @@ export const RepayActivity = pipe(
 export const WithdrawActivity = pipe(
   object({ ...OnchainActivity.entries, args: object({ assets: bigint(), receiver: Address }) }),
   transform((activity) => ({
-    ...transformActivity(activity),
+    ...transformActivity(activity, activity.market.displayPrice),
     receiver: activity.args.receiver,
     type: "sent" as const,
   })),

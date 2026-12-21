@@ -217,6 +217,10 @@ async function start(dump = false) {
     await Promise.all(instances.map((instance) => instance.stop()));
     return () => Promise.resolve();
   }
+  if (env.NODE_ENV !== "e2e") {
+    await $(shell)`forge script test/mocks/OffPeg.s.sol --tc DeployOffPeg --sig offPeg() --disable-code-size-limit
+        --unlocked --sender ${deployer} --rpc-url ${foundry.rpcUrls.default.http[0]} --broadcast --skip-simulation --offline`;
+  }
 
   const [exaBusinessTenant, refunder, exaPlugin, legacyPlugins, release] = await Promise.all([
     readFile("node_modules/@exactly/plugin/broadcast/ExaBusinessTenant.s.sol/31337/run-latest.json", "utf8"),

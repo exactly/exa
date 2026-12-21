@@ -35,6 +35,7 @@ import {
 } from "viem";
 import { useReadContract, useSimulateContract } from "wagmi";
 
+import dollars from "@exactly/common/dollars";
 import chain, { alchemyChains, proposalManagerAddress } from "@exactly/common/generated/chain";
 import { proposalManagerAbi } from "@exactly/common/generated/hooks";
 import ProposalType from "@exactly/common/ProposalType";
@@ -182,7 +183,11 @@ export default function Confirm() {
     ...statsOptions(payChain, external?.address ?? zeroAddress),
     enabled: !market && !!external,
   });
-  const payPrice = market ? market.usdPrice : parseAmount(payStats?.priceUSD ?? external?.priceUSD, 18);
+  const sourceDollar = market ? dollars.has(market.symbol.slice(3)) : external?.displayPrice !== undefined;
+  const sourceQuote = market ? market.usdPrice : parseAmount(payStats?.priceUSD ?? external?.priceUSD, 18);
+  const sourcePrice = market
+    ? market.displayPrice
+    : parseAmount(external?.displayPrice ?? payStats?.priceUSD ?? external?.priceUSD, 18);
   const { data: advanced } = useQuery<boolean>({ queryKey: ["settings", "advanced-mode"] });
   const networkName =
     chains?.find((item) => item.id === destinationChain)?.name ??
@@ -200,7 +205,9 @@ export default function Confirm() {
         address: payDelivered,
         decimals: payDecimals,
         logoURI: external?.logoURI,
-        price: payPrice,
+        price: sourcePrice,
+        quote: sourceQuote,
+        dollar: sourceDollar,
         symbol: paySymbol,
       };
     }
@@ -214,7 +221,9 @@ export default function Confirm() {
         address: token.address,
         decimals: token.decimals,
         logoURI: token.logoURI,
-        price: parseAmount(destinationStats?.priceUSD ?? token.priceUSD, 18),
+        price: parseAmount(token.displayPrice ?? destinationStats?.priceUSD ?? token.priceUSD, 18),
+        quote: parseAmount(destinationStats?.priceUSD ?? token.priceUSD, 18),
+        dollar: token.displayPrice !== undefined,
         symbol: token.symbol,
       };
     }
@@ -227,7 +236,9 @@ export default function Confirm() {
     payDelivered,
     paySymbol,
     payDecimals,
-    payPrice,
+    sourcePrice,
+    sourceQuote,
+    sourceDollar,
     external?.logoURI,
   ]);
 
@@ -907,7 +918,12 @@ export default function Confirm() {
         amount: BigInt(settled.amount),
         decimals: settled.token?.decimals ?? destination?.decimals ?? 18,
         logoURI: settled.token?.logoURI ?? destination?.logoURI,
-        price: settled.token?.priceUSD ? parseAmount(settled.token.priceUSD, 18) : (destination?.price ?? 0n),
+        price:
+          settled.token && dollars.has(settled.token.coinKey ?? "")
+            ? WAD
+            : settled.token?.priceUSD
+              ? parseAmount(settled.token.priceUSD, 18)
+              : (destination?.price ?? 0n),
         symbol: settled.token?.symbol ?? destination?.symbol,
       };
     }
@@ -923,17 +939,19 @@ export default function Confirm() {
   const receivedSize = room && longest ? Math.min(36, Math.max(14, Math.floor((probe * room * 0.9) / longest))) : 36;
 
   const totalAmount = route ? BigInt(route.estimate.fromAmount) : fromAmount;
+  const par = sourceDollar && !!destination?.dollar;
   const feePercent = useMemo(() => {
     if (!route || !destination) return;
     const sent =
-      Number(formatUnits((BigInt(route.estimate.fromAmount) * payPrice) / WAD, payDecimals)) ||
+      Number(formatUnits((BigInt(route.estimate.fromAmount) * (par ? sourcePrice : sourceQuote)) / WAD, payDecimals)) ||
       Number(route.estimate.fromAmountUSD);
     const settled =
-      Number(formatUnits((route.toAmount * destination.price) / WAD, destination.decimals)) ||
-      Number(route.estimate.toAmountUSD);
+      Number(
+        formatUnits((route.toAmount * (par ? destination.price : destination.quote)) / WAD, destination.decimals),
+      ) || Number(route.estimate.toAmountUSD);
     if (sent <= 0 || settled <= 0) return;
     return Math.max(0, ((sent - settled) / sent) * 100);
-  }, [route, destination, payDecimals, payPrice]);
+  }, [route, destination, par, payDecimals, sourcePrice, sourceQuote]);
   const proposalDelay = routed ? bridgeDelay : proposeDelay;
   const arrival =
     (routed && !route) || (market && proposalDelay === undefined)
@@ -1292,7 +1310,7 @@ export default function Confirm() {
                               </Text>
                             </XStack>
                             <Text subHeadline secondary>
-                              {`$${Number(formatUnits(floorCents((totalAmount * payPrice) / 10n ** BigInt(payDecimals)), 18)).toLocaleString(language, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+                              {`$${Number(formatUnits(floorCents((totalAmount * (par ? sourcePrice : sourceQuote)) / 10n ** BigInt(payDecimals)), 18)).toLocaleString(language, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
                             </Text>
                           </YStack>
                         ) : (
