@@ -23,6 +23,7 @@ import { login as loginIntercom, type Session } from "./intercom";
 import { decrypt, decryptPIN, encryptPIN, session } from "./panda";
 import queryClient, { APIError, isServer, NetworkError, type AuthMethod } from "./queryClient";
 import reportError, { classifyError, requestSpans } from "./reportError";
+import { visit } from "./update";
 import { isBusiness } from "./useIsBusiness";
 import ownerConfig, { reconnected, walletChainId } from "./wagmi/owner";
 
@@ -62,7 +63,11 @@ queryClient.setQueryDefaults<number | undefined>(["auth"], {
     }
     const sessionId = get.headers.get("x-session-id");
     const options = await get.json();
+    while (queryClient.getQueryData<number>(["lock", "prompt"]) === Infinity) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
     const asked = Date.now();
+    const lock = queryClient.getQueryData<number>(["lock"]);
     const json: InferRequestType<typeof api.auth.authentication.$post>["json"] =
       options.method === "siwe"
         ? {
@@ -75,11 +80,12 @@ queryClient.setQueryDefaults<number | undefined>(["auth"], {
               ...options,
               rpId: stored ? (stored.rpId ?? domain) : options.rpId,
               extensions: options.extensions as Record<string, unknown> | undefined,
-            }),
+            }).finally(visit()),
             "Passkey Get",
             options.timeout,
           ).then((assertion) => {
             if (!assertion) throw new Error("bad assertion");
+            queryClient.setQueryData(["lock", "verified"], lock);
             return { method: "webauthn" as const, ...assertion };
           });
     const post = await api.auth.authentication.$post(
@@ -723,6 +729,16 @@ let authenticating: Promise<void> | undefined;
 export async function auth() {
   if (authenticating) return authenticating;
   if (safeParse(Auth, queryClient.getQueryData<number | undefined>(["auth"])).success) return;
+  const { error, errorUpdatedAt = 0 } = queryClient.getQueryState(["auth"]) ?? {};
+  const { passkeyCancelled, passkeyNotAllowed } = classifyError(error);
+  if (
+    error &&
+    (passkeyCancelled || passkeyNotAllowed) &&
+    Date.now() - errorUpdatedAt < 30_000 &&
+    !queryClient.isMutating({ predicate: ({ options }) => options.mutationKey?.[0] !== "unlock" })
+  ) {
+    throw error;
+  }
   await (authenticating = queryClient
     .fetchQuery({ ...queryClient.getQueryDefaults(["auth"]), queryKey: ["auth"], staleTime: 0 })
     .finally(() => {
