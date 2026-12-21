@@ -40,7 +40,6 @@ import {
   string,
   toLowerCase,
   transform,
-  trim,
   tuple,
   union,
   url,
@@ -56,6 +55,7 @@ import { isAddressEqual, parseUnits } from "viem";
 import { entryPoint06Abi, entryPoint06Address } from "viem/account-abstraction";
 
 import chain from "@exactly/common/generated/chain";
+import { BrebKey, CbuKey, compact, PixKey } from "@exactly/common/offramp";
 import parsePay from "@exactly/common/pay";
 import { business } from "@exactly/common/tenants";
 import { Address, Hash, Hex } from "@exactly/common/validation";
@@ -1212,7 +1212,7 @@ Start or resume the persona inquiry where the authenticated user adds a national
       vValidator(
         "query",
         variant("currency", [
-          object({ currency: literal("ARS"), key: OfframpDestination }),
+          object({ currency: literal("ARS"), key: CbuKey }),
           object({ currency: literal("BRL"), key: PixKey }),
           object({ currency: literal("COP"), key: BrebKey }),
         ]),
@@ -1312,13 +1312,13 @@ The response locks the \`price\` in \`currency\` per USDC until \`expireAt\`. Pa
           object({
             ...OfframpRequest,
             currency: literal("ARS"),
-            destination: OfframpDestination,
+            destination: CbuKey,
             to: optional(never()),
           }),
           object({
             ...OfframpRequest,
             currency: literal("ARS"),
-            to: OfframpDestination,
+            to: CbuKey,
             destination: optional(never()),
           }),
           object({ ...OfframpRequest, currency: literal("BRL"), destination: PixKey, to: optional(never()) }),
@@ -1338,7 +1338,7 @@ The response locks the \`price\` in \`currency\` per USDC until \`expireAt\`. Pa
           return c.json({ code: "bad offramp" }, 400);
         },
         variant("currency", [
-          object({ ...OfframpRequest, currency: literal("ARS"), to: OfframpDestination }),
+          object({ ...OfframpRequest, currency: literal("ARS"), to: CbuKey }),
           object({ ...OfframpRequest, currency: literal("BRL"), to: PixKey }),
           object({ ...OfframpRequest, currency: literal("COP"), to: BrebKey }),
         ]),
@@ -2428,12 +2428,6 @@ function payoutKey(currency: keyof typeof offramps, key: string) {
   return currency === "ARS" ? key : compact(key);
 }
 
-function compact(key: string) {
-  return /^[\d\s()./+-]+$/.test(key) && !/^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i.test(key)
-    ? key.replaceAll(/[\s()./-]/g, "")
-    : key;
-}
-
 function quoteQuery<const On extends PicklistOptions, const Off extends PicklistOptions>(
   on: On,
   off: Off,
@@ -2512,8 +2506,6 @@ function quoteQuery<const On extends PicklistOptions, const Off extends Picklist
 
 const Amount = pipe(string(), maxLength(24), regex(/^\d+$|^\d+\.\d{1,6}$/), regex(/[1-9]/));
 
-const OfframpDestination = pipe(string(), trim(), regex(/^(?:(?!000)\d{22}|000\d{19}|[\d.a-z-]{6,20})$/i));
-
 const OfframpCurrency = picklist(offrampFiats);
 
 const OfframpResponse = object({
@@ -2561,24 +2553,6 @@ const OfframpRequest = {
   recipient: Recipient,
   userOp: optional(boolean()),
 };
-
-const PixKey = pipe(
-  string(),
-  trim(),
-  maxLength(77),
-  check((key) =>
-    /^(?:\d{11}|\+55\d{10,11}|[\w.+-]+@[\w-]+\.[\w.-]+|[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12})$/i.test(
-      compact(key),
-    ),
-  ),
-);
-
-const BrebKey = pipe(
-  string(),
-  trim(),
-  maxLength(92),
-  check((key) => /^(?:@[\da-z]{3,30}|\+57\d{10}|\d{5,18}|[\w.+-]+@[\w-]+\.[\w.-]+)$/i.test(compact(key))),
-);
 
 const PayPending = object({ code: literal("payment pending"), userOpHash: Hash });
 
