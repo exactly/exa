@@ -11,6 +11,7 @@ appId: ${APP_ID ?? "app.exactly"}
 - extendedWaitUntil: { visible: .*ARS account details, timeout: 30000 }
 - assertVisible: ARS 1,450 = USDC 1
 - runFlow: { file: scrollTo.yaml, env: { element: "Max ARS 10,000,000" } }
+- assertVisible: "Min ARS 2,900 - ?"
 - runFlow: { file: tapAria.yaml, env: { aria: Back } }
 - runFlow: { file: tapAria.yaml, env: { aria: Back } }
 - tapOn: Dollars from Argentina

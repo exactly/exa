@@ -1471,7 +1471,7 @@ vi.mock("../utils/ramps/manteca", async (importOriginal: () => Promise<typeof ma
         payments.set(externalId, synthetic);
         return Promise.resolve(synthetic);
       }),
-      getMinimum: vi.fn().mockResolvedValue("1"),
+      getMinimum: vi.fn().mockResolvedValue("2"),
       getPayCountries: vi.fn().mockResolvedValue(["AR"]),
       getPaymentLock: vi.fn().mockImplementation((code: string) => Promise.resolve(locks.get(code))),
       getRefund: vi.fn().mockImplementation((userOpHash: string) => {
