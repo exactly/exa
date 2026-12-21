@@ -202,7 +202,8 @@ function handleError(
   if (
     error instanceof Error &&
     (error.message.startsWith("The operation couldn’t be completed. Application with identifier") ||
-      error.message.startsWith("androidx.credentials.exceptions.domerrors.DataError"))
+      error.message.startsWith("androidx.credentials.exceptions.domerrors.DataError") ||
+      error.message.startsWith("androidx.credentials.exceptions.domerrors.SecurityError"))
   ) {
     onIssue("domain");
   } else if (error instanceof Error && error.message === "NoCredentials") {
