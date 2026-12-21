@@ -1,0 +1,9 @@
+appId: ${APP_ID ?? "app.exactly"}
+---
+# HACK https://github.com/mobile-dev-inc/Maestro/issues/2914
+- runFlow:
+    when: { true: "${maestro.platform != 'web'}" }
+    commands: [{ swipe: { from: Dismiss, direction: DOWN } }]
+- runFlow:
+    when: { platform: web }
+    commands: [{ swipe: { from: { id: Dismiss }, direction: DOWN } }]

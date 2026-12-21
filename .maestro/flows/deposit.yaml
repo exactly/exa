@@ -31,7 +31,7 @@ env:
 - runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Close } }
 - runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Home } }
 - assertVisible: USDT on Anvil
-- runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Close } }
+- runFlow: ../subflows/dismissSheet.yaml
 - tapOn: Deposit
 - tapOn: With connected wallet
 - runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Select token } }
