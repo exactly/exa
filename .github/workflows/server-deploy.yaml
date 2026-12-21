@@ -3,6 +3,7 @@ on:
   workflow_call:
     inputs:
       stack: { required: true, type: string }
+      digest: { required: true, type: string }
       domain: { type: string }
     secrets:
       DIGITALOCEAN_TOKEN:
@@ -17,6 +18,7 @@ jobs:
     environment: ${{ inputs.stack }}
     permissions: { contents: read, id-token: write }
     env:
+      DIGEST: ${{ inputs.digest }}
       PULUMI_CONFIG_PASSPHRASE: ""
       STACK: ${{ inputs.stack }}
     steps:
@@ -48,7 +50,7 @@ jobs:
         name: login
       - run: pulumi stack select "$STACK" --create --cwd infra
         name: stack
-      - run: pulumi up --stack "$STACK" --cwd infra --refresh --yes --config "exa:rollout=$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" --config "exa:serverImage=sha-$GITHUB_SHA"
+      - run: pulumi up --stack "$STACK" --cwd infra --refresh --yes --config "exa:rollout=$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" --config "exa:serverImage=sha-$GITHUB_SHA@$DIGEST"
         name: up
       - run: pulumi stack output --json --cwd infra | jq -r '"## egress\n\n`\(.egressIp)`\n\n## services\n", (.services | to_entries[] | "- \(.key) <\(.value)>"), (.balancer // empty | "\n## balancer\n", (.addresses | to_entries[] | "- \(.key) `\(.value)`"), (.records[][] | "- `\(.name)` \(.type) `\(.data)`"))' >> "$GITHUB_STEP_SUMMARY"
         name: summary
@@ -62,7 +64,7 @@ jobs:
       CHAIN_ID: ${{ vars.CHAIN_ID }}
     steps:
       - uses: digitalocean/app_action/deploy@v2
-        env: { IMAGE_TAG_SERVER: "sha-${{ github.sha }}" }
+        env: { IMAGE_DIGEST_SERVER: "${{ inputs.digest }}" }
         with:
           app_name: ${{ inputs.stack }}
           token: ${{ secrets.DIGITALOCEAN_TOKEN }}
@@ -73,6 +75,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions: { contents: read, packages: read }
     env:
+      DIGEST: ${{ inputs.digest }}
       IMAGE: ghcr.io/${{ github.repository }}-${{ inputs.stack }}
     steps:
       - uses: actions/checkout@v7
@@ -92,8 +95,8 @@ jobs:
       - uses: docker/login-action@v4
         with: { registry: ghcr.io, username: "${{ github.repository_owner }}", password: "${{ secrets.GITHUB_TOKEN }}" }
       - run: |
-          docker pull "$IMAGE:sha-$GITHUB_SHA"
-          docker create --name extract "$IMAGE:sha-$GITHUB_SHA"
+          docker pull "$IMAGE@$DIGEST"
+          docker create --name extract "$IMAGE@$DIGEST"
           mkdir -p ./server/generated
           docker cp extract:/prod/server/dist ./server/dist
           docker cp extract:/prod/server/app ./app

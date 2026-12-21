@@ -5,9 +5,12 @@ on:
       stack: { required: true, type: string }
       chain: { required: true, type: number }
       domain: { type: string }
+    outputs:
+      digest: { value: "${{ jobs.docker.outputs.digest }}" }
 jobs:
   docker:
     runs-on: ubuntu-latest
+    outputs: { digest: "${{ steps.build.outputs.digest }}" }
     environment:
       name: package
       url: https://github.com/orgs/${{ github.repository_owner }}/packages/container/package/${{ github.event.repository.name }}-${{ inputs.stack }}

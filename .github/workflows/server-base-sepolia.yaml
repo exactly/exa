@@ -10,7 +10,7 @@ jobs:
     needs: build
     uses: ./.github/workflows/server-deploy.yaml
     permissions: { contents: read, id-token: write, packages: read }
-    with: { stack: base-sepolia }
+    with: { stack: base-sepolia, digest: "${{ needs.build.outputs.digest }}" }
     secrets:
       DIGITALOCEAN_TOKEN: "${{ secrets.DIGITALOCEAN_TOKEN }}"
       SENTRY_AUTH_TOKEN: "${{ secrets.SENTRY_AUTH_TOKEN }}"

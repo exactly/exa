@@ -10,7 +10,7 @@ jobs:
     needs: build
     uses: ./.github/workflows/server-deploy.yaml
     permissions: { contents: read, id-token: write, packages: read }
-    with: { stack: production, domain: web.exactly.app }
+    with: { stack: production, digest: "${{ needs.build.outputs.digest }}", domain: web.exactly.app }
     secrets:
       DIGITALOCEAN_TOKEN: "${{ secrets.DIGITALOCEAN_TOKEN }}"
       SENTRY_AUTH_TOKEN: "${{ secrets.SENTRY_AUTH_TOKEN }}"
