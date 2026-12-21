@@ -2,7 +2,8 @@ import { Platform } from "react-native";
 import type { Environment } from "react-native-persona";
 
 import { sdk } from "@farcaster/miniapp-sdk";
-import { flush, metrics } from "@sentry/react-native";
+import { startNewTrace } from "@sentry/browser";
+import { flush, metrics, startInactiveSpan, startSpan, withActiveSpan, type Span } from "@sentry/react-native";
 
 import domain from "@exactly/common/domain";
 
@@ -29,7 +30,7 @@ let current:
     }
   | { controller: AbortController; promise: Promise<KYCResult>; scope: "basic" };
 
-export function startKYC() {
+export function startKYC(root: Span) {
   if (current && !current.controller.signal.aborted && current.scope === "basic") return current.promise;
 
   current?.controller.abort(new Error("persona inquiry aborted"));
@@ -44,18 +45,20 @@ export function startKYC() {
       signal.addEventListener("abort", () => globalThis.removeEventListener("pagehide", onPageHide), { once: true });
     }
 
+    const scope = isBusiness() ? "business" : "basic";
+    const tokens = startSpan({ name: "kyc.tokens", op: "kyc.tokens", parentSpan: root }, async () =>
+      getKYCTokens(scope, await getRedirectURI()),
+    );
     if (Platform.OS === "web") {
-      const scope = isBusiness() ? "business" : "basic";
-      const [{ Client }, { inquiryId, sessionToken }] = await Promise.all([
-        import("persona"),
-        getKYCTokens(scope, await getRedirectURI()),
-      ]);
+      const [{ Client }, { inquiryId, sessionToken }] = await Promise.all([import("persona"), tokens]);
       if (signal.aborted) throw signal.reason;
 
+      const inquiry = startInactiveSpan({ name: "kyc.inquiry", op: "kyc.inquiry", parentSpan: root });
       return new Promise<KYCResult>((resolve, reject) => {
         let camera = false;
         const onAbort = () => {
           client.destroy();
+          inquiry.setStatus({ code: 2, message: "cancelled" }).end();
           reject(new Error("persona inquiry aborted", { cause: signal.reason }));
         };
         const client = new Client({
@@ -67,6 +70,7 @@ export function startKYC() {
             signal.removeEventListener("abort", onAbort);
             globalThis.removeEventListener("pagehide", onPageHide);
             client.destroy();
+            inquiry.setStatus({ code: 1 }).end();
             handleComplete();
             resolve({ status: "complete" });
             if (camera) count({ scope, outcome: "complete" });
@@ -75,6 +79,7 @@ export function startKYC() {
             signal.removeEventListener("abort", onAbort);
             globalThis.removeEventListener("pagehide", onPageHide);
             client.destroy();
+            inquiry.setStatus({ code: 2, message: "cancelled" }).end();
             handleCancel();
             resolve({ status: "cancel" });
             if (camera) count({ scope, outcome: "cancel" });
@@ -90,7 +95,8 @@ export function startKYC() {
             signal.removeEventListener("abort", onAbort);
             globalThis.removeEventListener("pagehide", onPageHide);
             client.destroy();
-            reportError(error);
+            inquiry.setAttribute("persona.error", error.code).setStatus({ code: 2, message: "internal_error" }).end();
+            withActiveSpan(inquiry, () => reportError(error));
             reject(new Error("persona inquiry failed", { cause: error }));
             if (camera) count({ scope, outcome: "error" });
           },
@@ -99,29 +105,36 @@ export function startKYC() {
       });
     }
 
-    const { inquiryId, sessionToken } = await getKYCTokens(isBusiness() ? "business" : "basic", await getRedirectURI());
+    const { inquiryId, sessionToken } = await tokens;
     if (signal.aborted) throw signal.reason;
 
     const { Inquiry } = await import("react-native-persona");
     const uncover = cover({ native: true });
+    const inquiry = startInactiveSpan({ name: "kyc.inquiry", op: "kyc.inquiry", parentSpan: root });
     return new Promise<KYCResult>((resolve, reject) => {
-      const onAbort = () => reject(new Error("persona inquiry aborted", { cause: signal.reason }));
+      const onAbort = () => {
+        inquiry.setStatus({ code: 2, message: "cancelled" }).end();
+        reject(new Error("persona inquiry aborted", { cause: signal.reason }));
+      };
       signal.addEventListener("abort", onAbort, { once: true });
       Inquiry.fromInquiry(inquiryId)
         .sessionToken(sessionToken)
         .onCanceled(() => {
           signal.removeEventListener("abort", onAbort);
+          inquiry.setStatus({ code: 2, message: "cancelled" }).end();
           handleCancel();
           resolve({ status: "cancel" });
         })
         .onComplete(() => {
           signal.removeEventListener("abort", onAbort);
+          inquiry.setStatus({ code: 1 }).end();
           handleComplete();
           resolve({ status: "complete" });
         })
-        .onError((error) => {
+        .onError((error, errorCode) => {
           signal.removeEventListener("abort", onAbort);
-          reportError(error);
+          inquiry.setAttribute("persona.error", errorCode).setStatus({ code: 2, message: "internal_error" }).end();
+          withActiveSpan(inquiry, () => reportError(error));
           reject(error);
         })
         .build()
@@ -313,23 +326,48 @@ export type KYCMutationResult =
   | { status: "cancel" };
 
 export function kycMutationOptions(): Pick<
-  UseMutationOptions<KYCMutationResult>,
+  UseMutationOptions<KYCMutationResult, Error, Span | undefined>,
   "mutationFn" | "mutationKey" | "onSettled"
 > {
   return {
     mutationKey: ["kyc"],
-    async mutationFn() {
-      const status = await queryClient.fetchQuery<KYCStatus>({ queryKey: ["kyc", "status"], staleTime: 0 });
-      const code = "code" in status ? status.code : undefined;
-      if (code === "ok" || code === "legacy kyc") return { status: "complete", kyc: status };
-      if (code !== "not started" && code !== "no kyc") return { status: "blocked", kyc: status };
-      const result = await startKYC();
-      if (result.status === "cancel") return { status: "cancel" };
-      const kyc = await queryClient.fetchQuery<KYCStatus>({ queryKey: ["kyc", "status"], staleTime: 0 });
-      return {
-        status: "code" in kyc && (kyc.code === "ok" || kyc.code === "legacy kyc") ? "complete" : "blocked",
-        kyc,
-      };
+    async mutationFn(parent) {
+      const root = parent
+        ? startInactiveSpan({ name: "kyc", op: "kyc", parentSpan: parent })
+        : startNewTrace(() => startInactiveSpan({ name: "kyc", op: "kyc" }));
+      try {
+        const status = await startSpan({ name: "kyc.status", op: "kyc.status", parentSpan: root }, () =>
+          queryClient.fetchQuery<KYCStatus>({ queryKey: ["kyc", "status"], staleTime: 0 }),
+        );
+        const code = "code" in status ? status.code : undefined;
+        root.setAttribute("kyc.code", code);
+        if (code === "ok" || code === "legacy kyc") {
+          root.setStatus({ code: 1 });
+          return { status: "complete", kyc: status };
+        }
+        if (code !== "not started" && code !== "no kyc") {
+          root.setStatus({ code: 2, message: "failed_precondition" });
+          return { status: "blocked", kyc: status };
+        }
+        const result = await startKYC(root);
+        if (result.status === "cancel") {
+          root.setStatus({ code: 2, message: "cancelled" });
+          return { status: "cancel" };
+        }
+        const kyc = await startSpan({ name: "kyc.status", op: "kyc.status", parentSpan: root }, () =>
+          queryClient.fetchQuery<KYCStatus>({ queryKey: ["kyc", "status"], staleTime: 0 }),
+        );
+        const after = "code" in kyc ? kyc.code : undefined;
+        root
+          .setAttribute("kyc.code", after)
+          .setStatus(after === "bad kyc" ? { code: 2, message: "failed_precondition" } : { code: 1 });
+        return { status: after === "ok" || after === "legacy kyc" ? "complete" : "blocked", kyc };
+      } catch (error) {
+        root.setStatus({ code: 2, message: "internal_error" });
+        throw error;
+      } finally {
+        root.end();
+      }
     },
     async onSettled() {
       await queryClient.invalidateQueries({ queryKey: ["kyc", "status"] });
