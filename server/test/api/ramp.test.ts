@@ -710,7 +710,7 @@ describe("ramp api", () => {
         expect(getQuote).not.toHaveBeenCalled();
         expect(captureNodeException).toHaveBeenCalledExactlyOnceWith(new Error("bad request"), {
           fingerprint: ["{{ default }}", "bad request"],
-          contexts: { validation: expect.objectContaining({ success: false }) as unknown },
+          contexts: { validation: { issues: expect.any(Array) as unknown[] } },
         });
         expect(captureException).not.toHaveBeenCalled();
       });
@@ -728,7 +728,7 @@ describe("ramp api", () => {
         expect(getQuote).not.toHaveBeenCalled();
         expect(captureNodeException).toHaveBeenCalledExactlyOnceWith(new Error("bad request"), {
           fingerprint: ["{{ default }}", "bad request"],
-          contexts: { validation: expect.objectContaining({ success: false }) as unknown },
+          contexts: { validation: { issues: expect.any(Array) as unknown[] } },
         });
         expect(captureException).not.toHaveBeenCalled();
       });
@@ -5840,7 +5840,7 @@ describe("ramp api", () => {
       expect(getDestination).not.toHaveBeenCalled();
       expect(captureNodeException).toHaveBeenCalledExactlyOnceWith(new Error("bad request"), {
         fingerprint: ["{{ default }}", "bad request"],
-        contexts: { validation: expect.objectContaining({ success: false }) as unknown },
+        contexts: { validation: { issues: expect.any(Array) as unknown[] } },
       });
     });
   });
@@ -9623,7 +9623,7 @@ describe("ramp api", () => {
       expect(createSpy).not.toHaveBeenCalled();
       expect(captureNodeException).toHaveBeenCalledExactlyOnceWith(new Error("bad request"), {
         fingerprint: ["{{ default }}", "bad request"],
-        contexts: { validation: expect.objectContaining({ success: false }) as unknown },
+        contexts: { validation: { issues: expect.any(Array) as unknown[] } },
       });
     });
 
@@ -9654,7 +9654,7 @@ describe("ramp api", () => {
       expect(createSpy).not.toHaveBeenCalled();
       expect(captureNodeException).toHaveBeenCalledExactlyOnceWith(new Error("bad request"), {
         fingerprint: ["{{ default }}", "bad request"],
-        contexts: { validation: expect.objectContaining({ success: false }) as unknown },
+        contexts: { validation: { issues: expect.any(Array) as unknown[] } },
       });
     });
 
@@ -9685,7 +9685,7 @@ describe("ramp api", () => {
       expect(createSpy).not.toHaveBeenCalled();
       expect(captureNodeException).toHaveBeenCalledExactlyOnceWith(new Error("bad request"), {
         fingerprint: ["{{ default }}", "bad request"],
-        contexts: { validation: expect.objectContaining({ success: false }) as unknown },
+        contexts: { validation: { issues: expect.any(Array) as unknown[] } },
       });
     });
 

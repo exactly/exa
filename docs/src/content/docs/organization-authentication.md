@@ -14,7 +14,7 @@ Better auth client and viem are the recommended libraries to use for authenticat
 Integrator SIWE messages must use the primary application origin. Additional frontend origins apply to app sign-in only.
 
 > ⚠️ **Note:**  
-> If you need to perform an encrypted KYC operation, please ask the exa team for `kyc` permissions.
+> If you need to submit KYC applications, please ask the exa team for `kyc` permissions. KYC applications are only accepted encrypted, see [how to create the encrypted KYC payload](#how-to-create-the-encrypted-kyc-payload-with-siwe-statement).
 
 ## SIWE Authentication
 

@@ -1,5 +1,5 @@
 import { captureException, setContext } from "@sentry/node";
-import { flatten } from "valibot";
+import { getDotPath } from "valibot";
 
 import type createDebug from "debug";
 import type { Context } from "hono";
@@ -31,11 +31,9 @@ export default function validatorHook<
         .catch((error: unknown) => captureException(error));
     }
     if (!result.success) {
-      captureException(new Error(code), {
-        fingerprint: ["{{ default }}", code],
-        contexts: { validation: { ...result, flatten: flatten(result.issues) } },
-      });
-      setContext("validation", result);
+      const validation = { issues: outline(result.issues) };
+      captureException(new Error(code), { fingerprint: ["{{ default }}", code], contexts: { validation } });
+      setContext("validation", validation);
       return c.json(
         {
           code,
@@ -47,6 +45,17 @@ export default function validatorHook<
     }
   };
 }
+
+function outline(issues: readonly BaseIssue<unknown>[]): Outline[] {
+  return issues.map((issue) => ({
+    type: issue.type,
+    expected: issue.expected,
+    path: getDotPath(issue),
+    ...(issue.issues && { issues: outline(issue.issues) }),
+  }));
+}
+
+type Outline = { expected: null | string; issues?: Outline[]; path: null | string; type: string };
 
 /** recursively builds human-readable error messages from valibot validation issues */
 function buildIssueMessages(issues: BaseIssue<unknown>[], depth = 0, maxDepth = 5): string[] {

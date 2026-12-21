@@ -235,7 +235,7 @@ describe("events api", () => {
     });
     expect(captureException).toHaveBeenCalledWith(new Error("bad request"), {
       fingerprint: ["{{ default }}", "bad request"],
-      contexts: { validation: expect.objectContaining({ success: false }) as unknown },
+      contexts: { validation: { issues: expect.any(Array) as unknown[] } },
     });
   });
 
