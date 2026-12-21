@@ -3,6 +3,7 @@ import {
   generateRegistrationOptions,
   verifyRegistrationResponse,
   type AuthenticatorTransportFuture,
+  type VerifiedRegistrationResponse,
   type WebAuthnCredential,
 } from "@simplewebauthn/server";
 import { cose } from "@simplewebauthn/server/helpers";
@@ -438,20 +439,27 @@ export default function route({
               break;
             }
             default: {
-              const { verified, registrationInfo } = await verifyRegistrationResponse({
-                response: {
-                  ...attestation,
+              let verification: VerifiedRegistrationResponse;
+              try {
+                verification = await verifyRegistrationResponse({
                   response: {
-                    ...attestation.response,
-                    transports:
-                      (attestation.response.transports as AuthenticatorTransportFuture[] | undefined) ?? undefined,
+                    ...attestation,
+                    response: {
+                      ...attestation.response,
+                      transports:
+                        (attestation.response.transports as AuthenticatorTransportFuture[] | undefined) ?? undefined,
+                    },
                   },
-                },
-                expectedRPID: rpId,
-                expectedOrigin: [...origins, ...androidOrigins],
-                expectedChallenge: challenge,
-                supportedAlgorithmIDs: [cose.COSEALG.ES256],
-              });
+                  expectedRPID: rpId,
+                  expectedOrigin: [...origins, ...androidOrigins],
+                  expectedChallenge: challenge,
+                  supportedAlgorithmIDs: [cose.COSEALG.ES256],
+                });
+              } catch (error) {
+                captureException(error, { level: "warning", fingerprint: ["bad-registration"] });
+                return c.json({ code: "bad registration" }, 400);
+              }
+              const { verified, registrationInfo } = verification;
               if (!verified) return c.json({ code: "bad registration" }, 400);
               const { aaguid, credential, credentialDeviceType } = registrationInfo;
               getActiveSpan()?.setAttributes({
