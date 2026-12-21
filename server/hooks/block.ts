@@ -38,6 +38,8 @@ import {
   parseEventLogs,
   parseUnits,
   toEventSelector,
+  TransactionReceiptNotFoundError,
+  withRetry,
   type LocalAccount,
 } from "viem";
 import { entryPoint06Abi, entryPoint06Address } from "viem/account-abstraction";
@@ -360,7 +362,11 @@ export default function hook({
             new Set(settled.map(({ transaction }) => transaction?.hash)).values().map(async (hash) => {
               const payers = new Set<string>();
               if (hash) {
-                const receipt = await publicClient.getTransactionReceipt({ hash });
+                const receipt = await withRetry(async () => await publicClient.getTransactionReceipt({ hash }), {
+                  delay: ({ count }) => 200 * 2 ** count,
+                  retryCount: 5,
+                  shouldRetry: ({ error }) => error instanceof TransactionReceiptNotFoundError,
+                });
                 const operations = parseEventLogs({
                   abi: entryPoint06Abi,
                   eventName: "UserOperationEvent",

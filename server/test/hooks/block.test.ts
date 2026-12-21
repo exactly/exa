@@ -59,6 +59,7 @@ import {
   RawContractError,
   toEventSelector,
   toHex,
+  TransactionReceiptNotFoundError,
   zeroAddress,
   zeroHash,
   type Address,
@@ -6207,6 +6208,23 @@ describe("pay", () => {
     expect(response.status).toBe(500);
     expect(getPaymentLock).not.toHaveBeenCalled();
     expect(core.captureException).not.toHaveBeenCalled();
+  });
+
+  it("pays once the rpc indexes the receipt", async () => {
+    const getTransactionReceipt = vi
+      .spyOn(publicClient, "getTransactionReceipt")
+      .mockRejectedValueOnce(new TransactionReceiptNotFoundError({ hash }));
+    vi.spyOn(manteca, "getSettlements").mockResolvedValue({ WALLET_ARG: [settlement] });
+    vi.spyOn(manteca, "getPaymentLock").mockResolvedValueOnce(null);
+    const getSynthetic = vi.spyOn(manteca, "getSynthetic").mockResolvedValueOnce({ ...synthetic, status: "COMPLETED" });
+
+    const response = await appClient.index.$post(withLogs([payment]));
+
+    expect(response.status).toBe(200);
+    expect(getTransactionReceipt).toHaveBeenCalledTimes(2);
+    expect(getSynthetic).toHaveBeenCalledExactlyOnceWith(userOpHash);
+    expect(core.captureException).not.toHaveBeenCalled();
+    expect(captureException).not.toHaveBeenCalled();
   });
 
   it("ignores withdraws that are not payments", async () => {
