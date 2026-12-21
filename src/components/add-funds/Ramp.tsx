@@ -15,6 +15,8 @@ import { startInactiveSpan, type Span } from "@sentry/react-native";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { parseISO } from "date-fns";
 
+import { WAD } from "@exactly/lib";
+
 import BridgeDisclaimer from "./BridgeDisclaimer";
 import MantecaDisclaimer from "./MantecaDisclaimer";
 import QR from "./QR";
@@ -27,6 +29,7 @@ import { RefreshCw } from "../../generated/icons/RefreshCw";
 import { currencies, isValidCurrency } from "../../utils/currencies";
 import { newMessage } from "../../utils/intercom";
 import openShare from "../../utils/openShare";
+import parseAmount from "../../utils/parseAmount";
 import queryClient, { APIError } from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import { getBridgeLink, getRampProviders, getRampQuote, origin } from "../../utils/server";
@@ -180,6 +183,10 @@ export default function Ramp() {
   }, [requirementURI]);
 
   const rate = Number(quote?.buy);
+  const minimum =
+    data && "min" in data && data.min && quote
+      ? (parseAmount(data.min, 18) * parseAmount(quote.buy, 18) + WAD * WAD - 1n) / (WAD * WAD)
+      : undefined;
 
   if (!typedCurrency || !typedProvider) return <Redirect href="/add-funds" />;
 
@@ -447,14 +454,11 @@ export default function Ramp() {
                 <Banknote size={16} color="uiNeutralPrimary" />
                 <XStack flex={1} flexWrap="wrap" alignItems="center">
                   <Text caption2 color="uiNeutralPlaceholder">{`${t("Amounts")} `}</Text>
-                  {typedCurrency === limitCurrency &&
-                    (Number.isFinite(rate) ? (
-                      <Text secondary caption2>
-                        {`${t("Min")} ${limitCurrency} ${formatAmount(rate)} - `}
-                      </Text>
-                    ) : (
-                      <Skeleton width={80} height={16} />
-                    ))}
+                  {typedCurrency === limitCurrency && !!minimum && (
+                    <Text secondary caption2>
+                      {`${t("Min")} ${limitCurrency} ${formatAmount(Number(minimum))} - `}
+                    </Text>
+                  )}
                   {maxAmount !== undefined && limitCurrency ? (
                     <Text secondary caption2>
                       {`${t("Max")} ${limitCurrency} ${formatAmount(maxAmount)}`}
