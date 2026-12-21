@@ -380,7 +380,7 @@ describe("hook worker", () => {
 
   it.each([
     ["active", "ACTIVE"],
-    ["locked", "FROZEN"],
+    ["locked", "LOCKED"],
     ["canceled", "DELETED"],
     ["notActivated", "INACTIVE"],
   ])("delivers card %s updates", async (status, mapped) => {
