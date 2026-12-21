@@ -2,6 +2,7 @@ import {
   brand,
   check,
   custom,
+  maxLength,
   object,
   optional,
   pipe,
@@ -9,6 +10,7 @@ import {
   string,
   title,
   transform,
+  trim,
   type InferOutput,
 } from "valibot";
 import {
@@ -46,8 +48,32 @@ export const Credential = pipe(
   title("WebAuthn passkey metadata"),
 );
 
+export const CBUKey = pipe(string(), trim(), regex(/^(?:(?!000)\d{22}|000\d{19}|[\d.a-z-]{6,20})$/i));
+
+export const PixKey = pipe(
+  string(),
+  trim(),
+  maxLength(77),
+  transform(stripSeparators),
+  regex(/^(?:\d{11}|\+55\d{10,11}|[\w.+-]+@[\w-]+\.[\w.-]+|[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12})$/i),
+);
+
+export const BreBKey = pipe(
+  string(),
+  trim(),
+  maxLength(92),
+  transform(stripSeparators),
+  regex(/^(?:@[\da-z]{3,30}|\+57\d{10}|\d{5,18}|[\w.+-]+@[\w-]+\.[\w.-]+)$/i),
+);
+
 export type Address = InferOutput<typeof Address>;
 export type Base64URL = InferOutput<typeof Base64URL>;
 export type Hash = InferOutput<typeof Hash>;
 export type Hex = InferOutput<typeof Hex>;
 export type Credential = InferOutput<typeof Credential>;
+
+export function stripSeparators(key: string) {
+  return /^[\d\s()./+-]+$/.test(key) && !/^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i.test(key)
+    ? key.replaceAll(/[\s()./-]/g, "")
+    : key;
+}

@@ -39,7 +39,6 @@ import {
   strictObject,
   string,
   toLowerCase,
-  trim,
   tuple,
   union,
   url,
@@ -58,7 +57,7 @@ import { entryPoint06Abi, entryPoint06Address } from "viem/account-abstraction";
 import chain from "@exactly/common/generated/chain";
 import parsePay from "@exactly/common/pay";
 import { business } from "@exactly/common/tenants";
-import { Address, Hash, Hex } from "@exactly/common/validation";
+import { Address, BreBKey, CBUKey, Hash, Hex, PixKey } from "@exactly/common/validation";
 
 import { canRetry } from "./kyc";
 import { credentials, transactions } from "../database/schema";
@@ -1106,9 +1105,9 @@ Whether the authenticated user can pay where the device is, and the currencies t
       vValidator(
         "query",
         variant("currency", [
-          object({ currency: literal("ARS"), key: OfframpDestination }),
+          object({ currency: literal("ARS"), key: CBUKey }),
           object({ currency: literal("BRL"), key: PixKey }),
-          object({ currency: literal("COP"), key: BrebKey }),
+          object({ currency: literal("COP"), key: BreBKey }),
         ]),
         validatorHook(),
       ),
@@ -1127,7 +1126,7 @@ Whether the authenticated user can pay where the device is, and the currencies t
         const user = await manteca.getUser(account);
         if (user?.status !== "ACTIVE") return c.json({ code: "not active" }, 400);
         if (user.exchange !== offramps[currency].exchange) return c.json({ code: "not supported" }, 400);
-        const destination = await manteca.getDestination(payoutKey(currency, key), offramps[currency].exchange);
+        const destination = await manteca.getDestination(key, offramps[currency].exchange);
         if (destination?.asset !== currency || !destination.recipientName || !destination.recipientLegalId) {
           return c.json({ code: "invalid key" }, 400);
         }
@@ -1207,19 +1206,19 @@ The response locks the \`price\` in \`currency\` per USDC until \`expireAt\`. Pa
             object({
               ...OfframpRequest,
               currency: literal("ARS"),
-              destination: OfframpDestination,
+              destination: CBUKey,
               to: optional(never()),
             }),
             object({
               ...OfframpRequest,
               currency: literal("ARS"),
-              to: OfframpDestination,
+              to: CBUKey,
               destination: optional(never()),
             }),
             object({ ...OfframpRequest, currency: literal("BRL"), destination: PixKey, to: optional(never()) }),
             object({ ...OfframpRequest, currency: literal("BRL"), to: PixKey, destination: optional(never()) }),
-            object({ ...OfframpRequest, currency: literal("COP"), destination: BrebKey, to: optional(never()) }),
-            object({ ...OfframpRequest, currency: literal("COP"), to: BrebKey, destination: optional(never()) }),
+            object({ ...OfframpRequest, currency: literal("COP"), destination: BreBKey, to: optional(never()) }),
+            object({ ...OfframpRequest, currency: literal("COP"), to: BreBKey, destination: optional(never()) }),
           ]),
           check(({ amount, assets }) => (amount === undefined) !== (assets === undefined)),
         ),
@@ -1235,9 +1234,9 @@ The response locks the \`price\` in \`currency\` per USDC until \`expireAt\`. Pa
           return c.json({ code: "bad offramp" }, 400);
         },
         variant("currency", [
-          object({ ...OfframpRequest, currency: literal("ARS"), to: OfframpDestination }),
+          object({ ...OfframpRequest, currency: literal("ARS"), to: CBUKey }),
           object({ ...OfframpRequest, currency: literal("BRL"), to: PixKey }),
-          object({ ...OfframpRequest, currency: literal("COP"), to: BrebKey }),
+          object({ ...OfframpRequest, currency: literal("COP"), to: BreBKey }),
         ]),
       ),
       async (c) => {
@@ -1247,7 +1246,6 @@ The response locks the \`price\` in \`currency\` per USDC until \`expireAt\`. Pa
         const span = getActiveSpan();
         const root = span && getRootSpan(span);
         const key = request.to ?? request.destination;
-        const payee = payoutKey(request.currency, key);
         const credential = await database.query.credentials.findFirst({
           where: eq(credentials.id, credentialId),
           columns: { account: true, salt: true },
@@ -1274,7 +1272,7 @@ The response locks the \`price\` in \`currency\` per USDC until \`expireAt\`. Pa
         ]);
         using minimum = overlap([manteca.getMinimum()]);
         using attempt = overlap([
-          manteca.getDestination(payee, offramps[request.currency].exchange),
+          manteca.getDestination(key, offramps[request.currency].exchange),
           persona.getAccount(credentialId, "manteca").catch((error: unknown) => {
             if (!(error instanceof ValiError)) throw error;
             if (error.issues.every((issue: BaseIssue<unknown>) => isMissingOrNull(issue))) return;
@@ -1452,7 +1450,7 @@ The response locks the \`price\` in \`currency\` per USDC until \`expireAt\`. Pa
           currency: request.currency,
           usdc,
           ...(request.amount !== undefined && { assetAmount: request.amount }),
-          to: payee,
+          to: key,
           holder: { name: destination.recipientName, legalId: destination.recipientLegalId },
           price: lock.price,
           priceCode: lock.code,
@@ -2332,16 +2330,6 @@ function named(name: string, recipient: Set<string>) {
   return [...parts, parts.join("")].some((word) => recipient.has(word));
 }
 
-function payoutKey(currency: keyof typeof offramps, key: string) {
-  return currency === "ARS" ? key : compact(key);
-}
-
-function compact(key: string) {
-  return /^[\d\s()./+-]+$/.test(key) && !/^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i.test(key)
-    ? key.replaceAll(/[\s()./-]/g, "")
-    : key;
-}
-
 function quoteQuery<const On extends PicklistOptions, const Off extends PicklistOptions>(
   on: On,
   off: Off,
@@ -2419,8 +2407,6 @@ function quoteQuery<const On extends PicklistOptions, const Off extends Picklist
 }
 
 const Amount = pipe(string(), maxLength(24), regex(/^\d+$|^\d+\.\d{1,6}$/), regex(/[1-9]/));
-
-const OfframpDestination = pipe(string(), trim(), regex(/^(?:(?!000)\d{22}|000\d{19}|[\d.a-z-]{6,20})$/i));
 
 const OfframpCurrency = picklist(offrampFiats);
 
@@ -2516,24 +2502,6 @@ const OfframpRequest = {
   recipient: Recipient,
   userOp: optional(boolean()),
 };
-
-const PixKey = pipe(
-  string(),
-  trim(),
-  maxLength(77),
-  check((key) =>
-    /^(?:\d{11}|\+55\d{10,11}|[\w.+-]+@[\w-]+\.[\w.-]+|[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12})$/i.test(
-      compact(key),
-    ),
-  ),
-);
-
-const BrebKey = pipe(
-  string(),
-  trim(),
-  maxLength(92),
-  check((key) => /^(?:@[\da-z]{3,30}|\+57\d{10}|\d{5,18}|[\w.+-]+@[\w-]+\.[\w.-]+)$/i.test(compact(key))),
-);
 
 const PayPending = object({ code: literal("payment pending"), userOpHash: Hash });
 
