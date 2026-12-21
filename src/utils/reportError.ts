@@ -77,6 +77,7 @@ const passkeyKnownCodes = new Set([...passkeyCancelledCodes, "ERR_PENDING_PASSKE
 const passkeyKnownPatterns = [
   ...passkeyCancelledPatterns,
   /com\.apple\.AuthenticationServices\.AuthorizationError/i,
+  /AuthenticationServicesCore\.ASCABLEClient\.ClientError/, // cspell:ignore ASCABLE
   /Biometrics must be enabled/,
   /Device must be unlocked/,
   /There is already a pending passkey request/,
@@ -200,6 +201,8 @@ function classify({ code, endpoint, message, name, reason, revert, rpc, status }
   const knownInfo = network !== undefined || hostObject;
   const known = knownWarning || knownInfo;
   const androidPasskey = code !== undefined && androidPasskeyCodes.has(code);
+  const [, appleDomain, appleCode] =
+    (message === undefined ? undefined : /((?:\w+\.)+\w*Error)[^\d.]+(\d+)[.。]?[)）]$/.exec(message)) ?? [];
   const keyed =
     androidPasskey && message !== undefined
       ? [
@@ -208,9 +211,11 @@ function classify({ code, endpoint, message, name, reason, revert, rpc, status }
             /^(?:[\w$]+\.)+([\w$]+)(?:[:@]|$)/.exec(message)?.[1] ??
             stableMessage(message),
         ]
-      : code === undefined
-        ? undefined
-        : [code];
+      : (code === undefined || code === "ERR_UNKNOWN") && appleDomain && appleCode
+        ? [appleDomain, appleCode]
+        : code === undefined
+          ? undefined
+          : [code];
   const value =
     (name === "APIError" && status !== undefined
       ? [
