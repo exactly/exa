@@ -22,6 +22,8 @@ import {
   hexToBigInt,
   isAddressEqual,
   parseEventLogs,
+  TransactionReceiptNotFoundError,
+  withRetry,
   zeroAddress,
   type TransactionReceipt,
 } from "viem";
@@ -260,7 +262,13 @@ export default function hook({
             if (!isKnown) return;
             const client = clients.get(chain.id);
             if (client && markets.has(fromAddress)) {
-              const receipt = receipts.get(hash) ?? client.getTransactionReceipt({ hash });
+              const receipt =
+                receipts.get(hash) ??
+                withRetry(async () => await client.getTransactionReceipt({ hash }), {
+                  delay: ({ count }) => 200 * 2 ** count,
+                  retryCount: 5,
+                  shouldRetry: ({ error }) => error instanceof TransactionReceiptNotFoundError,
+                });
               receipts.set(hash, receipt);
               return receipt
                 .then(

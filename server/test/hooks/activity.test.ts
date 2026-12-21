@@ -24,6 +24,7 @@ import {
   padHex,
   parseAbi,
   parseEventLogs,
+  TransactionReceiptNotFoundError,
   zeroAddress,
   zeroHash,
   type Address,
@@ -712,6 +713,23 @@ describe("address activity", () => {
       expect(sardineCustomer).not.toHaveBeenCalled();
       expect(captureException).not.toHaveBeenCalled();
       expect(read).toHaveBeenCalledExactlyOnceWith({ hash: receipt.transactionHash });
+    });
+
+    it("skips push for own withdraws when the receipt is not indexed yet", async () => {
+      const receipt = await batch();
+      const read = vi
+        .spyOn(publicClient, "getTransactionReceipt")
+        .mockRejectedValueOnce(new TransactionReceiptNotFoundError({ hash: receipt.transactionHash }));
+
+      const response = await appClient.index.$post({ ...activityPayload, json: market(receipt, account) });
+
+      expect(response.status).toBe(200);
+      expect(payouts(receipt, account)).toHaveLength(2);
+      await vi.waitFor(() => expect(sendPushNotificationMock).toHaveBeenCalledOnce());
+      expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith(notification(receipt, account));
+      expect(sardineCustomer).not.toHaveBeenCalled();
+      expect(captureException).not.toHaveBeenCalled();
+      expect(read).toHaveBeenCalledTimes(2);
     });
 
     it("notifies loans after own withdraws from another market", async () => {
