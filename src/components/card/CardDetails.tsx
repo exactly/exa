@@ -54,7 +54,7 @@ export default function CardDetails({
   useEffect(() => {
     if (offboarded) onOffboarded();
   }, [offboarded, onOffboarded]);
-  const card = isPending ? { ...placeholder, ...details } : data;
+  const card = isPending ? { ...placeholder, ...details } : data && { ...data, ...details };
   const corporate = card?.productId === CLASSIC_PRODUCT_ID;
   const banner = corporate || card?.productId === SIGNATURE_PRODUCT_ID || card?.productId === BASE_PRODUCT_ID;
   return (
