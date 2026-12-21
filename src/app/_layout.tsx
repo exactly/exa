@@ -162,6 +162,7 @@ init({
   enableWatchdogTerminationTracking: false,
   tracePropagationTargets: [domain, origin],
   enableNativeFramesTracking: !isRunningInExpoGo(),
+  enableTombstone: true,
   enableUserInteractionTracing: true,
   integrations: [
     routingInstrumentation,
