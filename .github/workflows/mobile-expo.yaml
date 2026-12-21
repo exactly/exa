@@ -26,6 +26,7 @@ jobs:
         with:
           fetch-depth: 0
           fetch-tags: true
+          persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: "^24.14.1"
@@ -37,14 +38,14 @@ jobs:
         name: corepack
       - uses: foundry-rs/foundry-toolchain@v1
         with: { version: v1.11.0, cache: false }
+      - run: pnpm install --frozen-lockfile
+        name: install
+        env: { REDISMS_DISABLE_POSTINSTALL: "true" }
       - uses: expo/expo-github-action@v9
         with:
           eas-version: latest
           eas-cache: false
           token: ${{ secrets.EXPO_TOKEN }}
-      - run: pnpm install --frozen-lockfile
-        name: install
-        env: { REDISMS_DISABLE_POSTINSTALL: "true" }
       - run: eas build --profile ${{ inputs.profile }} --platform all --non-interactive --no-wait
         name: build
         if: inputs.build
