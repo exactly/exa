@@ -12,6 +12,7 @@ import { loginUnidentified, newMessage, present } from "../../utils/intercom";
 import openBrowser from "../../utils/openBrowser";
 import reportError from "../../utils/reportError";
 import { origin } from "../../utils/server";
+import ownerConfig from "../../utils/wagmi/owner";
 import ErrorDialog from "../shared/ErrorDialog";
 
 import type { SignInIssue } from "../../utils/useAuth";
@@ -163,6 +164,25 @@ export default function SignInDialog({
               .then(() => newMessage(t("I can’t sign in. My browser can’t reach my passkeys.")))
               .catch(reportError);
           }}
+        />
+      );
+    case "wallet":
+      return (
+        <ErrorDialog
+          open={open}
+          title={t("Finish setting up your wallet")}
+          description={`${t(
+            "Your browser wallet doesn’t have an account yet. Open its extension, create or import a wallet, then come back and try again.",
+          )}${ownerConfig.connectors.filter(({ id, type }) => type === "injected" && id !== "injected").length > 1 ? ` ${t("You have more than one wallet in this browser. To use another one, turn off the extension that has no account, then reload this page.")}` : ""}`}
+          action={{
+            icon: <RefreshCw />,
+            label: t("Try again"),
+            onPress: () => {
+              onClose();
+              onRetry();
+            },
+          }}
+          onClose={onClose}
         />
       );
     case "backup":

@@ -185,7 +185,8 @@ function handleError(
     onIssue(passkey);
     return;
   }
-  const { authKnown, bundleCancelled, passkeyCancelled, passkeyNotAllowed, walletRejected } = classifyError(error);
+  const { authKnown, bundleCancelled, passkeyCancelled, passkeyNotAllowed, walletIncomplete, walletRejected } =
+    classifyError(error);
   if (authKnown) {
     const cancelled = bundleCancelled || passkeyCancelled || passkeyNotAllowed || walletRejected;
     if (!cancelled && !auth) reportError(error);
@@ -206,6 +207,8 @@ function handleError(
       error.message.startsWith("androidx.credentials.exceptions.domerrors.SecurityError"))
   ) {
     onIssue("domain");
+  } else if (walletIncomplete) {
+    onIssue("wallet");
   } else if (error instanceof Error && error.message === "NoCredentials") {
     onIssue("passkey");
   } else if (isUnlinked(error)) {
@@ -232,7 +235,8 @@ export type SignInIssue =
   | "stolen"
   | "tenant"
   | "unavailable"
-  | "unlinked";
+  | "unlinked"
+  | "wallet";
 
 const brands: Record<string, string> = {
   "584d4354-4150-2d30-3030-303030303032": "Xiaomi",

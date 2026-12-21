@@ -171,6 +171,7 @@ function classify({ code, endpoint, message, name, reason, revert, rpc, status }
   const passkeyWarning = passkeyKnown && !passkeyCancelled && !passkeyNotAllowed;
   const biometric = code === "ERR_BIOMETRIC";
   const walletRejected = status === "4001" || status === "5000";
+  const walletIncomplete = message === "Wallet is not set up yet; complete onboarding first";
   const bundleCancelled = status === "5730";
   const authKnown =
     passkeyKnown ||
@@ -183,6 +184,7 @@ function classify({ code, endpoint, message, name, reason, revert, rpc, status }
   const knownWarning =
     passkeyKnown ||
     biometric ||
+    walletIncomplete ||
     walletRejected ||
     bundleCancelled ||
     message === "invalid operation" ||
@@ -235,6 +237,7 @@ function classify({ code, endpoint, message, name, reason, revert, rpc, status }
     passkeyNotAllowed,
     passkeyWarning,
     revert,
+    walletIncomplete,
     walletRejected,
   };
 }
