@@ -11,6 +11,7 @@ import { base } from "viem/chains";
 
 import domain from "@exactly/common/domain";
 import chain from "@exactly/common/generated/chain";
+import links from "@exactly/common/links";
 import { tenantScript } from "@exactly/common/tenants";
 
 import activity from "./activity";
@@ -130,6 +131,8 @@ export default function api({
   return { app, ready: Promise.resolve() };
 }
 
+const appID = "665NDX7LBZ.app.exactly";
+
 export function web(routes: Hono) {
   const app = new Hono();
   app.use(trimTrailingSlash());
@@ -137,7 +140,21 @@ export function web(routes: Hono) {
 
   app.get("/.well-known/webauthn", (c) => c.json({ origins: [...origins.slice(1), ...related, appOrigin] }));
   app.get("/.well-known/apple-app-site-association", (c) =>
-    c.json({ webcredentials: { apps: ["665NDX7LBZ.app.exactly"] } }),
+    c.json({
+      applinks: {
+        details: [
+          {
+            appIDs: [appID],
+            components: [
+              { "/": "*", "?": { ref: "?*" }, exclude: true },
+              { "/": "/" },
+              ...links.flatMap((link) => [{ "/": `/${link}` }, { "/": `/${link}/*` }]),
+            ],
+          },
+        ],
+      },
+      webcredentials: { apps: [appID] },
+    }),
   );
   app.get("/.well-known/assetlinks.json", (c) =>
     c.json([
