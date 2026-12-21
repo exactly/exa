@@ -71,6 +71,7 @@ import { MATURITY_INTERVAL, splitInstallments } from "@exactly/lib";
 import { cards, credentials, transactions } from "../database/schema";
 import t, { f } from "../i18n";
 import { emit } from "../utils/events";
+import { publishKYC } from "../utils/kyc";
 import {
   acquireMutex,
   claimMutex,
@@ -102,6 +103,7 @@ import { name as refundName } from "../workers/refund/job";
 import type * as schema from "../database/schema";
 import type createOnesignal from "../utils/onesignal";
 import type createPanda from "../utils/panda";
+import type createPersona from "../utils/persona";
 import type createSardine from "../utils/sardine";
 import type {
   EntryCard,
@@ -126,6 +128,7 @@ export default function hook({
   issuer,
   onesignal,
   panda,
+  persona,
   redis,
   refund,
   sardine,
@@ -138,6 +141,7 @@ export default function hook({
   issuer: LocalAccount;
   onesignal: ReturnType<typeof createOnesignal>;
   panda: ReturnType<typeof createPanda>;
+  persona: ReturnType<typeof createPersona>;
   redis: Redis;
   refund: ReturnType<typeof createRefund>;
   sardine: ReturnType<typeof createSardine>;
@@ -204,12 +208,21 @@ export default function hook({
                 return account.success ? [account.output] : [];
               }),
             );
-            for (const account of accounts) emit(redis, account, "kyc");
-            if (applicationStatus && accounts.length > 0) {
+            if (accounts.length > 0) {
               for (const credential of await database.query.credentials.findMany({
-                columns: { account: true, salt: true, source: true },
+                columns: {
+                  account: true,
+                  factory: true,
+                  id: true,
+                  pandaId: true,
+                  publicKey: true,
+                  salt: true,
+                  source: true,
+                },
                 where: inArray(credentials.account, accounts),
               })) {
+                publishKYC(database, redis, { panda, persona }, credential);
+                if (!applicationStatus) continue;
                 segment.track({
                   userId: v.parse(Address, credential.account),
                   event: "CompanyApplicationUpdated",
@@ -242,7 +255,7 @@ export default function hook({
         let account: Address | undefined;
         if (pandaId) {
           const user = await database.query.credentials.findFirst({
-            columns: { account: true },
+            columns: { account: true, factory: true, id: true, pandaId: true, publicKey: true, salt: true },
             where: eq(credentials.pandaId, pandaId),
           });
           if (user) {
@@ -251,7 +264,6 @@ export default function hook({
           }
           if (payload.resource !== "card" || payload.action !== "notification") {
             if (!user) return c.json({ code: "user not found" }, 404);
-            if (payload.resource === "user") emit(redis, v.parse(Address, user.account), "kyc");
             try {
               await webhook.enqueue({ account: v.parse(Address, user.account) }, payload.id);
             } catch (error: unknown) {
@@ -265,6 +277,7 @@ export default function hook({
                 569 as UnofficialStatusCode,
               );
             }
+            if (payload.resource === "user") publishKYC(database, redis, { panda, persona }, user);
           }
         }
         if (payload.resource === "card" && payload.action === "updated" && payload.body.status === "canceled") {

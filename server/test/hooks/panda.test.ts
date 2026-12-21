@@ -85,6 +85,7 @@ import createPandaHook from "../../hooks/panda";
 import t, { f } from "../../i18n";
 import createOnesignal from "../../utils/onesignal";
 import createPanda, * as Panda from "../../utils/panda";
+import createPersona from "../../utils/persona";
 import publicClient from "../../utils/publicClient";
 import redis from "../../utils/redis";
 import createSardine, { session } from "../../utils/sardine";
@@ -107,6 +108,7 @@ const webhookQueue = createHookQueue(redis);
 const hookQueue = { ...webhookQueue, enqueue: vi.fn(webhookQueue.enqueue) };
 const pandaConfig = { key: "panda", url: "https://panda.test" };
 const panda = createPanda(pandaConfig);
+const persona = createPersona("persona", "https://persona.test");
 const sardineConfig = { key: "sardine", url: "https://api.sardine.ai" };
 const issuer = privateKeyToAccount(padHex("0x420"));
 const owner = createWalletClient({ chain, transport: http(), account: privateKeyToAccount(generatePrivateKey()) });
@@ -115,6 +117,7 @@ const dependencies = {
   issuer,
   onesignal: createOnesignal("onesignal"),
   panda,
+  persona,
   redis,
   refund,
   sardine: createSardine(sardineConfig.key, sardineConfig.url),
@@ -153,6 +156,10 @@ beforeAll(async () => {
     }),
     anvilClient.setBalance({ address: owner.account.address, value: 10n ** 24n }),
   ]);
+});
+
+beforeEach(() => {
+  vi.spyOn(persona, "getUnknownAccount").mockResolvedValue({ data: [] });
 });
 
 describe("validation", () => {
@@ -9014,8 +9021,29 @@ describe("webhooks", () => {
     await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
     expect(setUser).toHaveBeenCalledExactlyOnceWith({ id: account });
     expect(hookQueue.enqueue).toHaveBeenCalledExactlyOnceWith({ account }, id);
-    await vi.waitFor(() => expect(events).toHaveBeenCalledExactlyOnceWith("kyc"));
+    await vi.waitFor(() => expect(events).toHaveBeenCalledExactlyOnceWith("kyc", { basic: { code: "ok" } }));
+    expect(persona.getUnknownAccount).toHaveBeenCalledExactlyOnceWith("cred");
     expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("sends no kyc event when the kyc read fails", async () => {
+    await database.update(credentials).set({ salt: business }).where(eq(credentials.id, "cred"));
+    onTestFinished(async () => {
+      await database.update(credentials).set({ salt: zeroAddress }).where(eq(credentials.id, "cred"));
+    });
+    const events = await listen(account);
+    const error = new Error("panda down");
+    vi.spyOn(panda, "getCompanyUsers").mockResolvedValueOnce([{ id: "holder", walletAddress: account }]);
+    vi.spyOn(panda, "getCompanyApplication").mockRejectedValueOnce(error);
+    vi.spyOn(persona, "getPendingInquiryTemplate").mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined
+    vi.spyOn(persona, "getAccount").mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined
+    vi.spyOn(persona, "getInquiry").mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined
+    const response = await appClient.index.$post(company);
+
+    expect(response.status).toBe(200);
+    await vi.waitFor(() => expect(captureException).toHaveBeenCalledExactlyOnceWith(error, { level: "error" }));
+    await flush();
+    expect(events).not.toHaveBeenCalled();
   });
 
   it("rejects user updated webhooks of unknown users", async () => {
@@ -9053,7 +9081,7 @@ describe("webhooks", () => {
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
     expect(getCompanyUsers).toHaveBeenCalledExactlyOnceWith(company.json.body.id);
-    await vi.waitFor(() => expect(events).toHaveBeenCalledExactlyOnceWith("kyc"));
+    await vi.waitFor(() => expect(events).toHaveBeenCalledExactlyOnceWith("kyc", { basic: { code: "ok" } }));
     expect(segment.track).toHaveBeenCalledExactlyOnceWith({
       userId: account,
       event: "CompanyApplicationUpdated",
@@ -9080,10 +9108,27 @@ describe("webhooks", () => {
       { id: "holder", walletAddress: account },
       { id: "member", walletAddress: member },
     ]);
+    vi.spyOn(panda, "getCompanyApplication").mockResolvedValueOnce({
+      id: "application",
+      applicationStatus: "needsInformation",
+      applicationReason: "needs information",
+    });
+    vi.spyOn(persona, "getPendingInquiryTemplate").mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined
+    vi.spyOn(persona, "getAccount").mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined
+    vi.spyOn(persona, "getInquiry").mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined
+    const events = await listen(account);
+    const memberEvents = await listen(member);
     const response = await appClient.index.$post(company);
 
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    await vi.waitFor(() => expect(events).toHaveBeenCalledExactlyOnceWith("kyc", { basic: { code: "ok" } }));
+    await vi.waitFor(() =>
+      expect(memberEvents).toHaveBeenCalledExactlyOnceWith("kyc", {
+        business: { code: "ok" },
+        panda: { code: "processing", reason: "needs information", status: "needsInformation" },
+      }),
+    );
     expect(segment.track).toHaveBeenCalledTimes(2);
     expect(segment.track).toHaveBeenCalledWith({
       userId: account,
@@ -9111,8 +9156,41 @@ describe("webhooks", () => {
 
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
-    await vi.waitFor(() => expect(events).toHaveBeenCalledExactlyOnceWith("kyc"));
+    await vi.waitFor(() => expect(events).toHaveBeenCalledExactlyOnceWith("kyc", { basic: { code: "ok" } }));
     expect(segment.track).not.toHaveBeenCalled();
+    expect(hookQueue.enqueue).not.toHaveBeenCalled();
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("publishes kyc events to the users of updated companies", async () => {
+    await database.update(credentials).set({ salt: business }).where(eq(credentials.id, "cred"));
+    onTestFinished(async () => {
+      await database.update(credentials).set({ salt: zeroAddress }).where(eq(credentials.id, "cred"));
+    });
+    const events = await listen(account);
+    const getCompanyUsers = vi
+      .spyOn(panda, "getCompanyUsers")
+      .mockResolvedValueOnce([{ id: "holder", walletAddress: account }, { id: "member" }]);
+    const getCompanyApplication = vi.spyOn(panda, "getCompanyApplication").mockResolvedValueOnce({
+      id: "application",
+      applicationStatus: "needsInformation",
+      applicationReason: "needs information",
+    });
+    vi.spyOn(persona, "getPendingInquiryTemplate").mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined
+    vi.spyOn(persona, "getAccount").mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined
+    vi.spyOn(persona, "getInquiry").mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined
+    const response = await appClient.index.$post(company);
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    expect(getCompanyUsers).toHaveBeenCalledExactlyOnceWith(company.json.body.id);
+    await vi.waitFor(() =>
+      expect(events).toHaveBeenCalledExactlyOnceWith("kyc", {
+        business: { code: "ok" },
+        panda: { code: "processing", reason: "needs information", status: "needsInformation" },
+      }),
+    );
+    expect(getCompanyApplication).toHaveBeenCalledExactlyOnceWith("cred");
     expect(hookQueue.enqueue).not.toHaveBeenCalled();
     expect(captureException).not.toHaveBeenCalled();
   });
@@ -9146,7 +9224,8 @@ describe("webhooks", () => {
     expect(response.status).toBe(569);
     await expect(response.json()).resolves.toStrictEqual({ code: "unexpected error" });
     expect(captureException).toHaveBeenCalledExactlyOnceWith(error, { level: "error" });
-    await vi.waitFor(() => expect(events).toHaveBeenCalledExactlyOnceWith("kyc"));
+    await flush();
+    expect(events).not.toHaveBeenCalled();
     expect(segment.track).not.toHaveBeenCalled();
     expect(hookQueue.enqueue).not.toHaveBeenCalled();
   });
