@@ -167,6 +167,7 @@ const dehydrateOptions = {
       "deposits",
       "ens",
       "funding",
+      "lock",
       "offramp",
       "prices",
       "send",
@@ -257,6 +258,7 @@ queryClient.setQueryDefaults(["credential"], {
 });
 queryClient.setQueryDefaults(["deeplink"], { staleTime: Infinity, gcTime: isServer ? Infinity : 30 * 60_000 });
 queryClient.setQueryDefaults(["draft"], { gcTime: isServer ? Infinity : 30 * 60_000 });
+queryClient.setQueryDefaults(["lock"], { gcTime: Infinity, queryFn: skipToken });
 queryClient.setQueryDefaults(["offramp"], { gcTime: isServer ? Infinity : 30 * 60_000, queryFn: skipToken });
 queryClient.setQueryDefaults(["getBytecode"], { staleTime: (query) => (query.state.data ? Infinity : 0) });
 queryClient.setQueryDefaults(["funding"], { staleTime: Infinity, gcTime: Infinity, queryFn: skipToken });
@@ -287,6 +289,7 @@ queryClient.setQueryDefaults(["settings", "alertShown"], {
   gcTime: Infinity,
   queryFn: () => queryClient.getQueryData(["settings", "alertShown"]),
 });
+queryClient.setQueryDefaults(["settings", "lock"], { gcTime: Infinity, queryFn: skipToken });
 queryClient.setQueryDefaults(["settings", "installments"], {
   initialData: 1,
   retry: false,

@@ -53,6 +53,7 @@ import AppIcon from "../assets/icon.png";
 import ThemeProvider, { isBaseTheme } from "../components/context/ThemeProvider";
 import Error from "../components/shared/Error";
 import { handlesBack } from "../components/shared/IconButton";
+import Lock from "../components/shared/Lock";
 import OfflineBanner from "../components/shared/OfflineBanner";
 import Splash from "../components/shared/Splash";
 import WalletSwitchSheet from "../components/shared/WalletSwitchSheet";
@@ -67,7 +68,7 @@ import queryClient, { hydrated, isServer } from "../utils/queryClient";
 import reportError, { classifyError } from "../utils/reportError";
 import { page } from "../utils/segment";
 import { isOffboarded, origin } from "../utils/server";
-import { check, launch, reload, resume, screen, track, unmounted } from "../utils/update";
+import { check, launch, privacy, reload, resume, screen, track, unmounted } from "../utils/update";
 import exaConfig from "../utils/wagmi/exa";
 import ownerConfig, { getConnector as getOwnerConnector } from "../utils/wagmi/owner";
 
@@ -396,8 +397,12 @@ function Navigator() {
   const { data: credential, isLoading, isFetched } = useQuery<Credential>({ queryKey: ["credential"] });
   const { data: isMiniApp } = useQuery({ queryKey: ["is-miniapp"] });
   const { data: intercom } = useQuery<Session>({ queryKey: ["intercom"] });
+  const { data: lock } = useQuery<number>({ queryKey: ["lock"] });
+  const { data: setting = !e2e } = useQuery<boolean>({ queryKey: ["settings", "lock"] });
   const ready = !isLoading && isFetched;
   const authenticated = ready && !!credential;
+  const lockable = authenticated && setting;
+  const locked = lockable && !!lock;
   const href = useUnstableGlobalHref();
   const parameters = useGlobalSearchParams();
   const support = Array.isArray(parameters.support) ? parameters.support[0] : parameters.support;
@@ -430,8 +435,17 @@ function Navigator() {
     });
   }, [authenticated]);
   useEffect(() => {
+    if (!ready) return;
+    if (!lockable) queryClient.setQueryData<number>(["lock"], 0);
+    privacy?.protect(lockable).catch(reportError);
+    return () => {
+      privacy?.protect(false).catch(reportError);
+    };
+  }, [ready, lockable]);
+  useEffect(() => {
     if (support === undefined) consumedRef.current = undefined;
     else if (support !== consumedRef.current) pendingRef.current = support;
+    if (locked) return;
     if (!authenticated || !intercom || intercom.expires < Date.now() || pendingRef.current === undefined) return;
     const message = pendingRef.current;
     pendingRef.current = undefined;
@@ -439,7 +453,7 @@ function Navigator() {
     (message ? newMessage(message) : present())
       .finally(() => router.setParams({ support: undefined }))
       .catch(reportError);
-  }, [authenticated, intercom, router, support]);
+  }, [authenticated, intercom, locked, router, support]);
   useEffect(() => {
     const route = resume();
     if (route && route !== href) router.replace(route as Href);
@@ -463,6 +477,8 @@ function Navigator() {
     page(href);
   }, [href]);
   const [launched, setLaunched] = useState(false);
+  const [entered, setEntered] = useState(false);
+  if (launched && !locked && !entered) setEntered(true);
   useEffect(() => {
     if (!ready) return;
     launch()
@@ -493,7 +509,7 @@ function Navigator() {
   }, [ready, isMiniApp]);
   return (
     <>
-      <YStack flex={1} collapsable={false} opacity={launched || Platform.OS === "web" ? 1 : 0}>
+      <YStack flex={1} collapsable={false} aria-hidden={locked} opacity={entered || Platform.OS === "web" ? 1 : 0}>
         <OfflineBanner>
           <Stack screenOptions={{ headerShown: false }}>
             <Stack.Protected guard={!authenticated}>
@@ -506,7 +522,8 @@ function Navigator() {
         </OfflineBanner>
       </YStack>
       <WalletSwitchSheet />
-      {Platform.OS !== "web" && <Splash isReady={launched} />}
+      {Platform.OS !== "web" && <Splash isReady={entered} />}
+      {launched && locked && <Lock key={lock} lock={lock} splash={!entered} />}
     </>
   );
 }

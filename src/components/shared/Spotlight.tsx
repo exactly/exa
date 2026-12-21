@@ -5,6 +5,8 @@ import SVG, { Defs, Mask, Rect } from "react-native-svg";
 
 import { Theme, useThemeName, View, YStack, type TamaguiElement } from "tamagui";
 
+import { useQuery } from "@tanstack/react-query";
+
 export default function Spotlight({
   children,
   label,
@@ -20,6 +22,7 @@ export default function Spotlight({
 }) {
   const { t } = useTranslation();
   const theme = useThemeName();
+  const { data: lock } = useQuery<number>({ queryKey: ["lock"] });
   const { width: screenWidth, height: windowHeight } = useWindowDimensions();
   const statusBarHeight = Platform.OS === "android" ? (StatusBar.currentHeight ?? 0) : 0;
   const screenHeight = windowHeight + statusBarHeight;
@@ -44,7 +47,7 @@ export default function Spotlight({
     }, 120);
     return () => clearInterval(id);
   }, [screenHeight, targetRef]);
-  if (!target) return null;
+  if (!target || lock) return null;
   const cutout = {
     x: target.x - 8,
     y: target.y - 8 + statusBarHeight,
