@@ -1,5 +1,13 @@
 # @exactly/infra
 
+## 0.6.11
+
+### Patch Changes
+
+- [#2769](https://github.com/exactly/exa/pull/2769) [`509c5cc`](https://github.com/exactly/exa/commit/509c5cc7ed1810320eddc1168f49386e5cfd34c2) Thanks [@nfmelendez](https://github.com/nfmelendez)! - 🧱 serve ggm on op sepolia
+
+- [#2742](https://github.com/exactly/exa/pull/2742) [`9e7de75`](https://github.com/exactly/exa/commit/9e7de7586978cb9b7ac99858495ff65f5185ddf6) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🧱 pin rate-limit rule priorities
+
 ## 0.6.10
 
 ### Patch Changes

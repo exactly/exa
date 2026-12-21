@@ -1,5 +1,11 @@
 # @exactly/common
 
+## 0.1.2
+
+### Patch Changes
+
+- [#2684](https://github.com/exactly/exa/pull/2684) [`5b3322f`](https://github.com/exactly/exa/commit/5b3322f135d4a54b7ae62aa368f37c52e4875fbb) Thanks [@franm91](https://github.com/franm91)! - ✨ add passkey signatures
+
 ## 0.1.1
 
 ### Patch Changes

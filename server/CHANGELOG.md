@@ -1,5 +1,19 @@
 # @exactly/server
 
+## 0.28.0
+
+### Minor Changes
+
+- [#2684](https://github.com/exactly/exa/pull/2684) [`acfcb0c`](https://github.com/exactly/exa/commit/acfcb0cb23d1b3381f97620887c7c3bf01ec8c4f) Thanks [@franm91](https://github.com/franm91)! - ⚡️ answer pay locks with their user operation
+
+### Patch Changes
+
+- [#2740](https://github.com/exactly/exa/pull/2740) [`742b712`](https://github.com/exactly/exa/commit/742b71242cb9ff4cff6b3484ba930da3e5dbd56c) Thanks [@nfmelendez](https://github.com/nfmelendez)! - 🐛 upload passport front as back photo
+
+- [#2761](https://github.com/exactly/exa/pull/2761) [`9825f56`](https://github.com/exactly/exa/commit/9825f564014e205b25446c66718def3d035feb45) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🧵 retry pay receipts not indexed yet
+
+- [#2761](https://github.com/exactly/exa/pull/2761) [`ceb674f`](https://github.com/exactly/exa/commit/ceb674f45f9dde80dda8ef962f07ceba9e77a64e) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🧵 retry market transfer receipts not indexed yet
+
 ## 0.27.0
 
 ### Minor Changes

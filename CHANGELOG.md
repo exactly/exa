@@ -1,5 +1,25 @@
 # @exactly/mobile
 
+## 1.2.94
+
+### Patch Changes
+
+- [#2756](https://github.com/exactly/exa/pull/2756) [`fba01a0`](https://github.com/exactly/exa/commit/fba01a0d9eb2018cb9d83de733e88b14e9b4cf92) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🚸 show verification dialog on passkey security error
+
+- [#2773](https://github.com/exactly/exa/pull/2773) [`95865eb`](https://github.com/exactly/exa/commit/95865ebbe4a05c2707d23d0b366c1c8ba99f9a39) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🚸 explain unfinished wallet setup
+
+- [#2684](https://github.com/exactly/exa/pull/2684) [`5b3322f`](https://github.com/exactly/exa/commit/5b3322f135d4a54b7ae62aa368f37c52e4875fbb) Thanks [@franm91](https://github.com/franm91)! - ♻️ use passkey signatures from common
+
+- [#2758](https://github.com/exactly/exa/pull/2758) [`9320e9c`](https://github.com/exactly/exa/commit/9320e9c5ad9a260d6bf75b6cf74d72a0590bf5f1) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🩹 recheck pay receipt before timing out
+
+- [#2758](https://github.com/exactly/exa/pull/2758) [`1b0d839`](https://github.com/exactly/exa/commit/1b0d839bfd6b97dc72da3ac5166d310a383c1849) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🥅 group bundle timeouts by chain
+
+- [#2773](https://github.com/exactly/exa/pull/2773) [`4dc14fe`](https://github.com/exactly/exa/commit/4dc14fe59b71500d44bc988605116eb8470335e8) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🐛 align dialogs with app frame on web
+
+- Updated dependencies [[`acfcb0c`](https://github.com/exactly/exa/commit/acfcb0cb23d1b3381f97620887c7c3bf01ec8c4f), [`5b3322f`](https://github.com/exactly/exa/commit/5b3322f135d4a54b7ae62aa368f37c52e4875fbb), [`742b712`](https://github.com/exactly/exa/commit/742b71242cb9ff4cff6b3484ba930da3e5dbd56c), [`9825f56`](https://github.com/exactly/exa/commit/9825f564014e205b25446c66718def3d035feb45), [`ceb674f`](https://github.com/exactly/exa/commit/ceb674f45f9dde80dda8ef962f07ceba9e77a64e)]:
+  - @exactly/server@0.28.0
+  - @exactly/common@0.1.2
+
 ## 1.2.93
 
 ### Patch Changes
