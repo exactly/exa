@@ -1393,21 +1393,33 @@ function icons() {
 function tabs() {
   const file = new RivFile();
   const accent = file.color("accent", argb("#12A594"));
+  const start = file.trigger("draw");
   for (const name of ["Home", "CreditCard", "CalendarCheck", "History"]) {
     const ab = file.artboard(name, 48, 48);
     const icon = ab.node({ x: 24, y: 24 });
     const trims = glyph(ab, name, accent, { x: -24, y: -24, scale: 2, thickness: 3.2 }, icon);
-    ab.play(
-      ab.animate("draw", 22 + trims.length * 3, "oneShot", [
-        ...scale(icon, [
-          [0, 0.8, ease.back],
-          [18, 1],
-        ]),
-        ...draw(trims, 2, 18, 3),
-      ]),
-    );
+    const enter = sketch(ab, "enter", icon, trims, 0);
+    const drawing = sketch(ab, "draw", icon, trims, 6);
+    const idle = ab.animate("idle", 1, "oneShot", [
+      ...scale(icon, [[0, 1]]),
+      ...trims.map((object) => ({ object, property: "trimEnd" as const, keys: [[0, 1]] as const })),
+    ]);
+    ab.play(enter, idle);
+    ab.play(drawing, idle);
+    ab.play(idle);
+    ab.on(start, drawing, idle);
   }
   return file;
+}
+
+function sketch(ab: Artboard, name: string, icon: Shape, trims: Shape[], wait: number) {
+  return ab.animate(name, wait + 22 + trims.length * 3, "oneShot", [
+    ...scale(icon, [
+      [wait, 0.8, ease.back],
+      [wait + 18, 1],
+    ]),
+    ...draw(trims, wait + 2, 18, 3),
+  ]);
 }
 
 function glyph(

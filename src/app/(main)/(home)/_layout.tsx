@@ -19,6 +19,7 @@ import Animated, {
   withSpring,
   withTiming,
   type AnimatedRef,
+  type SharedValue,
 } from "react-native-reanimated";
 import { scheduleOnRN, scheduleOnUI } from "react-native-worklets";
 
@@ -70,36 +71,51 @@ const web = Platform.OS === "web";
 function TabItem({
   artboard,
   Icon,
+  index,
   isFocused,
   notifies,
+  selected,
 }: {
   artboard: string;
   Icon: typeof Home;
+  index: number;
   isFocused: boolean;
   notifies: boolean;
+  selected: SharedValue<number>;
 }) {
-  const icon = (
-    <Icon
-      size={getTokens().iconSize.lg.val}
-      strokeWidth={getTokens().iconStroke.lg.val}
-      color={isFocused ? "uiNeutralPrimary" : "uiNeutralPlaceholder"}
-    />
+  const reduced = useReducedMotion();
+  const [active, setActive] = useState(isFocused);
+  useAnimatedReaction(
+    /* istanbul ignore next */ () => selected.get() === index,
+    /* istanbul ignore next */ (current, previous) => {
+      if (current !== previous) scheduleOnRN(setActive, current);
+    },
   );
+  const light = useDerivedValue(
+    /* istanbul ignore next */ () =>
+      withTiming(selected.get() === index ? 1 : 0, { duration: reduced ? 0 : 150, easing: Easing.linear }),
+  );
+  const idleStyle = useAnimatedStyle(/* istanbul ignore next */ () => ({ opacity: 1 - light.get() }));
+  const activeStyle = useAnimatedStyle(/* istanbul ignore next */ () => ({ opacity: light.get() }));
+  const { lg: size } = getTokens().iconSize;
+  const { lg: strokeWidth } = getTokens().iconStroke;
   return (
     <YStack alignItems="center" paddingVertical="s3">
       <YStack>
         {notifies && <Pending />}
-        {isFocused ? (
+        <AnimatedView style={idleStyle}>
+          <Icon size={size.val} strokeWidth={strokeWidth.val} color="uiNeutralPlaceholder" />
+        </AnimatedView>
+        <AnimatedView position="absolute" style={activeStyle}>
           <Animation
             name="tabs"
             artboard={artboard}
-            width={getTokens().iconSize.lg.val}
-            height={getTokens().iconSize.lg.val}
-            fallback={icon}
+            trigger={active || isFocused ? "draw" : undefined}
+            width={size.val}
+            height={size.val}
+            fallback={<Icon size={size.val} strokeWidth={strokeWidth.val} color="uiNeutralPrimary" />}
           />
-        ) : (
-          icon
-        )}
+        </AnimatedView>
       </YStack>
     </YStack>
   );
@@ -613,6 +629,8 @@ const TabBar = memo(function TabBar({
                       Icon={Icon}
                       isFocused={index === focused}
                       notifies={name === "activity"}
+                      index={index}
+                      selected={selected}
                     />
                   </TabTrigger>
                 ))}
