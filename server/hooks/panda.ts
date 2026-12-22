@@ -507,6 +507,7 @@ export default function hook({
 
               setContext("tx", { call, trace });
               if (trace.output) {
+                release();
                 const contractError = getContractError(new RawContractError({ data: trace.output }), {
                   abi: [
                     ...exaPluginAbi,
@@ -551,10 +552,19 @@ export default function hook({
                       }
                     // falls through
                     case "InsufficientAccountLiquidity":
-                      throw new PandaError(
-                        "InsufficientAccountLiquidity",
+                      setContext("mutex", { locked: mutex.isLocked() });
+                      trackAuthorizationRejected(
+                        account,
+                        payload,
+                        card.mode,
+                        card.credential.source,
+                        "panda-error",
+                        segment,
+                      );
+                      await reject(payload, jsonBody, "InsufficientAccountLiquidity");
+                      return c.json(
+                        { code: "InsufficientAccountLiquidity", rejectionCode: "INSUFFICIENT_FUNDS" },
                         557 as UnofficialStatusCode,
-                        "INSUFFICIENT_FUNDS",
                       );
                     case "InsufficientLiquidity":
                       if (
@@ -592,20 +602,41 @@ export default function hook({
                       ) {
                         break;
                       }
-                      throw new PandaError(
-                        "InsufficientAccountLiquidity",
+                      setContext("mutex", { locked: mutex.isLocked() });
+                      trackAuthorizationRejected(
+                        account,
+                        payload,
+                        card.mode,
+                        card.credential.source,
+                        "panda-error",
+                        segment,
+                      );
+                      await reject(payload, jsonBody, "InsufficientAccountLiquidity");
+                      return c.json(
+                        { code: "InsufficientAccountLiquidity", rejectionCode: "INSUFFICIENT_FUNDS" },
                         557 as UnofficialStatusCode,
-                        "INSUFFICIENT_FUNDS",
                       );
                     case "Replay":
-                      throw new PandaError("Replay", 558 as UnofficialStatusCode);
+                      setContext("mutex", { locked: mutex.isLocked() });
+                      trackAuthorizationRejected(
+                        account,
+                        payload,
+                        card.mode,
+                        card.credential.source,
+                        "panda-error",
+                        segment,
+                      );
+                      captureException(new Error("Replay"), { level: "error", tags: { unhandled: true } });
+                      return c.json({ code: "Replay", rejectionCode: "UNKNOWN" }, 558 as UnofficialStatusCode);
                   }
                 }
                 captureException(contractError, {
                   contexts: { tx: { call, trace } },
                   fingerprint: revertFingerprint(contractError),
                 });
-                throw new PandaError("tx reverted", 550 as UnofficialStatusCode);
+                setContext("mutex", { locked: mutex.isLocked() });
+                captureException(new Error("tx reverted"), { level: "error", tags: { unhandled: true } });
+                return c.json({ code: "tx reverted", rejectionCode: "UNKNOWN" }, 550 as UnofficialStatusCode);
               }
               if (
                 usdcTransfersToCollectors(trace).reduce(
@@ -620,33 +651,26 @@ export default function hook({
                   fingerprint: ["{{ default }}", "bad collection"],
                   contexts: { tx: { call, trace } },
                 });
-                throw new PandaError("bad collection", 551 as UnofficialStatusCode);
+                release();
+                setContext("mutex", { locked: mutex.isLocked() });
+                trackAuthorizationRejected(account, payload, card.mode, card.credential.source, "panda-error", segment);
+                captureException(new Error("bad collection"), { level: "error", tags: { unhandled: true } });
+                await reject(payload, jsonBody, "bad collection");
+                return c.json({ code: "bad collection", rejectionCode: "UNKNOWN" }, 551 as UnofficialStatusCode);
               }
               return await authorize();
             } catch (error: unknown) {
-              if (error instanceof PandaError) throw error;
               captureException(error, { contexts: { tx: { call } } });
-              throw new PandaError("unexpected error", 569 as UnofficialStatusCode);
+              release();
+              setContext("mutex", { locked: mutex.isLocked() });
+              trackAuthorizationRejected(account, payload, card.mode, card.credential.source, "panda-error", segment);
+              captureException(new Error("unexpected error"), { level: "error", tags: { unhandled: true } });
+              await reject(payload, jsonBody, "unexpected error");
+              return c.json({ code: "unexpected error", rejectionCode: "UNKNOWN" }, 569 as UnofficialStatusCode);
             }
           } catch (error: unknown) {
             release();
             setContext("mutex", { locked: mutex.isLocked() });
-            if (error instanceof PandaError) {
-              error.message !== "tx reverted" &&
-                trackAuthorizationRejected(account, payload, card.mode, card.credential.source, "panda-error", segment);
-              if (error.statusCode !== (557 as UnofficialStatusCode)) {
-                captureException(error, { level: "error", tags: { unhandled: true } });
-              }
-
-              if (error.message !== "Replay" && error.message !== "tx reverted") {
-                await reject(payload, jsonBody, error.message);
-              }
-
-              return c.json(
-                { code: error.message, rejectionCode: error.rejectionCode },
-                error.statusCode as UnofficialStatusCode,
-              );
-            }
             trackAuthorizationRejected(
               account,
               payload,
@@ -1692,17 +1716,6 @@ type TransferLog = {
   position: Hex;
   topics: [Hash, Hash, Hash];
 };
-
-class PandaError extends Error {
-  constructor(
-    message: string,
-    public statusCode: number,
-    public rejectionCode: "INSUFFICIENT_FUNDS" | "NOT_PERMITTED" | "UNKNOWN" = "UNKNOWN",
-  ) {
-    super(message);
-    this.name = "PandaError";
-  }
-}
 
 function getRequestedDeclineReason(transactionPayload: unknown) {
   const payload = v.safeParse(

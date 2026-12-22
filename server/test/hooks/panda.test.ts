@@ -69,6 +69,7 @@ import chain, {
   marketAbi,
   marketUSDCAddress,
   marketWETHAddress,
+  proposalManagerAbi,
   refunderAddress,
   upgradeableModularAccountAbi,
   usdcAddress,
@@ -259,6 +260,136 @@ describe("card operations", () => {
           expect.objectContaining({ level: "error", tags: { unhandled: true } }),
         );
       });
+
+      const call = { functionName: "collectDebit", args: [9_000_000n, expect.any(BigInt), expect.any(String)] };
+      const unhandled = { level: "error", tags: { unhandled: true } };
+      const expired = encodeErrorResult({ abi: issuerCheckerAbi, errorName: "Expired" });
+      const reverted = 'The contract function "collectDebit" reverted.';
+
+      it.each([
+        {
+          code: "InsufficientAccountLiquidity",
+          status: 557,
+          rejectionCode: "INSUFFICIENT_FUNDS",
+          output: encodeErrorResult({ abi: auditorAbi, errorName: "InsufficientAccountLiquidity" }),
+          reports: () => [],
+          stored: true,
+          tracked: [reverted, "panda-error"],
+        },
+        {
+          code: "InsufficientAccountLiquidity",
+          status: 557,
+          rejectionCode: "INSUFFICIENT_FUNDS",
+          output: encodeErrorResult({ abi: proposalManagerAbi, errorName: "InsufficientLiquidity" }),
+          reports: () => [],
+          stored: true,
+          tracked: [reverted, "panda-error"],
+        },
+        {
+          code: "Replay",
+          status: 558,
+          rejectionCode: "UNKNOWN",
+          output: encodeErrorResult({ abi: issuerCheckerAbi, errorName: "Replay" }),
+          reports: () => [[new Error("Replay"), unhandled]],
+          stored: false,
+          tracked: [reverted, "panda-error"],
+        },
+        {
+          code: "tx reverted",
+          status: 550,
+          rejectionCode: "UNKNOWN",
+          output: expired,
+          reports: () => [
+            [
+              expect.objectContaining({ name: "ContractFunctionExecutionError" }),
+              {
+                contexts: { tx: { call, trace: { ...callFrame, output: expired } } },
+                fingerprint: ["{{ default }}", "Expired"],
+              },
+            ],
+            [new Error("tx reverted"), unhandled],
+          ],
+          stored: false,
+          tracked: [reverted],
+        },
+        {
+          code: "bad collection",
+          status: 551,
+          rejectionCode: "UNKNOWN",
+          reports: () => [
+            [
+              new Error("bad collection"),
+              {
+                level: "warning",
+                fingerprint: ["{{ default }}", "bad collection"],
+                contexts: { tx: { call, trace: { ...callFrame, output: undefined } } },
+              },
+            ],
+            [new Error("bad collection"), unhandled],
+          ],
+          stored: true,
+          tracked: ["panda-error"],
+        },
+        {
+          code: "unexpected error",
+          status: 569,
+          rejectionCode: "UNKNOWN",
+          failure: new Error("trace down"),
+          reports: () => [
+            [new Error("trace down"), { contexts: { tx: { call } } }],
+            [new Error("unexpected error"), unhandled],
+          ],
+          stored: true,
+          tracked: ["panda-error"],
+        },
+      ])(
+        "declines $code with $status",
+        async ({ code, status, rejectionCode, output, failure, reports, stored, tracked }) => {
+          const id = crypto.randomUUID();
+          const trace = vi.spyOn(traceClient, "traceCall");
+          if (failure) trace.mockRejectedValueOnce(failure);
+          else trace.mockResolvedValueOnce({ ...callFrame, output });
+
+          const response = await appClient.index.$post({
+            ...authorization,
+            json: {
+              ...authorization.json,
+              body: { ...authorization.json.body, id, spend: { ...authorization.json.body.spend, cardId: "card" } },
+            },
+          });
+
+          expect(response.status).toBe(status);
+          await expect(response.json()).resolves.toStrictEqual({ code, rejectionCode });
+          expect(vi.mocked(captureException).mock.calls).toStrictEqual(reports());
+          expect(segment.track.mock.calls).toStrictEqual(
+            tracked.map((declinedReason) => [
+              {
+                userId: account,
+                event: "AuthorizationRejected",
+                properties: {
+                  cardMode: 0,
+                  source: null,
+                  usdAmount: authorization.json.body.spend.amount / 100,
+                  declinedReason,
+                  merchant: {
+                    name: authorization.json.body.spend.merchantName,
+                    category: authorization.json.body.spend.merchantCategory,
+                    city: authorization.json.body.spend.merchantCity,
+                    country: authorization.json.body.spend.merchantCountry,
+                  },
+                },
+              },
+            ]),
+          );
+          expect(Panda.getMutex(account)?.isLocked()).toBe(false);
+          const transaction = await database.query.transactions.findFirst({ where: eq(transactions.id, id) });
+          expect(transaction ? [transaction.payload] : []).toMatchObject(
+            stored
+              ? [{ type: "panda", bodies: [{ status: "declined", body: { spend: { declinedReason: code } } }] }]
+              : [],
+          );
+        },
+      );
 
       it("fails with card not found", async () => {
         const spans: ReturnType<typeof spanToJSON>[] = [];
