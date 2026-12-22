@@ -143,11 +143,12 @@ onFlowComplete:
 - runFlow: confirmSend.yaml
 - assertVisible: (Processing send|Sent) to .*
 - runFlow: getAccount.yaml
+- evalScript: ${output.direct = !pay || (pay === asset && asset === "USDC" && !destination)}
 - runFlow:
-    when: { true: "${!!pay && amount !== 'max'}" }
+    when: { true: "${!output.direct && amount !== 'max'}" }
     commands: [{ runScript: { file: ../dist/hookProposals.js, env: { account: "${output.account}" } } }]
 - runFlow:
-    when: { true: "${!pay && amount !== 'max'}" }
+    when: { true: "${output.direct && amount !== 'max'}" }
     commands:
       - runScript:
           file: ../dist/hookProposals.js
