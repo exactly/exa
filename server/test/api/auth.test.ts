@@ -814,8 +814,10 @@ describe("authentication", () => {
     expect(await secondResponse.json()).toEqual(expect.objectContaining({ code: "no authentication" }));
   });
 
-  it("consumes challenge before verifier exceptions", async () => {
-    vi.mocked(verifyAuthenticationResponse).mockRejectedValueOnce(new Error("boom"));
+  it("rejects responses from other origins and consumes the challenge", async () => {
+    const { verifyAuthenticationResponse: verify } =
+      await vi.importActual<typeof SimpleWebAuthn>("@simplewebauthn/server");
+    vi.mocked(verifyAuthenticationResponse).mockImplementationOnce(verify);
 
     const firstResponse = await appClient.index.$post(
       {
@@ -823,7 +825,11 @@ describe("authentication", () => {
           method: "webauthn",
           id: "dGVzdC1jcmVkLWlk",
           rawId: "dGVzdC1jcmVkLWlk",
-          response: { clientDataJSON: "dGVzdA", authenticatorData: "dGVzdA", signature: "dGVzdA" },
+          response: {
+            clientDataJSON: clientData("webauthn.get", "https://evil.example"),
+            authenticatorData: "dGVzdA",
+            signature: "dGVzdA",
+          },
           clientExtensionResults: {},
           type: "public-key",
         },
@@ -836,7 +842,11 @@ describe("authentication", () => {
           method: "webauthn",
           id: "dGVzdC1jcmVkLWlk",
           rawId: "dGVzdC1jcmVkLWlk",
-          response: { clientDataJSON: "dGVzdA", authenticatorData: "dGVzdA", signature: "dGVzdA" },
+          response: {
+            clientDataJSON: clientData("webauthn.get", "https://evil.example"),
+            authenticatorData: "dGVzdA",
+            signature: "dGVzdA",
+          },
           clientExtensionResults: {},
           type: "public-key",
         },
@@ -844,8 +854,17 @@ describe("authentication", () => {
       { headers: { cookie: "session_id=test-session", origin: consumer } },
     );
 
-    expect(firstResponse.status).toBe(500);
-    expect(await firstResponse.json()).toEqual(expect.objectContaining({ code: "ouch" }));
+    expect(firstResponse.status).toBe(400);
+    await expect(firstResponse.json()).resolves.toStrictEqual({
+      code: "bad authentication",
+      legacy: "bad authentication",
+    });
+    expect(captureException).toHaveBeenCalledExactlyOnceWith(
+      new Error(
+        `Unexpected authentication response origin "https://evil.example", expected one of: ${[...origins, ...androidOrigins].join(", ")}`,
+      ),
+      { level: "warning" },
+    );
     expect(secondResponse.status).toBe(400);
     expect(await secondResponse.json()).toEqual(expect.objectContaining({ code: "no authentication" }));
   });
@@ -1405,6 +1424,33 @@ describe("authentication", () => {
     expect(await secondResponse.json()).toEqual(expect.objectContaining({ code: "no authentication" }));
   });
 
+  it("reports siwe signature check failures on an existing credential", async () => {
+    const error = new Error("rpc down");
+    vi.spyOn(publicClient.default, "verifySiweMessage").mockRejectedValueOnce(error);
+    const id = own(parse(Address, slice(keccak256(toBytes("auth:siwe-check-failure")), 12)));
+    const publicKey = new Uint8Array(hexToBytes(id));
+    const factory = parse(Address, exaAccountFactoryAddress);
+    await database.insert(credentials).values([
+      {
+        id,
+        publicKey,
+        factory,
+        account: deriveAddress(factory, { ...decodePublicKey(publicKey), salt: zeroAddress }),
+      },
+    ]);
+
+    const response = await appClient.index.$post(
+      { json: { method: "siwe", id, signature: "0xdeadbeef" } },
+      { headers: { cookie: "session_id=test-session", origin: consumer } },
+    );
+
+    expect(response.status).toBe(500);
+    await expect(response.json()).resolves.toStrictEqual({ code: "ouch", legacy: "ouch" });
+    expect(captureException).toHaveBeenCalledExactlyOnceWith(error, { level: "error", tags: { unhandled: true } });
+    expect(response.headers.get("set-cookie")).toBeNull();
+    expect(identify).not.toHaveBeenCalled();
+  });
+
   it("rejects a bad siwe signature on an existing credential", async () => {
     vi.spyOn(publicClient.default, "verifySiweMessage").mockResolvedValue(false);
     const id = own(parse(Address, slice(keccak256(toBytes("auth:siwe-bad-signature")), 12)));
@@ -1885,14 +1931,26 @@ describe("registration", () => {
     expect(captureException).not.toHaveBeenCalled();
   });
 
-  it("consumes challenge before verifier exceptions", async () => {
-    vi.mocked(verifyRegistrationResponse).mockRejectedValueOnce(new Error("boom"));
+  it("rejects responses from other origins and consumes the challenge", async () => {
+    const { verifyRegistrationResponse: verify } =
+      await vi.importActual<typeof SimpleWebAuthn>("@simplewebauthn/server");
+    vi.mocked(verifyRegistrationResponse).mockImplementationOnce(verify);
+    const response = { clientDataJSON: clientData("webauthn.create", "https://evil.example") };
 
-    const firstResponse = await postRegistrationWebauthn();
-    const secondResponse = await postRegistrationWebauthn();
+    const firstResponse = await postRegistrationWebauthn({ response });
+    const secondResponse = await postRegistrationWebauthn({ response });
 
-    expect(firstResponse.status).toBe(500);
-    expect(await firstResponse.json()).toEqual(expect.objectContaining({ code: "ouch" }));
+    expect(firstResponse.status).toBe(400);
+    await expect(firstResponse.json()).resolves.toStrictEqual({
+      code: "bad registration",
+      legacy: "bad registration",
+    });
+    expect(captureException).toHaveBeenCalledExactlyOnceWith(
+      new Error(
+        `Unexpected registration response origin "https://evil.example", expected one of: ${[...origins, ...androidOrigins].join(", ")}`,
+      ),
+      { level: "warning" },
+    );
     expect(secondResponse.status).toBe(400);
     expect(await secondResponse.json()).toEqual(expect.objectContaining({ code: "no registration" }));
   });
@@ -2029,6 +2087,22 @@ describe("registration", () => {
     expect(await firstResponse.json()).toEqual(expect.objectContaining({ code: "ouch" }));
     expect(secondResponse.status).toBe(400);
     expect(await secondResponse.json()).toEqual(expect.objectContaining({ code: "no registration" }));
+  });
+
+  it("reports siwe signature check failures on registration", async () => {
+    const error = new Error("rpc down");
+    vi.spyOn(publicClient.default, "verifySiweMessage").mockRejectedValueOnce(error);
+    const id = own(parse(Address, slice(keccak256(toBytes("auth:siwe-registration-check-failure")), 12)));
+
+    const response = await registrationAppClient.index.$post(
+      { json: { method: "siwe", id, signature: "0xdeadbeef" } },
+      { headers: { cookie: "session_id=test-session", origin: consumer } },
+    );
+
+    expect(response.status).toBe(500);
+    await expect(response.json()).resolves.toStrictEqual({ code: "ouch", legacy: "ouch" });
+    expect(captureException).toHaveBeenCalledExactlyOnceWith(error, { level: "error", tags: { unhandled: true } });
+    await expect(database.query.credentials.findFirst({ where: eq(credentials.id, id) })).resolves.toBeUndefined();
   });
 
   it("creates a credential using siwe", async () => {
@@ -2688,6 +2762,10 @@ function registrationWebauthnAssertion(
     type: "public-key",
   };
   return { ...base, ...override, response: { ...base.response, ...override.response } };
+}
+
+function clientData(type: string, origin: string) {
+  return Buffer.from(JSON.stringify({ type, challenge: "test-challenge", origin })).toString("base64url");
 }
 
 function postRegistrationWebauthn(override: RegistrationWebauthnAssertionOverride = {}) {

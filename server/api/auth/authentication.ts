@@ -3,6 +3,7 @@ import {
   generateAuthenticationOptions,
   verifyAuthenticationResponse,
   type AuthenticatorTransportFuture,
+  type VerifiedAuthenticationResponse,
 } from "@simplewebauthn/server";
 import { and, DrizzleQueryError, eq, inArray, or } from "drizzle-orm";
 import { Hono } from "hono";
@@ -566,18 +567,25 @@ Submit the signed SIWE message to prove ownership of an Ethereum address. The se
               break;
             }
             default: {
-              const { verified, authenticationInfo } = await verifyAuthenticationResponse({
-                response: assertion,
-                expectedRPID: accepted,
-                expectedOrigin: [...origins, ...androidOrigins],
-                expectedChallenge: challenge,
-                credential: {
-                  id: assertion.id,
-                  publicKey: credential.publicKey,
-                  transports: (credential.transports as AuthenticatorTransportFuture[] | undefined) ?? undefined,
-                  counter: 0,
-                },
-              });
+              let verification: VerifiedAuthenticationResponse;
+              try {
+                verification = await verifyAuthenticationResponse({
+                  response: assertion,
+                  expectedRPID: accepted,
+                  expectedOrigin: [...origins, ...androidOrigins],
+                  expectedChallenge: challenge,
+                  credential: {
+                    id: assertion.id,
+                    publicKey: credential.publicKey,
+                    transports: (credential.transports as AuthenticatorTransportFuture[] | undefined) ?? undefined,
+                    counter: 0,
+                  },
+                });
+              } catch (error) {
+                captureException(error, { level: "warning" });
+                return c.json({ code: "bad authentication", legacy: "bad authentication" }, 400);
+              }
+              const { verified, authenticationInfo } = verification;
               if (!verified || authenticationInfo.credentialID !== assertion.id) {
                 return c.json({ code: "bad authentication", legacy: "bad authentication" }, 400);
               }
