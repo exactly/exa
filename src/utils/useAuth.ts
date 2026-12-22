@@ -9,13 +9,15 @@ import { getEnrolledLevelAsync, SecurityLevel } from "expo-local-authentication"
 import { toast } from "@tamagui/toast";
 
 import { useIsMutating, useMutation } from "@tanstack/react-query";
-import { getConnection, switchChain } from "@wagmi/core";
+import { disconnect, getConnection, switchChain } from "@wagmi/core";
+import { UserRejectedRequestError } from "viem";
 import { base } from "viem/chains";
 import { useConnect } from "wagmi";
 
 import chain from "@exactly/common/generated/chain";
 import tenants from "@exactly/common/tenants";
 
+import { isContractOwner } from "./accountClient";
 import alchemyConnector from "./alchemyConnector";
 import errorToast from "./errorToast";
 import queryClient, { type AuthMethod } from "./queryClient";
@@ -24,6 +26,7 @@ import { track } from "./segment";
 import { APIError, createCredential, getCredential, isUnlinked, origin } from "./server";
 import { cover } from "./update";
 import ownerConfig, { getConnector as getOwnerConnector, reconnected } from "./wagmi/owner";
+import { connectWallet } from "./wallet";
 
 import type { Credential } from "@exactly/common/validation";
 import type { TFunction } from "i18next";
@@ -41,15 +44,28 @@ export default function useAuth(onSuccess?: (credential: Credential) => unknown)
   const { mutateAsync: connectOwner } = useConnect({ config: ownerConfig });
   const { mutate, ...mutation } = useMutation({
     mutationKey: ["auth"],
-    mutationFn: async ({ method, register, hints }: { hints?: string[]; method: AuthMethod; register?: boolean }) => {
+    mutationFn: async ({
+      method,
+      register,
+      hints,
+      wallet,
+    }: {
+      hints?: string[];
+      method: AuthMethod;
+      register?: boolean;
+      wallet?: boolean;
+    }) => {
       queryClient.setQueryData(["method"], isPasskeyEnabled ? method : "siwe");
       if (method === "siwe") {
         await reconnected();
         const connection = getConnection(ownerConfig);
-        if (connection.isDisconnected || !connection.address) {
+        if (wallet && connection.connector?.id !== "walletConnect") {
+          if (!(await connectWallet())) throw new UserRejectedRequestError(new Error("wallet connection cancelled"));
+        } else if (connection.isDisconnected || !connection.address) {
           await connectOwner({ connector: await getOwnerConnector() });
         }
-        if (getConnection(ownerConfig).chainId !== chain.id) {
+        const { chainId, connector } = getConnection(ownerConfig);
+        if (chainId !== chain.id && (connector?.id !== "walletConnect" || (await isContractOwner(chain.id)))) {
           await switchChain(ownerConfig, { chainId: chain.id }).catch((error: unknown) => {
             if (!classifyError(error).walletRejected) reportError(error, { level: "warning" });
           });
@@ -65,8 +81,11 @@ export default function useAuth(onSuccess?: (credential: Credential) => unknown)
       cancelSettingsRef.current?.();
     },
     onSuccess,
-    onError: (error: unknown, { method, register }) =>
-      handleError(
+    onError: (error: unknown, { method, register, wallet }) => {
+      const { connector } = getConnection(ownerConfig);
+      if (wallet && connector?.id === "walletConnect" && classifyError(error).walletRejected)
+        disconnect(ownerConfig, { connector }).catch(reportError);
+      return handleError(
         error,
         (value) => {
           setIssue(value);
@@ -82,7 +101,8 @@ export default function useAuth(onSuccess?: (credential: Credential) => unknown)
         },
         t,
         method === "siwe" || !register,
-      ),
+      );
+    },
   });
   function signIn(variables: Parameters<typeof mutate>[0]) {
     if (queryClient.isMutating({ mutationKey: ["auth"] }) > 0) return;

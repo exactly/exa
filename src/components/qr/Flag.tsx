@@ -6,7 +6,7 @@ import { View } from "tamagui";
 import { onlineManager } from "@tanstack/react-query";
 
 import reportError from "../../utils/reportError";
-import { subscribe } from "../shared/OfflineBanner";
+import { subscribe } from "../../utils/useOutage";
 import Skeleton from "../shared/Skeleton";
 import Text from "../shared/Text";
 

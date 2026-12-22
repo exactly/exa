@@ -297,7 +297,7 @@ export function Header(properties: GetProps<typeof View>) {
 
 export function Scroll({ children }: { children: React.ReactNode }) {
   return (
-    <ScrollView alwaysBounceVertical={false}>
+    <ScrollView alwaysBounceVertical={false} keyboardShouldPersistTaps="handled">
       {children}
       <Inset />
     </ScrollView>
