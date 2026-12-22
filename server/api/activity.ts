@@ -122,7 +122,6 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
               schema: resolver(
                 object({
                   code: picklist(["bad request", "invalid maturity"]),
-                  message: optional(array(string())),
                 }),
               ),
             },

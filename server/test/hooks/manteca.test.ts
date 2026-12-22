@@ -4205,7 +4205,7 @@ describe("manteca hook", () => {
       });
 
       expect(response.status).toBe(200);
-      await expect(response.json()).resolves.toMatchObject({ code: "bad manteca" });
+      await expect(response.json()).resolves.toStrictEqual({ code: "bad manteca" });
       expect(metadata).toHaveBeenCalledWith({ ignoreRequestBody: true });
       expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("bad manteca"), {
         fingerprint: ["{{ default }}", "bad manteca"],
@@ -4397,7 +4397,7 @@ describe("manteca hook", () => {
       });
 
       expect(response.status).toBe(200);
-      await expect(response.json()).resolves.toMatchObject({ code: "bad manteca" });
+      await expect(response.json()).resolves.toStrictEqual({ code: "bad manteca" });
       expect(captureEvent).not.toHaveBeenCalled();
       expect(manteca.withdrawBalance).not.toHaveBeenCalled();
     });
@@ -4548,7 +4548,7 @@ describe("manteca hook", () => {
       });
 
       expect(response.status).toBe(200);
-      await expect(response.json()).resolves.toMatchObject({ code: "bad manteca" });
+      await expect(response.json()).resolves.toStrictEqual({ code: "bad manteca" });
       expect(captureEvent).not.toHaveBeenCalled();
       expect(manteca.withdrawBalance).not.toHaveBeenCalled();
     });
@@ -5498,7 +5498,7 @@ describe("manteca hook", () => {
 
       await expect(
         deliver({ event: "USER_CRIPTO_STATUS_UPDATE", data: profile({ [key]: undefined }) }),
-      ).resolves.toMatchObject({ code: "bad manteca" });
+      ).resolves.toStrictEqual({ code: "bad manteca" });
 
       expect(captureRejection).toHaveBeenCalledExactlyOnceWith(
         new Error("bad manteca"),

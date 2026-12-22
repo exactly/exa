@@ -2359,11 +2359,19 @@ describe("authenticated", () => {
 
         expect(getCompanyApplication).not.toHaveBeenCalled();
         expect(getInquiry).not.toHaveBeenCalled();
+        expect(captureException).toHaveBeenCalledTimes(2);
+        expect(captureException).toHaveBeenCalledWith(new Error("bad request"), {
+          fingerprint: ["{{ default }}", "bad request"],
+          contexts: {
+            validation: expect.objectContaining({
+              success: false,
+              flatten: { nested: { scope: ["business disabled"] } },
+            }) as unknown,
+          },
+        });
         await expect(
           Promise.all(responses.map(async (response) => [response.status, await response.json()])),
-        ).resolves.toStrictEqual(
-          Array.from({ length: 2 }, () => [400, { code: "bad request", message: ["scope business disabled"] }]),
-        );
+        ).resolves.toStrictEqual(Array.from({ length: 2 }, () => [400, { code: "bad request" }]));
       },
     );
 
@@ -3870,14 +3878,14 @@ describe("authenticated", () => {
             chainId: mainnet.id,
             edit: (message: string) => message,
             status: 400,
-            body: { code: "bad chain", message: `unsupported chain ${mainnet.id}` },
+            body: { code: "bad chain" },
           },
           {
             name: "no chain",
             chainId: chain.id,
             edit: (message: string) => message.replace(/^Chain ID: \d+\n/m, ""),
             status: 400,
-            body: { code: "bad chain", message: "unsupported chain none" },
+            body: { code: "bad chain" },
           },
         ])("answers $status to signatures for $name", async ({ chainId, edit, status, body }) => {
           await database.update(credentials).set({ source: null }).where(eq(credentials.id, account));
@@ -4036,15 +4044,11 @@ describe("authenticated", () => {
           );
 
           expect(response.status).toBe(403);
-          await expect(response.json()).resolves.toStrictEqual({ code: "no permission", message: "invalid domain" });
+          await expect(response.json()).resolves.toStrictEqual({ code: "no permission" });
           expect(submitApplication).not.toHaveBeenCalled();
         });
 
         it("returns 403 when siwe statement does not match expected statement", async () => {
-          const credential = await database.query.credentials.findFirst({
-            where: eq(credentials.id, account),
-          });
-          const expected = `I apply for KYC approval on behalf of address ${getAddress(credential?.account ?? "")} with payload hash ${sha256(Buffer.from(canonicalize(applicationPayload) ?? "", "utf8"))}`;
           const statement = "I apply for KYC approval with a tampered payload";
           const message = createSiweMessage({
             statement,
@@ -4067,10 +4071,7 @@ describe("authenticated", () => {
           );
 
           expect(response.status).toBe(403);
-          await expect(response.json()).resolves.toStrictEqual({
-            code: "no permission",
-            message: `invalid statement, expected: [${expected}] but got [${statement}]`,
-          });
+          await expect(response.json()).resolves.toStrictEqual({ code: "no permission" });
           expect(submitApplication).not.toHaveBeenCalled();
         });
 
@@ -4294,10 +4295,7 @@ S2kN/NOykbyVL4lgtUzf0IfkwpCHWOrrpQA4yKk3kQRAenP7rOZThdiNNzz4U2BE
             );
 
             expect(response.status).toBe(400);
-            await expect(response.json()).resolves.toStrictEqual({
-              code: "invalid encryption",
-              message: "bad encryption",
-            });
+            await expect(response.json()).resolves.toStrictEqual({ code: "invalid encryption" });
             expect(captureException).not.toHaveBeenCalled();
           });
 
@@ -4330,10 +4328,7 @@ S2kN/NOykbyVL4lgtUzf0IfkwpCHWOrrpQA4yKk3kQRAenP7rOZThdiNNzz4U2BE
             );
 
             expect(response.status).toBe(401);
-            await expect(response.json()).resolves.toStrictEqual({
-              code: "invalid payload",
-              message: "invalid data",
-            });
+            await expect(response.json()).resolves.toStrictEqual({ code: "invalid payload" });
             expect(captureException).not.toHaveBeenCalled();
           });
 
@@ -4482,9 +4477,22 @@ S2kN/NOykbyVL4lgtUzf0IfkwpCHWOrrpQA4yKk3kQRAenP7rOZThdiNNzz4U2BE
           );
 
           expect(response.status).toBe(400);
-          await expect(response.json()).resolves.toStrictEqual({
-            code: "bad request",
-            message: expect.any(Array), // eslint-disable-line @typescript-eslint/no-unsafe-assignment
+          await expect(response.json()).resolves.toStrictEqual({ code: "bad request" });
+          expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("bad request"), {
+            fingerprint: ["{{ default }}", "bad request"],
+            contexts: {
+              validation: expect.objectContaining({
+                success: false,
+                flatten: {
+                  nested: {
+                    "address.city": ['Invalid key: Expected "city" but received undefined'],
+                    "address.countryCode": ['Invalid key: Expected "countryCode" but received undefined'],
+                    "address.postalCode": ['Invalid key: Expected "postalCode" but received undefined'],
+                    "address.region": ['Invalid key: Expected "region" but received undefined'],
+                  },
+                },
+              }) as unknown,
+            },
           });
         });
 
@@ -4500,10 +4508,7 @@ S2kN/NOykbyVL4lgtUzf0IfkwpCHWOrrpQA4yKk3kQRAenP7rOZThdiNNzz4U2BE
           );
 
           expect(response.status).toBe(400);
-          await expect(response.json()).resolves.toStrictEqual({
-            code: "bad request",
-            message: ["application is no longer editable"],
-          });
+          await expect(response.json()).resolves.toStrictEqual({ code: "bad request" });
           expect(captureException).not.toHaveBeenCalled();
         });
 

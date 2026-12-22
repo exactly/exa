@@ -193,7 +193,6 @@ export default function route({
                 schema: resolver(
                   object({
                     code: picklist(["bad credential"]),
-                    message: optional(array(string())),
                   }),
                 ),
               },
@@ -299,7 +298,6 @@ export default function route({
                       "no registration",
                       "backup eligibility required",
                     ]),
-                    message: optional(array(string())),
                     aaguid: optional(string()),
                   }),
                 ),

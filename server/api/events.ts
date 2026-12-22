@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import { describeRoute, resolver } from "hono-openapi";
-import { array, literal, maxLength, nonEmpty, object, optional, parse, pipe, string } from "valibot";
+import { literal, maxLength, nonEmpty, object, optional, parse, pipe, string } from "valibot";
 
 import { Address } from "@exactly/common/validation";
 
@@ -51,7 +51,7 @@ Get everything again after every \`ready\`, since changes made while disconnecte
           description: "Bad request",
           content: {
             "application/json": {
-              schema: resolver(object({ code: literal("bad request"), message: array(string()) })),
+              schema: resolver(object({ code: literal("bad request") })),
             },
           },
         },

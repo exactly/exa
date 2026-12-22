@@ -408,7 +408,7 @@ describe("ramp api", () => {
       );
 
       expect(response.status).toBe(400);
-      await expect(response.json()).resolves.toMatchObject({ code: "bad request" });
+      await expect(response.json()).resolves.toStrictEqual({ code: "bad request" });
       expect(mantecaSpy).not.toHaveBeenCalled();
       expect(bridgeSpy).not.toHaveBeenCalled();
     });
@@ -472,9 +472,15 @@ describe("ramp api", () => {
       );
 
       expect(response.status).toBe(400);
-      await expect(response.json()).resolves.toStrictEqual({
-        code: "bad request",
-        message: ['redirectURL Invalid URL: Received "/callback"'],
+      await expect(response.json()).resolves.toStrictEqual({ code: "bad request" });
+      expect(captureNodeException).toHaveBeenCalledExactlyOnceWith(new Error("bad request"), {
+        fingerprint: ["{{ default }}", "bad request"],
+        contexts: {
+          validation: expect.objectContaining({
+            success: false,
+            flatten: { nested: { redirectURL: ['Invalid URL: Received "/callback"'] } },
+          }) as unknown,
+        },
       });
       expect(mantecaSpy).not.toHaveBeenCalled();
       expect(bridgeSpy).not.toHaveBeenCalled();
@@ -713,35 +719,39 @@ describe("ramp api", () => {
         const response = await app.request("/quote?provider=manteca&direction=pay");
 
         expect(response.status).toBe(400);
-        await expect(response.json()).resolves.toStrictEqual({
-          code: "bad request",
-          message: [
-            'currency Invalid key: Expected "currency" but received undefined',
-            'direction Invalid type: Expected ("onramp" | "on") but received "pay"',
-          ],
-        });
+        await expect(response.json()).resolves.toStrictEqual({ code: "bad request" });
         expect(getQuote).not.toHaveBeenCalled();
         expect(captureNodeException).toHaveBeenCalledExactlyOnceWith(new Error("bad request"), {
           fingerprint: ["{{ default }}", "bad request"],
-          contexts: { validation: expect.objectContaining({ success: false }) as unknown },
+          contexts: {
+            validation: expect.objectContaining({
+              success: false,
+              flatten: {
+                nested: {
+                  currency: ['Invalid key: Expected "currency" but received undefined'],
+                  direction: ['Invalid type: Expected ("onramp" | "on") but received "pay"'],
+                },
+              },
+            }) as unknown,
+          },
         });
         expect(captureException).not.toHaveBeenCalled();
       });
 
       it.each([
-        ["?currency=BRL", ['currency Invalid key: Expected never but received "currency"']],
-        ["?direction=pay", ['direction Invalid key: Expected never but received "direction"']],
-      ])("rejects parameters without provider (%s)", async (query, message) => {
+        ["?currency=BRL", { currency: ['Invalid key: Expected never but received "currency"'] }],
+        ["?direction=pay", { direction: ['Invalid key: Expected never but received "direction"'] }],
+      ])("rejects parameters without provider (%s)", async (query, nested) => {
         const getQuote = vi.spyOn(manteca, "getQuote");
 
         const response = await app.request(`/quote${query}`);
 
         expect(response.status).toBe(400);
-        await expect(response.json()).resolves.toStrictEqual({ code: "bad request", message });
+        await expect(response.json()).resolves.toStrictEqual({ code: "bad request" });
         expect(getQuote).not.toHaveBeenCalled();
         expect(captureNodeException).toHaveBeenCalledExactlyOnceWith(new Error("bad request"), {
           fingerprint: ["{{ default }}", "bad request"],
-          contexts: { validation: expect.objectContaining({ success: false }) as unknown },
+          contexts: { validation: expect.objectContaining({ success: false, flatten: { nested } }) as unknown },
         });
         expect(captureException).not.toHaveBeenCalled();
       });
@@ -1697,9 +1707,15 @@ describe("ramp api", () => {
             );
 
             expect(response.status).toBe(400);
-            await expect(response.json()).resolves.toStrictEqual({
-              code: "bad request",
-              message: [expect.stringMatching(/^externalAccountId Invalid format/)],
+            await expect(response.json()).resolves.toStrictEqual({ code: "bad request" });
+            expect(captureNodeException).toHaveBeenCalledExactlyOnceWith(new Error("bad request"), {
+              fingerprint: ["{{ default }}", "bad request"],
+              contexts: {
+                validation: expect.objectContaining({
+                  success: false,
+                  flatten: { nested: { externalAccountId: [expect.stringMatching(/^Invalid format/)] } },
+                }) as unknown,
+              },
             });
             expect(getCustomerSpy).not.toHaveBeenCalled();
           },
@@ -2892,7 +2908,7 @@ describe("ramp api", () => {
         });
 
         expect(response.status).toBe(400);
-        await expect(response.json()).resolves.toMatchObject({ code: "bad onboarding" });
+        await expect(response.json()).resolves.toStrictEqual({ code: "bad onboarding" });
       });
 
       it("returns 400 when country is denylisted", async () => {
@@ -5878,7 +5894,7 @@ describe("ramp api", () => {
       );
 
       expect(response.status).toBe(400);
-      await expect(response.json()).resolves.toMatchObject({ code: "bad request" });
+      await expect(response.json()).resolves.toStrictEqual({ code: "bad request" });
       expect(getDestination).not.toHaveBeenCalled();
       expect(captureNodeException).toHaveBeenCalledExactlyOnceWith(new Error("bad request"), {
         fingerprint: ["{{ default }}", "bad request"],
@@ -8549,7 +8565,7 @@ describe("ramp api", () => {
         );
 
         expect(response.status).toBe(400);
-        await expect(response.json()).resolves.toMatchObject({ code: "bad pay" });
+        await expect(response.json()).resolves.toStrictEqual({ code: "bad pay" });
         expect(getAccount).not.toHaveBeenCalled();
         expect(lockPayment).not.toHaveBeenCalled();
       });
@@ -8564,7 +8580,7 @@ describe("ramp api", () => {
         );
 
         expect(response.status).toBe(400);
-        await expect(response.json()).resolves.toMatchObject({ code: "bad pay" });
+        await expect(response.json()).resolves.toStrictEqual({ code: "bad pay" });
         expect(getAccount).not.toHaveBeenCalled();
         expect(lockPayment).not.toHaveBeenCalled();
       });
@@ -9544,7 +9560,7 @@ describe("ramp api", () => {
         );
 
         expect(response.status).toBe(400);
-        await expect(response.json()).resolves.toMatchObject({ code: "bad pay" });
+        await expect(response.json()).resolves.toStrictEqual({ code: "bad pay" });
         expect(getPaymentLock).not.toHaveBeenCalled();
         expect(executePayment).not.toHaveBeenCalled();
       });
@@ -9839,14 +9855,16 @@ describe("ramp api", () => {
       );
 
       expect(response.status).toBe(400);
-      await expect(response.json()).resolves.toStrictEqual({
-        code: "bad request",
-        message: expect.arrayContaining(["accountNumber IBAN"]) as unknown,
-      });
+      await expect(response.json()).resolves.toStrictEqual({ code: "bad request" });
       expect(createSpy).not.toHaveBeenCalled();
       expect(captureNodeException).toHaveBeenCalledExactlyOnceWith(new Error("bad request"), {
         fingerprint: ["{{ default }}", "bad request"],
-        contexts: { validation: expect.objectContaining({ success: false }) as unknown },
+        contexts: {
+          validation: expect.objectContaining({
+            success: false,
+            flatten: { nested: { accountNumber: ["IBAN", "IBAN checksum"] } },
+          }) as unknown,
+        },
       });
     });
 
@@ -9869,14 +9887,16 @@ describe("ramp api", () => {
       );
 
       expect(response.status).toBe(400);
-      await expect(response.json()).resolves.toStrictEqual({
-        code: "bad request",
-        message: expect.arrayContaining(["accountNumber IBAN"]) as unknown,
-      });
+      await expect(response.json()).resolves.toStrictEqual({ code: "bad request" });
       expect(createSpy).not.toHaveBeenCalled();
       expect(captureNodeException).toHaveBeenCalledExactlyOnceWith(new Error("bad request"), {
         fingerprint: ["{{ default }}", "bad request"],
-        contexts: { validation: expect.objectContaining({ success: false }) as unknown },
+        contexts: {
+          validation: expect.objectContaining({
+            success: false,
+            flatten: { nested: { accountNumber: ["IBAN"] } },
+          }) as unknown,
+        },
       });
     });
 
@@ -9899,14 +9919,16 @@ describe("ramp api", () => {
       );
 
       expect(response.status).toBe(400);
-      await expect(response.json()).resolves.toStrictEqual({
-        code: "bad request",
-        message: expect.arrayContaining(["accountNumber IBAN checksum"]) as unknown,
-      });
+      await expect(response.json()).resolves.toStrictEqual({ code: "bad request" });
       expect(createSpy).not.toHaveBeenCalled();
       expect(captureNodeException).toHaveBeenCalledExactlyOnceWith(new Error("bad request"), {
         fingerprint: ["{{ default }}", "bad request"],
-        contexts: { validation: expect.objectContaining({ success: false }) as unknown },
+        contexts: {
+          validation: expect.objectContaining({
+            success: false,
+            flatten: { nested: { accountNumber: ["IBAN checksum"] } },
+          }) as unknown,
+        },
       });
     });
 
@@ -10094,9 +10116,15 @@ describe("ramp api", () => {
       );
 
       expect(response.status).toBe(400);
-      await expect(response.json()).resolves.toStrictEqual({
-        code: "bad request",
-        message: [expect.stringMatching(/^id Invalid format/)],
+      await expect(response.json()).resolves.toStrictEqual({ code: "bad request" });
+      expect(captureNodeException).toHaveBeenCalledExactlyOnceWith(new Error("bad request"), {
+        fingerprint: ["{{ default }}", "bad request"],
+        contexts: {
+          validation: expect.objectContaining({
+            success: false,
+            flatten: { nested: { id: [expect.stringMatching(/^Invalid format/)] } },
+          }) as unknown,
+        },
       });
       expect(getCustomerSpy).not.toHaveBeenCalled();
     });
@@ -10230,9 +10258,15 @@ describe("ramp api", () => {
       );
 
       expect(response.status).toBe(400);
-      await expect(response.json()).resolves.toStrictEqual({
-        code: "bad request",
-        message: [expect.stringMatching(/^id Invalid format/)],
+      await expect(response.json()).resolves.toStrictEqual({ code: "bad request" });
+      expect(captureNodeException).toHaveBeenCalledExactlyOnceWith(new Error("bad request"), {
+        fingerprint: ["{{ default }}", "bad request"],
+        contexts: {
+          validation: expect.objectContaining({
+            success: false,
+            flatten: { nested: { id: [expect.stringMatching(/^Invalid format/)] } },
+          }) as unknown,
+        },
       });
       expect(getCustomerSpy).not.toHaveBeenCalled();
     });

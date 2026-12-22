@@ -200,7 +200,7 @@ describe("bridge hook", () => {
     });
 
     expect(response.status).toBe(200);
-    await expect(response.json()).resolves.toMatchObject({ code: "bad bridge" });
+    await expect(response.json()).resolves.toStrictEqual({ code: "bad bridge" });
   });
 
   it("returns 200 without side effects for non-payment virtual account types", async () => {

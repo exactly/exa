@@ -6,7 +6,6 @@ import ipaddr from "ipaddr.js";
 import { randomBytes } from "node:crypto";
 import { resolve4, resolve6 } from "node:dns/promises";
 import {
-  array,
   literal,
   metadata,
   nullish,
@@ -115,7 +114,6 @@ export default function route({
                 schema: resolver(
                   object({
                     code: pipe(literal("invalid name"), metadata({ examples: ["invalid name"] })),
-                    message: optional(array(string())),
                   }),
                 ),
               },
@@ -208,7 +206,6 @@ export default function route({
                 schema: resolver(
                   object({
                     code: pipe(string(), metadata({ examples: ["invalid name", "bad request", "invalid url"] })),
-                    message: optional(array(string())),
                   }),
                 ),
               },
@@ -317,7 +314,6 @@ export default function route({
                 schema: resolver(
                   object({
                     code: pipe(string(), metadata({ examples: ["invalid name", "bad request", "invalid url"] })),
-                    message: optional(array(string())),
                   }),
                 ),
               },
@@ -429,7 +425,6 @@ export default function route({
                 schema: resolver(
                   object({
                     code: pipe(literal("invalid name"), metadata({ examples: ["invalid name"] })),
-                    message: optional(array(string())),
                   }),
                 ),
               },

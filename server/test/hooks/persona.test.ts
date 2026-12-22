@@ -657,47 +657,36 @@ describe("with reference", () => {
             },
           };
         },
-        "included Invalid length: Expected >=1 but received 0",
+        "Invalid length: Expected >=1 but received 0",
       ],
       [
         "no value for annual-salary or annual-salary-ranges-us-150000",
         () => withFields({ annualSalary: { value: null }, annualSalaryRangesUs150000: undefined }),
-        "data/attributes/fields Either annualSalary or annualSalaryRangesUs150000 must have a value",
+        "Either annualSalary or annualSalaryRangesUs150000 must have a value",
       ],
       [
         "no value for monthly-purchases-range or expected-monthly-volume",
         () => withFields({ monthlyPurchasesRange: undefined, expectedMonthlyVolume: { value: null } }),
-        "data/attributes/fields Either monthlyPurchasesRange or expectedMonthlyVolume must have a value",
+        "Either monthlyPurchasesRange or expectedMonthlyVolume must have a value",
       ],
     ])("returns 200 if %s", async (_case, body, message) => {
       const response = await appClient.index.$post({ ...personaPayload, json: body() });
 
-      expect(captureException).toHaveBeenCalledExactlyOnceWith(
-        expect.objectContaining({ message: "bad persona" }),
-        expect.anything(),
-      );
-      expect(response.status).toBe(200);
-      await expect(response.json()).resolves.toStrictEqual({
-        code: "bad persona",
-        message: [
-          "data/attributes/payload Invalid type: Expected Object but received Object",
-          message,
-          'data/attributes/fields/currentGovernmentId1 Invalid key: Expected "currentGovernmentId1" but received undefined',
-          'data/attributes/fields/selectedIdClass1 Invalid key: Expected "selectedIdClass1" but received undefined',
-          'data/relationships/inquiryTemplate/data/id Invalid type: Expected ("itmpl_TjaqJdQYkht17v645zNFUfkaWNan" | "itmpl_AWN3X1RgpHX9XdMybSZJcZuHopa9uh") but received "itmpl_1igCJVqgf3xuzqKYD87HrSaDavU2"',
-          'data/type Invalid type: Expected "case" but received "inquiry"',
-          'data/attributes/status Invalid type: Expected ("Approved" | "Declined" | "Open" | "Pending") but received "approved"',
-          'data/relationships/caseTemplate Invalid key: Expected "caseTemplate" but received undefined',
-          'data/relationships/inquiries Invalid key: Expected "inquiries" but received undefined',
-          'data/attributes/fields/authUserEmail Invalid key: Expected "authUserEmail" but received undefined',
-          'data/attributes/fields/authUserLastName Invalid key: Expected "authUserLastName" but received undefined',
-          'data/attributes/fields/authUserName Invalid key: Expected "authUserName" but received undefined',
-          'data/relationships/inquiryTemplate/data/id Invalid type: Expected "itmpl_AWN3X1Rf5Qg7tHSAsT6toxZbCGenVo" but received "itmpl_1igCJVqgf3xuzqKYD87HrSaDavU2"',
-          'data/attributes/status Invalid type: Expected ("completed" | "declined" | "expired" | "failed" | "needs_review") but received "approved"',
-          'data/relationships/inquiryTemplate/data/id Invalid type: Expected ("itmpl_AWN3X1RWCb3p8frTdiMmi8Y3mxRjNE" | "itmpl_gjYZshv7bc1DK8DNL8YYTQ1muejo" | "itmpl_AWN3X1RFC36VkwnvPJzMF26DUMwmjV") but received "itmpl_1igCJVqgf3xuzqKYD87HrSaDavU2"',
-          'data/relationships/inquiryTemplate/data/id Invalid type: Expected ("itmpl_FTHNSXqJjoMvUTBc85QECGHogrZx" | "itmpl_HSA4M3SwiH2wiWVpvFn4ny1kPws2" | "itmpl_8uim4FvD5P3kFpKHX37CW817") but received "itmpl_1igCJVqgf3xuzqKYD87HrSaDavU2"',
-        ],
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("bad persona"), {
+        fingerprint: ["{{ default }}", "bad persona"],
+        contexts: {
+          validation: expect.objectContaining({
+            success: false,
+            issues: [
+              expect.objectContaining({
+                issues: expect.arrayContaining([expect.objectContaining({ message })]) as unknown,
+              }),
+            ],
+          }) as unknown,
+        },
       });
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toStrictEqual({ code: "bad persona" });
       expect(panda.createUser).not.toHaveBeenCalled();
     });
   });
@@ -1788,16 +1777,25 @@ describe("business representative", () => {
     });
 
     expect(response.status).toBe(200);
-    await expect(response.json()).resolves.toStrictEqual({
-      code: "bad persona",
-      message: expect.arrayContaining([
-        'data/attributes/fields/authUserEmail/value Invalid email: Received "not an email"',
-      ]) as unknown,
+    await expect(response.json()).resolves.toStrictEqual({ code: "bad persona" });
+    expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("bad persona"), {
+      fingerprint: ["{{ default }}", "bad persona"],
+      contexts: {
+        validation: expect.objectContaining({
+          success: false,
+          issues: [
+            expect.objectContaining({
+              issues: expect.arrayContaining([
+                expect.objectContaining({
+                  message: 'Invalid email: Received "not an email"',
+                  path: expect.arrayContaining([expect.objectContaining({ key: "authUserEmail" })]) as unknown,
+                }),
+              ]) as unknown,
+            }),
+          ],
+        }) as unknown,
+      },
     });
-    expect(captureException).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ message: "bad persona" }),
-      expect.anything(),
-    );
     expect(panda.getCompanyApplication).not.toHaveBeenCalled();
     expect(panda.createCompanyUser).not.toHaveBeenCalled();
     expect(panda.createCard).not.toHaveBeenCalled();
@@ -1818,16 +1816,25 @@ describe("business representative", () => {
     });
 
     expect(response.status).toBe(200);
-    await expect(response.json()).resolves.toStrictEqual({
-      code: "bad persona",
-      message: expect.arrayContaining([
-        `data/attributes/fields/${field}/value Invalid length: Expected !0 but received 0`,
-      ]) as unknown,
+    await expect(response.json()).resolves.toStrictEqual({ code: "bad persona" });
+    expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("bad persona"), {
+      fingerprint: ["{{ default }}", "bad persona"],
+      contexts: {
+        validation: expect.objectContaining({
+          success: false,
+          issues: [
+            expect.objectContaining({
+              issues: expect.arrayContaining([
+                expect.objectContaining({
+                  message: "Invalid length: Expected !0 but received 0",
+                  path: expect.arrayContaining([expect.objectContaining({ key: field })]) as unknown,
+                }),
+              ]) as unknown,
+            }),
+          ],
+        }) as unknown,
+      },
     });
-    expect(captureException).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ message: "bad persona" }),
-      expect.anything(),
-    );
     expect(panda.getCompanyApplication).not.toHaveBeenCalled();
     expect(panda.createCompanyUser).not.toHaveBeenCalled();
     expect(panda.createCard).not.toHaveBeenCalled();

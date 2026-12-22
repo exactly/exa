@@ -56,7 +56,7 @@ describe("validation error hook", () => {
         fingerprint: ["{{ default }}", "bad request"],
         contexts: { validation: { ...result, flatten: flatten(result.issues) } },
       });
-      expect(mockContext.json).toHaveBeenCalledWith(expect.objectContaining({ code: "bad request" }), 400);
+      expect(mockContext.json).toHaveBeenCalledWith({ code: "bad request" }, 400);
     });
 
     it("should capture exception and return 400 when captureException is provided", () => {
@@ -70,10 +70,10 @@ describe("validation error hook", () => {
         fingerprint: ["{{ default }}", "bad request"],
         contexts: { validation: { ...result, flatten: flatten(result.issues) } },
       });
-      expect(mockContext.json).toHaveBeenCalledWith(expect.objectContaining({ code: "bad request" }), 400);
+      expect(mockContext.json).toHaveBeenCalledWith({ code: "bad request" }, 400);
     });
 
-    it("should return custom error code and message when provided", () => {
+    it("should return custom error code when provided", () => {
       const customErrorMessage = "custom error message";
       const hook = validatorHook({ code: customErrorMessage, status: 401 });
 
@@ -81,29 +81,12 @@ describe("validation error hook", () => {
       if (result.success) throw new Error("validation should fail");
       hook(result, mockContext);
 
-      expect(mockContext.json).toHaveBeenCalledWith(expect.objectContaining({ code: customErrorMessage }), 401);
+      expect(mockContext.json).toHaveBeenCalledWith({ code: customErrorMessage }, 401);
 
       expect(captureException).toHaveBeenCalledWith(new Error(customErrorMessage), {
         fingerprint: ["{{ default }}", customErrorMessage],
         contexts: { validation: { ...result, flatten: flatten(result.issues) } },
       });
-    });
-
-    it("should return issues in the response", () => {
-      const hook = validatorHook();
-
-      const result = safeParse(TestSchema, { invalid: "data" });
-      if (!result.issues) throw new Error("validation should fail");
-
-      hook(result, mockContext);
-
-      expect(mockContext.json).toHaveBeenCalledWith(
-        expect.objectContaining({
-          code: "bad request",
-          message: result.issues.map((issue) => `${issue.path?.map((p) => p.key).join("/")} ${issue.message}`),
-        }),
-        400,
-      );
     });
 
     it("should not debug payload when filter is provided", async () => {
@@ -118,7 +101,7 @@ describe("validation error hook", () => {
 
       expect(mockText).not.toHaveBeenCalled();
       expect(mockDebug).not.toHaveBeenCalled();
-      expect(mockContext.json).toHaveBeenCalledWith(expect.objectContaining({ code: "bad request" }), 400);
+      expect(mockContext.json).toHaveBeenCalledWith({ code: "bad request" }, 400);
     });
   });
 });

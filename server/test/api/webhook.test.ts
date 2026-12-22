@@ -1,5 +1,6 @@
 import "../mocks/sentry";
 
+import { captureException } from "@sentry/node";
 import { eq } from "drizzle-orm";
 import { testClient } from "hono/testing";
 import { resolve4, resolve6 } from "node:dns/promises";
@@ -272,9 +273,15 @@ describe("webhook", () => {
           { headers: { cookie } },
         );
         expect(response.status).toBe(400);
-        await expect(response.json()).resolves.toStrictEqual({
-          code: "invalid name",
-          message: ["name invalid name"],
+        await expect(response.json()).resolves.toStrictEqual({ code: "invalid name" });
+        expect(captureException).toHaveBeenCalledWith(new Error("invalid name"), {
+          fingerprint: ["{{ default }}", "invalid name"],
+          contexts: {
+            validation: expect.objectContaining({
+              success: false,
+              flatten: { nested: { name: ["invalid name"] } },
+            }) as unknown,
+          },
         });
       });
 

@@ -281,12 +281,12 @@ describe("authentication", () => {
   });
 
   it.each([
-    ["0", "chainId Invalid value: Expected >=1 but received 0"],
-    ["-1", 'chainId Invalid digits: Received "-1"'],
-    ["1.5", 'chainId Invalid digits: Received "1.5"'],
-    ["0x1", 'chainId Invalid digits: Received "0x1"'],
-    ["chain", 'chainId Invalid digits: Received "chain"'],
-    ["9007199254740992", "chainId Invalid safe integer: Received 9007199254740992"],
+    ["0", "Invalid value: Expected >=1 but received 0"],
+    ["-1", 'Invalid digits: Received "-1"'],
+    ["1.5", 'Invalid digits: Received "1.5"'],
+    ["0x1", 'Invalid digits: Received "0x1"'],
+    ["chain", 'Invalid digits: Received "chain"'],
+    ["9007199254740992", "Invalid safe integer: Received 9007199254740992"],
   ])("rejects wallet chain %s", async (chainId, message) => {
     for (const client of [appClient, registrationAppClient]) {
       const response = await client.index.$get(
@@ -294,15 +294,17 @@ describe("authentication", () => {
         { headers: { origin: appOrigin } },
       );
       expect(response.status).toBe(400);
-      await expect(response.json()).resolves.toStrictEqual({
-        code: "bad credential",
-        message: [message],
-      });
+      await expect(response.json()).resolves.toStrictEqual({ code: "bad credential" });
       expect(response.headers.get("x-session-id")).toBeNull();
       expect(response.headers.get("set-cookie")).toBeNull();
       expect(captureException).toHaveBeenLastCalledWith(new Error("bad credential"), {
         fingerprint: ["{{ default }}", "bad credential"],
-        contexts: { validation: expect.objectContaining({ success: false }) as unknown },
+        contexts: {
+          validation: expect.objectContaining({
+            success: false,
+            flatten: { nested: { chainId: [message] } },
+          }) as unknown,
+        },
       });
     }
     expect(captureException).toHaveBeenCalledTimes(2);
@@ -589,13 +591,15 @@ describe("authentication", () => {
     );
 
     expect(response.status).toBe(400);
-    await expect(response.json()).resolves.toStrictEqual({
-      code: "bad headers",
-      message: ['client-platform Invalid type: Expected "ios" but received "desktop"'],
-    });
+    await expect(response.json()).resolves.toStrictEqual({ code: "bad headers" });
     expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("bad headers"), {
       fingerprint: ["{{ default }}", "bad headers"],
-      contexts: { validation: expect.objectContaining({ success: false }) as unknown },
+      contexts: {
+        validation: expect.objectContaining({
+          success: false,
+          flatten: { nested: { "client-platform": ['Invalid type: Expected "ios" but received "desktop"'] } },
+        }) as unknown,
+      },
     });
     expect(sardineCustomer).not.toHaveBeenCalled();
   });
@@ -882,7 +886,7 @@ describe("authentication", () => {
     );
 
     expect(firstResponse.status).toBe(400);
-    expect(await firstResponse.json()).toEqual(expect.objectContaining({ code: "bad authentication" }));
+    expect(await firstResponse.json()).toStrictEqual({ code: "bad authentication" });
     expect(secondResponse.status).toBe(400);
     expect(await secondResponse.json()).toEqual(expect.objectContaining({ code: "no authentication" }));
     expect(identify).not.toHaveBeenCalled();
@@ -922,7 +926,7 @@ describe("authentication", () => {
     );
 
     expect(firstResponse.status).toBe(400);
-    expect(await firstResponse.json()).toEqual(expect.objectContaining({ code: "bad authentication" }));
+    expect(await firstResponse.json()).toStrictEqual({ code: "bad authentication" });
     expect(secondResponse.status).toBe(400);
     expect(await secondResponse.json()).toEqual(expect.objectContaining({ code: "no authentication" }));
     expect(identify).not.toHaveBeenCalled();
@@ -1014,8 +1018,8 @@ describe("authentication", () => {
   });
 
   it.each([
-    ["client-fid", "1".repeat(37), "client-fid Invalid length: Expected <=36 but received 37"],
-    ["x-session-id", "bull:maturity:id", "x-session-id bad base64url"],
+    ["client-fid", "1".repeat(37), "Invalid length: Expected <=36 but received 37"],
+    ["x-session-id", "bull:maturity:id", "bad base64url"],
   ])("rejects an invalid %s on siwe signup", async (header, value, message) => {
     const verify = vi.spyOn(publicClient.default, "verifySiweMessage").mockResolvedValue(true);
     const id = own(parse(Address, slice(keccak256(toBytes(`auth:siwe-invalid-${header}`)), 12)));
@@ -1026,13 +1030,15 @@ describe("authentication", () => {
     );
 
     expect(response.status).toBe(400);
-    await expect(response.json()).resolves.toStrictEqual({
-      code: "bad headers",
-      message: [message],
-    });
+    await expect(response.json()).resolves.toStrictEqual({ code: "bad headers" });
     expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("bad headers"), {
       fingerprint: ["{{ default }}", "bad headers"],
-      contexts: { validation: expect.objectContaining({ success: false }) as unknown },
+      contexts: {
+        validation: expect.objectContaining({
+          success: false,
+          flatten: { nested: { [header]: [message] } },
+        }) as unknown,
+      },
     });
     expect(verify).not.toHaveBeenCalled();
     expect(sardineCustomer).not.toHaveBeenCalled();
@@ -1379,7 +1385,7 @@ describe("authentication", () => {
       { headers: { cookie: "session_id=test-session", origin: consumer } },
     );
     expect(response.status).toBe(400);
-    expect(await response.json()).toEqual(expect.objectContaining({ code: "bad authentication" }));
+    expect(await response.json()).toStrictEqual({ code: "bad authentication" });
     await expect(redis.exists("session:test-session")).resolves.toBe(0);
   });
 
@@ -1397,7 +1403,7 @@ describe("authentication", () => {
     );
 
     expect(firstResponse.status).toBe(400);
-    expect(await firstResponse.json()).toEqual(expect.objectContaining({ code: "bad authentication" }));
+    expect(await firstResponse.json()).toStrictEqual({ code: "bad authentication" });
     expect(secondResponse.status).toBe(400);
     expect(await secondResponse.json()).toEqual(expect.objectContaining({ code: "no authentication" }));
   });
@@ -1422,7 +1428,7 @@ describe("authentication", () => {
     );
 
     expect(response.status).toBe(400);
-    expect(await response.json()).toEqual(expect.objectContaining({ code: "bad authentication" }));
+    expect(await response.json()).toStrictEqual({ code: "bad authentication" });
     expect(response.headers.get("set-cookie")).toBeNull();
     expect(identify).not.toHaveBeenCalled();
   });
@@ -1459,7 +1465,7 @@ describe("authentication", () => {
     );
 
     expect(response.status).toBe(400);
-    expect(await response.json()).toEqual(expect.objectContaining({ code: "bad factory" }));
+    expect(await response.json()).toStrictEqual({ code: "bad factory" });
     await expect(redis.exists("session:test-session")).resolves.toBe(0);
   });
 
@@ -1525,7 +1531,7 @@ describe("authentication", () => {
     );
 
     expect(response.status).toBe(400);
-    expect(await response.json()).toEqual(expect.objectContaining({ code: "bad factory" }));
+    expect(await response.json()).toStrictEqual({ code: "bad factory" });
     await expect(
       database.query.credentials.findMany({ where: eq(credentials.publicKey, new Uint8Array(hexToBytes(id))) }),
     ).resolves.toStrictEqual([]);
@@ -1903,7 +1909,7 @@ describe("registration", () => {
     const secondResponse = await postRegistrationWebauthn();
 
     expect(firstResponse.status).toBe(400);
-    expect(await firstResponse.json()).toEqual(expect.objectContaining({ code: "bad registration" }));
+    expect(await firstResponse.json()).toStrictEqual({ code: "bad registration" });
     expect(secondResponse.status).toBe(400);
     expect(await secondResponse.json()).toEqual(expect.objectContaining({ code: "no registration" }));
   });
@@ -1959,7 +1965,7 @@ describe("registration", () => {
     const secondResponse = await postRegistrationWebauthn();
 
     expect(firstResponse.status).toBe(400);
-    expect(await firstResponse.json()).toEqual(expect.objectContaining({ code: "bad registration" }));
+    expect(await firstResponse.json()).toStrictEqual({ code: "bad registration" });
     expect(secondResponse.status).toBe(400);
     expect(await secondResponse.json()).toEqual(expect.objectContaining({ code: "no registration" }));
   });
@@ -2177,7 +2183,7 @@ describe("registration", () => {
     );
 
     expect(firstResponse.status).toBe(400);
-    expect(await firstResponse.json()).toEqual(expect.objectContaining({ code: "bad registration" }));
+    expect(await firstResponse.json()).toStrictEqual({ code: "bad registration" });
     expect(secondResponse.status).toBe(400);
     expect(await secondResponse.json()).toEqual(expect.objectContaining({ code: "no registration" }));
   });
@@ -2263,8 +2269,8 @@ describe("registration", () => {
   });
 
   it.each([
-    ["client-fid", "1".repeat(37), "client-fid Invalid length: Expected <=36 but received 37"],
-    ["x-session-id", "bull:maturity:id", "x-session-id bad base64url"],
+    ["client-fid", "1".repeat(37), "Invalid length: Expected <=36 but received 37"],
+    ["x-session-id", "bull:maturity:id", "bad base64url"],
   ])("rejects an invalid %s on webauthn registration", async (header, value, message) => {
     const id = own(Buffer.from(`invalid-${header}`).toString("base64url"));
     const response = await registrationAppClient.index.$post(
@@ -2273,13 +2279,15 @@ describe("registration", () => {
     );
 
     expect(response.status).toBe(400);
-    await expect(response.json()).resolves.toStrictEqual({
-      code: "bad headers",
-      message: [message],
-    });
+    await expect(response.json()).resolves.toStrictEqual({ code: "bad headers" });
     expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("bad headers"), {
       fingerprint: ["{{ default }}", "bad headers"],
-      contexts: { validation: expect.objectContaining({ success: false }) as unknown },
+      contexts: {
+        validation: expect.objectContaining({
+          success: false,
+          flatten: { nested: { [header]: [message] } },
+        }) as unknown,
+      },
     });
     expect(verifyRegistrationResponse).not.toHaveBeenCalled();
     expect(sardineCustomer).not.toHaveBeenCalled();
@@ -2331,13 +2339,15 @@ describe("registration", () => {
     );
 
     expect(response.status).toBe(400);
-    await expect(response.json()).resolves.toStrictEqual({
-      code: "bad headers",
-      message: ['client-platform Invalid type: Expected "ios" but received "desktop"'],
-    });
+    await expect(response.json()).resolves.toStrictEqual({ code: "bad headers" });
     expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("bad headers"), {
       fingerprint: ["{{ default }}", "bad headers"],
-      contexts: { validation: expect.objectContaining({ success: false }) as unknown },
+      contexts: {
+        validation: expect.objectContaining({
+          success: false,
+          flatten: { nested: { "client-platform": ['Invalid type: Expected "ios" but received "desktop"'] } },
+        }) as unknown,
+      },
     });
     expect(sardineCustomer).not.toHaveBeenCalled();
     await expect(database.query.credentials.findFirst({ where: eq(credentials.id, id) })).resolves.toBeUndefined();

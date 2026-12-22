@@ -6,7 +6,6 @@ import * as honoOpenapi from "hono-openapi";
 import { resolver } from "hono-openapi";
 import { v5 } from "uuid";
 import {
-  array,
   check,
   fallback,
   flatten,
@@ -116,12 +115,6 @@ const businessSteps = [
   ["representative", BUSINESS_PANDA_REPRESENTATIVE_TEMPLATE],
 ] as const;
 
-function buildBaseResponse(example = "string") {
-  return object({
-    code: pipe(string(), metadata({ examples: [example] })),
-  });
-}
-
 export default function route({
   auth,
   business,
@@ -191,7 +184,6 @@ The \`business\` and \`panda-business\` scopes need a business account, and answ
                         "representative",
                         "terms",
                       ]),
-                      message: optional(array(string())),
                     }),
                     object({ code: literal("bad kyb"), ...BusinessStatus.entries }),
                   ]),
@@ -450,7 +442,6 @@ The \`business\` and \`panda-business\` scopes need a business account, and answ
                         "not supported",
                         "processing",
                       ]),
-                      message: optional(array(string())),
                     }),
                     object({ code: literal("bad kyb"), ...BusinessApplication.entries }),
                   ]),
@@ -907,14 +898,9 @@ The admin should add a member using [addMember method](https://www.better-auth.c
             content: {
               "application/json": {
                 schema: resolver(
-                  union([
-                    object({ code: picklist(["invalid encryption", "no account", "bad chain"]), message: string() }),
-                    object({ code: literal("not supported") }),
-                    object({
-                      ...buildBaseResponse("bad request").entries,
-                      message: optional(array(string())),
-                    }),
-                  ]),
+                  object({
+                    code: picklist(["bad chain", "bad request", "invalid encryption", "no account", "not supported"]),
+                  }),
                 ),
               },
             },
@@ -923,18 +909,7 @@ The admin should add a member using [addMember method](https://www.better-auth.c
             description: "Bad request",
             content: {
               "application/json": {
-                schema: resolver(
-                  union([
-                    object({
-                      code: literal("invalid payload"),
-                      message: string(),
-                    }),
-                    object({ code: literal("unauthorized") }),
-                    object({
-                      code: string(),
-                    }),
-                  ]),
-                ),
+                schema: resolver(object({ code: picklist(["invalid payload", "unauthorized"]) })),
               },
             },
           },
@@ -950,12 +925,7 @@ The admin should add a member using [addMember method](https://www.better-auth.c
             description: "Forbidden",
             content: {
               "application/json": {
-                schema: resolver(
-                  object({
-                    code: picklist(["no permission", "no organization"]),
-                    message: optional(string()),
-                  }),
-                ),
+                schema: resolver(object({ code: picklist(["no organization", "no permission"]) })),
               },
             },
           },
@@ -991,7 +961,7 @@ The admin should add a member using [addMember method](https://www.better-auth.c
         const { message, signature, walletAddress: address } = payload.verify;
 
         if (!(await verifyMessage({ address, message, signature }))) {
-          return c.json({ code: "no permission", message: "invalid signature" }, 403);
+          return c.json({ code: "no permission" }, 403);
         }
         const account = await database.query.walletAddresses.findFirst({
           where: eq(walletAddresses.address, address),
@@ -1008,7 +978,7 @@ The admin should add a member using [addMember method](https://www.better-auth.c
           },
         });
 
-        if (!account) return c.json({ code: "no account", message: `no account found for address ${address}` }, 400);
+        if (!account) return c.json({ code: "no account" }, 400);
         const member = account.user.members[0];
         if (!member) return c.json({ code: "no organization" }, 403);
         if (member.role !== "admin" && member.role !== "owner") return c.json({ code: "no permission" }, 403);
@@ -1028,11 +998,9 @@ The admin should add a member using [addMember method](https://www.better-auth.c
 
         const siweMessage = parseSiweMessage(payload.verify.message);
 
-        if (siweMessage.domain !== new URL(origin(c.req.raw)).host)
-          return c.json({ code: "no permission", message: "invalid domain" }, 403);
+        if (siweMessage.domain !== new URL(origin(c.req.raw)).host) return c.json({ code: "no permission" }, 403);
 
-        if (!siweMessage.chainId || !chains.has(siweMessage.chainId))
-          return c.json({ code: "bad chain", message: `unsupported chain ${siweMessage.chainId ?? "none"}` }, 400);
+        if (!siweMessage.chainId || !chains.has(siweMessage.chainId)) return c.json({ code: "bad chain" }, 400);
 
         const { verify, ...body } = payload;
         const hash =
@@ -1044,15 +1012,11 @@ The admin should add a member using [addMember method](https://www.better-auth.c
                 return sha256(Buffer.from(canon, "utf8"));
               });
 
-        const expected = `I apply for KYC approval on behalf of address ${parse(Address, credential.account)} with payload hash ${hash}`;
-        if (siweMessage.statement !== expected) {
-          return c.json(
-            {
-              code: "no permission",
-              message: `invalid statement, expected: [${expected}] but got [${siweMessage.statement}]`,
-            },
-            403,
-          );
+        if (
+          siweMessage.statement !==
+          `I apply for KYC approval on behalf of address ${parse(Address, credential.account)} with payload hash ${hash}`
+        ) {
+          return c.json({ code: "no permission" }, 403);
         }
 
         if (credential.pandaId) return c.json({ code: "already started" }, 409);
@@ -1068,9 +1032,9 @@ The admin should add a member using [addMember method](https://www.better-auth.c
           if (error instanceof ServiceError) {
             switch (error.status) {
               case 400:
-                return c.json({ code: "invalid encryption", message: error.message }, 400);
+                return c.json({ code: "invalid encryption" }, 400);
               case 401:
-                return c.json({ code: "invalid payload", message: error.message }, 401);
+                return c.json({ code: "invalid payload" }, 401);
             }
           }
           throw error;
@@ -1089,7 +1053,7 @@ The admin should add a member using [addMember method](https://www.better-auth.c
             description: "KYC application updated successfully",
             content: {
               "application/json": {
-                schema: resolver(buildBaseResponse("ok")),
+                schema: resolver(object({ code: literal("ok") })),
               },
             },
           },
@@ -1097,16 +1061,7 @@ The admin should add a member using [addMember method](https://www.better-auth.c
             description: "Bad request",
             content: {
               "application/json": {
-                schema: resolver(
-                  union([
-                    buildBaseResponse("not started"),
-                    object({ code: literal("not supported") }),
-                    object({
-                      ...buildBaseResponse("bad request").entries,
-                      message: optional(array(string())),
-                    }),
-                  ]),
-                ),
+                schema: resolver(object({ code: picklist(["bad request", "not started", "not supported"]) })),
               },
             },
           },
@@ -1141,7 +1096,7 @@ The admin should add a member using [addMember method](https://www.better-auth.c
           await panda.updateApplication(credential.pandaId, payload);
         } catch (error) {
           if (error instanceof ServiceError && error.status === 400) {
-            return c.json({ code: "bad request", message: [error.message] }, 400);
+            return c.json({ code: "bad request" }, 400);
           }
           throw error;
         }
@@ -1168,16 +1123,7 @@ The admin should add a member using [addMember method](https://www.better-auth.c
             description: "Bad request",
             content: {
               "application/json": {
-                schema: resolver(
-                  union([
-                    buildBaseResponse("not started"),
-                    object({ code: literal("not supported") }),
-                    object({
-                      ...buildBaseResponse("bad request").entries,
-                      message: optional(array(string())),
-                    }),
-                  ]),
-                ),
+                schema: resolver(object({ code: picklist(["not started", "not supported"]) })),
               },
             },
           },

@@ -222,19 +222,18 @@ describe("events api", () => {
   });
 
   it.each([
-    ["empty", "", "client must not be empty"],
-    ["long", "a".repeat(65), "client must be at most 64 characters"],
+    ["empty", "", "must not be empty"],
+    ["long", "a".repeat(65), "must be at most 64 characters"],
   ])("returns 400 for an %s client", async (_, client, message) => {
     const response = await app.request(`/?client=${client}`, { headers: { "test-credential-id": "events-test" } });
 
     expect(response.status).toBe(400);
-    await expect(response.json()).resolves.toStrictEqual({
-      code: "bad request",
-      message: [message],
-    });
+    await expect(response.json()).resolves.toStrictEqual({ code: "bad request" });
     expect(captureException).toHaveBeenCalledWith(new Error("bad request"), {
       fingerprint: ["{{ default }}", "bad request"],
-      contexts: { validation: expect.objectContaining({ success: false }) as unknown },
+      contexts: {
+        validation: expect.objectContaining({ success: false, flatten: { nested: { client: [message] } } }) as unknown,
+      },
     });
   });
 

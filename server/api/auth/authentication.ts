@@ -205,7 +205,6 @@ When called with an Ethereum address as \`credentialId\`, this endpoint creates 
                 schema: resolver(
                   object({
                     code: picklist(["bad credential"]),
-                    message: optional(array(string())),
                   }),
                 ),
               },
@@ -324,7 +323,6 @@ Submit the signed SIWE message to prove ownership of an Ethereum address. The se
                       "no credential",
                       "other tenant",
                     ]),
-                    message: optional(array(string())),
                   }),
                 ),
               },
