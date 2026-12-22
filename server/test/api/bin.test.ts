@@ -64,6 +64,7 @@ beforeEach(() => {
   mocks.persona.mockReset().mockReturnValue(persona);
   mocks.sardine.mockReset().mockReturnValue(sardine);
   mocks.secret.mockReset().mockImplementation((name) => {
+    if (name === "api-events-redis-urls") return Promise.resolve(JSON.stringify([redisUrl]));
     if (name.endsWith("-postgres-url")) return Promise.resolve(postgresUrl);
     return Promise.resolve(name === "redis-url" ? redisUrl : name);
   });
@@ -105,6 +106,7 @@ describe("api bin", () => {
     expect(mocks.secret.mock.calls.map(([secret]) => secret)).toStrictEqual([
       "redis-url",
       "api-auth-secret",
+      "api-events-redis-urls",
       "api-bridge-api-key",
       "bridge-api-url",
       "api-postgres-url",
@@ -304,6 +306,7 @@ describe("api bin", () => {
     expect(mocks.secret.mock.calls.map(([secret]) => secret)).toStrictEqual([
       "redis-url",
       "api-auth-secret",
+      "api-events-redis-urls",
       "api-bridge-api-key",
       "bridge-api-url",
       "api-postgres-url",
@@ -359,6 +362,7 @@ describe("api bin", () => {
     expect(mocks.secret.mock.calls.map(([secret]) => secret)).toStrictEqual([
       "redis-url",
       "api-auth-secret",
+      "api-events-redis-urls",
       "api-bridge-api-key",
       "bridge-api-url",
       "api-postgres-url",
@@ -389,7 +393,7 @@ describe("api bin", () => {
     expect(segment.close).toHaveBeenCalledOnce();
     expect(
       connect.mock.contexts.filter((client) => client instanceof Redis && client.options.maxRetriesPerRequest === null),
-    ).toHaveLength(0);
+    ).toHaveLength(1);
   });
 });
 
