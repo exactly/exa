@@ -1,12 +1,13 @@
 appId: ${APP_ID ?? "app.exactly"}
 env:
   method: ${method ?? "webauthn"}
+  settlement: "0x00000000000000000000000000000000000005e7"
 ---
 - runFlow: ../subflows/launch.yaml
 - runFlow:
     file: ../subflows/mint.yaml
     env: { asset: USDC, to: "${output.account}", amount: "420" }
-- runScript: { file: ../dist/mint.js, env: { asset: USDC, to: "${output.account}", amount: "100", network: Anvil2 } }
+- runScript: { file: ../dist/mint.js, env: { asset: USDC, to: "${output.account}", amount: "600", network: Anvil2 } }
 - assertTrue: '${http.post("http://localhost:3000/e2e/argentina", { body: output.credential }).ok}'
 - runFlow: { file: ../subflows/verifyIdentity.yaml, env: { intro: true } }
 - runFlow: ../subflows/pay.yaml
@@ -29,7 +30,19 @@ env:
 - evalScript: ${output.deadline = Date.now() + 60000}
 - runScript: { file: ../dist/deposited.js, env: { account: "${output.account}", network: Anvil2 } }
 - repeat:
-    while: { true: "${output.deposited !== 100 && Date.now() < output.deadline}" }
+    while: { true: "${output.deposited !== 600 && Date.now() < output.deadline}" }
     commands: [{ runScript: { file: ../dist/deposited.js, env: { account: "${output.account}", network: Anvil2 } } }]
-- assertTrue: ${output.deposited === 100}
+- assertTrue: ${output.deposited === 600}
+- runScript: { file: ../dist/getBalance.js, env: { asset: USDC, account: "${settlement}", network: Anvil2 } }
+- evalScript: ${output.settled = output.balance}
+- runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Pay with QR } }
+- runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Amount } }
+- inputText: "725000"
+- tapOn: { text: Pay, enabled: true }
+- runFlow: ../subflows/sign.yaml
+- assertVisible: Paid to.*
+- runScript: { file: ../dist/getBalance.js, env: { asset: USDC, account: "${settlement}", network: Anvil2 } }
+- assertTrue: ${Math.round((output.balance - output.settled) * 100) === 50000}
+- runFlow: { file: ../subflows/scrollTo.yaml, env: { element: Close } }
+- tapOn: Close
 - runFlow: ../subflows/storeCoverage.yaml
