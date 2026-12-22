@@ -104,6 +104,10 @@ services:
         scope: RUN_TIME
         value: ${{ env.DISABLED_MODULES }}
       # @endif
+      - key: EVENTS_REDIS_URLS
+        scope: RUN_TIME
+        type: SECRET
+        value: ${{ env.ENCRYPTED_EVENTS_REDIS_URLS || env.EVENTS_REDIS_URLS }}
       - key: INTERCOM_IDENTITY_KEY
         scope: RUN_TIME
         type: SECRET

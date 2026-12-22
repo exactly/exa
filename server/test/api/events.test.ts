@@ -2,12 +2,18 @@ import "../mocks/auth";
 import "../mocks/sentry";
 
 import { captureException } from "@sentry/node";
+import { Redis } from "ioredis";
+import { once } from "node:events";
+import { connect, createServer, type AddressInfo, type Socket } from "node:net";
+import { env } from "node:process";
+import { promisify } from "node:util";
+import { parse, parseJson, pipe, string, tuple } from "valibot";
 import { hexToBytes, padHex, zeroHash } from "viem";
 import { privateKeyToAddress } from "viem/accounts";
 import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import deriveAddress from "@exactly/common/deriveAddress";
-import { exaAccountFactoryAddress } from "@exactly/common/generated/chain";
+import chain, { exaAccountFactoryAddress } from "@exactly/common/generated/chain";
 
 import route from "../../api/events";
 import database, { credentials } from "../../database";
@@ -19,8 +25,9 @@ const app = route({ auth: authenticate("auth"), database });
 const owner = privateKeyToAddress(padHex("0xe7e"));
 const account = deriveAddress(exaAccountFactoryAddress, { x: padHex(owner), y: zeroHash });
 const other = deriveAddress(exaAccountFactoryAddress, { x: padHex(privateKeyToAddress(padHex("0xe7f"))), y: zeroHash });
-const source = redis.duplicate({ connectionName: "events-test" });
-const events = listen(source);
+const [firstUrl, secondUrl] = parse(pipe(string(), parseJson(), tuple([string(), string()])), env.EVENTS_REDIS_URLS);
+const second = new Redis(secondUrl);
+const events = listen(JSON.stringify([firstUrl, secondUrl].map((url) => `${url}?connectionName=events-test`)));
 
 describe("events api", () => {
   beforeAll(async () => {
@@ -33,9 +40,16 @@ describe("events api", () => {
       },
     ]);
     await events.ready;
+    await Promise.all(
+      [redis, second].map((client) =>
+        vi.waitUntil(async () => / name=events-test .*sub=6 /.test(String(await client.client("LIST")))),
+      ),
+    );
   });
 
-  afterAll(() => Promise.all([events.close(), source.quit()]));
+  afterAll(async () => {
+    await Promise.all([events.close(), second.quit()]);
+  });
 
   it("returns 401 without credential", async () => {
     const response = await app.request("/");
@@ -93,11 +107,74 @@ describe("events api", () => {
     await stream.close();
   });
 
+  it("sends events of another network without their block", async () => {
+    const stream = await open();
+    await expect(stream.next()).resolves.toBe("event: ready\ndata: \n\n");
+
+    emit(redis, account, "proposal", { block: 123n, chainId: chain.id + 1 });
+
+    await expect(stream.next()).resolves.toBe("event: proposal\ndata: \n\n");
+    await stream.close();
+  });
+
+  it("streams the events of every redis", async () => {
+    const stream = await open();
+    await expect(stream.next()).resolves.toBe("event: ready\ndata: \n\n");
+
+    emit(second, account, "proposal", { block: 5n });
+    await expect(stream.next()).resolves.toBe("event: proposal\ndata: 5\n\n");
+    emit(redis, account, "proposal", { block: 6n });
+    await expect(stream.next()).resolves.toBe("event: proposal\ndata: 6\n\n");
+    await stream.close();
+  });
+
+  it("starts without a redis that is down and streams its events once it is up", async () => {
+    const { port: target } = new URL(secondUrl);
+    const down = createServer().listen(0, "localhost");
+    await once(down, "listening");
+    const { port } = down.address() as AddressInfo;
+    await promisify(down.close.bind(down))();
+    const emitted = vi.spyOn(Redis.prototype, "emit");
+    const late = listen(JSON.stringify([firstUrl, `redis://localhost:${port}`]));
+    onTestFinished(async () => {
+      emitted.mockRestore();
+      await late.close();
+    });
+    await late.ready;
+    await vi.waitUntil(() => emitted.mock.calls.filter(([event]) => event === "error").length > 1);
+    expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("events redis unreachable"), {
+      level: "error",
+    });
+    const stream = await open();
+    await expect(stream.next()).resolves.toBe("event: ready\ndata: \n\n");
+
+    const sockets: Socket[] = [];
+    const up = createServer((socket) => {
+      const upstream = connect(Number(target), "localhost");
+      sockets.push(socket, upstream);
+      socket.pipe(upstream).pipe(socket);
+    }).listen(port, "localhost");
+
+    await expect(stream.next()).resolves.toBe("event: ready\ndata: \n\n");
+    emit(second, account, "kyc");
+    await expect(stream.next()).resolves.toBe("event: kyc\ndata: \n\n");
+    await expect(stream.next()).resolves.toBe("event: kyc\ndata: \n\n");
+    await stream.close();
+
+    up.close();
+    for (const socket of sockets) socket.destroy();
+    await vi.waitFor(() => expect(captureException).toHaveBeenCalledTimes(2));
+  });
+
+  it.each(["", "invalid", "[]", '[""]', "{}"])("throws when its redis urls are %j", (urls) => {
+    expect(() => listen(urls)).toThrow(new Error("invalid events redis urls"));
+  });
+
   it("drops a block that is not a number", async () => {
     const stream = await open();
     await expect(stream.next()).resolves.toBe("event: ready\ndata: \n\n");
 
-    await redis.publish("proposal", JSON.stringify({ account, block: "invalid" }));
+    await redis.publish("proposal", JSON.stringify({ account, block: "invalid", chainId: chain.id }));
     emit(redis, account, "proposal", { block: 7n });
 
     await expect(stream.next()).resolves.toBe("event: proposal\ndata: 7\n\n");
