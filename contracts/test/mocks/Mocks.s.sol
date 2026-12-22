@@ -11,6 +11,7 @@ import { MockERC20 } from "solmate/src/test/utils/mocks/MockERC20.sol";
 
 import { BaseScript } from "../../script/Base.s.sol";
 import { MockSwapper } from "./MockSwapper.sol";
+import { MockUniversalResolver } from "./MockUniversalResolver.sol";
 import { MockVelodromeFactory, MockVelodromePool } from "./MockVelodromeFactory.sol";
 
 contract DeployMocks is BaseScript {
@@ -68,12 +69,15 @@ contract DeployMocks is BaseScript {
     vm.stopBroadcast();
 
     if (isAnvil()) {
-      address target = acct("swapper");
-      bytes memory code = address(swapper).code;
-      vm.etch(target, code);
-      try vm.activeFork() {
-        vm.rpc("anvil_setCode", string.concat('["', target.toHexString(), '","', code.toHexString(), '"]')); // solhint-disable-line quotes
-      } catch { } // solhint-disable-line no-empty-blocks
+      etch(acct("swapper"), address(swapper).code);
+      etch(0xeEeEEEeE14D718C2B47D9923Deab1335E144EeEe, type(MockUniversalResolver).runtimeCode);
     }
+  }
+
+  function etch(address target, bytes memory code) internal {
+    vm.etch(target, code);
+    try vm.activeFork() {
+      vm.rpc("anvil_setCode", string.concat('["', target.toHexString(), '","', code.toHexString(), '"]')); // solhint-disable-line quotes
+    } catch { } // solhint-disable-line no-empty-blocks
   }
 }
