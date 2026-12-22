@@ -25,17 +25,14 @@ const stack = getStack();
 await rejectSecrets(stack, await automation.LocalWorkspace.create({ workDir: import.meta.dirname }));
 
 const config = new Config();
-const disabled = new Set(
-  parse(
-    optional(
-      array(
-        picklist([...Object.keys({ ...modules.services, ...modules.workers }), ...modules.features], "unknown module"),
-      ),
-      [],
-    ),
+const units = Object.keys({ ...modules.services, ...modules.workers });
+const disabled = new Set([
+  ...parse(
+    optional(array(picklist([...units, ...modules.features], "unknown module")), []),
     config.getObject("disabled"),
   ),
-);
+  ...parse(optional(array(picklist(units, "unknown module")), []), config.getObject("stopped")),
+]);
 const memorystore = config.getBoolean("valkeyStandby")
   ? undefined
   : parse(
