@@ -43,21 +43,20 @@ import type { CardDetails } from "../../utils/server";
 
 function ExaBackground() {
   return (
-    <View style={StyleSheet.absoluteFill} backgroundColor="backgroundBrand">
-      <ThemedSvg xml={exaPromo} width="100%" height="100%" preserveAspectRatio="xMaxYMid meet" />
+    <View position="absolute" top="s3_5" right="s3" width="40%" maxWidth={136} aspectRatio={1}>
+      <ThemedSvg xml={exaPromo} width="100%" height="100%" />
     </View>
   );
 }
 
 function RasterBackground({ source }: { source: ComponentProps<typeof Image>["source"] }) {
-  const theme = useTheme();
-  const brandColor = theme.interactiveBaseBrandDefault.val;
+  const { backgroundStrong } = useTheme();
   return (
     <>
       <Image source={source} style={StyleSheet.absoluteFill} contentFit="cover" />
       <LinearGradient
-        colors={[brandColor, `${brandColor}00`]}
-        locations={[0.2444, 0.7542]}
+        colors={[backgroundStrong.val, `${backgroundStrong.val}00`]}
+        locations={[0.3897, 0.7542]}
         start={{ x: 0, y: 0.5 }}
         end={{ x: 1, y: 0.5 }}
         style={StyleSheet.absoluteFill}
@@ -67,11 +66,7 @@ function RasterBackground({ source }: { source: ComponentProps<typeof Image>["so
 }
 
 function IllustrationBackground({ source }: { source: ComponentProps<typeof Image>["source"] }) {
-  return (
-    <View style={StyleSheet.absoluteFill} backgroundColor="uiBrandSecondary">
-      <Image source={source} position="absolute" top="s3_5" right="s3_5" width={136} height={136} />
-    </View>
-  );
+  return <Image source={source} position="absolute" top="s3_5" right="s3" width="40%" maxWidth={136} aspectRatio={1} />;
 }
 
 const BENEFITS = [
@@ -97,19 +92,7 @@ const BENEFITS = [
     title: "Financial tools for your company",
     longTitle: "Financial services for your company",
     logo: ExaLogo,
-    Background: () => (
-      <View style={StyleSheet.absoluteFill} backgroundColor="backgroundBrand">
-        <Image
-          source={BusinessImage}
-          contentFit="contain"
-          position="absolute"
-          top={0}
-          right={0}
-          bottom={0}
-          width="40%"
-        />
-      </View>
-    ),
+    Background: () => <IllustrationBackground source={BusinessImage} />,
     linkText: "Learn more",
     image: BusinessImage,
     features: [

@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Platform } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 
-import { XStack, YStack } from "tamagui";
+import { useTheme, XStack, YStack } from "tamagui";
 
 import { ChevronRight } from "../../generated/icons/ChevronRight";
 import Text from "../shared/Text";
@@ -17,12 +17,16 @@ type BenefitCardProperties = {
 
 export default memo(function BenefitCard({ benefit, onPress }: BenefitCardProperties) {
   const { t } = useTranslation();
+  const { uiNeutralPrimary } = useTheme();
   const BenefitLogo = benefit.logo;
   const tap = useMemo(() => Gesture.Tap().runOnJS(true).onEnd(onPress), [onPress]);
   return (
     <GestureDetector gesture={tap}>
       <YStack
         borderRadius="r4"
+        borderWidth={1}
+        borderColor="borderNeutralSoft"
+        backgroundColor="backgroundSoft"
         padding="s4"
         height={160}
         justifyContent="space-between"
@@ -40,10 +44,10 @@ export default memo(function BenefitCard({ benefit, onPress }: BenefitCardProper
         <benefit.Background />
         <YStack gap="s3_5" maxWidth="60%">
           <XStack alignItems="center" gap="s2">
-            <BenefitLogo width={20} height={20} />
+            <BenefitLogo width={20} height={20} color={uiNeutralPrimary.val} />
             <Text
               subHeadline
-              color="backgroundBrandMild"
+              secondary
               numberOfLines={1}
               {...(Platform.OS === "ios" && { lineHeight: "fit" })}
               adjustsFontSizeToFit
@@ -55,7 +59,6 @@ export default memo(function BenefitCard({ benefit, onPress }: BenefitCardProper
           <Text
             emphasized
             title2
-            color="backgroundBrandSoft"
             numberOfLines={2}
             {...(Platform.OS === "ios" && { lineHeight: "fit" })}
             adjustsFontSizeToFit
@@ -65,10 +68,10 @@ export default memo(function BenefitCard({ benefit, onPress }: BenefitCardProper
         </YStack>
         <XStack justifyContent="space-between">
           <XStack alignItems="center" gap="s1">
-            <Text emphasized footnote color="interactiveBaseBrandSoftDefault">
+            <Text emphasized footnote color="interactiveBaseBrandDefault">
               {benefit.linkText ? t(benefit.linkText) : t("Get now")}
             </Text>
-            <ChevronRight color="interactiveBaseBrandSoftDefault" size={16} />
+            <ChevronRight color="interactiveBaseBrandDefault" size={16} />
           </XStack>
         </XStack>
       </YStack>
