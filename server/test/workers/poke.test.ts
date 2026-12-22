@@ -1660,6 +1660,120 @@ describe("poke worker", () => {
     expect(await publicClient.getCode({ address: account })).toBeDefined();
   });
 
+  it("delays deploys the node refuses for insufficient funds", async () => {
+    const id = `${request.chainId}-${account}-${eth}`;
+    const deposit = parseEther("5");
+    const keeper = walletClient.account.address;
+    const funds = await publicClient.getBalance({ address: keeper });
+    let active: string | undefined;
+    let drained = false;
+    function activate({ id: current }: { id?: string }) {
+      active = current;
+    }
+    const sendRawTransaction = publicClient.sendRawTransaction;
+    vi.spyOn(publicClient, "sendRawTransaction").mockImplementation(async (parameters) => {
+      if (active === id && !drained) {
+        drained = true;
+        await anvilClient.setBalance({ address: keeper, value: 1n });
+      }
+      return sendRawTransaction(parameters);
+    });
+    worker.queue.on("active", activate);
+
+    try {
+      const delayed = new Promise<void>((resolve) => {
+        const emitter: EventEmitter = events;
+        emitter.on("delayed", function listener({ jobId }: { jobId: string }) {
+          if (jobId !== id) return;
+          emitter.off("delayed", listener);
+          resolve();
+        });
+      });
+      await anvilClient.setBalance({ address: account, value: deposit });
+      await poke.enqueue({ ...request, assets: [eth], origin: "activity" });
+      const job = await queue.getJob(id);
+      if (!job) throw new Error("job not found");
+      traces.add(job.data.sentryTrace?.split("-")[0] ?? "");
+      await delayed;
+      await anvilClient.setBalance({ address: keeper, value: funds });
+
+      await expect(queue.getJobState(id)).resolves.toBe("delayed");
+      expect(await publicClient.getCode({ address: account })).toBeUndefined();
+      const pending = await queue.getJob(id);
+      expect(pending?.data.unaffordable).toBe(true);
+      expect(tracks()).toStrictEqual([]);
+      const expected = [
+        [
+          new Error("unaffordable deploy"),
+          {
+            extra: { account, balance: String(funds), cost: expect.any(String) as string, id },
+            fingerprint: ["{{ default }}", String(request.chainId)],
+            level: "warning",
+            tags: { queue: "poke", job: "poke" },
+          },
+        ],
+      ];
+      expect(captured(job)).toStrictEqual(expected);
+
+      const result = finished(events, id);
+      await job.promote();
+      await result;
+      expect(captured(job)).toStrictEqual(expected);
+      expect(await getWETHMarket(account)).toMatchObject({ deposited: deposit, isCollateral: true });
+      expect(tracks()).toStrictEqual([[{ event: "AccountFunded", userId: account, properties: { source: null } }]]);
+    } finally {
+      worker.queue.off("active", activate);
+      await anvilClient.setBalance({ address: keeper, value: funds });
+    }
+
+    expect(await publicClient.getCode({ address: account })).toBeDefined();
+  });
+
+  it("retries deploys the node refuses for other reasons", async () => {
+    const error = new Error("deploy failed");
+    const id = `${request.chainId}-${account}-${token}`;
+    const { x } = decodePublicKey(new Uint8Array(hexToBytes(request.publicKey)), bytesToBigInt);
+    const simulateContract = publicClient.simulateContract;
+    vi.spyOn(publicClient, "simulateContract").mockImplementation((parameters) =>
+      parameters.functionName === "createAccount" && (parameters.args?.[1] as undefined | { x: bigint }[])?.[0]?.x === x
+        ? Promise.reject(error)
+        : simulateContract(parameters as never),
+    );
+
+    const delayed = new Promise<void>((resolve) => {
+      const emitter: EventEmitter = events;
+      emitter.on("delayed", function listener({ jobId }: { jobId: string }) {
+        if (jobId !== id) return;
+        emitter.off("delayed", listener);
+        resolve();
+      });
+    });
+    await poke.enqueue({ ...request, assets: [token], origin: "activity" });
+    const queued = await queue.getJob(id);
+    if (!queued) throw new Error("job not found");
+    traces.add(queued.data.sentryTrace?.split("-")[0] ?? "");
+    await delayed;
+
+    const [state, job] = await Promise.all([queue.getJobState(id), queue.getJob(id)]);
+    if (!job) throw new Error("job not found");
+    await job.remove();
+    expect(state).toBe("delayed");
+    expect(job.opts).toStrictEqual({
+      attempts: 10,
+      backoff: { type: "exponential", delay: 1000 },
+      jobId: id,
+      removeOnComplete: true,
+      removeOnFail: true,
+    });
+    expect(job.attemptsMade).toBe(1);
+    expect(job.failedReason).toBe("deploy failed");
+    expect(job.data.unaffordable).toBeUndefined();
+    expect(job.data.delayedAt).toBeUndefined();
+    expect(await publicClient.getCode({ address: account })).toBeUndefined();
+    expect(captures()).toStrictEqual([[error, { fingerprint: ["{{ default }}", "unknown"], level: "error" }]]);
+    expect(tracks()).toStrictEqual([]);
+  });
+
   it("delays deploys on other chains while gas costs more than the ceiling", async () => {
     const network = activityChains.get(chain.id);
     if (!network) throw new Error("missing anvil");
