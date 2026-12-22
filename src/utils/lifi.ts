@@ -379,8 +379,29 @@ export async function getRoute(
         .map(([key]) => key),
   });
   assert(QuoteEstimate, estimate);
+  const transaction = parse(QuoteTransaction, { chainId, value: "0", ...transactionRequest });
+  const swapper = protocols.get(chainId)?.swapper;
+  const reason =
+    getAddress(estimate.approvalAddress) === transaction.to
+      ? !swapper || !isAddressEqual(transaction.to, swapper) || transaction.chainId !== chainId
+        ? "route target mismatch"
+        : undefined
+      : "approval address mismatch";
+  if (reason) {
+    reportError(new Error(reason), {
+      fingerprint: [reason],
+      extra: {
+        chainId,
+        tool,
+        expected: `${swapper ?? "none"}@${chainId}`,
+        actual: `${transaction.to}@${transaction.chainId}`,
+        approval: estimate.approvalAddress,
+      },
+    });
+    return null;
+  }
   return {
-    ...parse(QuoteTransaction, { chainId, value: "0", ...transactionRequest }),
+    ...transaction,
     tool,
     estimate,
     toAmount: BigInt(estimate.toAmount),

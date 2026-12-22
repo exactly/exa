@@ -293,7 +293,7 @@ export default function Repay() {
   const {
     data: route,
     dataUpdatedAt: routeUpdatedAt,
-    error: routeError,
+    error: quoteError,
     isPending: isRoutePending,
     isFetching: isRouteFetching,
     // eslint-disable-next-line @tanstack/query/exhaustive-deps -- the trace only observes the query
@@ -334,8 +334,9 @@ export default function Repay() {
       );
     },
     enabled: enableSimulations && !!maxRepay && (mode === "crossRepay" || mode === "external") && positionAssets > 0n,
-    refetchInterval: 20_000,
+    refetchInterval: ({ state }) => (state.data === null ? false : 20_000),
   });
+  const routeError = route === null ? new Error("no route") : quoteError;
 
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
@@ -358,6 +359,10 @@ export default function Repay() {
             data: encodeFunctionData({ abi: erc20Abi, functionName: "approve", args: [swapper, route.fromAmount] }),
           },
           { to: swapper, data: route.data },
+          {
+            to: selectedAsset.address,
+            data: encodeFunctionData({ abi: erc20Abi, functionName: "approve", args: [swapper, 0n] }),
+          },
           {
             to: usdc,
             data: encodeFunctionData({ abi: erc20Abi, functionName: "approve", args: [marketUSDC, maxRepay] }),
