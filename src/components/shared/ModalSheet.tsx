@@ -21,6 +21,8 @@ import useCover from "../../utils/useCover";
 import useInsets from "../../utils/useInsets";
 import SheetContext from "../context/SheetContext";
 
+import type { Query } from "@tanstack/react-query";
+
 export default function ModalSheet({
   open,
   onClose,
@@ -173,7 +175,12 @@ function Handle({ offset, onClose }: { offset: number; onClose: () => void }) {
 
 const motion = { type: "timing", duration: 300, easing: Easing.bezier(0.32, 0.72, 0, 1) } as const;
 const RequestCloseContext = createContext<(() => void) | undefined>(undefined);
-const subscribe = (listener: () => void) => queryClient.getQueryCache().subscribe(listener);
+
+function subscribe(listener: () => void) {
+  return queryClient.getQueryCache().subscribe(({ query }: { query: Query }) => {
+    if (query.queryKey[0] === "sheets") listener();
+  });
+}
 
 function SheetWindow({ children }: { children: React.ReactNode }) {
   const content = <GestureHandlerRootView collapsable={false}>{children}</GestureHandlerRootView>;
