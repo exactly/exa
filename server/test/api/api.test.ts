@@ -555,6 +555,7 @@ describe("web", () => {
     expect([missing.status, await missing.text()]).toStrictEqual([404, "/+not-found.html"]);
     expect(missing.headers.get("cache-control")).toBe("no-cache");
     expect(missing.headers.get("content-security-policy-report-only")).toMatch(/^default-src 'self'; /);
+    expect(missing.headers.get("content-security-policy")).toMatch(/^frame-ancestors 'self' https:\/\/farcaster\.xyz /);
     expect([script.status, script.headers.get("cache-control")]).toStrictEqual([404, "no-cache"]);
     expect([image.status, image.headers.get("cache-control")]).toStrictEqual([404, "no-cache"]);
   });

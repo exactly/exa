@@ -225,6 +225,22 @@ frontend.use(
   secureHeaders({
     xFrameOptions: false,
     reportingEndpoints: [{ name: "sentry", url: reportUri }],
+    contentSecurityPolicy: {
+      frameAncestors: [
+        "'self'",
+        "https://farcaster.xyz",
+        "https://base.app",
+        "https://base.org",
+        "https://base.dev",
+        "https://*.base.app",
+        "https://*.base.org",
+        "https://*.base.dev",
+        "https://sura.gg",
+        "https://*.sura.gg",
+      ],
+      reportTo: "sentry",
+      reportUri,
+    },
     contentSecurityPolicyReportOnly: {
       defaultSrc: ["'self'"],
       styleSrc: ["'self'", "'unsafe-inline'", "https://onesignal.com"],
@@ -386,18 +402,6 @@ frontend.use(
         "https://static.intercomassets.eu",
         "https://static.au.intercomassets.com",
         // #endregion
-      ],
-      frameAncestors: [
-        "'self'",
-        "https://farcaster.xyz",
-        "https://base.app",
-        "https://base.org",
-        "https://base.dev",
-        "https://*.base.app",
-        "https://*.base.org",
-        "https://*.base.dev",
-        "https://sura.gg",
-        "https://*.sura.gg",
       ],
       scriptSrcAttr: ["'none'"],
       objectSrc: ["'none'"],

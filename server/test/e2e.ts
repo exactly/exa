@@ -1315,6 +1315,10 @@ vi.mock("../utils/ramps/bridge", async (importOriginal: () => Promise<typeof bri
           }: Parameters<ReturnType<typeof original.default>["getProvider"]>[0]) => {
             const fiat = accountType === "business" ? ["USD", "EUR"] : ["USD", "EUR", "MXN", "BRL", "GBP"];
             const currencies = { onramp: { currencies: fiat }, offramp: { currencies: fiat } };
+            const mock =
+              redirectURL && new URL(redirectURL).hostname !== "localhost"
+                ? new URL(redirectURL).origin
+                : "http://localhost:3000";
             switch (customerId && customers.get(customerId)?.status) {
               case "not_started": {
                 const redirect = new URL(redirectURL ?? "");
@@ -1345,7 +1349,7 @@ vi.mock("../utils/ramps/bridge", async (importOriginal: () => Promise<typeof bri
             if (customerId) {
               const link = links.get(customerId) ?? { done: false, fixed: false, token: 1 };
               links.set(customerId, link);
-              const kycLink = `http://localhost:3000/e2e/kyc?${String(
+              const kycLink = `${mock}/e2e/kyc?${String(
                 new URLSearchParams({
                   customer: customerId,
                   token: String(link.token),
@@ -1371,7 +1375,7 @@ vi.mock("../utils/ramps/bridge", async (importOriginal: () => Promise<typeof bri
             return Promise.resolve({
               ...currencies,
               status: "NOT_STARTED",
-              tosLink: `${accountType === "business" ? redirect.origin : "http://localhost:3000"}/e2e/redirect?url=${encodeURIComponent(redirect.href)}`,
+              tosLink: `${mock}/e2e/redirect?url=${encodeURIComponent(redirect.href)}`,
             });
           },
         ),
