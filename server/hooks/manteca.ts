@@ -71,15 +71,18 @@ import {
   noFunds,
   offramp,
   Offramp,
+  OfframpQuote,
   offramps,
   orderStatuses,
   payFailure,
   reclaim,
   recover,
   recoverFiat,
+  refundOfframp,
   sweep,
   SyntheticState,
   syntheticStatuses,
+  topUpOfframp,
   transfer,
   UserOnboardingTasks,
   userStatuses,
@@ -1022,8 +1025,83 @@ export default function hook({
                   "review",
                 );
           const funding = stages.find(({ stageType }) => stageType === "DEPOSIT");
+          const quoted = await database.query.transactions.findFirst({
+            where: eq(transactions.id, externalId),
+            columns: { payload: true },
+          });
           const fallbackEntity =
             funding?.legalEntity ?? stages.find(({ stageType }) => stageType === "ORDER")?.legalEntity ?? undefined;
+          if (is(OfframpQuote, quoted?.payload)) {
+            if (details.status === "COMPLETED") {
+              await settle(details.status);
+              if (paid.success && payout?.asset) {
+                notify(
+                  t("Withdraw completed"),
+                  t("{{amount}} {{asset}} withdrawn", { amount: f(paid.output), asset: payout.asset }),
+                );
+              } else unconfirmed();
+              return c.json({ code: "ok" }, 200);
+            }
+            await settle(details.status);
+            const assets = safeParse(object({ assets: pipe(string(), regex(/^\d+$/)) }), quoted.payload);
+            const { currency } = quoted.payload;
+            const report = async (reason: string, error?: unknown) => {
+              const [stored] = await database
+                .update(transactions)
+                .set({ payload: sql`${transactions.payload} || ${JSON.stringify({ support: reason })}::jsonb` })
+                .where(and(eq(transactions.id, externalId), sql`NOT ${transactions.payload} ? 'refund'`))
+                .returning({ id: transactions.id });
+              if (!stored) return c.json({ code: "ok" }, 200);
+              captureEvent({
+                message: "MantecaOfframpCanceledAfterWithdraw",
+                level: "error",
+                tags: { reason },
+                contexts: {
+                  details,
+                  refund: {
+                    currency,
+                    externalId: `refund-${externalId}`,
+                    ...(assets.success && { amount: formatUnits(BigInt(assets.output.assets), 6) }),
+                  },
+                  ...(error instanceof Error && {
+                    error: {
+                      message: error.message,
+                      ...(error.cause instanceof ServiceError && {
+                        status: error.cause.status,
+                        response: String(error.cause.cause),
+                      }),
+                    },
+                  }),
+                },
+              });
+              notify(t("Withdraw canceled"), t("Contact support to recover your funds."), "support");
+              if (reason === "no funds" && account.success && assets.success) {
+                await topUpOfframp(manteca, externalId, account.output, BigInt(assets.output.assets), currency);
+              }
+              return c.json({ code: "ok" }, 200);
+            };
+            if ("support" in quoted.payload) return c.json({ code: "ok" }, 200);
+            if (!account.success || !assets.success) return await report("no refund address");
+            const amount = BigInt(assets.output.assets);
+            const refund = await refundOfframp(manteca, externalId, account.output, amount, currency);
+            if (refund instanceof Error) return await report(refund.message, refund);
+            await database
+              .update(transactions)
+              .set({
+                payload: sql`(${transactions.payload} - 'support') || ${JSON.stringify({ refund: refund.id })}::jsonb`,
+              })
+              .where(eq(transactions.id, externalId));
+            captureEvent({
+              message: "MantecaOfframpCanceledAfterWithdraw",
+              level: "warning",
+              contexts: { details, refund: { currency, amount: formatUnits(amount, 6), withdraw: refund.id } },
+            });
+            notify(
+              t("Withdraw canceled"),
+              t("{{amount}} USDC is on its way back to your account.", { amount: f(formatUnits(amount, 6)) }),
+            );
+            return c.json({ code: "ok" }, 200);
+          }
           const amounts = new Map<string | undefined, bigint>();
           if (details.status === "COMPLETED") {
             const deposits = stages.filter(({ stageType }) => stageType === "DEPOSIT");
@@ -1153,6 +1231,8 @@ export default function hook({
                     waiting,
                     refused,
                     new Set(owed.keys()),
+                    onesignal,
+                    externalId,
                   ).catch((error: unknown) => {
                     captureException(error, {
                       level: "error",
@@ -1186,11 +1266,11 @@ export default function hook({
                 refunded("error");
                 notify(t("Withdraw canceled"), t("Contact support to recover your funds."), "support");
               };
-              if (reclaimable && (await buyBack()) && !lost) refunded("info");
+              if (reclaimable && (await buyBack()) !== false && !lost) refunded("info");
               else support();
               return c.json({ code: "ok" }, 200);
             }
-            const bought = !reclaimable || (await buyBack());
+            const bought = !reclaimable || (await buyBack()) !== false;
             const kept = lost || !bought;
             refunded(kept ? "error" : "info");
             outcome = kept
@@ -1258,14 +1338,45 @@ export default function hook({
         } finally {
           if (recovery) {
             const { credentialId, refused, user, waiting } = recovery;
-            await release(database, manteca, credentialId, user, waiting, refused).catch((error: unknown) => {
-              captureException(error, {
-                level: "error",
-                ...(waiting.length > 0 && { contexts: { waiting: { deposits: waiting } } }),
-              });
-            });
+            await release(database, manteca, credentialId, user, waiting, refused, undefined, onesignal).catch(
+              (error: unknown) => {
+                captureException(error, {
+                  level: "error",
+                  ...(waiting.length > 0 && { contexts: { waiting: { deposits: waiting } } }),
+                });
+              },
+            );
           }
         }
+      }
+
+      if (payload.event === "WITHDRAW_STATUS_UPDATE" && payload.data.externalId?.startsWith(`refund-${offramp}`)) {
+        if (payload.data.status === "CANCELLED") {
+          const id = payload.data.externalId.slice("refund-".length);
+          const row = await database.query.transactions.findFirst({
+            where: eq(transactions.id, id),
+            columns: {},
+            with: { credential: { columns: { account: true } } },
+          });
+          const owner = row?.credential?.account;
+          if (owner) setUser({ id: owner });
+          captureEvent({
+            message: "MantecaOfframpRefundCanceled",
+            level: "error",
+            contexts: { refund: { offramp: id, withdraw: payload.data.id, amount: payload.data.amount } },
+          });
+          if (owner) {
+            onesignal
+              .sendPushNotification({
+                userId: owner,
+                headings: t("Withdraw canceled"),
+                contents: t("Contact support to recover your funds."),
+                idempotencyKey: v5(`https://exact.ly/offramp/${id}/refund/${payload.data.id}`, v5.URL),
+              })
+              .catch((error: unknown) => captureException(error, { level: "error" }));
+          }
+        }
+        return c.json({ code: "ok" }, 200);
       }
 
       if (payload.event === "WITHDRAW_STATUS_UPDATE" && payload.data.externalId?.startsWith("refund-")) {
@@ -1331,6 +1442,72 @@ export default function hook({
               }),
           );
         }
+        return c.json({ code: "ok" }, 200);
+      }
+
+      if (payload.event === "WITHDRAW_STATUS_UPDATE" && payload.data.externalId?.startsWith(`topup-${offramp}`)) {
+        if (payload.data.status === "PENDING") return c.json({ code: "ok" }, 200);
+        const id = payload.data.externalId.slice("topup-".length);
+        const row = await database.query.transactions.findFirst({
+          where: eq(transactions.id, id),
+          columns: { payload: true },
+          with: { credential: { columns: { account: true } } },
+        });
+        if (payload.data.status === "CANCELLED") {
+          if (row?.credential?.account) setUser({ id: row.credential.account });
+          captureEvent({
+            message: "MantecaOfframpTopUpCanceled",
+            level: "error",
+            contexts: { refund: { offramp: id, withdraw: payload.data.id, amount: payload.data.amount } },
+          });
+          return c.json({ code: "ok" }, 200);
+        }
+        const stuck = safeParse(
+          object({ support: literal("no funds"), assets: pipe(string(), regex(/^\d+$/)) }),
+          row?.payload,
+        );
+        const owner = row?.credential?.account;
+        if (!owner || !stuck.success || !is(OfframpQuote, row.payload)) return c.json({ code: "ok" }, 200);
+        const existing = await manteca.getOfframp(id);
+        setUser({ id: owner });
+        if (existing && existing.status !== "CANCELLED") {
+          captureEvent({
+            message: "MantecaOfframpRefundHeldByPayout",
+            level: "error",
+            contexts: { refund: { offramp: id, status: existing.status } },
+          });
+          return c.json({ code: "ok" }, 200);
+        }
+        const amount = BigInt(stuck.output.assets);
+        const refund = await refundOfframp(manteca, id, parse(Address, owner), amount, row.payload.currency);
+        if (refund instanceof Error) {
+          captureEvent({
+            message: "MantecaOfframpRefundFailedAfterTopUp",
+            level: "error",
+            tags: { reason: refund.message },
+            contexts: { refund: { offramp: id, externalId: `refund-${id}`, amount: formatUnits(amount, 6) } },
+          });
+          return c.json({ code: "ok" }, 200);
+        }
+        await database
+          .update(transactions)
+          .set({
+            payload: sql`(${transactions.payload} - 'support') || ${JSON.stringify({ refund: refund.id })}::jsonb`,
+          })
+          .where(eq(transactions.id, id));
+        captureEvent({
+          message: "MantecaOfframpRefundedAfterTopUp",
+          level: "warning",
+          contexts: { refund: { offramp: id, withdraw: refund.id, amount: formatUnits(amount, 6) } },
+        });
+        onesignal
+          .sendPushNotification({
+            userId: owner,
+            headings: t("Withdraw canceled"),
+            contents: t("{{amount}} USDC is on its way back to your account.", { amount: f(formatUnits(amount, 6)) }),
+            idempotencyKey: v5(`https://exact.ly/offramp/${id}/refund/${refund.id}/sent`, v5.URL),
+          })
+          .catch((error: unknown) => captureException(error, { level: "error" }));
         return c.json({ code: "ok" }, 200);
       }
 
@@ -1572,7 +1749,15 @@ export default function hook({
               !payload.data.updatedTasks.includes("IDENTITY_VALIDATION") ||
               payload.data.user.onboarding.IDENTITY_VALIDATION?.status !== "COMPLETED"
             ) {
-              await recoverFiat(database, manteca, credential.id, payload.data.user.id);
+              await recoverFiat(
+                database,
+                manteca,
+                credential.id,
+                payload.data.user.id,
+                undefined,
+                undefined,
+                onesignal,
+              );
               return c.json({ code: "ok" }, 200);
             }
           } else if (
@@ -1600,7 +1785,7 @@ export default function hook({
               })
               .catch((error: unknown) => captureException(error, { level: "error" }));
           }
-          await recoverFiat(database, manteca, credential.id, user.id);
+          await recoverFiat(database, manteca, credential.id, user.id, undefined, undefined, onesignal);
           return c.json({ code: "ok" }, 200);
         }
       }
@@ -1658,7 +1843,7 @@ async function handleDepositDetected(
         if (
           last &&
           (await manteca.cashingOut(last)) &&
-          (await wait(database, last.synthetic, [{ id: data.id, amount: data.amount, asset: data.asset }]))
+          (await wait(database, manteca.holdOn(last), [{ id: data.id, amount: data.amount, asset: data.asset }]))
         ) {
           return;
         }
@@ -1694,15 +1879,19 @@ async function release(
   deposits: InferOutput<typeof Waiting>,
   refused: (asset: string, error: Error) => Promise<void>,
   reclaimable: ReadonlySet<string> = new Set(),
+  onesignal?: ReturnType<typeof createOnesignal>,
+  own?: string,
 ) {
   const before = deposits.length > 0 ? await lastOfframp(database, credentialId) : undefined;
   const state = before ? await manteca.offrampState(before) : "idle";
   const reclaimed =
-    state === "idle" ? await recoverFiat(database, manteca, credentialId, user, refused, before) : false;
+    state === "idle" || state === "missing"
+      ? await recoverFiat(database, manteca, credentialId, user, refused, before, onesignal, own)
+      : undefined;
   if (!before || state === "idle") return reclaimed;
   if (
     (state === "paying" || state === "missing") &&
-    (await wait(database, before.synthetic, deposits).catch((error: unknown) => {
+    (await wait(database, manteca.holdOn(before), deposits).catch((error: unknown) => {
       captureException(error, { level: "error", contexts: { waiting: { deposits } } });
       return true;
     }))
