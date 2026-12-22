@@ -17,6 +17,7 @@ export default function Animation({
   name,
   colors: overrides,
   fallback,
+  paused,
   ref,
   trigger,
   ...properties
@@ -93,6 +94,7 @@ export default function Animation({
           dataBind={instance ?? undefined}
           fit={Fit.Contain}
           autoPlay
+          paused={paused}
           style={{ flex: 1 }}
         />
       )}

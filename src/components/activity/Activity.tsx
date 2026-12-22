@@ -60,12 +60,12 @@ export default function Activity() {
       queryClient.invalidateQueries({ queryKey: ["activity"], exact: true }).catch(reportError);
     }, []),
   );
-  useTabPress("activity", () => {
-    listRef.current?.scrollToOffset({ offset: 0, animated: true });
-    refresh()
-      .then(() => setLimit(page))
-      .catch(reportError);
-  });
+  useTabPress(
+    "activity",
+    listRef,
+    () => listRef.current?.scrollToOffset({ offset: 0, animated: true }),
+    () => refresh().then(() => setLimit(page)),
+  );
 
   return (
     <SafeView fullScreen tab backgroundColor="backgroundSoft">

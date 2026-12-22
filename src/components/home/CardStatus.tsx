@@ -16,6 +16,7 @@ import Animated, {
 import { scheduleOnRN } from "react-native-worklets";
 
 import { selectionAsync } from "expo-haptics";
+import { useIsFocused } from "expo-router";
 
 import { AnimatePresence, Spinner, Square, useTheme, View, XStack, YStack } from "tamagui";
 
@@ -70,6 +71,7 @@ export default function CardStatus({
   spendingLimit: bigint;
 }) {
   const { t } = useTranslation();
+  const focused = useIsFocused();
   const { data: card } = useQuery<CardDetails>({ queryKey: ["card", "details"] });
   const {
     mutate: changeCardStatus,
@@ -185,6 +187,7 @@ export default function CardStatus({
                   >
                     <Animation
                       name="freeze"
+                      paused={!focused}
                       width="s10"
                       height="s10"
                       fallback={<Snowflake size={48} strokeWidth={2} color="white" />}
