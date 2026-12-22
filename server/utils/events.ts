@@ -1,9 +1,14 @@
 import { captureException } from "@sentry/node";
+import { Redis } from "ioredis";
 import {
+  array,
   digits,
   intersect,
+  nonEmpty,
+  number,
   object,
   optional,
+  parseJson,
   picklist,
   pipe,
   safeParse,
@@ -12,11 +17,10 @@ import {
   type InferOutput,
 } from "valibot";
 
+import chain from "@exactly/common/generated/chain";
 import { Address, Hash } from "@exactly/common/validation";
 
 import { Payment } from "../workers/pay/job";
-
-import type { Redis } from "ioredis";
 
 const kinds = ["activity", "card", "kyc", "pay", "proposal", "ramp"] as const;
 const Kind = picklist(kinds);
@@ -24,7 +28,10 @@ export type Kind = (typeof kinds)[number];
 
 export const EventData = { pay: intersect([object({ userOpHash: Hash }), Payment]) };
 export type Data = { [K in keyof typeof EventData]: InferOutput<(typeof EventData)[K]> };
-type Detail<K extends Kind> = (K extends keyof Data ? { data?: Data[K] } : object) & { block?: bigint | number };
+type Detail<K extends Kind> = (K extends keyof Data ? { data?: Data[K] } : object) & {
+  block?: bigint | number;
+  chainId?: number;
+};
 
 type Listener = (kind: "ready" | Kind, event?: { block?: string; data?: unknown }) => unknown;
 
@@ -32,27 +39,45 @@ const listeners = new Map<Address, Map<Listener, () => void>>();
 let closed = false;
 
 export function emit<K extends Kind>(redis: Redis, account: Address, kind: K, detail?: Detail<K>) {
-  const block = detail?.block === undefined ? undefined : String(detail.block);
+  const block = detail?.block === undefined ? {} : { block: String(detail.block), chainId: detail.chainId ?? chain.id };
   const data = detail && "data" in detail ? detail.data : undefined;
   redis
-    .publish(kind, JSON.stringify({ account, block, data }))
+    .publish(kind, JSON.stringify({ account, ...block, data }))
     .catch((error: unknown) => captureException(error, { level: "error" }));
 }
 
-export function listen(redis: Redis) {
-  const subscriber = redis.duplicate();
-  let connected = false;
-  subscriber.on("message", (channel: string, message: string) => {
-    const kind = safeParse(Kind, channel);
-    if (!kind.success) return;
-    const event = decode(message);
-    if (event) deliver(listeners.get(event.account), kind.output, event.detail);
+export function listen(urls: string) {
+  const parsed = safeParse(Urls, urls);
+  if (!parsed.success) throw new Error("invalid events redis urls");
+  const subscribers = parsed.output.map((url) => {
+    const subscriber = new Redis(url, { maxRetriesPerRequest: null });
+    let connected = false;
+    let reported = false;
+    subscriber.on("error", (cause) => {
+      if (reported) return;
+      reported = true;
+      captureException(new Error("events redis unreachable", { cause }), { level: "error" });
+    });
+    subscriber.on("message", (channel: string, message: string) => {
+      const kind = safeParse(Kind, channel);
+      if (!kind.success) return;
+      const event = decode(message);
+      if (event) deliver(listeners.get(event.account), kind.output, event.detail);
+    });
+    subscriber.on("ready", () => {
+      reported = false;
+      if (connected) subscriber.subscribe(...kinds).then(resume, resume);
+      connected = true;
+    });
+    return { ready: subscriber.subscribe(...kinds).then(resume), close: () => subscriber.disconnect() };
   });
-  subscriber.on("ready", () => {
-    if (connected) subscriber.subscribe(...kinds).then(resume, resume);
-    connected = true;
-  });
-  return { ready: subscriber.subscribe(...kinds), close: () => subscriber.quit() };
+  return {
+    ready: Promise.any(subscribers.map(({ ready }) => ready)),
+    close() {
+      for (const { close } of subscribers) close();
+      return Promise.resolve();
+    },
+  };
 }
 
 export function subscribe(account: Address, listener: Listener, end: () => void) {
@@ -94,11 +119,19 @@ function decode(message: string) {
   }
   const event = safeParse(Message, json);
   if (!event.success) return;
-  const { account, block, data } = event.output;
+  const { account, chainId, data } = event.output;
+  const block = chainId === chain.id ? event.output.block : undefined;
   return {
     account,
     detail: { ...(block !== undefined && { block }), ...(data !== undefined && { data }) },
   };
 }
 
-const Message = object({ account: Address, block: optional(pipe(string(), digits())), data: optional(unknown()) });
+const Message = object({
+  account: Address,
+  block: optional(pipe(string(), digits())),
+  chainId: optional(number()),
+  data: optional(unknown()),
+});
+
+const Urls = pipe(string(), parseJson(), array(pipe(string(), nonEmpty())), nonEmpty());

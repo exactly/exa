@@ -1,3 +1,4 @@
+import { env } from "node:process";
 import { parse } from "valibot";
 import { afterAll, beforeAll, onTestFinished, vi } from "vitest";
 
@@ -6,7 +7,7 @@ import { Address } from "@exactly/common/validation";
 import { emit, subscribe, listen as watch, type Kind } from "../utils/events";
 import redis from "../utils/redis";
 
-const events = watch(redis);
+const events = watch(JSON.stringify([env.REDIS_URL]));
 beforeAll(() => events.ready);
 afterAll(() => events.close());
 

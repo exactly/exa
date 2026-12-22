@@ -31,6 +31,7 @@ supervise(
       return [redis, createCredit(redis), createPay(redis), createSubscribe(redis)] as const;
     }),
     secret("api-auth-secret", secrets),
+    secret("api-events-redis-urls", secrets).then(listen),
     Promise.all([secret("api-bridge-api-key", secrets), secret("bridge-api-url", secrets)]).then(([key, url]) =>
       createBridge(key, url),
     ),
@@ -62,6 +63,7 @@ supervise(
     ([
       [redis, credit, pay, subscribe],
       authSecret,
+      events,
       bridge,
       business,
       database,
@@ -74,7 +76,6 @@ supervise(
       segment,
       walletExtension,
     ]) => {
-      const events = listen(redis);
       const { app, ready } = api({
         authSecret,
         bridge,
