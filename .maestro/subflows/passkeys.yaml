@@ -9,6 +9,7 @@ appId: ${APP_ID ?? "app.exactly"}
 - evalScript: ${output.account = output.sendSpotlight = output.advanced = output.swapSheet = undefined}
 - runFlow: getAccount.yaml
 - assertTrue: ${output.account !== output.first}
+- runFlow: walletConnect.yaml
 - runFlow: { file: tapAria.yaml, env: { aria: Settings } }
 - tapOn: Logout
 - runFlow: { file: signIn.yaml, env: { passkey: "${output.firstPasskey}" } }
