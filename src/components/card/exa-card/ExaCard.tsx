@@ -8,9 +8,11 @@ import Animated, {
   useReducedMotion,
   useSharedValue,
   withSpring,
+  type SharedValue,
 } from "react-native-reanimated";
 
 import { LinearGradient } from "expo-linear-gradient";
+import { useIsFocused } from "expo-router";
 
 import { YStack } from "tamagui";
 
@@ -37,24 +39,8 @@ export default function ExaCard({
   const { data: card } = useQuery<CardDetails>({ queryKey: ["card", "details"] });
   const corporate = card?.productId === CLASSIC_PRODUCT_ID;
   const reduced = useReducedMotion();
-  const { sensor } = useAnimatedSensor(SensorType.ROTATION, { interval: 33 });
-  const origin = useSharedValue<null | { pitch: number; roll: number }>(null);
   const x = useSharedValue(0);
   const y = useSharedValue(0);
-  useAnimatedReaction(
-    /* istanbul ignore next */ () => sensor.value,
-    /* istanbul ignore next */ ({ pitch, roll }) => {
-      if (reduced) return;
-      const center = origin.value ?? { pitch, roll };
-      origin.value = {
-        pitch: center.pitch + (pitch - center.pitch) * 0.02,
-        roll: center.roll + (roll - center.roll) * 0.02,
-      };
-      const range = Math.PI / 12;
-      x.value = withSpring(Math.max(-1, Math.min(1, (roll - center.roll) / range)), follow);
-      y.value = withSpring(Math.max(-1, Math.min(1, (pitch - center.pitch) / range)), follow);
-    },
-  );
   const card3d = useAnimatedStyle(
     /* istanbul ignore next */ () => ({
       transform: [{ perspective: 520 }, { rotateY: `${x.value * 2}deg` }, { rotateX: `${-y.value * 2}deg` }],
@@ -68,6 +54,7 @@ export default function ExaCard({
   );
   return (
     <YStack width="100%" borderRadius="r4" borderWidth={0}>
+      {!reduced && <Tilt x={x} y={y} />}
       <Pressable onPress={onPress}>
         <Animated.View style={card3d}>
           <View
@@ -117,6 +104,30 @@ export default function ExaCard({
       </Pressable>
     </YStack>
   );
+}
+
+function Tilt(properties: { x: SharedValue<number>; y: SharedValue<number> }) {
+  return useIsFocused() ? <Sensor {...properties} /> : null;
+}
+
+function Sensor({ x, y }: { x: SharedValue<number>; y: SharedValue<number> }) {
+  const { sensor } = useAnimatedSensor(SensorType.ROTATION, { interval: 33 });
+  const origin = useSharedValue<null | { pitch: number; roll: number }>(null);
+  useAnimatedReaction(
+    /* istanbul ignore next */ () => sensor.value,
+    /* istanbul ignore next */ ({ pitch, roll }, previous) => {
+      if (!previous) return;
+      const center = origin.value ?? { pitch, roll };
+      origin.value = {
+        pitch: center.pitch + (pitch - center.pitch) * 0.02,
+        roll: center.roll + (roll - center.roll) * 0.02,
+      };
+      const range = Math.PI / 12;
+      x.set(withSpring(Math.max(-1, Math.min(1, (roll - center.roll) / range)), follow));
+      y.set(withSpring(Math.max(-1, Math.min(1, (pitch - center.pitch) / range)), follow));
+    },
+  );
+  return null;
 }
 
 const follow = { mass: 1, stiffness: 144, damping: 24 };
