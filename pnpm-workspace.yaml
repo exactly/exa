@@ -182,6 +182,7 @@ packages:
 patchedDependencies:
   "@lifi/sdk": patches/@lifi__sdk.patch
   "@pimlico/alto": patches/@pimlico__alto.patch
+  "@tamagui/react-native-use-responder-events": patches/@tamagui__react-native-use-responder-events.patch
   "@tamagui/sheet": patches/@tamagui__sheet.patch
   "@tamagui/web": patches/@tamagui__web.patch
   embedded-postgres: patches/embedded-postgres.patch

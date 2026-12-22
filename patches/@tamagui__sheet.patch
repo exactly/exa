@@ -1,7 +1,32 @@
 diff --git a/dist/cjs/SheetImplementationCustom.cjs b/dist/cjs/SheetImplementationCustom.cjs
-index 61a64ba..f5f33a2 100644
+index 61a64ba3236c2241e55ed62f15ea3e6b2c0bc61a..2b111e017ed3c98ff6827d3a3d706dc389df532c 100644
 --- a/dist/cjs/SheetImplementationCustom.cjs
 +++ b/dist/cjs/SheetImplementationCustom.cjs
+@@ -456,7 +456,6 @@ const SheetImplementationCustom = (0, import_core.createRefComponent)(function S
+ 				else scrollBridge.setParentDragging(true);
+ 				setAnimatedPositionDirect(to);
+ 			},
+-			onPanResponderEnd: finish,
+ 			onPanResponderTerminate: finish,
+ 			onPanResponderRelease: finish
+ 		};
+@@ -502,7 +501,7 @@ const SheetImplementationCustom = (0, import_core.createRefComponent)(function S
+ 		sheetEscapeLayers.push(layer);
+ 		const onKeyDown = (event) => {
+ 			if (event.key === "Escape") {
+-				if (sheetEscapeLayers[sheetEscapeLayers.length - 1] === layer) state.setOpen(false);
++				if (sheetEscapeLayers[sheetEscapeLayers.length - 1] === layer && providerProps.dismissOnOverlayPress) state.setOpen(false);
+ 			}
+ 		};
+ 		document.addEventListener("keydown", onKeyDown);
+@@ -515,6 +514,7 @@ const SheetImplementationCustom = (0, import_core.createRefComponent)(function S
+ 		modal,
+ 		open,
+ 		shouldHideParentSheet,
++		providerProps.dismissOnOverlayPress,
+ 		state.setOpen
+ 	]);
+ 	const { panGesture, panGestureRef, gestureHandlerEnabled } = (0, import_useGestureHandlerPan.useGestureHandlerPan)({
 @@ -555,7 +555,7 @@ const SheetImplementationCustom = (0, import_core.createRefComponent)(function S
  		return { transform: [{ translateY: frameSize === 0 ? hiddenSize : val }] };
  	}, [frameSize]);
@@ -12,14 +37,14 @@ index 61a64ba..f5f33a2 100644
  	const hasEverOpened = import_react.default.useRef(open);
  	if (open) hasEverOpened.current = true;
 diff --git a/dist/cjs/SheetImplementationCustom.native.cjs b/dist/cjs/SheetImplementationCustom.native.cjs
-index 532ff70..baf7e4e 100644
+index 532ff70b2f4aa0708fb5bba65aa35274409e2f65..44d77cc9962ad4273791a5785d566eb17882197a 100644
 --- a/dist/cjs/SheetImplementationCustom.native.cjs
 +++ b/dist/cjs/SheetImplementationCustom.native.cjs
 @@ -280,6 +280,9 @@ var SheetImplementationCustom = (0, import_core.createRefComponent)(function She
  				isParkedClosedRef.current = true;
  				setIsFullyClosed(true);
  				emitTransition("end", event, true);
-+			} else if (!isOpenAnimation && !openRef.current) {
++			} else if (!isOpenAnimation && !openRef.current && !pendingTransitionRef.current) {
 +				isParkedClosedRef.current = true;
 +				setIsFullyClosed(true);
  			}
@@ -36,7 +61,15 @@ index 532ff70..baf7e4e 100644
  		if (hasntMeasured && screenSize && frameSize) {
  			at.current = screenSize;
  			animatedNumber.setValue(screenSize, { type: "direct" });
-@@ -579,8 +586,15 @@ var SheetImplementationCustom = (0, import_core.createRefComponent)(function She
+@@ -476,7 +483,6 @@ var SheetImplementationCustom = (0, import_core.createRefComponent)(function She
+ 				else scrollBridge.setParentDragging(true);
+ 				setAnimatedPositionDirect(to);
+ 			},
+-			onPanResponderEnd: finish,
+ 			onPanResponderTerminate: finish,
+ 			onPanResponderRelease: finish
+ 		};
+@@ -579,8 +585,15 @@ var SheetImplementationCustom = (0, import_core.createRefComponent)(function She
  		return { transform: [{ translateY: frameSize === 0 ? hiddenSize : val }] };
  	}, [frameSize]);
  	var animatedStyle = (0, import_core.useAnimatedNumberStyle)(animatedNumber, getAnimatedNumberStyle);
@@ -54,15 +87,23 @@ index 532ff70..baf7e4e 100644
  	var hasEverOpened = import_react.default.useRef(open);
  	if (open) hasEverOpened.current = true;
  	var isVisuallyActive = open || hasEverOpened.current && !isFullyClosed;
+@@ -655,6 +668,7 @@ var SheetImplementationCustom = (0, import_core.createRefComponent)(function She
+ 									width: "100%",
+ 									height: forcedContentHeight,
+ 									minHeight: forcedContentHeight,
++									maxHeight: modal && hasFit ? (effScreenSize || (0, import_stableViewportHeight.getStableViewportHeight)()) - safeAreaTopInset : void 0,
+ 									...applyHidden && { display: "none" },
+ 									...(shouldHideParentSheet || !open) && { pointerEvents: "none" }
+ 								}, animatedStyle],
 diff --git a/dist/cjs/SheetImplementationCustom.native.js b/dist/cjs/SheetImplementationCustom.native.js
-index 47a3546..fb4e5ba 100644
+index 47a35468ac2daa3dba2665417381f9c064d8e71d..73a7c9c1268c9c3c569e053692732efc784cfdd7 100644
 --- a/dist/cjs/SheetImplementationCustom.native.js
 +++ b/dist/cjs/SheetImplementationCustom.native.js
 @@ -280,6 +280,9 @@ var SheetImplementationCustom = (0, import_core.createRefComponent)(function She
  				isParkedClosedRef.current = true;
  				setIsFullyClosed(true);
  				emitTransition("end", event, true);
-+			} else if (!isOpenAnimation && !openRef.current) {
++			} else if (!isOpenAnimation && !openRef.current && !pendingTransitionRef.current) {
 +				isParkedClosedRef.current = true;
 +				setIsFullyClosed(true);
  			}
@@ -79,7 +120,15 @@ index 47a3546..fb4e5ba 100644
  		if (hasntMeasured && screenSize && frameSize) {
  			at.current = screenSize;
  			animatedNumber.setValue(screenSize, { type: "direct" });
-@@ -579,8 +586,15 @@ var SheetImplementationCustom = (0, import_core.createRefComponent)(function She
+@@ -476,7 +483,6 @@ var SheetImplementationCustom = (0, import_core.createRefComponent)(function She
+ 				else scrollBridge.setParentDragging(true);
+ 				setAnimatedPositionDirect(to);
+ 			},
+-			onPanResponderEnd: finish,
+ 			onPanResponderTerminate: finish,
+ 			onPanResponderRelease: finish
+ 		};
+@@ -579,8 +585,15 @@ var SheetImplementationCustom = (0, import_core.createRefComponent)(function She
  		return { transform: [{ translateY: frameSize === 0 ? hiddenSize : val }] };
  	}, [frameSize]);
  	var animatedStyle = (0, import_core.useAnimatedNumberStyle)(animatedNumber, getAnimatedNumberStyle);
@@ -97,10 +146,43 @@ index 47a3546..fb4e5ba 100644
  	var hasEverOpened = import_react.default.useRef(open);
  	if (open) hasEverOpened.current = true;
  	var isVisuallyActive = open || hasEverOpened.current && !isFullyClosed;
+@@ -655,6 +668,7 @@ var SheetImplementationCustom = (0, import_core.createRefComponent)(function She
+ 									width: "100%",
+ 									height: forcedContentHeight,
+ 									minHeight: forcedContentHeight,
++									maxHeight: modal && hasFit ? (effScreenSize || (0, import_stableViewportHeight.getStableViewportHeight)()) - safeAreaTopInset : void 0,
+ 									...applyHidden && { display: "none" },
+ 									...(shouldHideParentSheet || !open) && { pointerEvents: "none" }
+ 								}, animatedStyle],
 diff --git a/dist/esm/SheetImplementationCustom.mjs b/dist/esm/SheetImplementationCustom.mjs
-index ac82d69..d21505a 100644
+index ac82d692208d83be48203228fa084c4d355aa97a..77ad8ffd77c16bcf1a6446908884712c31617491 100644
 --- a/dist/esm/SheetImplementationCustom.mjs
 +++ b/dist/esm/SheetImplementationCustom.mjs
+@@ -420,7 +420,6 @@ const SheetImplementationCustom = createRefComponent(function SheetImplementatio
+ 				else scrollBridge.setParentDragging(true);
+ 				setAnimatedPositionDirect(to);
+ 			},
+-			onPanResponderEnd: finish,
+ 			onPanResponderTerminate: finish,
+ 			onPanResponderRelease: finish
+ 		};
+@@ -466,7 +465,7 @@ const SheetImplementationCustom = createRefComponent(function SheetImplementatio
+ 		sheetEscapeLayers.push(layer);
+ 		const onKeyDown = (event) => {
+ 			if (event.key === "Escape") {
+-				if (sheetEscapeLayers[sheetEscapeLayers.length - 1] === layer) state.setOpen(false);
++				if (sheetEscapeLayers[sheetEscapeLayers.length - 1] === layer && providerProps.dismissOnOverlayPress) state.setOpen(false);
+ 			}
+ 		};
+ 		document.addEventListener("keydown", onKeyDown);
+@@ -479,6 +478,7 @@ const SheetImplementationCustom = createRefComponent(function SheetImplementatio
+ 		modal,
+ 		open,
+ 		shouldHideParentSheet,
++		providerProps.dismissOnOverlayPress,
+ 		state.setOpen
+ 	]);
+ 	const { panGesture, panGestureRef, gestureHandlerEnabled } = useGestureHandlerPan({
 @@ -518,7 +518,7 @@ const SheetImplementationCustom = createRefComponent(function SheetImplementatio
  		"worklet";
  		return { transform: [{ translateY: frameSize === 0 ? hiddenSize : val }] };
@@ -111,14 +193,14 @@ index ac82d69..d21505a 100644
  	const hasEverOpened = React.useRef(open);
  	if (open) hasEverOpened.current = true;
 diff --git a/dist/esm/SheetImplementationCustom.native.js b/dist/esm/SheetImplementationCustom.native.js
-index b1a239f..7f39ba3 100644
+index b1a239fd5b01c804427ffc2427160698e8f2f49b..b3f0af31fb90cb96eccf60c8e97b7ca026780bde 100644
 --- a/dist/esm/SheetImplementationCustom.native.js
 +++ b/dist/esm/SheetImplementationCustom.native.js
 @@ -246,6 +246,9 @@ var SheetImplementationCustom = createRefComponent(function SheetImplementationC
  				isParkedClosedRef.current = true;
  				setIsFullyClosed(true);
  				emitTransition("end", event, true);
-+			} else if (!isOpenAnimation && !openRef.current) {
++			} else if (!isOpenAnimation && !openRef.current && !pendingTransitionRef.current) {
 +				isParkedClosedRef.current = true;
 +				setIsFullyClosed(true);
  			}
@@ -135,7 +217,15 @@ index b1a239f..7f39ba3 100644
  		if (hasntMeasured && screenSize && frameSize) {
  			at.current = screenSize;
  			animatedNumber.setValue(screenSize, { type: "direct" });
-@@ -541,8 +548,15 @@ var SheetImplementationCustom = createRefComponent(function SheetImplementationC
+@@ -439,7 +446,6 @@ var SheetImplementationCustom = createRefComponent(function SheetImplementationC
+ 				else scrollBridge.setParentDragging(true);
+ 				setAnimatedPositionDirect(to);
+ 			},
+-			onPanResponderEnd: finish,
+ 			onPanResponderTerminate: finish,
+ 			onPanResponderRelease: finish
+ 		};
+@@ -541,8 +547,15 @@ var SheetImplementationCustom = createRefComponent(function SheetImplementationC
  		"worklet";
  		return { transform: [{ translateY: frameSize === 0 ? hiddenSize : val }] };
  	}, [frameSize]));
@@ -153,10 +243,43 @@ index b1a239f..7f39ba3 100644
  	var hasEverOpened = React.useRef(open);
  	if (open) hasEverOpened.current = true;
  	var isVisuallyActive = open || hasEverOpened.current && !isFullyClosed;
+@@ -617,6 +630,7 @@ var SheetImplementationCustom = createRefComponent(function SheetImplementationC
+ 									width: "100%",
+ 									height: forcedContentHeight,
+ 									minHeight: forcedContentHeight,
++									maxHeight: modal && hasFit ? (effScreenSize || getStableViewportHeight()) - safeAreaTopInset : void 0,
+ 									...applyHidden && { display: "none" },
+ 									...(shouldHideParentSheet || !open) && { pointerEvents: "none" }
+ 								}, animatedStyle],
 diff --git a/dist/jsx/SheetImplementationCustom.mjs b/dist/jsx/SheetImplementationCustom.mjs
-index ac82d69..d21505a 100644
+index ac82d692208d83be48203228fa084c4d355aa97a..77ad8ffd77c16bcf1a6446908884712c31617491 100644
 --- a/dist/jsx/SheetImplementationCustom.mjs
 +++ b/dist/jsx/SheetImplementationCustom.mjs
+@@ -420,7 +420,6 @@ const SheetImplementationCustom = createRefComponent(function SheetImplementatio
+ 				else scrollBridge.setParentDragging(true);
+ 				setAnimatedPositionDirect(to);
+ 			},
+-			onPanResponderEnd: finish,
+ 			onPanResponderTerminate: finish,
+ 			onPanResponderRelease: finish
+ 		};
+@@ -466,7 +465,7 @@ const SheetImplementationCustom = createRefComponent(function SheetImplementatio
+ 		sheetEscapeLayers.push(layer);
+ 		const onKeyDown = (event) => {
+ 			if (event.key === "Escape") {
+-				if (sheetEscapeLayers[sheetEscapeLayers.length - 1] === layer) state.setOpen(false);
++				if (sheetEscapeLayers[sheetEscapeLayers.length - 1] === layer && providerProps.dismissOnOverlayPress) state.setOpen(false);
+ 			}
+ 		};
+ 		document.addEventListener("keydown", onKeyDown);
+@@ -479,6 +478,7 @@ const SheetImplementationCustom = createRefComponent(function SheetImplementatio
+ 		modal,
+ 		open,
+ 		shouldHideParentSheet,
++		providerProps.dismissOnOverlayPress,
+ 		state.setOpen
+ 	]);
+ 	const { panGesture, panGestureRef, gestureHandlerEnabled } = useGestureHandlerPan({
 @@ -518,7 +518,7 @@ const SheetImplementationCustom = createRefComponent(function SheetImplementatio
  		"worklet";
  		return { transform: [{ translateY: frameSize === 0 ? hiddenSize : val }] };
@@ -167,14 +290,14 @@ index ac82d69..d21505a 100644
  	const hasEverOpened = React.useRef(open);
  	if (open) hasEverOpened.current = true;
 diff --git a/dist/jsx/SheetImplementationCustom.native.cjs b/dist/jsx/SheetImplementationCustom.native.cjs
-index 532ff70..baf7e4e 100644
+index 532ff70b2f4aa0708fb5bba65aa35274409e2f65..44d77cc9962ad4273791a5785d566eb17882197a 100644
 --- a/dist/jsx/SheetImplementationCustom.native.cjs
 +++ b/dist/jsx/SheetImplementationCustom.native.cjs
 @@ -280,6 +280,9 @@ var SheetImplementationCustom = (0, import_core.createRefComponent)(function She
  				isParkedClosedRef.current = true;
  				setIsFullyClosed(true);
  				emitTransition("end", event, true);
-+			} else if (!isOpenAnimation && !openRef.current) {
++			} else if (!isOpenAnimation && !openRef.current && !pendingTransitionRef.current) {
 +				isParkedClosedRef.current = true;
 +				setIsFullyClosed(true);
  			}
@@ -191,7 +314,15 @@ index 532ff70..baf7e4e 100644
  		if (hasntMeasured && screenSize && frameSize) {
  			at.current = screenSize;
  			animatedNumber.setValue(screenSize, { type: "direct" });
-@@ -579,8 +586,15 @@ var SheetImplementationCustom = (0, import_core.createRefComponent)(function She
+@@ -476,7 +483,6 @@ var SheetImplementationCustom = (0, import_core.createRefComponent)(function She
+ 				else scrollBridge.setParentDragging(true);
+ 				setAnimatedPositionDirect(to);
+ 			},
+-			onPanResponderEnd: finish,
+ 			onPanResponderTerminate: finish,
+ 			onPanResponderRelease: finish
+ 		};
+@@ -579,8 +585,15 @@ var SheetImplementationCustom = (0, import_core.createRefComponent)(function She
  		return { transform: [{ translateY: frameSize === 0 ? hiddenSize : val }] };
  	}, [frameSize]);
  	var animatedStyle = (0, import_core.useAnimatedNumberStyle)(animatedNumber, getAnimatedNumberStyle);
@@ -209,15 +340,23 @@ index 532ff70..baf7e4e 100644
  	var hasEverOpened = import_react.default.useRef(open);
  	if (open) hasEverOpened.current = true;
  	var isVisuallyActive = open || hasEverOpened.current && !isFullyClosed;
+@@ -655,6 +668,7 @@ var SheetImplementationCustom = (0, import_core.createRefComponent)(function She
+ 									width: "100%",
+ 									height: forcedContentHeight,
+ 									minHeight: forcedContentHeight,
++									maxHeight: modal && hasFit ? (effScreenSize || (0, import_stableViewportHeight.getStableViewportHeight)()) - safeAreaTopInset : void 0,
+ 									...applyHidden && { display: "none" },
+ 									...(shouldHideParentSheet || !open) && { pointerEvents: "none" }
+ 								}, animatedStyle],
 diff --git a/dist/jsx/SheetImplementationCustom.native.js b/dist/jsx/SheetImplementationCustom.native.js
-index 47a3546..fb4e5ba 100644
+index 47a35468ac2daa3dba2665417381f9c064d8e71d..73a7c9c1268c9c3c569e053692732efc784cfdd7 100644
 --- a/dist/jsx/SheetImplementationCustom.native.js
 +++ b/dist/jsx/SheetImplementationCustom.native.js
 @@ -280,6 +280,9 @@ var SheetImplementationCustom = (0, import_core.createRefComponent)(function She
  				isParkedClosedRef.current = true;
  				setIsFullyClosed(true);
  				emitTransition("end", event, true);
-+			} else if (!isOpenAnimation && !openRef.current) {
++			} else if (!isOpenAnimation && !openRef.current && !pendingTransitionRef.current) {
 +				isParkedClosedRef.current = true;
 +				setIsFullyClosed(true);
  			}
@@ -234,7 +373,15 @@ index 47a3546..fb4e5ba 100644
  		if (hasntMeasured && screenSize && frameSize) {
  			at.current = screenSize;
  			animatedNumber.setValue(screenSize, { type: "direct" });
-@@ -579,8 +586,15 @@ var SheetImplementationCustom = (0, import_core.createRefComponent)(function She
+@@ -476,7 +483,6 @@ var SheetImplementationCustom = (0, import_core.createRefComponent)(function She
+ 				else scrollBridge.setParentDragging(true);
+ 				setAnimatedPositionDirect(to);
+ 			},
+-			onPanResponderEnd: finish,
+ 			onPanResponderTerminate: finish,
+ 			onPanResponderRelease: finish
+ 		};
+@@ -579,8 +585,15 @@ var SheetImplementationCustom = (0, import_core.createRefComponent)(function She
  		return { transform: [{ translateY: frameSize === 0 ? hiddenSize : val }] };
  	}, [frameSize]);
  	var animatedStyle = (0, import_core.useAnimatedNumberStyle)(animatedNumber, getAnimatedNumberStyle);
@@ -252,3 +399,11 @@ index 47a3546..fb4e5ba 100644
  	var hasEverOpened = import_react.default.useRef(open);
  	if (open) hasEverOpened.current = true;
  	var isVisuallyActive = open || hasEverOpened.current && !isFullyClosed;
+@@ -655,6 +668,7 @@ var SheetImplementationCustom = (0, import_core.createRefComponent)(function She
+ 									width: "100%",
+ 									height: forcedContentHeight,
+ 									minHeight: forcedContentHeight,
++									maxHeight: modal && hasFit ? (effScreenSize || (0, import_stableViewportHeight.getStableViewportHeight)()) - safeAreaTopInset : void 0,
+ 									...applyHidden && { display: "none" },
+ 									...(shouldHideParentSheet || !open) && { pointerEvents: "none" }
+ 								}, animatedStyle],

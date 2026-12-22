@@ -1,0 +1,48 @@
+diff --git a/dist/cjs/useResponderEvents.cjs b/dist/cjs/useResponderEvents.cjs
+index 76482168c9fa31f808d1ffa60082a552dd2eef0c..2119e1cdc41d4ef688063b85713fac2775f7bbb2 100644
+--- a/dist/cjs/useResponderEvents.cjs
++++ b/dist/cjs/useResponderEvents.cjs
+@@ -39,9 +39,9 @@ const Attached = /* @__PURE__ */ new WeakMap();
+ const Ids = /* @__PURE__ */ new WeakMap();
+ function useResponderEvents(hostRef, configIn = emptyObject) {
+ 	const config = getResponderConfigIfDefined(configIn);
+-	const node = hostRef?.current?.host || hostRef?.current;
+ 	React.useEffect(() => {
+ 		if (config === emptyObject) return;
++		const node = hostRef?.current?.host || hostRef?.current;
+ 		ResponderSystem.attachListeners();
+ 		if (!Ids.has(hostRef)) {
+ 			Ids.set(hostRef, `${Math.random()}`);
+@@ -55,7 +55,7 @@ function useResponderEvents(hostRef, configIn = emptyObject) {
+ 		};
+ 	}, [config, hostRef]);
+ 	if (process.env.NODE_ENV === "development") {
+-		React.useDebugValue({ isResponder: node === ResponderSystem.getResponderNode() });
++		React.useDebugValue({ isResponder: (hostRef?.current?.host || hostRef?.current) === ResponderSystem.getResponderNode() });
+ 		React.useDebugValue(config);
+ 	}
+ }
+diff --git a/dist/esm/useResponderEvents.mjs b/dist/esm/useResponderEvents.mjs
+index ca86685e1e8c14abf7505a2270df991525eb653b..3413139f42bafa1d5db2cdd5158e306edb62f8ad 100644
+--- a/dist/esm/useResponderEvents.mjs
++++ b/dist/esm/useResponderEvents.mjs
+@@ -8,9 +8,9 @@ const Attached = /* @__PURE__ */ new WeakMap();
+ const Ids = /* @__PURE__ */ new WeakMap();
+ function useResponderEvents(hostRef, configIn = emptyObject) {
+ 	const config = getResponderConfigIfDefined(configIn);
+-	const node = hostRef?.current?.host || hostRef?.current;
+ 	React.useEffect(() => {
+ 		if (config === emptyObject) return;
++		const node = hostRef?.current?.host || hostRef?.current;
+ 		ResponderSystem.attachListeners();
+ 		if (!Ids.has(hostRef)) {
+ 			Ids.set(hostRef, `${Math.random()}`);
+@@ -24,7 +24,7 @@ function useResponderEvents(hostRef, configIn = emptyObject) {
+ 		};
+ 	}, [config, hostRef]);
+ 	if (process.env.NODE_ENV === "development") {
+-		React.useDebugValue({ isResponder: node === ResponderSystem.getResponderNode() });
++		React.useDebugValue({ isResponder: (hostRef?.current?.host || hostRef?.current) === ResponderSystem.getResponderNode() });
+ 		React.useDebugValue(config);
+ 	}
+ }
