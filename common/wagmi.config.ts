@@ -32,6 +32,7 @@ import RatePreviewer from "@exactly/protocol/deployments/base/RatePreviewer.json
 import alchemyNetworks from "./alchemy.json" with { type: "json" };
 import factoryChainBlocks from "./factoryChains.json" with { type: "json" };
 import factoryVersion from "./factoryVersion.json" with { type: "json" };
+import lifiDiamonds from "./lifi.json" with { type: "json" };
 
 const chainId = Number(env.CHAIN_ID ?? String(env.EAS_BUILD_RUNNER === "eas-build" ? optimism.id : optimismSepolia.id));
 const networks = new Map<Chain, string>([
@@ -361,6 +362,7 @@ export default defineConfig([
               `export const chains: ReadonlyMap<number, AlchemyChain & Readonly<Record<"auditor" | "exaPreviewer" | "integrationPreviewer" | "marketUSDC" | "marketWETH" | "previewer" | "ratePreviewer" | "swapper", \`0x\${string}\`> & { balancerVault?: \`0x\${string}\` }>> = ${chainMap(chainContracts)}`,
               `export const factoryChains: ReadonlyMap<number, AlchemyChain & Readonly<{ startBlock: number; swapper: \`0x\${string}\` }>> = ${chainMap(factoryChains.map(({ id, startBlock }) => [id, { startBlock }] as const))}`,
               `export const isBase: boolean = ${chainId === base.id || chainId === baseSepolia.id}`,
+              `export const lifiDiamonds: ReadonlyMap<number, \`0x\${string}\`> = new Map(${JSON.stringify(Object.entries(lifiDiamonds).map(([id, address]) => [Number(id), getAddress(address)]))})`,
               `export const lifiURL: string | undefined = ${JSON.stringify({ [anvil.id]: "http://localhost:3000/e2e/lifi/v1", [base.id]: "https://li.quest/v1", [optimism.id]: "https://li.quest/v1" }[chainId])}`,
               `export default chain as Chain & { alchemyNetwork: string; swapper: \`0x\${string}\`; smartAccount: true; contracts: { multicall3: { address: \`0x\${string}\` } }; rpcUrls: { alchemy: { http: readonly [string] } } }`,
             ].join("\n"),
