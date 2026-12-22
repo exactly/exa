@@ -1,14 +1,16 @@
 import { captureException, withScope } from "@sentry/node";
 import { and, eq, inArray } from "drizzle-orm";
 import { v5 } from "uuid";
+import { erc20Abi } from "viem";
 
-import { chains, isBase, marketUSDCAddress, previewerAbi, previewerAddress } from "@exactly/common/generated/chain";
+import { chains, previewerAbi } from "@exactly/common/generated/chain";
 
 import { attempts, name, type Job } from "./job";
 import { cards, credentials } from "../../database/schema";
 import t from "../../i18n";
 import { refresh } from "../../utils/liquidity";
-import publicClient from "../../utils/publicClient";
+import { served } from "../../utils/panda";
+import { clients } from "../../utils/publicClient";
 import createWorker from "../worker";
 
 import type * as schema from "../../database/schema";
@@ -41,21 +43,40 @@ export default function worker({
     name,
     async process(job, span) {
       for (const chainId of chains.keys()) refresh(database, bullmq, job.data.account, chainId);
-      const markets = await publicClient.readContract({
-        address: previewerAddress,
-        functionName: "exactly",
-        abi: previewerAbi,
-        args: [job.data.account],
-      });
-      let auto = false;
-      for (const { floatingDepositAssets, market } of markets) {
-        if (floatingDepositAssets <= 0n) continue;
-        if (market === marketUSDCAddress) {
-          auto = false;
-          break;
-        }
-        auto = true;
-      }
+      const reads = await Promise.allSettled(
+        [...chains].map(async ([chainId, { marketUSDC, previewer }]) => {
+          const client = clients.get(chainId);
+          if (!client) return [];
+          const blockNumber = await client.getBlockNumber({ cacheTime: 0 });
+          const markets = await client.readContract({
+            address: previewer,
+            functionName: "exactly",
+            abi: previewerAbi,
+            args: [job.data.account],
+            blockNumber,
+          });
+          const usdc = markets.find(({ market }) => market === marketUSDC);
+          const pending = usdc
+            ? await client.readContract({
+                address: usdc.asset,
+                functionName: "balanceOf",
+                abi: erc20Abi,
+                args: [job.data.account],
+                blockNumber,
+              })
+            : 0n;
+          return [
+            ...markets
+              .filter(({ floatingDepositAssets }) => floatingDepositAssets > 0n)
+              .map(({ market }) => market === marketUSDC),
+            ...(pending > 0n ? [true] : []),
+          ];
+        }),
+      );
+      const funds = reads.flatMap((read) => (read.status === "fulfilled" ? read.value : []));
+      const failure = funds.includes(true) ? undefined : reads.find((read) => read.status === "rejected");
+      if (failure) throw failure.reason;
+      const auto = funds.length > 0 && !funds.includes(true);
       span.setAttribute("exa.autoCredit", auto);
       if (auto) {
         const credential = await database.query.credentials.findFirst({
@@ -67,7 +88,7 @@ export default function worker({
               where: and(
                 inArray(cards.status, ["ACTIVE", "FROZEN"]),
                 eq(cards.mode, 0),
-                eq(cards.tenant, isBase ? "BASE" : "OP"),
+                inArray(cards.tenant, served()),
               ),
             },
           },
