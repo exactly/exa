@@ -3749,7 +3749,19 @@ describe("ramp api", () => {
         cardId: null,
         credentialId: "ramp-test",
         hashes: [],
-        payload: quote,
+        payload: {
+          ...quote,
+          raw: {
+            destination: {
+              exchange: "ARGENTINA",
+              asset: "ARS",
+              destination: cbu,
+              recipientName: "PEREZ JUAN CARLOS",
+              recipientLegalId: "20*******89",
+              accountType: "CBU",
+            },
+          },
+        },
       });
     });
 

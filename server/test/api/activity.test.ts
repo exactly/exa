@@ -2952,6 +2952,7 @@ describe.concurrent("authenticated", () => {
           amount: 1394.48,
           quote: 1394.48,
           destination: "2850590940090418135201",
+          raw: { withdraw: { id: "withdraw123", numberId: "100022740", nationalId: "0000253100000000123456" } },
         }),
         record(1, "offramp-cancelled", { status: "CANCELLED", quote: 1394.48 }),
       ]);
@@ -2968,6 +2969,7 @@ describe.concurrent("authenticated", () => {
             amount: 1394.48,
             quote: 1394.48,
             destination: "2850590940090418135201",
+            operation: "0000253100000000123456",
           },
         },
       ]);
@@ -2992,6 +2994,107 @@ describe.concurrent("authenticated", () => {
         plain(2),
         plain(1),
         { ...plain(0), offramp: { provider: "manteca", status: "ACTIVE", currency: "ARS" } },
+      ]);
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("returns the key and recipient of a running cash-out", async () => {
+      await record(0, "offramp-active", {
+        status: "ACTIVE",
+        to: "juan.perez.mp",
+        raw: {
+          destination: {
+            exchange: "ARGENTINA",
+            asset: "ARS",
+            destination: "juan.perez.mp",
+            recipientName: "PEREZ JUAN CARLOS",
+            recipientLegalId: "20*******89",
+          },
+        },
+      });
+
+      await expect(list()).resolves.toStrictEqual([
+        plain(2),
+        plain(1),
+        {
+          ...plain(0),
+          offramp: {
+            provider: "manteca",
+            status: "ACTIVE",
+            currency: "ARS",
+            to: "juan.perez.mp",
+            recipient: { name: "PEREZ JUAN CARLOS", legalId: "20*******89" },
+          },
+        },
+      ]);
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["no legal id", { recipientName: "PEREZ JUAN CARLOS" }],
+      ["no name", { recipientLegalId: "20*******89" }],
+    ])("leaves the recipient out of a cash-out with %s", async (_, recipient) => {
+      await record(0, "offramp-active", {
+        status: "ACTIVE",
+        to: "juan.perez.mp",
+        raw: { destination: { exchange: "ARGENTINA", asset: "ARS", destination: "juan.perez.mp", ...recipient } },
+      });
+
+      await expect(list()).resolves.toStrictEqual([
+        plain(2),
+        plain(1),
+        { ...plain(0), offramp: { provider: "manteca", status: "ACTIVE", currency: "ARS", to: "juan.perez.mp" } },
+      ]);
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["running", { status: "ACTIVE" }, { status: "ACTIVE" }],
+      ["rejected", { status: "CANCELLED", rejected: "unowned" }, { status: "CANCELLED" }],
+    ])("returns the receipt of a %s cash-out as the quote and the block hook store it", async (_, stored, shown) => {
+      await database.insert(transactions).values({
+        id: "offramp-stored",
+        credentialId: owner.account.address,
+        hashes: [sends[0]?.transactionHash ?? zeroHash],
+        payload: {
+          type: "offramp",
+          currency: "ARS",
+          usdc: "1.00",
+          to: "juan.perez.mp",
+          price: "1394.48",
+          priceCode: "price-code",
+          priceExpireAt: "2026-12-22T20:00:00.000Z",
+          raw: {
+            destination: {
+              exchange: "ARGENTINA",
+              asset: "ARS",
+              destination: "juan.perez.mp",
+              recipientName: "PEREZ JUAN CARLOS",
+              recipientLegalId: "20*******89",
+            },
+          },
+          provider: "manteca",
+          operation: zeroHash,
+          assets: "1000000",
+          quote: 1394.48,
+          ...stored,
+        },
+      });
+
+      await expect(list()).resolves.toStrictEqual([
+        plain(2),
+        plain(1),
+        {
+          ...plain(0),
+          offramp: {
+            provider: "manteca",
+            currency: "ARS",
+            quote: 1394.48,
+            to: "juan.perez.mp",
+            recipient: { name: "PEREZ JUAN CARLOS", legalId: "20*******89" },
+            ...shown,
+          },
+        },
       ]);
       expect(captureException).not.toHaveBeenCalled();
     });

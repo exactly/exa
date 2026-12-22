@@ -12,6 +12,7 @@ import {
   getDotPath,
   is,
   literal,
+  looseObject,
   nullable,
   nullish,
   object,
@@ -107,6 +108,7 @@ export default function manteca(key: string, url: string) {
     getPayCountries,
     getPaymentLock,
     getProvider,
+    getFullWithdraw,
     getRampSynthetic,
     getRefund,
     getQuote,
@@ -678,6 +680,16 @@ export default function manteca(key: string, url: string) {
   }
   async function getRampSynthetic(id: string) {
     return await request(RampSyntheticResponse, `/crypto/v2/synthetics/${id}`, {}, undefined, "GET", 10_000);
+  }
+  async function getFullWithdraw(id: string) {
+    return await request(
+      looseObject({ nationalId: optional(string()) }),
+      `/crypto/v2/stats/withdraws/${id}`,
+      {},
+      undefined,
+      "GET",
+      10_000,
+    );
   }
   async function getRefund(userOpHash: string) {
     return await getWithdraw(`refund-${userOpHash}`);
@@ -1761,7 +1773,7 @@ export function withdrawable(amount: bigint) {
   return amount - (amount % 10n ** 12n);
 }
 
-export const DestinationResponse = object({
+export const DestinationResponse = looseObject({
   exchange: string(),
   asset: string(),
   destination: string(),
@@ -1770,14 +1782,17 @@ export const DestinationResponse = object({
   accountType: optional(string()),
 });
 
-export const RampSyntheticResponse = object({
+export const RampSyntheticResponse = looseObject({
   id: string(),
   userExternalId: string(),
   userNumberId: string(),
-  details: optional(object({ assetAmountOperated: optional(string()), againstAmountOperated: optional(string()) }), {}),
+  details: optional(
+    looseObject({ assetAmountOperated: optional(string()), againstAmountOperated: optional(string()) }),
+    {},
+  ),
   stages: record(
     string(),
-    object({
+    looseObject({
       stageType: string(),
       against: nullish(string()),
       legalEntity: nullish(string()),
