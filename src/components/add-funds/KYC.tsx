@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 
 import { Redirect, useLocalSearchParams, useRouter } from "expo-router";
 
-import { ScrollView, YStack } from "tamagui";
+import { YStack } from "tamagui";
 
 import { spanToJSON, startNewTrace } from "@sentry/browser";
 import { startInactiveSpan, type Span } from "@sentry/react-native";
@@ -21,11 +21,10 @@ import queryClient, { APIError } from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import Animation from "../shared/Animation";
 import IconButton from "../shared/IconButton";
-import SafeView from "../shared/SafeView";
+import Poster from "../shared/Poster";
 import Button from "../shared/StyledButton";
 import Text from "../shared/Text";
 import ThemedSvg from "../shared/ThemedSvg";
-import View from "../shared/View";
 
 export default function KYC() {
   const { t } = useTranslation();
@@ -164,73 +163,68 @@ export default function KYC() {
   }
 
   return (
-    <SafeView fullScreen>
-      <View gap="s4_5" fullScreen padded>
-        <View gap="s4_5">
-          <View flexDirection="row" gap="s3" justifyContent="space-between" alignItems="center">
-            <IconButton
-              icon={ArrowLeft}
-              aria-label={t("Back")}
-              onBack={() => {
-                queryClient.removeQueries({ queryKey: ["ramp", "kyc-tokens", provider, directionKey] });
-                queryClient.removeQueries({ queryKey: intentKey });
-                if (router.canGoBack()) {
-                  router.back();
-                } else {
-                  router.dismissTo("/(main)/(home)");
-                }
-              }}
-            />
-          </View>
-        </View>
-        <ScrollView flex={1}>
-          <View flex={1} gap="s4_5">
-            <YStack flex={1} padding="s4" gap="s6">
-              <YStack flex={1} justifyContent="center">
-                <Animation
-                  name="passkey"
-                  width="100%"
-                  aspectRatio={1}
-                  fallback={<ThemedSvg xml={faceId} width="100%" height="100%" />}
-                />
-                <YStack gap="s4" alignSelf="center">
-                  <Text title emphasized textAlign="center" color="interactiveTextBrandDefault">
-                    {update
-                      ? isAddress
-                        ? t("Your address needs to be verified")
-                        : undocumented
-                          ? t("Verify your identity")
-                          : t("Your ID needs to be updated")
-                      : t("We need more information about you")}
-                  </Text>
-                  <Text color="uiNeutralPlaceholder" footnote textAlign="center">
-                    {update
-                      ? isAddress
-                        ? t("There was an issue with your address. Please update your information to continue.")
-                        : undocumented
-                          ? t("We need a passport, national ID or driver’s license. Please verify one to continue.")
-                          : t("There was an issue with your tax ID. Please update your information to continue.")
-                      : t("You’ll be able to add funds soon.")}
-                  </Text>
-                </YStack>
-              </YStack>
-            </YStack>
-          </View>
-        </ScrollView>
-        {isBridge ? <BridgeDisclaimer /> : <MantecaDisclaimer />}
-        <Button onPress={handlePress} primary disabled={isPending} loading={isPending}>
-          <Button.Text>
-            {isPending
-              ? t("Starting...")
-              : update && !undocumented
-                ? t("Update information")
-                : t("Continue verification")}
-          </Button.Text>
-          <Button.Icon>
-            <ArrowRight />
-          </Button.Icon>
-        </Button>
-      </View>
-    </SafeView>
+    <Poster
+      header={
+        <IconButton
+          icon={ArrowLeft}
+          aria-label={t("Back")}
+          onBack={() => {
+            queryClient.removeQueries({ queryKey: ["ramp", "kyc-tokens", provider, directionKey] });
+            queryClient.removeQueries({ queryKey: intentKey });
+            if (router.canGoBack()) {
+              router.back();
+            } else {
+              router.dismissTo("/(main)/(home)");
+            }
+          }}
+        />
+      }
+      picture={
+        <Animation
+          name="passkey"
+          width="100%"
+          aspectRatio={1}
+          fallback={<ThemedSvg xml={faceId} width="100%" height="100%" />}
+        />
+      }
+      footer={
+        <>
+          {isBridge ? <BridgeDisclaimer /> : <MantecaDisclaimer />}
+          <Button onPress={handlePress} primary disabled={isPending} loading={isPending}>
+            <Button.Text>
+              {isPending
+                ? t("Starting...")
+                : update && !undocumented
+                  ? t("Update information")
+                  : t("Continue verification")}
+            </Button.Text>
+            <Button.Icon>
+              <ArrowRight />
+            </Button.Icon>
+          </Button>
+        </>
+      }
+    >
+      <YStack gap="s4" alignSelf="center">
+        <Text title emphasized textAlign="center" color="interactiveTextBrandDefault">
+          {update
+            ? isAddress
+              ? t("Your address needs to be verified")
+              : undocumented
+                ? t("Verify your identity")
+                : t("Your ID needs to be updated")
+            : t("We need more information about you")}
+        </Text>
+        <Text color="uiNeutralPlaceholder" footnote textAlign="center">
+          {update
+            ? isAddress
+              ? t("There was an issue with your address. Please update your information to continue.")
+              : undocumented
+                ? t("We need a passport, national ID or driver’s license. Please verify one to continue.")
+                : t("There was an issue with your tax ID. Please update your information to continue.")
+            : t("You’ll be able to add funds soon.")}
+        </Text>
+      </YStack>
+    </Poster>
   );
 }

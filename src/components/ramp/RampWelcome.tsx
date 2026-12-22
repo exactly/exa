@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 
 import { useRouter } from "expo-router";
 
-import { ScrollView, YStack } from "tamagui";
+import { YStack } from "tamagui";
 
 import ARS from "../../assets/images/ars.svg";
 import BRL from "../../assets/images/brl.svg";
@@ -20,7 +20,7 @@ import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import useBeginKYC from "../../utils/useBeginKYC";
 import IconButton from "../shared/IconButton";
-import SafeView from "../shared/SafeView";
+import Poster from "../shared/Poster";
 import Button from "../shared/StyledButton";
 import Text from "../shared/Text";
 import ThemedSvg from "../shared/ThemedSvg";
@@ -31,52 +31,35 @@ export default function RampWelcome({ direction }: { direction: "offramp" | "onr
   const router = useRouter();
   const beginKYC = useBeginKYC();
   return (
-    <SafeView fullScreen>
-      <View gap="s4_5" fullScreen padded>
-        <View flexDirection="row" gap="s3_5" justifyContent="space-between" alignItems="center">
-          <IconButton
-            icon={ArrowLeft}
-            aria-label={t("Back")}
-            onBack={() => {
-              if (router.canGoBack()) router.back();
-              else router.dismissTo("/(main)/(home)");
-            }}
-          />
-        </View>
-        <ScrollView flex={1}>
-          <YStack flex={1} padding="s4" gap="s6" justifyContent="center">
-            <View width="100%" aspectRatio={1}>
-              <View position="absolute" width="100%" height="100%">
-                <ThemedSvg xml={background} width="100%" height="100%" />
+    <Poster
+      gap="s6"
+      header={
+        <IconButton
+          icon={ArrowLeft}
+          aria-label={t("Back")}
+          onBack={() => {
+            if (router.canGoBack()) router.back();
+            else router.dismissTo("/(main)/(home)");
+          }}
+        />
+      }
+      picture={
+        <View width="100%" aspectRatio={1}>
+          <View position="absolute" width="100%" height="100%">
+            <ThemedSvg xml={background} width="100%" height="100%" />
+          </View>
+          {coins.map(({ Svg, artwork, x, y, diameter }) => {
+            const scale = artwork.diameter / diameter;
+            const viewBox = `${artwork.x - x * scale} ${artwork.y - y * scale} ${390 * scale} ${390 * scale}`;
+            return (
+              <View key={viewBox} position="absolute" width="100%" height="100%">
+                <Svg width="100%" height="100%" viewBox={viewBox} />
               </View>
-              {coins.map(({ Svg, artwork, x, y, diameter }) => {
-                const scale = artwork.diameter / diameter;
-                const viewBox = `${artwork.x - x * scale} ${artwork.y - y * scale} ${390 * scale} ${390 * scale}`;
-                return (
-                  <View key={viewBox} position="absolute" width="100%" height="100%">
-                    <Svg width="100%" height="100%" viewBox={viewBox} />
-                  </View>
-                );
-              })}
-            </View>
-            <YStack gap="s6">
-              <Text title emphasized textAlign="center" color="interactiveTextBrandDefault">
-                {t(
-                  direction === "offramp"
-                    ? "Send money in dollars, euros, and more"
-                    : "Receive money in dollars, euros, and more",
-                )}
-              </Text>
-              <Text footnote textAlign="center" color="uiNeutralSecondary">
-                {t(
-                  direction === "offramp"
-                    ? "Send USDC from Exa App to bank accounts in supported currencies."
-                    : "Share your account details to receive transfers in supported currencies from anywhere. Funds arrive as USDC in Exa App.",
-                )}
-              </Text>
-            </YStack>
-          </YStack>
-        </ScrollView>
+            );
+          })}
+        </View>
+      }
+      footer={
         <Button
           primary
           disabled={beginKYC.isPending}
@@ -111,8 +94,25 @@ export default function RampWelcome({ direction }: { direction: "offramp" | "onr
             <ArrowRight />
           </Button.Icon>
         </Button>
-      </View>
-    </SafeView>
+      }
+    >
+      <YStack gap="s6">
+        <Text title emphasized textAlign="center" color="interactiveTextBrandDefault">
+          {t(
+            direction === "offramp"
+              ? "Send money in dollars, euros, and more"
+              : "Receive money in dollars, euros, and more",
+          )}
+        </Text>
+        <Text footnote textAlign="center" color="uiNeutralSecondary">
+          {t(
+            direction === "offramp"
+              ? "Send USDC from Exa App to bank accounts in supported currencies."
+              : "Share your account details to receive transfers in supported currencies from anywhere. Funds arrive as USDC in Exa App.",
+          )}
+        </Text>
+      </YStack>
+    </Poster>
   );
 }
 

@@ -5,7 +5,7 @@ import { Platform, Pressable } from "react-native";
 import { Redirect, useLocalSearchParams, useRouter } from "expo-router";
 
 import { toast } from "@tamagui/toast";
-import { ScrollView, Spinner, YStack } from "tamagui";
+import { Spinner, YStack } from "tamagui";
 
 import { spanToJSON, startNewTrace } from "@sentry/browser";
 import { startInactiveSpan, type Span } from "@sentry/react-native";
@@ -32,6 +32,7 @@ import { getBridgeLink, getRampProviders, origin, startRampOnboarding, type Ramp
 import Animation from "../shared/Animation";
 import IconButton from "../shared/IconButton";
 import Image from "../shared/Image";
+import Poster from "../shared/Poster";
 import SafeView from "../shared/SafeView";
 import Button from "../shared/StyledButton";
 import Text from "../shared/Text";
@@ -361,170 +362,168 @@ export default function Status() {
   }
 
   return (
-    <SafeView fullScreen>
-      <View gap="s4_5" fullScreen padded>
-        {needsMoreInfo || needsLiveness ? (
-          <View alignItems="flex-start">
-            <IconButton
-              icon={ArrowLeft}
-              aria-label={t("Back")}
-              onBack={() => {
-                queryClient.removeQueries({ queryKey: intentKey });
-                if (router.canGoBack()) router.back();
-                else router.dismissTo("/(main)/(home)");
-              }}
+    <Poster
+      header={
+        (needsMoreInfo || needsLiveness) && (
+          <IconButton
+            icon={ArrowLeft}
+            aria-label={t("Back")}
+            onBack={() => {
+              queryClient.removeQueries({ queryKey: intentKey });
+              if (router.canGoBack()) router.back();
+              else router.dismissTo("/(main)/(home)");
+            }}
+          />
+        )
+      }
+      picture={
+        <View {...cascade(0)} width="100%" aspectRatio={1} justifyContent="center" alignItems="center">
+          {needsMoreInfo ? (
+            <Image source={documents} contentFit="contain" width="100%" height="100%" paddingHorizontal="s7" />
+          ) : isOnboarding || needsSupport ? (
+            <Animation
+              name="verify"
+              width="100%"
+              height="100%"
+              fallback={<ThemedSvg xml={faceId} width="100%" height="100%" />}
             />
-          </View>
-        ) : null}
-        <ScrollView flex={1}>
-          <View flex={1} gap="s4_5">
-            <YStack flex={1} padding="s4" gap="s6">
-              <YStack flex={1} justifyContent="center">
-                <View {...cascade(0)} width="100%" aspectRatio={1} justifyContent="center" alignItems="center">
-                  {needsMoreInfo ? (
-                    <Image source={documents} contentFit="contain" width="100%" height="100%" paddingHorizontal="s7" />
-                  ) : isOnboarding || needsSupport ? (
-                    <Animation
-                      name="verify"
-                      width="100%"
-                      height="100%"
-                      fallback={<ThemedSvg xml={faceId} width="100%" height="100%" />}
-                    />
-                  ) : (
-                    <Animation
-                      name="failure"
-                      width="100%"
-                      height="100%"
-                      fallback={<ThemedSvg xml={denied} width="100%" height="100%" />}
-                    />
-                  )}
-                </View>
-                <YStack gap="s4" alignSelf="center">
-                  <Text {...cascade(1)} title emphasized textAlign="center" color="interactiveTextBrandDefault">
-                    {needsMoreInfo
-                      ? t("Bridge needs more information")
-                      : needsLiveness
-                        ? t("Verify your identity")
-                        : inReview
-                          ? t("Verification in review")
-                          : needsSupport
-                            ? t("We couldn’t complete your verification")
-                            : isOnboarding
-                              ? t("Almost there!")
-                              : t("Verification failed")}
-                  </Text>
-                  <Text
-                    {...cascade(2)}
-                    color={needsSupport || needsMoreInfo ? "uiNeutralSecondary" : "uiNeutralPlaceholder"}
-                    footnote
-                    textAlign="center"
-                  >
-                    {needsMoreInfo
-                      ? providerStatus === "ACTIVE" && currency
-                        ? t("Bridge needs a few more details to enable {{currency}}.", { currency })
-                        : t("Bridge needs a few more details before creating your account.")
-                      : needsLiveness
-                        ? liveness === "pending"
-                          ? Platform.OS === "web"
-                            ? t("Your selfie check is almost ready.")
-                            : t("Your selfie check is almost ready. It opens in a few seconds.")
-                          : linkOpened
-                            ? t("We’re checking your selfie. If you didn’t finish it, continue your verification.")
-                            : currency === "BRL"
-                              ? t("Take a quick selfie so we can open an account in your name.")
-                              : offramp
-                                ? t("Complete your verification to send funds.")
-                                : t("Complete your verification to add funds.")
-                        : inReview
-                          ? t("Bridge is reviewing your details. {{currency}} will be available soon.", { currency })
-                          : needsSupport
-                            ? t("Reach out to our support team and we’ll get you back on track.")
-                            : isOnboarding
-                              ? opening && !!liveness
-                                ? offramp
-                                  ? t("We’re opening your account in your name. You’ll be able to send funds soon.")
-                                  : t("We’re opening your account in your name. You’ll be able to add funds soon.")
-                                : offramp
-                                  ? t("We’re verifying your information. You’ll be able to send funds soon.")
-                                  : t("We’re verifying your information. You’ll be able to add funds soon.")
-                              : t("There was an error verifying your information.")}
-                  </Text>
-                </YStack>
-              </YStack>
-            </YStack>
-          </View>
-        </ScrollView>
-        {!needsSupport && (typedProvider === "bridge" ? <BridgeDisclaimer /> : <MantecaDisclaimer offramp={offramp} />)}
-        {ready ? (
-          needsLiveness ? (
-            <Button
-              onPress={() => {
-                if (link && liveness === "required" && Date.now() - linkUpdatedAt < 60_000) {
-                  if (Platform.OS !== "web" || isMiniApp) launch(link);
-                  else if (openTab(link)) setLinkOpened();
-                  else toast.error(t("Allow pop-ups for this site, then tap again."));
-                  return;
-                }
-                verify(Platform.OS === "web" ? (isMiniApp ? "browser" : window.open("", "_blank")) : undefined);
-              }}
-              loading={verifying || launching || (fetchingLink && !livenessLink)}
-              disabled={verifying || launching || liveness === "pending" || (fetchingLink && !livenessLink)}
-              primary
-            >
-              <Button.Text>{t("Continue verification")}</Button.Text>
-              <Button.Icon>
-                <ArrowRight size={24} />
-              </Button.Icon>
-            </Button>
-          ) : needsMoreInfo ? (
-            <Button
-              onPress={() => {
-                openKYC();
-              }}
-              loading={openingKYC}
-              primary
-            >
-              <Button.Text>{t("Continue")}</Button.Text>
-              <Button.Icon>
-                <ArrowRight size={24} />
-              </Button.Icon>
-            </Button>
-          ) : needsSupport ? (
-            <YStack gap="s4" alignItems="center">
+          ) : (
+            <Animation
+              name="failure"
+              width="100%"
+              height="100%"
+              fallback={<ThemedSvg xml={denied} width="100%" height="100%" />}
+            />
+          )}
+        </View>
+      }
+      footer={
+        <>
+          {!needsSupport &&
+            (typedProvider === "bridge" ? <BridgeDisclaimer /> : <MantecaDisclaimer offramp={offramp} />)}
+          {ready ? (
+            needsLiveness ? (
               <Button
-                width="100%"
                 onPress={() => {
-                  newMessage(t("I need help completing my verification")).catch(reportError);
+                  if (link && liveness === "required" && Date.now() - linkUpdatedAt < 60_000) {
+                    if (Platform.OS !== "web" || isMiniApp) launch(link);
+                    else if (openTab(link)) setLinkOpened();
+                    else toast.error(t("Allow pop-ups for this site, then tap again."));
+                    return;
+                  }
+                  verify(Platform.OS === "web" ? (isMiniApp ? "browser" : window.open("", "_blank")) : undefined);
                 }}
+                loading={verifying || launching || (fetchingLink && !livenessLink)}
+                disabled={verifying || launching || liveness === "pending" || (fetchingLink && !livenessLink)}
                 primary
               >
-                <Button.Text>{t("Contact support")}</Button.Text>
+                <Button.Text>{t("Continue verification")}</Button.Text>
                 <Button.Icon>
-                  <Headset size={24} />
+                  <ArrowRight size={24} />
                 </Button.Icon>
               </Button>
-              <Pressable onPress={handleClose}>
-                <Text emphasized footnote color="interactiveTextBrandDefault">
-                  {t("Close")}
-                </Text>
-              </Pressable>
-            </YStack>
+            ) : needsMoreInfo ? (
+              <Button
+                onPress={() => {
+                  openKYC();
+                }}
+                loading={openingKYC}
+                primary
+              >
+                <Button.Text>{t("Continue")}</Button.Text>
+                <Button.Icon>
+                  <ArrowRight size={24} />
+                </Button.Icon>
+              </Button>
+            ) : needsSupport ? (
+              <YStack gap="s4" alignItems="center">
+                <Button
+                  width="100%"
+                  onPress={() => {
+                    newMessage(t("I need help completing my verification")).catch(reportError);
+                  }}
+                  primary
+                >
+                  <Button.Text>{t("Contact support")}</Button.Text>
+                  <Button.Icon>
+                    <Headset size={24} />
+                  </Button.Icon>
+                </Button>
+                <Pressable onPress={handleClose}>
+                  <Text emphasized footnote color="interactiveTextBrandDefault">
+                    {t("Close")}
+                  </Text>
+                </Pressable>
+              </YStack>
+            ) : (
+              <Button onPress={handleClose} primary>
+                <Button.Text>{t("Close")}</Button.Text>
+                <Button.Icon>
+                  <X size={24} />
+                </Button.Icon>
+              </Button>
+            )
           ) : (
-            <Button onPress={handleClose} primary>
-              <Button.Text>{t("Close")}</Button.Text>
-              <Button.Icon>
-                <X size={24} />
-              </Button.Icon>
+            <Button disabled primary>
+              <Button.Text>{t("Verifying...")}</Button.Text>
+              <Spinner color="interactiveOnDisabled" />
             </Button>
-          )
-        ) : (
-          <Button disabled primary>
-            <Button.Text>{t("Verifying...")}</Button.Text>
-            <Spinner color="interactiveOnDisabled" />
-          </Button>
-        )}
-      </View>
-    </SafeView>
+          )}
+        </>
+      }
+    >
+      <YStack gap="s4" alignSelf="center">
+        <Text {...cascade(1)} title emphasized textAlign="center" color="interactiveTextBrandDefault">
+          {needsMoreInfo
+            ? t("Bridge needs more information")
+            : needsLiveness
+              ? t("Verify your identity")
+              : inReview
+                ? t("Verification in review")
+                : needsSupport
+                  ? t("We couldn’t complete your verification")
+                  : isOnboarding
+                    ? t("Almost there!")
+                    : t("Verification failed")}
+        </Text>
+        <Text
+          {...cascade(2)}
+          color={needsSupport || needsMoreInfo ? "uiNeutralSecondary" : "uiNeutralPlaceholder"}
+          footnote
+          textAlign="center"
+        >
+          {needsMoreInfo
+            ? providerStatus === "ACTIVE" && currency
+              ? t("Bridge needs a few more details to enable {{currency}}.", { currency })
+              : t("Bridge needs a few more details before creating your account.")
+            : needsLiveness
+              ? liveness === "pending"
+                ? Platform.OS === "web"
+                  ? t("Your selfie check is almost ready.")
+                  : t("Your selfie check is almost ready. It opens in a few seconds.")
+                : linkOpened
+                  ? t("We’re checking your selfie. If you didn’t finish it, continue your verification.")
+                  : currency === "BRL"
+                    ? t("Take a quick selfie so we can open an account in your name.")
+                    : offramp
+                      ? t("Complete your verification to send funds.")
+                      : t("Complete your verification to add funds.")
+              : inReview
+                ? t("Bridge is reviewing your details. {{currency}} will be available soon.", { currency })
+                : needsSupport
+                  ? t("Reach out to our support team and we’ll get you back on track.")
+                  : isOnboarding
+                    ? opening && !!liveness
+                      ? offramp
+                        ? t("We’re opening your account in your name. You’ll be able to send funds soon.")
+                        : t("We’re opening your account in your name. You’ll be able to add funds soon.")
+                      : offramp
+                        ? t("We’re verifying your information. You’ll be able to send funds soon.")
+                        : t("We’re verifying your information. You’ll be able to add funds soon.")
+                    : t("There was an error verifying your information.")}
+        </Text>
+      </YStack>
+    </Poster>
   );
 }
 
