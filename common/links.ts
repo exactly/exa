@@ -9,4 +9,5 @@ export default [
   "portfolio",
   "settings",
   "statement",
+  "wc",
 ] as const;

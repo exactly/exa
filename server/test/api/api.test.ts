@@ -465,6 +465,7 @@ describe("web", () => {
                     "portfolio",
                     "settings",
                     "statement",
+                    "wc",
                   ].flatMap((link) => [{ "/": `/${link}` }, { "/": `/${link}/*` }]),
                 ],
               },
