@@ -279,13 +279,11 @@ export default defineConfig([
                 debtManager: loadDeployment("DebtRoller", false)?.address ?? loadDeployment("DebtManager").address,
                 exaPlugin: loadBroadcast("ExaPlugin").transactions[0]?.contractAddress,
                 exaPreviewer: loadBroadcast("ExaPreviewer").transactions[0]?.contractAddress,
-                integrationPreviewer: loadDeployment("IntegrationPreviewer").address,
                 issuerChecker: loadBroadcast("IssuerChecker").transactions[0]?.contractAddress,
                 marketUSDC: loadDeployment("MarketUSDC").address,
                 marketWETH: loadDeployment("MarketWETH").address,
                 previewer: loadDeployment("Previewer").address,
                 proposalManager: loadBroadcast("ProposalManager").transactions[0]?.contractAddress,
-                ratePreviewer: loadDeployment("RatePreviewer").address,
                 refunder: loadBroadcast("Refunder").transactions[0]?.contractAddress,
                 usdc: loadDeployment("USDC").address,
                 weth: loadDeployment("WETH").address,
@@ -297,9 +295,7 @@ export default defineConfig([
                 return `export const ${key}Address = "${getAddress(address)}" as const`;
               }),
               ...Object.entries({
-                balancerVault: loadDeployment("Balancer2Vault", false)?.address,
                 exa: loadDeployment("EXA", false)?.address,
-                flashLoanAdapter: loadDeployment("FlashLoanAdapter", false)?.address,
                 mockPlugin: loadBroadcast("Legacy", chainId, undefined, false)?.returns?.mockPlugin?.value,
               }).map(
                 ([key, address]) =>
