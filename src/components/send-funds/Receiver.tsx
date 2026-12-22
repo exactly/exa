@@ -10,7 +10,9 @@ import { AnimatePresence, getTokens, ScrollView, Spinner, XStack, YStack, type T
 import { ChainType } from "@lifi/sdk";
 import { useForm, useStore } from "@tanstack/react-form";
 import { useQuery } from "@tanstack/react-query";
+import { getConnection } from "@wagmi/core";
 import { safeParse } from "valibot";
+import { useConnection } from "wagmi";
 
 import chain from "@exactly/common/generated/chain";
 import shortenHex from "@exactly/common/shortenHex";
@@ -33,9 +35,12 @@ import { X } from "../../generated/icons/X";
 import ensOptions, { ensName } from "../../utils/ensOptions";
 import { chainTypeOf, lifiChainsOptions, receiverSchema } from "../../utils/lifi";
 import queryClient, { migrateContacts } from "../../utils/queryClient";
+import reportError from "../../utils/reportError";
 import useAccount from "../../utils/useAccount";
 import useDraft from "../../utils/useDraft";
 import useInsets from "../../utils/useInsets";
+import ownerConfig from "../../utils/wagmi/owner";
+import { connectWallet } from "../../utils/wallet";
 import Blocky from "../shared/Blocky";
 import ChainLogo from "../shared/ChainLogo";
 import IconButton from "../shared/IconButton";
@@ -62,6 +67,7 @@ export default function ReceiverSelection() {
   const cogRef = useRef<TamaguiElement>(null);
 
   const { address: account } = useAccount();
+  const { address: wallet } = useConnection({ config: ownerConfig });
   useEffect(() => migrateContacts(account), [account]);
   const { data: savedContacts } = useQuery<Contact[] | undefined>({ queryKey: ["contacts", "saved", account] });
   const { data: recentContacts } = useQuery<Contact[] | undefined>({ queryKey: ["contacts", "recent", account] });
@@ -338,6 +344,38 @@ export default function ReceiverSelection() {
               )}
               {!value && (
                 <YStack gap="s6">
+                  <XStack
+                    gap="s3"
+                    alignItems="center"
+                    cursor="pointer"
+                    opacity="press:0.7"
+                    role="button"
+                    aria-label={t("Your wallet")}
+                    onPress={() => {
+                      if (wallet) {
+                        submit(wallet, ChainType.EVM);
+                        return;
+                      }
+                      connectWallet()
+                        .then((connected) => {
+                          const { address } = getConnection(ownerConfig);
+                          if (connected && address) submit(address, ChainType.EVM);
+                        })
+                        .catch(reportError);
+                    }}
+                  >
+                    <View padding="s3" borderRadius="r3" backgroundColor="backgroundMild">
+                      <Wallet size={20} color="uiNeutralPrimary" />
+                    </View>
+                    <YStack gap="s2" flex={1}>
+                      <Text subHeadline primary>
+                        {t("Your wallet")}
+                      </Text>
+                      <Text caption secondary numberOfLines={1}>
+                        {wallet ? shortenHex(wallet, 6, 6) : t("MetaMask, Trust Wallet, and more")}
+                      </Text>
+                    </YStack>
+                  </XStack>
                   {(
                     [
                       {

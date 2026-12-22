@@ -8,7 +8,7 @@ import { ScrollView, XStack, YStack } from "tamagui";
 import { useQuery } from "@tanstack/react-query";
 import { BaseError, CallExecutionError, ContractFunctionRevertedError, isAddress } from "viem";
 import { base, mainnet } from "viem/chains";
-import { useEnsName } from "wagmi";
+import { useConnection, useEnsName } from "wagmi";
 
 import chain from "@exactly/common/generated/chain";
 import shortenHex from "@exactly/common/shortenHex";
@@ -22,13 +22,14 @@ import { Info } from "../../generated/icons/Info";
 import { Wallet } from "../../generated/icons/Wallet";
 import fundingExit from "../../utils/fundingExit";
 import { newMessage, presentArticle } from "../../utils/intercom";
-import queryClient, { type AuthMethod } from "../../utils/queryClient";
+import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import { getKYCStatus, getRampProviders, origin } from "../../utils/server";
 import useBusiness from "../../utils/useBusiness";
 import useIsBusiness from "../../utils/useIsBusiness";
 import useKYC from "../../utils/useKYC";
 import ownerConfig from "../../utils/wagmi/owner";
+import { connectWallet } from "../../utils/wallet";
 import Transfers from "../business/Transfers";
 import RampButton from "../ramp/RampButton";
 import IconButton from "../shared/IconButton";
@@ -46,7 +47,9 @@ export default function AddFunds() {
   const router = useRouter();
   const { t } = useTranslation();
   const { data: credential } = useQuery<Credential>({ queryKey: ["credential"] });
-  const ownerAccount = credential && isAddress(credential.credentialId) ? credential.credentialId : undefined;
+  const { address: wallet } = useConnection({ config: ownerConfig });
+  const ownerAccount =
+    wallet ?? (credential && isAddress(credential.credentialId) ? credential.credentialId : undefined);
   const { data: ensName } = useEnsName({
     config: ownerConfig,
     chainId: mainnet.id,
@@ -74,7 +77,6 @@ export default function AddFunds() {
     },
   });
 
-  const { data: method } = useQuery<AuthMethod>({ queryKey: ["method"] });
   const { approved: isKYCApproved } = useKYC();
 
   const { data: countryCode } = useQuery({
@@ -142,19 +144,28 @@ export default function AddFunds() {
           <YStack flex={1} gap="s3_5">
             {type !== "crypto" && type !== "fiat" && (
               <>
-                {method === "siwe" && (
-                  <AddFundsOption
-                    icon={<Wallet width={40} height={40} color="iconBrandDefault" />}
-                    title={t("With connected wallet")}
-                    subtitle={
-                      ownerAccount &&
-                      (ensName ? `${ensName} | ${shortenHex(ownerAccount, 4, 6)}` : shortenHex(ownerAccount, 4, 6))
-                    }
-                    onPress={() => {
+                <AddFundsOption
+                  icon={<Wallet width={40} height={40} color="iconBrandDefault" />}
+                  title={ownerAccount ? t("With connected wallet") : t("From your wallet")}
+                  subtitle={
+                    ownerAccount
+                      ? ensName
+                        ? `${ensName} | ${shortenHex(ownerAccount, 4, 6)}`
+                        : shortenHex(ownerAccount, 4, 6)
+                      : t("MetaMask, Trust Wallet, and more")
+                  }
+                  onPress={() => {
+                    if (wallet) {
                       router.push("/add-funds/bridge");
-                    }}
-                  />
-                )}
+                      return;
+                    }
+                    connectWallet()
+                      .then((connected) => {
+                        if (connected) router.push("/add-funds/bridge");
+                      })
+                      .catch(reportError);
+                  }}
+                />
                 <AddFundsOption
                   icon={<Blocks size={24} color="iconBrandDefault" />}
                   title={t("Digital assets")}

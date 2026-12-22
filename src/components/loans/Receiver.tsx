@@ -8,9 +8,12 @@ import { toast } from "@tamagui/toast";
 import { ScrollView, Separator, XStack, YStack } from "tamagui";
 
 import { useForm, useStore } from "@tanstack/react-form";
+import { getConnection } from "@wagmi/core";
 import { parse, safeParse } from "valibot";
+import { useConnection } from "wagmi";
 
 import chain from "@exactly/common/generated/chain";
+import shortenHex from "@exactly/common/shortenHex";
 import { Address } from "@exactly/common/validation";
 
 import { ArrowLeft } from "../../generated/icons/ArrowLeft";
@@ -19,6 +22,7 @@ import { Check } from "../../generated/icons/Check";
 import { CircleHelp } from "../../generated/icons/CircleHelp";
 import { ClipboardPaste } from "../../generated/icons/ClipboardPaste";
 import { TriangleAlert } from "../../generated/icons/TriangleAlert";
+import { Wallet } from "../../generated/icons/Wallet";
 import { presentArticle } from "../../utils/intercom";
 import Loan from "../../utils/Loan";
 import reportError from "../../utils/reportError";
@@ -26,6 +30,8 @@ import useAccount from "../../utils/useAccount";
 import useAsset from "../../utils/useAsset";
 import useDraft from "../../utils/useDraft";
 import useInsets from "../../utils/useInsets";
+import ownerConfig from "../../utils/wagmi/owner";
+import { connectWallet } from "../../utils/wallet";
 import IconButton from "../shared/IconButton";
 import SafeView from "../shared/SafeView";
 import ExaSpinner from "../shared/Spinner";
@@ -39,6 +45,7 @@ export default function Receiver() {
   const insets = useInsets();
   const { t } = useTranslation();
   const { address, isConnecting, isReconnecting } = useAccount();
+  const { address: wallet } = useConnection({ config: ownerConfig });
   const params = useLocalSearchParams();
   const { market, amount, installments, maturity, receiver: preset } = parse(Loan, params);
   const { market: asset, markets } = useAsset(market);
@@ -225,6 +232,34 @@ export default function Receiver() {
                       );
                     }}
                   </form.Field>
+                )}
+                {external && !receiver && (
+                  <XStack
+                    alignSelf="flex-start"
+                    alignItems="center"
+                    gap="s2"
+                    padding="s2"
+                    cursor="pointer"
+                    opacity="press:0.7"
+                    role="button"
+                    onPress={() => {
+                      if (wallet) {
+                        form.setFieldValue("receiver", wallet);
+                        return;
+                      }
+                      connectWallet()
+                        .then((connected) => {
+                          const { address: connection } = getConnection(ownerConfig);
+                          if (connected && connection) form.setFieldValue("receiver", connection);
+                        })
+                        .catch(reportError);
+                    }}
+                  >
+                    <Wallet size={16} color="interactiveBaseBrandDefault" />
+                    <Text emphasized footnote brand>
+                      {wallet ? t("Use {{wallet}}", { wallet: shortenHex(wallet, 4, 6) }) : t("Use your wallet")}
+                    </Text>
+                  </XStack>
                 )}
               </YStack>
             </YStack>

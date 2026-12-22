@@ -290,7 +290,7 @@ export function Scroll({ children }: { children: React.ReactNode }) {
   const { height } = useWindowDimensions();
   const { top } = useInsets();
   return (
-    <ScrollView alwaysBounceVertical={false} maxHeight={height - top}>
+    <ScrollView alwaysBounceVertical={false} keyboardShouldPersistTaps="handled" maxHeight={height - top}>
       {children}
       <Inset />
     </ScrollView>

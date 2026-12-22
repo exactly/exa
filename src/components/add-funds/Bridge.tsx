@@ -11,7 +11,7 @@ import { ScrollView, Spinner, Square, XStack, YStack } from "tamagui";
 import { spanToTraceHeader, startNewTrace } from "@sentry/browser";
 import { startInactiveSpan, startSpan, type Span } from "@sentry/react-native";
 import { keepPreviousData, useQueries, useQuery } from "@tanstack/react-query";
-import { switchChain } from "@wagmi/core";
+import { disconnect, switchChain } from "@wagmi/core";
 import { is, literal, object } from "valibot";
 import {
   BaseError,
@@ -71,7 +71,7 @@ import networkOptions from "../../utils/networkOptions";
 import openBrowser from "../../utils/openBrowser";
 import parseAmount from "../../utils/parseAmount";
 import { display, format } from "../../utils/precision";
-import queryClient from "../../utils/queryClient";
+import queryClient, { type AuthMethod } from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import useAccount from "../../utils/useAccount";
 import useAllowlists from "../../utils/useAllowlists";
@@ -86,6 +86,7 @@ import useSingleMutation from "../../utils/useSingleMutation";
 import exaConfig from "../../utils/wagmi/exa";
 import ownerConfig from "../../utils/wagmi/owner";
 import useEstimateContractGas from "../../utils/wagmi/useEstimateContractGas";
+import { connectWallet } from "../../utils/wallet";
 import AnimatedView from "../shared/AnimatedView";
 import Animation from "../shared/Animation";
 import AssetLogo from "../shared/AssetLogo";
@@ -184,6 +185,7 @@ export default function Bridge() {
   const isExaSender = params.sender === "exa";
   const senderConfig = isExaSender ? exaConfig : ownerConfig;
   const { address: senderAddress } = useAccount({ config: senderConfig });
+  const { data: method } = useQuery<AuthMethod>({ queryKey: ["method"] });
   const { data: senderEnsName } = useEnsName({
     config: ownerConfig,
     chainId: mainnet.id,
@@ -1193,6 +1195,28 @@ export default function Bridge() {
                         chain: chain.name,
                       })}
                     </Text>
+                    {!isExaSender && method !== "siwe" && (
+                      <Text
+                        role="button"
+                        alignSelf="flex-start"
+                        cursor="pointer"
+                        opacity="press:0.7"
+                        emphasized
+                        footnote
+                        color="interactiveTextBrandDefault"
+                        hitSlop={16}
+                        onPress={() => {
+                          disconnect(ownerConfig)
+                            .then(connectWallet)
+                            .then((connected) => {
+                              if (!connected) router.back();
+                            })
+                            .catch(reportError);
+                        }}
+                      >
+                        {t("Choose another wallet")}
+                      </Text>
+                    )}
                   </View>
                 )}
                 {assetGroups.length > 0 && (

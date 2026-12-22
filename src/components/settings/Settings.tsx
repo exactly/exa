@@ -9,6 +9,10 @@ import { useRouter } from "expo-router";
 import { ScrollView, Separator, XStack, YStack } from "tamagui";
 
 import { useMutation, useQuery } from "@tanstack/react-query";
+import { disconnect } from "@wagmi/core";
+import { useConnection } from "wagmi";
+
+import shortenHex from "@exactly/common/shortenHex";
 
 import { ArrowLeft } from "../../generated/icons/ArrowLeft";
 import { Check } from "../../generated/icons/Check";
@@ -16,13 +20,15 @@ import { Headset } from "../../generated/icons/Headset";
 import { Lock } from "../../generated/icons/Lock";
 import { LogOut } from "../../generated/icons/LogOut";
 import { SendHorizontal } from "../../generated/icons/SendHorizontal";
+import { Wallet } from "../../generated/icons/Wallet";
 import release from "../../generated/release";
 import e2e, { useSubmitCoverage } from "../../utils/e2e";
 import { present } from "../../utils/intercom";
 import logout from "../../utils/logout";
-import queryClient from "../../utils/queryClient";
+import queryClient, { type AuthMethod } from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import { reload, settle, visit } from "../../utils/update";
+import ownerConfig from "../../utils/wagmi/owner";
 import IconButton from "../shared/IconButton";
 import SafeView from "../shared/SafeView";
 import Switch from "../shared/Switch";
@@ -32,6 +38,8 @@ import View from "../shared/View";
 export default function Settings() {
   const router = useRouter();
   const { t } = useTranslation();
+  const { address: wallet } = useConnection({ config: ownerConfig });
+  const { data: method } = useQuery<AuthMethod>({ queryKey: ["method"] });
   const { mutate: submitCoverage, isSuccess: coverageSuccess, isError: coverageError } = useSubmitCoverage();
   const { data: setting = !e2e } = useQuery<boolean>({ queryKey: ["settings", "lock"] });
   const { data: secure = true } = useQuery({
@@ -121,6 +129,38 @@ export default function Settings() {
                 </XStack>
               </Pressable>
               <Separator borderColor="borderNeutralSoft" />
+              {wallet && (
+                <>
+                  <XStack justifyContent="space-between" alignItems="center" padding="s4" gap="s3">
+                    <Wallet color="backgroundBrand" />
+                    <YStack flex={1}>
+                      <Text subHeadline color="uiNeutralPrimary">
+                        {t("Connected wallet")}
+                      </Text>
+                      <Text caption color="uiNeutralSecondary">
+                        {shortenHex(wallet, 4, 6)}
+                      </Text>
+                    </YStack>
+                    {method !== "siwe" && (
+                      <Text
+                        role="button"
+                        cursor="pointer"
+                        opacity="press:0.7"
+                        emphasized
+                        footnote
+                        color="interactiveTextBrandDefault"
+                        hitSlop={20}
+                        onPress={() => {
+                          disconnect(ownerConfig).catch(reportError);
+                        }}
+                      >
+                        {t("Disconnect")}
+                      </Text>
+                    )}
+                  </XStack>
+                  <Separator borderColor="borderNeutralSoft" />
+                </>
+              )}
               <Pressable
                 onPress={() => {
                   const idle = queryClient.isMutating() === 0;
