@@ -73,6 +73,7 @@ const passkeyCancelledPatterns = [
   /com\.apple\.AuthenticationServices\.AuthorizationError\D+\b1004\b/i,
   /^UserCancelled$/,
 ];
+const passkeyRefusedPatterns = [/com\.apple\.AuthenticationServices\.AuthorizationError\D+\b1004\b/i, /\bfocus/i];
 const passkeyKnownCodes = new Set([...passkeyCancelledCodes, "ERR_PENDING_PASSKEY_REQUEST"]);
 const passkeyKnownPatterns = [
   ...passkeyCancelledPatterns,
@@ -166,6 +167,9 @@ function classify({ code, endpoint, message, name, reason, revert, rpc, status }
   const passkeyCancelled =
     (code !== undefined && passkeyCancelledCodes.has(code)) ||
     (message !== undefined && passkeyCancelledPatterns.some((pattern) => pattern.test(message)));
+  const passkeyRefused =
+    code === "ERR_PASSKEY_REQUEST_FAILED" ||
+    (message !== undefined && passkeyRefusedPatterns.some((pattern) => pattern.test(message)));
   const passkeyKnown =
     (code !== undefined && passkeyKnownCodes.has(code)) ||
     (message !== undefined &&
@@ -243,6 +247,7 @@ function classify({ code, endpoint, message, name, reason, revert, rpc, status }
     androidPasskey,
     authKnown,
     bundleCancelled,
+    dismissed: bundleCancelled || walletRejected || ((passkeyCancelled || passkeyNotAllowed) && !passkeyRefused),
     fingerprint: value,
     known,
     knownInfo,

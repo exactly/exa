@@ -275,7 +275,7 @@ export function isOffboarded(error: unknown) {
 }
 
 function retryUnlessOffboarded(failureCount: number, error: unknown) {
-  return !isOffboarded(error) && failureCount < 3 && onlineManager.isOnline();
+  return !isOffboarded(error) && !classifyError(error).dismissed && failureCount < 3 && onlineManager.isOnline();
 }
 
 async function getCard(sessionid?: string) {

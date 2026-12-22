@@ -134,8 +134,9 @@ const queryClient = new (class extends QueryClient {
       networkMode: "always",
       refetchOnReconnect: true,
       retry: (failureCount, error) => {
-        if (classifyError(error).network !== undefined && !(error instanceof NetworkError)) ping().catch(reportError);
-        return failureCount < 3 && onlineManager.isOnline();
+        const { dismissed, network } = classifyError(error);
+        if (network !== undefined && !(error instanceof NetworkError)) ping().catch(reportError);
+        return !dismissed && failureCount < 3 && onlineManager.isOnline();
       },
       queryKeyHashFn: hashFn,
       structuralSharing,
@@ -446,7 +447,11 @@ queryClient.setQueryDefaults(["settings", "swap-needed-shown"], {
   queryFn: () => queryClient.getQueryData(["settings", "swap-needed-shown"]),
 });
 queryClient.setQueryDefaults(["ramp", "quote"], {
-  retry: (count, error) => !(error instanceof APIError && error.code === 400) && count < 3 && onlineManager.isOnline(),
+  retry: (count, error) =>
+    !(error instanceof APIError && error.code === 400) &&
+    !classifyError(error).dismissed &&
+    count < 3 &&
+    onlineManager.isOnline(),
 });
 queryClient.setQueryDefaults(["manual-repayment-acknowledged"], {
   initialData: false,
