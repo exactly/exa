@@ -202,7 +202,9 @@ function classify({ code, endpoint, message, name, reason, revert, rpc, status }
   const known = knownWarning || knownInfo;
   const androidPasskey = code !== undefined && androidPasskeyCodes.has(code);
   const [, appleDomain, appleCode] =
-    (message === undefined ? undefined : /((?:\w+\.)+\w*Error)[^\d.]+(\d+)[.。]?[)）]$/.exec(message)) ?? [];
+    (passkeyKnown && message !== undefined
+      ? /((?:\w+\.)+\w*Error)[^\d.]+(\d+)[.。]?[)）]$/.exec(message)
+      : undefined) ?? [];
   const keyed =
     androidPasskey && message !== undefined
       ? [
