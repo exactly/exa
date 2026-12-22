@@ -10,6 +10,7 @@ const { result } = parse(
           id: pipe(string(), regex(/^[A-Z\d]+(?:_[A-Z\d]+)*$/)),
           isTestNet: boolean(),
           kebabCaseId: pipe(string(), regex(/^[a-z\d]+(?:-[a-z\d]+)*$/)),
+          name: string(),
           networkChainId: nullish(pipe(number(), integer(), minValue(1))),
           supportedProducts: array(string()),
         }),
@@ -20,7 +21,7 @@ const { result } = parse(
 );
 const json = `${JSON.stringify(
   Object.fromEntries(
-    result.data.flatMap(({ availability, id, isTestNet, kebabCaseId, networkChainId, supportedProducts }) =>
+    result.data.flatMap(({ availability, id, isTestNet, kebabCaseId, name, networkChainId, supportedProducts }) =>
       networkChainId &&
       (isTestNet || kebabCaseId.endsWith("-mainnet")) &&
       availability === "public" &&
@@ -29,6 +30,7 @@ const json = `${JSON.stringify(
             [
               networkChainId,
               {
+                name,
                 network: id,
                 slug: kebabCaseId,
                 ...(isTestNet && { testnet: true }),
