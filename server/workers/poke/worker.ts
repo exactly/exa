@@ -234,10 +234,10 @@ export default function worker({
                   .map(({ asset: remaining }) => remaining)
                   .filter((remaining) => !(hasETH && remaining === WETH)),
               ],
-              ...(chain.id === exaChain.id && { credit: true as const }),
+              credit: true,
               poked: [...(job.data.poked ?? []), asset],
             });
-          } else if (chain.id === exaChain.id && !job.data.credit) {
+          } else if (!job.data.credit) {
             await job.updateData({ ...job.data, credit: true });
           }
         }

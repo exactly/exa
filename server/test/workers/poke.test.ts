@@ -95,6 +95,7 @@ const createWallet = vi.mocked(wallet).getMockImplementation();
 if (!createWallet) throw new Error("missing wallet");
 const mocks = vi.hoisted(() => ({
   closeSegment: vi.fn(),
+  isBase: vi.fn<(base: boolean) => boolean>(),
   lifiURL: vi.fn<(url: string | undefined) => string | undefined>(),
   segmentOn: vi.fn<(event: string, listener: (error: Error) => void) => void>(),
   track: vi.fn(),
@@ -104,6 +105,9 @@ vi.mock("@exactly/common/generated/chain", async (importOriginal) => {
   const original = await importOriginal<typeof C>();
   return {
     ...original,
+    get isBase() {
+      return mocks.isBase(original.isBase);
+    },
     get lifiURL() {
       return mocks.lifiURL(original.lifiURL);
     },
@@ -277,6 +281,7 @@ beforeEach(async () => {
   mocks.closeSegment.mockReset().mockImplementation(() => Promise.resolve());
   mocks.segmentOn.mockReset();
   mocks.track.mockReset();
+  mocks.isBase.mockReset().mockImplementation((base) => base);
   mocks.lifiURL.mockReset().mockImplementation((url) => url);
   mockLifi();
   sendPushNotificationMock.mockResolvedValue({});
@@ -1411,14 +1416,15 @@ describe("poke worker", () => {
     expect(pushes()).toStrictEqual([]);
   });
 
-  it("deploys and pokes other chains without queuing credit", async () => {
+  it.each([false, true])("deploys and pokes the other network and queues credit when base is %s", async (isBase) => {
+    mocks.isBase.mockReturnValue(isBase);
     const deposit = parseEther("5");
     await anvil2Client.setBalance({ address: account, value: deposit });
     await allow(account);
     const readContract = vi.spyOn(publicClient, "readContract");
     const add = vi.spyOn(Queue.prototype, "add");
 
-    await jobFinished({ ...request, chainId: moonbeamDev.id });
+    const job = await jobFinished({ ...request, chainId: moonbeamDev.id });
 
     expect(reads(readContract)).toStrictEqual([]);
     await expect(getAnvil2Market(account, marketWETHAddress)).resolves.toStrictEqual({
@@ -1426,7 +1432,13 @@ describe("poke worker", () => {
       isCollateral: true,
     });
     expect(walletCalls()).toStrictEqual([[poker, anvil2]]);
-    expect(credits(add)).toStrictEqual([]);
+    expect(credits(add)).toStrictEqual([
+      [
+        "credit",
+        { account, sentryBaggage: expect.any(String) as string, sentryTrace: expect.any(String) as string },
+        { jobId: `poke-${job.id}-1` },
+      ],
+    ]);
     expect(pushes()).toHaveLength(1);
     expect(captures()).toStrictEqual([]);
   });
@@ -1513,7 +1525,7 @@ describe("poke worker", () => {
     await mint(token, account, deposit, anvil2Client);
     const add = vi.spyOn(Queue.prototype, "add");
 
-    await jobFinished({ ...request, assets: [asset, token], chainId: moonbeamDev.id, origin: "activity" });
+    const job = await jobFinished({ ...request, assets: [asset, token], chainId: moonbeamDev.id, origin: "activity" });
 
     await expect(getAnvil2Market(account, frozen)).resolves.toStrictEqual({
       floatingDepositAssets: 0n,
@@ -1523,7 +1535,13 @@ describe("poke worker", () => {
       floatingDepositAssets: deposit,
       isCollateral: true,
     });
-    expect(credits(add)).toStrictEqual([]);
+    expect(credits(add)).toStrictEqual([
+      [
+        "credit",
+        { account, sentryBaggage: expect.any(String) as string, sentryTrace: expect.any(String) as string },
+        { jobId: `poke-${job.id}-1` },
+      ],
+    ]);
     expect(captures()).toStrictEqual([]);
   });
 
