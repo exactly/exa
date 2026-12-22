@@ -171,7 +171,7 @@ export default function CashOutReview() {
     mutationFn: async () => {
       if (!submitted && !proposeSimulation) throw new Error("propose not ready");
       if (!submitted && order && order.expireAt - Date.now() < (Number(delay ?? 0n) + 100) * 1000) {
-        throw new ExpiredOrder();
+        throw new Error("order expired");
       }
       await sendCalls(
         submitted || !proposeSimulation
@@ -185,15 +185,15 @@ export default function CashOutReview() {
       queryClient.invalidateQueries({ queryKey: ["activity"] }).catch(reportError);
     },
     onError: (error) => {
-      if (error instanceof ExpiredOrder) return;
+      if (error.message === "order expired") return;
       reportError(error);
       if (queryClient.getQueryData(queryKey)) return;
       toast.error(t("Transfer failed"), { duration: 3000 });
     },
   });
 
-  const lapsed =
-    transfer.error instanceof ExpiredOrder || ((transfer.isError || !!simulationError) && !submitted && !retained);
+  const expiredOrder = transfer.error?.message === "order expired";
+  const lapsed = expiredOrder || ((transfer.isError || !!simulationError) && !submitted && !retained);
   const kept = lapsed ? undefined : (order ?? held);
   const dryAmount = kept?.amount ?? usdc;
   const { available, markets } = useAsset(marketUSDCAddress);
@@ -227,7 +227,7 @@ export default function CashOutReview() {
   const blocked = !holderName || !shownRate || !meetsMinimum || insufficient || !userAddress || (!kept && !!quoteError);
   const retryRef = useRef(false);
   function confirm() {
-    const expired = transfer.error instanceof ExpiredOrder || (!!attempt.order && !retained);
+    const expired = expiredOrder || (!!attempt.order && !retained);
     const attemptId = expired ? crypto.randomUUID() : id;
     if (attemptId !== id) queryClient.setQueryData<OfframpAttempt>(attemptKey, { id: attemptId });
     start.mutate({ id: attemptId, amount: (expired ? undefined : (order ?? held))?.amount ?? usdc });
@@ -278,7 +278,7 @@ export default function CashOutReview() {
                   ? t("This transfer needs a review. Please contact support.")
                   : t("Couldn't start the transfer. Please try again.")
     : failed
-      ? transfer.error instanceof ExpiredOrder
+      ? expiredOrder
         ? t("The quote expired. Confirm again to get a new one.")
         : t("Transfer failed")
       : dryRunError
@@ -545,8 +545,6 @@ function errored(result: unknown): boolean {
     ? result.some((item) => errored(item))
     : typeof result === "object" && result !== null && "isError" in result && result.isError === true;
 }
-
-class ExpiredOrder extends Error {}
 
 const flags = { ARS, BRL, COP };
 
