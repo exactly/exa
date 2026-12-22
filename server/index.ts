@@ -185,7 +185,9 @@ const enabledWorkers = Object.entries(workers)
   .filter(([name]) => !disabled.has(name))
   .map(([, create]) => create());
 
-const events = disabled.has("api") ? undefined : listen(redis);
+const events = disabled.has("api")
+  ? undefined
+  : listen(parse(pipe(string("events"), nonEmpty("events")), env.EVENTS_REDIS_URLS));
 const routes = new Hono();
 if (api) routes.route("/api", api.app);
 for (const [name, hook] of enabledHooks) routes.route(`/hooks/${name}`, hook.app);
