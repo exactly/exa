@@ -266,7 +266,7 @@ export default function hook({
         for (const { args } of decoded(() =>
           decodeEventLog({ abi: proposalManagerAbi, eventName: "ProposalNonceSet", topics, data }),
         )) {
-          emit(redis, v.parse(Address, args.account), "proposal", { block: number });
+          emit(redis, v.parse(Address, args.account), "proposal", { block: number, chainId });
         }
       }
       if (proposalsBySignature.size === 0 && transfers.length === 0) {
@@ -766,7 +766,7 @@ export default function hook({
         const added = await redis.zadd("proposals", Number(proposal.unlock + proposal.nonce), message);
         if (added) {
           scheduleMessage(message);
-          emit(redis, proposal.account, "proposal", { block });
+          emit(redis, proposal.account, "proposal", { block, chainId });
         }
         return added;
       },
@@ -1263,7 +1263,7 @@ export default function hook({
                 mutex.runExclusive(processProposal, -Number(nonce)).finally(() => {
                   if (!mutex.isLocked()) mutexes.delete(account);
                   publicClient.getBlockNumber({ cacheTime: 0 }).then(
-                    (block) => emit(redis, account, "proposal", { block }),
+                    (block) => emit(redis, account, "proposal", { block, chainId }),
                     (error: unknown) => {
                       captureException(error, { level: "error" });
                       emit(redis, account, "proposal");
