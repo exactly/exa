@@ -56,6 +56,7 @@ export type AnimationProperties = ViewProps & {
   colors?: Record<string, string>;
   fallback?: ReactNode;
   name: AnimationName;
+  paused?: boolean;
   ref?: Ref<TamaguiElement>;
   trigger?: string;
 };
