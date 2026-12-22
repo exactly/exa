@@ -1,0 +1,43 @@
+From 95923ca512e7e4ccaeda31e6cce0386157476080 Mon Sep 17 00:00:00 2001
+From: danilo neves cruz <cruzdanilo@gmail.com>
+Date: Tue, 22 Dec 2026 20:32:38 +0000
+Subject: [PATCH] fix: aim taps at where the element settled on ios
+
+a tap reads the hierarchy, waits for the screen to stop moving and then
+aims at the bounds from before the wait whenever the screen settled in
+time. when something moved during that wait, like a banner above a list
+fading out and shifting it up, the tap lands where the element used to
+be and presses nothing.
+
+waiting for the app to settle now returns a fresh hierarchy when the
+screen was moving and the caller has a hierarchy to compare, so the tap
+aims at the settled position. a screen that is already still costs the
+same single check as before.
+---
+ .../src/main/java/maestro/drivers/IOSDriver.kt           | 9 +++++++--
+ 1 file changed, 7 insertions(+), 2 deletions(-)
+
+diff --git a/maestro-client/src/main/java/maestro/drivers/IOSDriver.kt b/maestro-client/src/main/java/maestro/drivers/IOSDriver.kt
+index 8615998..596aa85 100644
+--- a/maestro-client/src/main/java/maestro/drivers/IOSDriver.kt
++++ b/maestro-client/src/main/java/maestro/drivers/IOSDriver.kt
+@@ -504,9 +504,14 @@ class IOSDriver(
+     override fun waitForAppToSettle(initialHierarchy: ViewHierarchy?, appId: String?, timeoutMs: Int?): ViewHierarchy? {
+         return metrics.measured("operation", mapOf("command" to "waitForAppToSettle", "appId" to appId.toString(), "timeoutMs" to timeoutMs.toString())) {
+             LOGGER.info("Waiting for animation to end with timeout $SCREEN_SETTLE_TIMEOUT_MS")
+-            val didFinishOnTime = waitUntilScreenIsStatic(SCREEN_SETTLE_TIMEOUT_MS)
++            val moved = !isScreenStatic()
++            val didFinishOnTime = !moved || waitUntilScreenIsStatic(SCREEN_SETTLE_TIMEOUT_MS)
+ 
+-            if (didFinishOnTime) null else ScreenshotUtils.waitForAppToSettle(initialHierarchy, this, timeoutMs)
++            when {
++                !didFinishOnTime -> ScreenshotUtils.waitForAppToSettle(initialHierarchy, this, timeoutMs)
++                moved && initialHierarchy != null -> ViewHierarchy.from(this, false)
++                else -> null
++            }
+         }
+     }
+ 
+-- 
+2.43.0
+
