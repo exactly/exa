@@ -17,7 +17,7 @@ import {
   startSpan,
 } from "@sentry/core";
 import createDebug from "debug";
-import { and, eq, isNotNull, sql } from "drizzle-orm";
+import { and, eq, isNotNull, ne, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { validator } from "hono/validator";
 import { randomUUID } from "node:crypto";
@@ -52,6 +52,7 @@ import {
 } from "valibot";
 import { formatUnits, isHash, keccak256, parseUnits, toBytes } from "viem";
 
+import chain from "@exactly/common/generated/chain";
 import { Address, Hash } from "@exactly/common/validation";
 
 import { credentials, transactions } from "../database/schema";
@@ -71,12 +72,14 @@ import {
   noFunds,
   offramp,
   Offramp,
+  OfframpQuote,
   offramps,
   orderStatuses,
   payFailure,
   reclaim,
   recover,
   recoverFiat,
+  supportedChains,
   sweep,
   SyntheticState,
   syntheticStatuses,
@@ -965,6 +968,7 @@ export default function hook({
               .returning({
                 credentialId: transactions.credentialId,
                 reclaimed: sql<boolean | null>`(${transactions.payload}->>'reclaimed')::boolean`,
+                held: sql<null | Record<string, string>>`${transactions.payload}->'held'`,
                 waiting: previous.waiting,
               });
             const deposits = safeParse(Waiting, row?.waiting);
@@ -1022,8 +1026,213 @@ export default function hook({
                   "review",
                 );
           const funding = stages.find(({ stageType }) => stageType === "DEPOSIT");
+          const quoted = await database.query.transactions.findFirst({
+            where: eq(transactions.id, externalId),
+            columns: { payload: true },
+          });
           const fallbackEntity =
             funding?.legalEntity ?? stages.find(({ stageType }) => stageType === "ORDER")?.legalEntity ?? undefined;
+          if (is(OfframpQuote, quoted?.payload)) {
+            if (details.status === "COMPLETED") {
+              await settle(details.status);
+              if (paid.success && payout?.asset) {
+                notify(
+                  t("Withdraw completed"),
+                  t("{{amount}} {{asset}} withdrawn", { amount: f(paid.output), asset: payout.asset }),
+                );
+              } else unconfirmed();
+              return c.json({ code: "ok" }, 200);
+            }
+            const refunds = new Map<string | undefined, bigint>();
+            const owed = new Map<string, bigint>();
+            let lost = false;
+            for (const { stageType, assetToRefund, amountToRefund, internalRefund, legalEntity } of stages) {
+              if (stageType !== "REFUND") continue;
+              const told = safeParse(Refunded, amountToRefund);
+              if (internalRefund !== true || !told.success) {
+                lost = true;
+                continue;
+              }
+              const amount = parseUnits(told.output, 18);
+              if (assetToRefund === "USDC") {
+                const entity = legalEntity ?? fallbackEntity;
+                refunds.set(entity, (refunds.get(entity) ?? 0n) + amount);
+              } else if (is(Offramp.entries.against, assetToRefund)) {
+                if (amount > 0n) owed.set(assetToRefund, (owed.get(assetToRefund) ?? 0n) + amount);
+              } else lost = true;
+            }
+            const settled = await settle(
+              details.status,
+              owed.size > 0
+                ? Object.fromEntries([...owed].map(([asset, total]) => [asset, formatUnits(total, 18)]))
+                : undefined,
+            );
+            const first = owed.size > 0 && !settled?.held;
+            const keep = async (error: unknown): Promise<never> => {
+              if (waiting.length > 0) {
+                await database
+                  .update(transactions)
+                  .set({ payload: sql`${transactions.payload} || ${JSON.stringify({ waiting })}::jsonb` })
+                  .where(eq(transactions.id, externalId));
+              }
+              throw error;
+            };
+            const [balance, others] = first
+              ? await Promise.all([
+                  manteca.balances(synthetic.userNumberId).then(
+                    ({ balance: read }) => read,
+                    (error: unknown) => {
+                      captureException(error, { level: "error" });
+                    },
+                  ),
+                  settled?.credentialId
+                    ? database.query.transactions.findMany({
+                        columns: { payload: true },
+                        where: and(
+                          eq(transactions.credentialId, settled.credentialId),
+                          ne(transactions.id, externalId),
+                          sql`${transactions.payload}->>'type' = 'offramp'`,
+                          sql`(${transactions.payload} ? 'waiting' OR (${transactions.payload} ? 'reclaimable' AND NOT ${transactions.payload} ? 'reclaimed'))`,
+                        ),
+                      })
+                    : [],
+                ]).catch(keep)
+              : [undefined, []];
+            const taken = new Map<string, bigint>();
+            for (const { payload: other } of others) {
+              const row = safeParse(
+                object({
+                  waiting: optional(Waiting),
+                  reclaimable: optional(record(string(), string())),
+                  reclaimed: optional(boolean()),
+                  held: optional(record(string(), string())),
+                }),
+                other,
+              );
+              if (!row.success || row.output.reclaimed !== undefined) continue;
+              for (const deposit of row.output.waiting ?? []) {
+                taken.set(deposit.asset, (taken.get(deposit.asset) ?? 0n) + parseUnits(deposit.amount, 18));
+              }
+              for (const [asset, amount] of Object.entries(row.output.reclaimable ?? {})) {
+                const owing = parseUnits(amount, 18);
+                const landed = row.output.held?.[asset];
+                const missing = landed === undefined ? 0n : owing - parseUnits(landed, 18);
+                taken.set(asset, (taken.get(asset) ?? 0n) + owing - (missing > 0n ? missing : 0n));
+              }
+            }
+            for (const deposit of waiting) {
+              taken.set(deposit.asset, (taken.get(deposit.asset) ?? 0n) + parseUnits(deposit.amount, 18));
+            }
+            const held: Record<string, string> = first
+              ? balance
+                ? Object.fromEntries(
+                    [...owed.keys()].map((asset) => {
+                      const free =
+                        parseUnits(balance[asset as keyof typeof balance] ?? "0", 18) - (taken.get(asset) ?? 0n);
+                      return [asset, formatUnits(free > 0n ? free : 0n, 18)];
+                    }),
+                  )
+                : {}
+              : (settled?.held ?? {});
+            if (first) {
+              await database
+                .update(transactions)
+                .set({ payload: sql`${transactions.payload} || ${JSON.stringify({ held })}::jsonb` })
+                .where(eq(transactions.id, externalId))
+                .catch(keep);
+            }
+            const short =
+              owed.size > 0 &&
+              (Object.keys(held).length === 0 ||
+                [...owed].some(([asset, total]) => parseUnits(held[asset] ?? "0", 18) < total));
+            const returns = [...refunds].filter(([, subtotal]) => subtotal > 0n);
+            const refunded = returns.reduce((total, [, subtotal]) => total + subtotal, 0n);
+            const attempts = account.success
+              ? await Promise.allSettled(
+                  returns.map(([legalEntity, subtotal]) =>
+                    manteca.withdrawBalance(synthetic.userNumberId, "USDC", account.output, {
+                      amount: formatUnits(subtotal, 18),
+                      externalId: `${sweep.return}${synthetic.id}${legalEntity ? `-${legalEntity}` : ""}`,
+                      legalEntity,
+                      network: supportedChains[chain.id],
+                      retry: false,
+                    }),
+                  ),
+                )
+              : [];
+            const failures = attempts.flatMap((attempt) =>
+              attempt.status === "rejected" ? [attempt.reason as unknown] : [],
+            );
+            const bought =
+              owed.size === 0 ||
+              (settled?.reclaimed ??
+                (settled?.credentialId
+                  ? await release(
+                      database,
+                      manteca,
+                      settled.credentialId,
+                      synthetic.userNumberId,
+                      waiting,
+                      refused,
+                      new Set(owed.keys()),
+                      onesignal,
+                      externalId,
+                    ).then(
+                      async (reclaimed) =>
+                        reclaimed === false
+                          ? await database.query.transactions
+                              .findFirst({ columns: { payload: true }, where: eq(transactions.id, externalId) })
+                              .then((row) => is(object({ reclaimed: literal(true) }), row?.payload))
+                          : reclaimed,
+                      (error: unknown) => {
+                        for (const rejected of failures) captureException(rejected, { level: "error" });
+                        return keep(error);
+                      },
+                    )
+                  : false));
+            if (failures.length > 0) {
+              for (const rejected of failures.slice(1)) captureException(rejected, { level: "error" });
+              throw failures[0];
+            }
+            const started = attempts
+              .filter((attempt): attempt is PromiseFulfilledResult<boolean> => attempt.status === "fulfilled")
+              .map(({ value }) => value);
+            const returning = returns.reduce(
+              (total, [, subtotal], index) => (started[index] ? total + subtotal : total),
+              0n,
+            );
+            const returned =
+              returning === refunded && bought !== false && !lost && (returns.length > 0 || owed.size > 0);
+            captureEvent({
+              message: "MantecaOfframpCanceledAfterWithdraw",
+              level: returned && !short ? "warning" : "error",
+              contexts: {
+                details,
+                refund: {
+                  amount: formatUnits(refunded, 18),
+                  ...(owed.size > 0 && {
+                    fiat: Object.fromEntries([...owed].map(([asset, total]) => [asset, formatUnits(total, 18)])),
+                  }),
+                  ...(short && Object.keys(held).length > 0 && { held }),
+                },
+              },
+            });
+            const amount = f(formatUnits(returning, 18));
+            if (returned) {
+              if (returning > 0n) {
+                notify(t("Withdraw canceled"), t("{{amount}} USDC is on its way back to your account.", { amount }));
+              }
+            } else if (returning > 0n) {
+              notify(
+                t("Withdraw canceled"),
+                t("{{amount}} USDC is on its way back to your account. Contact support to recover the rest.", {
+                  amount,
+                }),
+                "support",
+              );
+            } else notify(t("Withdraw canceled"), t("Contact support to recover your funds."), "support");
+            return c.json({ code: "ok" }, 200);
+          }
           const amounts = new Map<string | undefined, bigint>();
           if (details.status === "COMPLETED") {
             const deposits = stages.filter(({ stageType }) => stageType === "DEPOSIT");
@@ -1153,6 +1362,8 @@ export default function hook({
                     waiting,
                     refused,
                     new Set(owed.keys()),
+                    onesignal,
+                    externalId,
                   ).catch((error: unknown) => {
                     captureException(error, {
                       level: "error",
@@ -1186,11 +1397,11 @@ export default function hook({
                 refunded("error");
                 notify(t("Withdraw canceled"), t("Contact support to recover your funds."), "support");
               };
-              if (reclaimable && (await buyBack()) && !lost) refunded("info");
+              if (reclaimable && (await buyBack()) !== false && !lost) refunded("info");
               else support();
               return c.json({ code: "ok" }, 200);
             }
-            const bought = !reclaimable || (await buyBack());
+            const bought = !reclaimable || (await buyBack()) !== false;
             const kept = lost || !bought;
             refunded(kept ? "error" : "info");
             outcome = kept
@@ -1258,12 +1469,14 @@ export default function hook({
         } finally {
           if (recovery) {
             const { credentialId, refused, user, waiting } = recovery;
-            await release(database, manteca, credentialId, user, waiting, refused).catch((error: unknown) => {
-              captureException(error, {
-                level: "error",
-                ...(waiting.length > 0 && { contexts: { waiting: { deposits: waiting } } }),
-              });
-            });
+            await release(database, manteca, credentialId, user, waiting, refused, undefined, onesignal).catch(
+              (error: unknown) => {
+                captureException(error, {
+                  level: "error",
+                  ...(waiting.length > 0 && { contexts: { waiting: { deposits: waiting } } }),
+                });
+              },
+            );
           }
         }
       }
@@ -1572,7 +1785,15 @@ export default function hook({
               !payload.data.updatedTasks.includes("IDENTITY_VALIDATION") ||
               payload.data.user.onboarding.IDENTITY_VALIDATION?.status !== "COMPLETED"
             ) {
-              await recoverFiat(database, manteca, credential.id, payload.data.user.id);
+              await recoverFiat(
+                database,
+                manteca,
+                credential.id,
+                payload.data.user.id,
+                undefined,
+                undefined,
+                onesignal,
+              );
               return c.json({ code: "ok" }, 200);
             }
           } else if (
@@ -1600,7 +1821,7 @@ export default function hook({
               })
               .catch((error: unknown) => captureException(error, { level: "error" }));
           }
-          await recoverFiat(database, manteca, credential.id, user.id);
+          await recoverFiat(database, manteca, credential.id, user.id, undefined, undefined, onesignal);
           return c.json({ code: "ok" }, 200);
         }
       }
@@ -1658,7 +1879,7 @@ async function handleDepositDetected(
         if (
           last &&
           (await manteca.cashingOut(last)) &&
-          (await wait(database, last.synthetic, [{ id: data.id, amount: data.amount, asset: data.asset }]))
+          (await wait(database, manteca.holdOn(last), [{ id: data.id, amount: data.amount, asset: data.asset }]))
         ) {
           return;
         }
@@ -1694,15 +1915,19 @@ async function release(
   deposits: InferOutput<typeof Waiting>,
   refused: (asset: string, error: Error) => Promise<void>,
   reclaimable: ReadonlySet<string> = new Set(),
+  onesignal?: ReturnType<typeof createOnesignal>,
+  own?: string,
 ) {
   const before = deposits.length > 0 ? await lastOfframp(database, credentialId) : undefined;
   const state = before ? await manteca.offrampState(before) : "idle";
   const reclaimed =
-    state === "idle" ? await recoverFiat(database, manteca, credentialId, user, refused, before) : false;
+    state === "idle" || state === "missing"
+      ? await recoverFiat(database, manteca, credentialId, user, refused, before, onesignal, own)
+      : undefined;
   if (!before || state === "idle") return reclaimed;
   if (
     (state === "paying" || state === "missing") &&
-    (await wait(database, before.synthetic, deposits).catch((error: unknown) => {
+    (await wait(database, manteca.holdOn(before), deposits).catch((error: unknown) => {
       captureException(error, { level: "error", contexts: { waiting: { deposits } } });
       return true;
     }))

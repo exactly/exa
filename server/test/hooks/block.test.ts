@@ -125,6 +125,7 @@ import publicClient from "../../utils/publicClient";
 import createBridge from "../../utils/ramps/bridge";
 import createManteca, {
   encodeNonceKey,
+  encodeOfframpNonceKey,
   entityOf,
   outflows,
   refundCurrencies,
@@ -4683,6 +4684,654 @@ describe("legacy withdraw", () => {
     expect(captureException).toHaveBeenCalledWith(
       expect.objectContaining({ message: "withdraw outer catch failed" }),
       expect.objectContaining({ level: "error", fingerprint: ["{{ default }}", "unknown"] }),
+    );
+  });
+});
+
+describe("offramp from the company balance", () => {
+  const cryptoArgument = parse(validation.Address, padHex("0x5e8", { size: 20 }));
+  const cbu = "2850590940090418135201";
+  const quote = {
+    type: "offramp",
+    currency: "ARS",
+    usdc: "2.449218",
+    to: cbu,
+    holder: { name: "PEREZ JUAN CARLOS", legalId: "20*******89" },
+    price: "697.24",
+    priceCode: "f29e7903-9431-4bf6-81b4-9287d5a3f6c3",
+    priceExpireAt: "2026-12-22T15:47:04.448-03:00",
+  };
+  const created = { status: "STARTING" as const, details: {}, stages: {} };
+
+  beforeEach(() => {
+    vi.spyOn(manteca, "checkCredit").mockReturnValue();
+    vi.spyOn(manteca, "getSettlements").mockResolvedValue({ WALLET_ARG: [settlement], CRYPTO_ARG: [cryptoArgument] });
+    vi.spyOn(manteca, "getDestination").mockResolvedValue({
+      exchange: "ARGENTINA",
+      asset: "ARS",
+      destination: cbu,
+      recipientName: quote.holder.name,
+      recipientLegalId: quote.holder.legalId,
+      accountType: "CBU",
+    });
+  });
+
+  async function cashOut(credentialId: string, payload: null | object = quote) {
+    const externalId = `offramp-${randomUUID()}`;
+    const payer = await createPayer(credentialId);
+    if (payload) {
+      await database.insert(transactions).values({ id: externalId, credentialId, hashes: [], payload });
+    }
+    const paid = await payFrom(payer, undefined, [cryptoArgument], [], encodeOfframpNonceKey(externalId));
+    return { ...paid, externalId };
+  }
+
+  it("starts the payout at the locked price once the withdraw is onchain", async () => {
+    const { account, receipt, withdraw, externalId, operation } = await cashOut("block-offramp");
+    const createOfframp = vi.spyOn(manteca, "createOfframp").mockResolvedValueOnce(created);
+    const executePayment = vi.spyOn(manteca, "executePayment");
+    const enqueue = vi.spyOn(pay, "enqueue");
+
+    const response = await deliver(receipt, withdraw);
+
+    expect(response.status).toBe(200);
+    expect(createOfframp).toHaveBeenCalledExactlyOnceWith({
+      externalId,
+      userAnyId: account.replace("0x", ""),
+      asset: "USDC",
+      against: "ARS",
+      assetAmount: "2.449218",
+      skipDeposit: true,
+      disallowBalance: true,
+      destination: { address: cbu, network: "BANK_TRANSFER" },
+      priceCode: quote.priceCode,
+    });
+    expect(executePayment).not.toHaveBeenCalled();
+    expect(enqueue).not.toHaveBeenCalled();
+    expect(captureException).not.toHaveBeenCalled();
+    await expect(read(externalId)).resolves.toStrictEqual({
+      id: externalId,
+      cardId: null,
+      credentialId: "block-offramp",
+      hashes: [receipt.transactionHash],
+      payload: {
+        ...quote,
+        status: "ACTIVE",
+        provider: "manteca",
+        operation: operation.args.userOpHash,
+        assets: "2449218",
+        quote: 697.24,
+      },
+    });
+  });
+
+  it("sells at the lock a refresh stored before the claim", async () => {
+    const { receipt, withdraw, externalId } = await cashOut("block-offramp-refresh");
+    const fresh = { price: "700.10", priceCode: "0d7a6f0e-1c5e-4d36-9b2e-2f6d1b1a9c11" };
+    const findFirst = database.query.transactions.findFirst.bind(database.query.transactions);
+    vi.spyOn(database.query.transactions, "findFirst").mockImplementationOnce(((
+      ...parameters: Parameters<typeof findFirst>
+    ) =>
+      findFirst(...parameters).then(async (row) => {
+        await database
+          .update(transactions)
+          .set({ payload: sql`${transactions.payload} || ${JSON.stringify(fresh)}::jsonb` })
+          .where(eq(transactions.id, externalId));
+        return row;
+      })) as typeof findFirst);
+    const createOfframp = vi.spyOn(manteca, "createOfframp").mockResolvedValueOnce(created);
+
+    const response = await deliver(receipt, withdraw);
+
+    expect(response.status).toBe(200);
+    expect(createOfframp).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ externalId, priceCode: fresh.priceCode }),
+    );
+    await expect(read(externalId)).resolves.toMatchObject({ payload: { ...fresh, quote: 700.1 } });
+  });
+
+  it("keeps the market sale of a delivery that claimed first", async () => {
+    const { receipt, withdraw, externalId, operation } = await cashOut("block-offramp-race");
+    const findFirst = database.query.transactions.findFirst.bind(database.query.transactions);
+    vi.spyOn(database.query.transactions, "findFirst").mockImplementationOnce(((
+      ...parameters: Parameters<typeof findFirst>
+    ) =>
+      findFirst(...parameters).then(async (row) => {
+        await database
+          .update(transactions)
+          .set({
+            hashes: [receipt.transactionHash],
+            payload: sql`${transactions.payload} || ${JSON.stringify({ operation: operation.args.userOpHash })}::jsonb`,
+          })
+          .where(eq(transactions.id, externalId));
+        return row;
+      })) as typeof findFirst);
+    vi.spyOn(manteca, "createOfframp").mockResolvedValueOnce(created);
+
+    const response = await deliver(receipt, withdraw);
+
+    expect(response.status).toBe(200);
+    await expect(read(externalId)).resolves.toStrictEqual({
+      id: externalId,
+      cardId: null,
+      credentialId: "block-offramp-race",
+      hashes: [receipt.transactionHash],
+      payload: {
+        ...quote,
+        status: "ACTIVE",
+        provider: "manteca",
+        operation: operation.args.userOpHash,
+        assets: "2449218",
+      },
+    });
+  });
+
+  it("keeps the payout of a delivery that claimed first when the lookup changed", async () => {
+    const { receipt, withdraw, externalId, operation } = await cashOut("block-offramp-race-holder");
+    const findFirst = database.query.transactions.findFirst.bind(database.query.transactions);
+    vi.spyOn(database.query.transactions, "findFirst").mockImplementationOnce(((
+      ...parameters: Parameters<typeof findFirst>
+    ) =>
+      findFirst(...parameters).then(async (row) => {
+        await database
+          .update(transactions)
+          .set({
+            hashes: [receipt.transactionHash],
+            payload: sql`${transactions.payload} || ${JSON.stringify({ operation: operation.args.userOpHash, quote: 697.24 })}::jsonb`,
+          })
+          .where(eq(transactions.id, externalId));
+        return row;
+      })) as typeof findFirst);
+    vi.mocked(manteca.getDestination).mockResolvedValueOnce({
+      exchange: "ARGENTINA",
+      asset: "ARS",
+      destination: cbu,
+      recipientName: "GOMEZ MARIA",
+      recipientLegalId: "27*******41",
+      accountType: "CBU",
+    });
+    const getOfframp = vi.spyOn(manteca, "getOfframp").mockResolvedValueOnce({ ...created, status: "ACTIVE" });
+    const createOfframp = vi.spyOn(manteca, "createOfframp");
+
+    const response = await deliver(receipt, withdraw);
+
+    expect(response.status).toBe(200);
+    expect(getOfframp).toHaveBeenCalledExactlyOnceWith(externalId);
+    expect(createOfframp).not.toHaveBeenCalled();
+    expect(sendPushNotificationMock).not.toHaveBeenCalled();
+    expect(captureException).not.toHaveBeenCalled();
+    await expect(read(externalId)).resolves.toStrictEqual({
+      id: externalId,
+      cardId: null,
+      credentialId: "block-offramp-race-holder",
+      hashes: [receipt.transactionHash],
+      payload: {
+        ...quote,
+        status: "ACTIVE",
+        provider: "manteca",
+        operation: operation.args.userOpHash,
+        assets: "2449218",
+        quote: 697.24,
+      },
+    });
+  });
+
+  it("leaves an offramp withdraw that reverted in the bundle", async () => {
+    const [paid, reverted] = [`offramp-${randomUUID()}`, `offramp-${randomUUID()}`];
+    const payer = await createPayer("block-offramp-bundle");
+    await database.insert(transactions).values([
+      { id: paid, credentialId: "block-offramp-bundle", hashes: [], payload: quote },
+      { id: reverted, credentialId: "block-offramp-bundle", hashes: [], payload: quote },
+    ]);
+    const { receipt, withdraw } = await payFrom(
+      payer,
+      undefined,
+      [cryptoArgument],
+      [
+        {
+          key: encodeOfframpNonceKey(reverted),
+          receivers: [parse(validation.Address, padHex("0xa59", { size: 20 }))],
+          reverts: true,
+        },
+      ],
+      encodeOfframpNonceKey(paid),
+    );
+    const createOfframp = vi.spyOn(manteca, "createOfframp").mockResolvedValueOnce(created);
+
+    const response = await deliver(receipt, withdraw);
+
+    expect(response.status).toBe(200);
+    expect(createOfframp).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ externalId: paid }));
+    expect(captureException).not.toHaveBeenCalled();
+    await expect(read(reverted)).resolves.toStrictEqual({
+      id: reverted,
+      cardId: null,
+      credentialId: "block-offramp-bundle",
+      hashes: [],
+      payload: quote,
+    });
+  });
+
+  it("pays out a third party in brazil with the origin declaration", async () => {
+    const sender = { legalId: "12345678909", name: "Juan", surname: "Pérez" }; // cspell:ignore Pérez
+    vi.mocked(manteca.getSettlements)
+      .mockReset()
+      .mockResolvedValue({ CRYPTO_GLOBAL: [settlement] });
+    const externalId = `offramp-${randomUUID()}`;
+    const payer = await createPayer("block-offramp-brl");
+    await database.insert(transactions).values({
+      id: externalId,
+      credentialId: "block-offramp-brl",
+      hashes: [],
+      payload: { ...quote, currency: "BRL", to: "juan@example.com", tin: "12345678909", sender },
+    });
+    const { receipt, withdraw } = await payFrom(payer, undefined, [settlement], [], encodeOfframpNonceKey(externalId));
+    const createOfframp = vi.spyOn(manteca, "createOfframp").mockResolvedValueOnce(created);
+
+    const response = await deliver(receipt, withdraw);
+
+    expect(response.status).toBe(200);
+    expect(createOfframp).toHaveBeenCalledExactlyOnceWith({
+      externalId,
+      userAnyId: payer.account.replace("0x", ""),
+      asset: "USDC",
+      against: "BRL",
+      assetAmount: "2.449218",
+      skipDeposit: true,
+      disallowBalance: true,
+      originDeclaration: {
+        ownerCategory: "NON_VASP", // cspell:ignore VASP
+        type: "SELF_CUSTODY",
+        holder: { personType: "REAL", isNational: true, legalId: "12345678909" },
+      },
+      destination: { address: "juan@example.com", network: "PIX" },
+      sender: { legalIdNationality: "BRAZIL", ...sender },
+      recipient: { legalIdNationality: "BRAZIL" },
+      priceCode: quote.priceCode,
+    });
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("sells at the market price when the price lock expired", async () => {
+    const { receipt, withdraw, externalId } = await cashOut("block-offramp-expired");
+    const createOfframp = vi
+      .spyOn(manteca, "createOfframp")
+      .mockRejectedValueOnce(new Error("expired lock"))
+      .mockResolvedValueOnce(created);
+
+    const response = await deliver(receipt, withdraw);
+
+    expect(response.status).toBe(200);
+    expect(createOfframp).toHaveBeenCalledTimes(2);
+    expect(createOfframp.mock.calls[0]?.[0]).toMatchObject({ externalId, priceCode: quote.priceCode });
+    expect(createOfframp.mock.calls[1]?.[0]).not.toHaveProperty("priceCode");
+    expect(captureException).not.toHaveBeenCalled();
+    await expect(read(externalId)).resolves.toMatchObject({ payload: { status: "ACTIVE" } });
+    await expect(read(externalId).then((row) => row?.payload)).resolves.not.toHaveProperty("quote");
+  });
+
+  it("drops the locked price before a market sale whose answer is lost", async () => {
+    const { receipt, withdraw, externalId } = await cashOut("block-offramp-lost");
+    const error = new ServiceError("Manteca", 502, "bad gateway");
+    vi.spyOn(manteca, "createOfframp").mockRejectedValueOnce(new Error("expired lock")).mockRejectedValueOnce(error);
+
+    const response = await deliver(receipt, withdraw);
+
+    expect(response.status).toBe(500);
+    expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
+      level: "error",
+      contexts: { offramp: { id: externalId, hash: receipt.transactionHash } },
+    });
+    await expect(read(externalId).then((row) => row?.payload)).resolves.not.toHaveProperty("quote");
+  });
+
+  it("records a refusal of manteca for a manual refund", async () => {
+    const reason = "blocked uif";
+    const error = new Error(reason);
+    const { account, receipt, withdraw, externalId } = await cashOut("block-offramp-refusal");
+    vi.spyOn(manteca, "createOfframp").mockRejectedValueOnce(error);
+
+    const response = await deliver(receipt, withdraw);
+
+    expect(response.status).toBe(200);
+    expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
+      level: "error",
+      fingerprint: ["offramp-not-executed", reason],
+      tags: { reason },
+      contexts: {
+        offramp: { id: externalId, account, transaction: receipt.transactionHash, assets: "2449218" },
+      },
+    });
+    await expect(read(externalId)).resolves.toMatchObject({
+      payload: {
+        ...quote,
+        status: "CANCELLED",
+        provider: "manteca",
+        assets: "2449218",
+        quote: 697.24,
+        rejected: reason,
+      },
+    });
+    expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith({
+      userId: account,
+      headings: t("Withdraw canceled"),
+      contents: t("Contact support to recover your funds."),
+      idempotencyKey: v5(`https://exact.ly/offramp/${externalId}/rejected`, v5.URL),
+    });
+  });
+
+  it("refuses a payout whose holder changed since the quote", async () => {
+    const { receipt, withdraw, externalId } = await cashOut("block-offramp-holder");
+    vi.mocked(manteca.getDestination).mockResolvedValueOnce({
+      exchange: "ARGENTINA",
+      asset: "ARS",
+      destination: cbu,
+      recipientName: "GOMEZ MARIA",
+      recipientLegalId: "27*******41",
+      accountType: "CBU",
+    });
+    const getOfframp = vi.spyOn(manteca, "getOfframp").mockResolvedValueOnce(null);
+    const createOfframp = vi.spyOn(manteca, "createOfframp");
+
+    const response = await deliver(receipt, withdraw);
+
+    expect(response.status).toBe(200);
+    expect(manteca.getDestination).toHaveBeenCalledExactlyOnceWith(cbu, "ARGENTINA");
+    expect(getOfframp).toHaveBeenCalledExactlyOnceWith(externalId);
+    expect(createOfframp).not.toHaveBeenCalled();
+    await expect(read(externalId)).resolves.toMatchObject({
+      payload: { status: "CANCELLED", rejected: "invalid destination" },
+    });
+  });
+
+  it("sells a withdraw above the quote at the market price", async () => {
+    const { receipt, withdraw, externalId } = await cashOut("block-offramp-above", { ...quote, usdc: "2" });
+    const createOfframp = vi.spyOn(manteca, "createOfframp").mockResolvedValueOnce(created);
+
+    const response = await deliver(receipt, withdraw);
+
+    expect(response.status).toBe(200);
+    expect(createOfframp).toHaveBeenCalledOnce();
+    expect(createOfframp.mock.calls[0]?.[0]).not.toHaveProperty("priceCode");
+    await expect(read(externalId).then((row) => row?.payload)).resolves.not.toHaveProperty("quote");
+  });
+
+  it("pays a holder manteca writes differently since the quote", async () => {
+    const { receipt, withdraw } = await cashOut("block-offramp-holder-format");
+    vi.mocked(manteca.getDestination).mockResolvedValueOnce({
+      exchange: "ARGENTINA",
+      asset: "ARS",
+      destination: cbu,
+      recipientName: "Pérez Juan  Carlos",
+      recipientLegalId: "20****89",
+      accountType: "CBU",
+    });
+    const createOfframp = vi.spyOn(manteca, "createOfframp").mockResolvedValueOnce(created);
+
+    const response = await deliver(receipt, withdraw);
+
+    expect(response.status).toBe(200);
+    expect(createOfframp).toHaveBeenCalledOnce();
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [
+      "a blocked operation",
+      "block-offramp-blocked",
+      new ServiceError("Manteca", 409, JSON.stringify({ internalStatus: "OPERATION_BLOCKED" })),
+    ],
+    ["a company balance without funds", "block-offramp-unfunded", new Error("offramp unfunded")],
+  ])("answers 500 on %s so the delivery comes back", async (_, credentialId, error) => {
+    const { receipt, withdraw, externalId } = await cashOut(credentialId);
+    vi.spyOn(manteca, "createOfframp").mockRejectedValueOnce(error);
+
+    const response = await deliver(receipt, withdraw);
+
+    expect(response.status).toBe(500);
+    expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
+      level: "error",
+      contexts: { offramp: { id: externalId, hash: receipt.transactionHash } },
+    });
+    await expect(read(externalId)).resolves.toMatchObject({ payload: { status: "ACTIVE" } });
+    expect(sendPushNotificationMock).not.toHaveBeenCalled();
+  });
+
+  it("converts the deposits held for a refused payout", async () => {
+    const { account, receipt, withdraw, externalId } = await cashOut("block-offramp-held");
+    vi.spyOn(manteca, "createOfframp").mockImplementationOnce(async () => {
+      await database
+        .update(transactions)
+        .set({
+          payload: sql`${transactions.payload} || ${JSON.stringify({ waiting: [{ id: "deposit", amount: "1000", asset: "ARS" }] })}::jsonb`,
+        })
+        .where(eq(transactions.id, externalId));
+      throw new Error("blocked uif");
+    });
+    const convertFiat = vi.spyOn(manteca, "convertFiat").mockResolvedValueOnce(false);
+
+    const response = await deliver(receipt, withdraw);
+
+    expect(response.status).toBe(200);
+    expect(convertFiat).toHaveBeenCalledExactlyOnceWith(account.replace("0x", ""), expect.anything());
+    await expect(read(externalId)).resolves.toMatchObject({ payload: { status: "CANCELLED" } });
+  });
+
+  it("reports a failed conversion of the deposits held for a refused payout", async () => {
+    const { account, receipt, withdraw, externalId } = await cashOut("block-offramp-held-failed");
+    const failure = new Error("manteca");
+    vi.spyOn(manteca, "createOfframp").mockImplementationOnce(async () => {
+      await database
+        .update(transactions)
+        .set({
+          payload: sql`${transactions.payload} || ${JSON.stringify({ waiting: [{ id: "deposit", amount: "1000", asset: "ARS" }] })}::jsonb`,
+        })
+        .where(eq(transactions.id, externalId));
+      throw new Error("blocked uif");
+    });
+    vi.spyOn(manteca, "convertFiat").mockRejectedValueOnce(failure);
+
+    const response = await deliver(receipt, withdraw);
+
+    expect(response.status).toBe(200);
+    expect(captureException).toHaveBeenLastCalledWith(failure, {
+      level: "error",
+      contexts: { offramp: { id: externalId, account } },
+    });
+    expect(sendPushNotificationMock).toHaveBeenCalledOnce();
+  });
+
+  it("keeps a final status a refusal finds", async () => {
+    const { receipt, withdraw, externalId } = await cashOut("block-offramp-final");
+    vi.spyOn(manteca, "createOfframp").mockImplementationOnce(async () => {
+      await database
+        .update(transactions)
+        .set({ payload: sql`${transactions.payload} || '{"status":"COMPLETED"}'::jsonb` })
+        .where(eq(transactions.id, externalId));
+      throw new Error("blocked uif");
+    });
+
+    const response = await deliver(receipt, withdraw);
+
+    expect(response.status).toBe(200);
+    await expect(read(externalId)).resolves.toMatchObject({ payload: { status: "COMPLETED" } });
+    expect(sendPushNotificationMock).not.toHaveBeenCalled();
+  });
+
+  it("reports a refusal push that fails", async () => {
+    const { receipt, withdraw } = await cashOut("block-offramp-push");
+    const failure = new Error("onesignal");
+    vi.spyOn(manteca, "createOfframp").mockRejectedValueOnce(new Error("blocked uif"));
+    sendPushNotificationMock.mockRejectedValueOnce(failure);
+
+    const response = await deliver(receipt, withdraw);
+
+    expect(response.status).toBe(200);
+    await vi.waitFor(() => expect(captureException).toHaveBeenLastCalledWith(failure, { level: "error" }));
+  });
+
+  it("keeps a refused offramp refused on a redelivery", async () => {
+    const { receipt, operation, withdraw, externalId } = await cashOut("block-offramp-refused");
+    const refused = {
+      ...quote,
+      status: "CANCELLED",
+      provider: "manteca",
+      operation: operation.args.userOpHash,
+      assets: "2449218",
+      quote: 697.24,
+      rejected: "blocked uif",
+    };
+    await database
+      .update(transactions)
+      .set({ hashes: [receipt.transactionHash], payload: refused })
+      .where(eq(transactions.id, externalId));
+    const createOfframp = vi.spyOn(manteca, "createOfframp");
+
+    const response = await deliver(receipt, withdraw);
+
+    expect(response.status).toBe(200);
+    expect(createOfframp).not.toHaveBeenCalled();
+    expect(captureException).not.toHaveBeenCalled();
+    expect(sendPushNotificationMock).not.toHaveBeenCalled();
+    await expect(read(externalId)).resolves.toMatchObject({ hashes: [receipt.transactionHash], payload: refused });
+  });
+
+  it("executes a redelivered withdraw again", async () => {
+    const { receipt, operation, withdraw, externalId } = await cashOut("block-offramp-again");
+    await database
+      .update(transactions)
+      .set({
+        hashes: [receipt.transactionHash],
+        payload: { ...quote, status: "ACTIVE", provider: "manteca", operation: operation.args.userOpHash },
+      })
+      .where(eq(transactions.id, externalId));
+    const getOfframp = vi.spyOn(manteca, "getOfframp").mockResolvedValueOnce(null);
+    const createOfframp = vi.spyOn(manteca, "createOfframp").mockResolvedValueOnce(created);
+
+    const response = await deliver(receipt, withdraw);
+
+    expect(response.status).toBe(200);
+    expect(getOfframp).toHaveBeenCalledExactlyOnceWith(externalId);
+    expect(createOfframp).toHaveBeenCalledOnce();
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("keeps a payout manteca accepted before the redelivery rechecks the destination", async () => {
+    const { receipt, operation, withdraw, externalId } = await cashOut("block-offramp-accepted");
+    const active = { ...quote, status: "ACTIVE", provider: "manteca", operation: operation.args.userOpHash };
+    await database
+      .update(transactions)
+      .set({ hashes: [receipt.transactionHash], payload: active })
+      .where(eq(transactions.id, externalId));
+    vi.spyOn(manteca, "getOfframp").mockResolvedValueOnce({ ...created, externalId });
+    const createOfframp = vi.spyOn(manteca, "createOfframp");
+
+    const response = await deliver(receipt, withdraw);
+
+    expect(response.status).toBe(200);
+    expect(manteca.getDestination).not.toHaveBeenCalled();
+    expect(createOfframp).not.toHaveBeenCalled();
+    expect(captureException).not.toHaveBeenCalled();
+    expect(sendPushNotificationMock).not.toHaveBeenCalled();
+    await expect(read(externalId)).resolves.toMatchObject({ payload: active });
+    await expect(read(externalId).then((stored) => stored?.payload)).resolves.not.toHaveProperty("quote");
+  });
+
+  it("reports a second withdraw of the same offramp", async () => {
+    const externalId = `offramp-${randomUUID()}`;
+    const payer = await createPayer("block-offramp-twice");
+    await database
+      .insert(transactions)
+      .values({ id: externalId, credentialId: "block-offramp-twice", hashes: [], payload: quote });
+    const key = encodeOfframpNonceKey(externalId);
+    const { account, receipt, operations, withdraw } = await payFrom(
+      payer,
+      undefined,
+      [cryptoArgument],
+      [{ key, receivers: [cryptoArgument] }],
+      key,
+    );
+    const createOfframp = vi.spyOn(manteca, "createOfframp").mockResolvedValueOnce(created);
+
+    const response = await deliver(receipt, withdraw);
+
+    expect(response.status).toBe(200);
+    expect(createOfframp).toHaveBeenCalledOnce();
+    expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("offramp withdrawn twice"), {
+      level: "error",
+      contexts: { offramp: { id: externalId, account, transaction: receipt.transactionHash, assets: "2449218" } },
+    });
+    await expect(read(externalId)).resolves.toMatchObject({
+      hashes: [receipt.transactionHash],
+      payload: { operation: operations[0]?.args.userOpHash, assets: "2449218" },
+    });
+  });
+
+  it("answers 500 so the delivery comes back when manteca fails", async () => {
+    const { receipt, withdraw, externalId } = await cashOut("block-offramp-retry");
+    const error = new ServiceError("Manteca", 502, "bad gateway");
+    vi.spyOn(manteca, "createOfframp").mockRejectedValueOnce(error);
+
+    const response = await deliver(receipt, withdraw);
+
+    expect(response.status).toBe(500);
+    expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
+      level: "error",
+      contexts: { offramp: { id: externalId, hash: receipt.transactionHash } },
+    });
+  });
+
+  it("answers 500 when the settlements can't be read", async () => {
+    const { receipt, withdraw, externalId } = await cashOut("block-offramp-settlements");
+    const failure = new Error("company");
+    vi.mocked(manteca.getSettlements).mockReset().mockRejectedValue(failure);
+    const createOfframp = vi.spyOn(manteca, "createOfframp");
+
+    const response = await deliver(receipt, withdraw);
+
+    expect(response.status).toBe(500);
+    expect(createOfframp).not.toHaveBeenCalled();
+    expect(captureException).toHaveBeenCalledWith(new Error("offramp settlements unavailable"), {
+      level: "error",
+      contexts: { offramp: { id: externalId, hash: receipt.transactionHash } },
+    });
+  });
+
+  it("reports a withdraw to the settlement of an offramp without a quote", async () => {
+    const { account, receipt, withdraw, externalId } = await cashOut("block-offramp-unquoted", null);
+    const createOfframp = vi.spyOn(manteca, "createOfframp");
+
+    const response = await deliver(receipt, withdraw);
+
+    expect(response.status).toBe(200);
+    expect(createOfframp).not.toHaveBeenCalled();
+    expect(captureException).toHaveBeenCalledExactlyOnceWith(
+      new Error("usdc sent to settlement without offramp quote"),
+      {
+        level: "error",
+        contexts: { offramp: { id: externalId, account, transaction: receipt.transactionHash } },
+      },
+    );
+  });
+
+  it("reports a withdraw to the settlement of another currency", async () => {
+    const { account, receipt, withdraw, externalId } = await cashOut("block-offramp-currency", {
+      ...quote,
+      currency: "COP",
+      to: "@perez2025",
+    });
+    const createOfframp = vi.spyOn(manteca, "createOfframp");
+
+    const response = await deliver(receipt, withdraw);
+
+    expect(response.status).toBe(200);
+    expect(createOfframp).not.toHaveBeenCalled();
+    expect(captureException).toHaveBeenCalledExactlyOnceWith(
+      new Error("usdc sent to settlement without offramp quote"),
+      {
+        level: "error",
+        contexts: { offramp: { id: externalId, account, transaction: receipt.transactionHash } },
+      },
     );
   });
 });
@@ -10792,15 +11441,20 @@ async function payFrom(
   code?: string,
   receivers: readonly Receiver[] = [settlement],
   bundled: readonly Bundled[] = [],
+  key?: Hex,
 ) {
-  const payments = [{ code, receivers, from: signer }, ...bundled].map((payment) => ({
+  const payments = [{ code, receivers, from: signer, key }, ...bundled].map((payment) => ({
+    key: payment.key,
     code: payment.code,
     from: payment.from ?? signer,
+    reverts: "reverts" in payment && payment.reverts === true,
     receivers: payment.receivers.map((receiver) =>
       typeof receiver === "string" ? { receiver, assets: 2_449_218n } : receiver,
     ),
   }));
-  const total = payments.flatMap(({ from, receivers: sent }) => sent.map((receiver) => ({ ...receiver, from })));
+  const total = payments.flatMap(({ from, receivers: sent, reverts }) =>
+    sent.map((receiver) => ({ ...receiver, from, reverts })),
+  );
   for (const sender of new Set(payments.map(({ from }) => from.account))) {
     await keeper.exaSend(
       { name: "mint usdc", op: "exa.usdc" },
@@ -10820,7 +11474,9 @@ async function payFrom(
   const { receipt, operations } = await submit(
     payments.map((payment) => ({
       code: payment.code,
+      key: payment.key,
       from: payment.from,
+      reverts: payment.reverts,
       calls: payment.receivers.map(({ receiver, assets }) => ({
         target: marketUSDCAddress,
         value: 0n,
@@ -10837,13 +11493,15 @@ async function payFrom(
   const [withdraw] = withdraws;
   if (!operation || !withdraw) throw new Error("missing logs");
   expect(withdraws.map(({ args }) => args)).toStrictEqual(
-    total.map(({ receiver, assets, from }, index) => ({
-      caller: from.account,
-      receiver,
-      owner: from.account,
-      assets,
-      shares: withdraws[index]?.args.shares,
-    })),
+    total
+      .filter(({ reverts }) => !reverts)
+      .map(({ receiver, assets, from }, index) => ({
+        caller: from.account,
+        receiver,
+        owner: from.account,
+        assets,
+        shares: withdraws[index]?.args.shares,
+      })),
   );
   return { ...signer, receipt, operation, operations, withdraw, withdraws };
 }
@@ -10927,7 +11585,9 @@ async function borrowOnchain(id: string, code: string, amounts: readonly bigint[
   return { account: signer.account, receipt, operation, borrows };
 }
 
-async function submit(payments: readonly { calls: readonly Call[]; code?: string; from: Signer }[]) {
+async function submit(
+  payments: readonly { calls: readonly Call[]; code?: string; from: Signer; key?: Hex; reverts?: boolean }[],
+) {
   const userOperations = await Promise.all(
     payments.map(async (payment, index) => {
       const userOperation = {
@@ -10937,13 +11597,20 @@ async function submit(payments: readonly { calls: readonly Call[]; code?: string
             address: entryPoint06Address,
             abi: entryPoint06Abi,
             functionName: "getNonce",
-            args: [payment.from.account, payment.code ? BigInt(encodeNonceKey(payment.code)) : 0n],
+            args: [
+              payment.from.account,
+              payment.key ? BigInt(payment.key) : payment.code ? BigInt(encodeNonceKey(payment.code)) : 0n,
+            ],
           })) +
           BigInt(
             payments
               .slice(0, index)
-              .filter((earlier) => earlier.code === payment.code && earlier.from.account === payment.from.account)
-              .length,
+              .filter(
+                (earlier) =>
+                  earlier.code === payment.code &&
+                  earlier.key === payment.key &&
+                  earlier.from.account === payment.from.account,
+              ).length,
           ),
         initCode: "0x",
         callData: encodeFunctionData({
@@ -10992,7 +11659,7 @@ async function submit(payments: readonly { calls: readonly Call[]; code?: string
   if (!receipt) throw new Error("missing receipt");
   const operations = parseEventLogs({ abi: entryPoint06Abi, eventName: "UserOperationEvent", logs: receipt.logs });
   expect(operations.map(({ args }) => args)).toMatchObject(
-    userOperations.map(({ sender, nonce }) => ({ sender, nonce, success: true })),
+    userOperations.map(({ sender, nonce }, index) => ({ sender, nonce, success: !payments[index]?.reverts })),
   );
   return { receipt, operations };
 }
@@ -11004,9 +11671,9 @@ const installmentsRouterAbi = parseAbi([
 type Call = { data: Hex; target: Address; value: bigint };
 type Receiver = Address | { assets: bigint; receiver: Address };
 type Signer = { account: Address; owner: ReturnType<typeof privateKeyToAccount> };
-type Bundled = { code: string; from?: Signer; receivers: readonly Receiver[] };
+type Bundled = { code?: string; from?: Signer; key?: Hex; receivers: readonly Receiver[]; reverts?: boolean };
 
-const read = (id: Hex) => database.query.transactions.findFirst({ where: eq(transactions.id, id) });
+const read = (id: string) => database.query.transactions.findFirst({ where: eq(transactions.id, id) });
 async function list(credentialId: string, include: ("pay" | "sent")[] = ["pay", "sent"]) {
   const response = await testClient(activity({ auth: authenticate(""), database })).index.$get(
     { query: { include } },

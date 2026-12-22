@@ -10,7 +10,7 @@ import {
   startSpan,
 } from "@sentry/core";
 import { getCountryCode, rawTimeZones } from "@vvo/tzdb";
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import { Hono, type Next } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { describeRoute, resolver } from "hono-openapi";
@@ -52,19 +52,13 @@ import {
   type InferOutput,
   type PicklistOptions,
 } from "valibot";
-import { formatUnits, isAddressEqual, parseUnits } from "viem";
+import { isAddressEqual, parseUnits } from "viem";
+import { entryPoint06Abi, entryPoint06Address } from "viem/account-abstraction";
 
-import chain, {
-  exaPreviewerAbi,
-  exaPreviewerAddress,
-  marketAbi,
-  marketUSDCAddress,
-} from "@exactly/common/generated/chain";
+import chain from "@exactly/common/generated/chain";
 import parsePay from "@exactly/common/pay";
-import ProposalType, { decodeWithdraw } from "@exactly/common/ProposalType";
 import { business } from "@exactly/common/tenants";
 import { Address, Hash, Hex } from "@exactly/common/validation";
-import { proposalManager } from "@exactly/plugin/deploy.json";
 
 import { canRetry } from "./kyc";
 import { credentials, transactions } from "../database/schema";
@@ -97,14 +91,13 @@ import {
   currenciesOf,
   decodeNonceKey,
   encodeNonceKey,
+  encodeOfframpNonceKey,
   findOperation,
   isSender,
   licenseWins,
   offramp,
-  offrampExpiry,
   offrampFiats,
-  offrampOrder,
-  offrampPrice,
+  OfframpQuote,
   offramps,
   payCountry,
   payCurrencies,
@@ -114,8 +107,8 @@ import {
   quoteExpiry,
   taxCountries,
   userStatuses,
-  withdrawable,
   withLicenses,
+  words,
 } from "../utils/ramps/manteca";
 import { session, signals } from "../utils/sardine";
 import { tenant } from "../utils/segment";
@@ -130,7 +123,6 @@ import type { Auth } from "../middleware/auth";
 import type createPersona from "../utils/persona";
 import type createBridge from "../utils/ramps/bridge";
 import type createManteca from "../utils/ramps/manteca";
-import type { OfframpSynthetic } from "../utils/ramps/manteca";
 import type createSardine from "../utils/sardine";
 import type createSegment from "../utils/segment";
 import type createPay from "../workers/pay/queue";
@@ -1254,11 +1246,11 @@ Start or resume the persona inquiry where the authenticated user adds a national
       describeRoute({
         summary: "Start offramp",
         description: `
-Start an offramp of \`amount\` USDC to \`currency\`, paid out to \`to\`, an account of the authenticated user: a CBU, CVU or alias for ARS, a pix key for BRL (cpf, phone with \`+55\`, email or random key), or a bre-b key for COP (\`@\` alias, id number, phone with \`+57\` or email). A phone key needs its country code: without it, it reads as an id number. Only users with an active manteca account in the country of \`currency\` (Argentina for ARS, Brazil for BRL, Colombia for COP) can offramp, and only to an account whose holder tax id matches the user's. A request may pay out to an account held by someone else, as a transfer from the user to its holder, by sending as \`recipient\` the holder's \`name\` and masked \`legalId\` exactly as manteca resolves them for \`to\`, once the user confirmed them: when the holder resolved for \`to\` is another one, or has no name or tax id, it returns \`not owner\`, as it does while manteca doesn't enable third-party payouts. When manteca's compliance holds the payout, such as one over the user's remittance limit or one that needs proof of the funds' origin, it returns \`400\` with \`offramp held\`.
+Start an offramp of \`amount\` USDC to \`currency\`, paid out to \`to\`, an account of the authenticated user: a CBU, CVU or alias for ARS, a pix key for BRL (cpf, phone with \`+55\`, email or random key), or a bre-b key for COP (\`@\` alias, id number, phone with \`+57\` or email). A phone key needs its country code: without it, it reads as an id number. Only users with an active manteca account in the country of \`currency\` (Argentina for ARS, Brazil for BRL, Colombia for COP) can offramp, and only to an account whose holder matches the user's tax id and name: an account held by someone else, or whose holder has no name or tax id, returns \`400\` with \`not owner\`, even with a \`recipient\`, while manteca doesn't enable payouts to someone else.
 
-The response carries the \`address\` to withdraw exactly \`amount\` USDC to, the quoted \`price\` in \`currency\` per USDC and \`expireAt\`. A withdraw that executes later than ~30 s before \`expireAt\` is skipped and the funds stay in the account. One that executes before it sells at the market price, which may differ from the quoted one.
+The response locks the \`price\` in \`currency\` per USDC until \`expireAt\`. Pay the offramp with a user operation that withdraws exactly \`amount\` USDC to \`receiver\`, using \`nonceKey\` as the key of its nonce. The withdraw needs no proposal, and the server starts the payout once it is onchain, at the locked \`price\` when it reaches manteca before \`expireAt\` and the withdraw is at most \`amount\`, otherwise at the market price: the time the server reaches manteca counts, not the block of the withdraw. When manteca refuses the payout after the withdraw, because the holder of \`to\` changed, the destination or the amount isn't valid, or the payout is held for compliance, the offramp ends canceled and the user is told to contact support. An amount below the minimum order returns \`400\` with \`invalid order size\`, and when the minimum order is unavailable it returns \`503\` with \`no quote\`. With \`userOp\` set to \`true\` in the body, the response carries the plan that pays it in \`operations\`, as \`POST /ramp/pay\` does: each entry names its \`chainId\`, \`receiver\` and \`amount\`, with its user operation in \`userOp\`, sponsored and ready to sign with an empty \`signature\`. Without \`operations\`, the server couldn't prepare them, its failure is reported, and the client retries or prepares the operation itself.
 
-\`id\` identifies the attempt and is case-insensitive: a retry with the same \`id\` returns the same offramp, whatever \`amount\` and \`to\` it sends. A retry with the \`id\` of an offramp that can no longer execute, because it ended or expires before a withdraw signed in the next ~3 minutes could reach it, returns \`409\` with \`offramp expired\`: start a new attempt with a new \`id\`. A request with a new \`id\` returns \`409\` with \`offramp open\` while another offramp of the user could still take a withdraw signed in the next ~3 minutes, that is, until ~3 minutes before its \`expireAt\`, or \`409\` with \`offramp pending\` while funds are on their way to one, including a withdraw that already executed to an offramp manteca still lists. Of overlapping attempts, any whose offramp expires before another one answered for the user returns \`409\` with \`offramp open\`, retries included, since only the offramp that expires last can take the withdraw. A request with a new \`id\` also returns \`409\` with \`offramp pending\` when funds were withdrawn to the deposit address of a live offramp in the last ~2 minutes. When USDC of a previous offramp is still in the user's manteca balance, it returns \`409\` with \`balance pending\` and that \`amount\`. This request does not move it.
+\`id\` identifies the attempt and is case-insensitive: a retry with the same \`id\` returns the same offramp, whatever \`amount\` and \`to\` it sends, with a new \`price\` and \`expireAt\` once the last ones expired, until a user operation with its \`nonceKey\` is onchain. After that, it returns \`409\` with \`offramp pending\`, or \`409\` with \`offramp expired\` when every such operation reverted: start a new attempt with a new \`id\`. A retry with the \`id\` of an offramp started before this flow also returns \`409\` with \`offramp expired\`. Offramps don't wait for each other: a user can start a new one while another pays out.
         `,
         tags: ["Ramp"],
         security: [{ credentialAuth: [] }],
@@ -1282,7 +1274,6 @@ The response carries the \`address\` to withdraw exactly \`amount\` USDC to, the
                       "not active",
                       "not owner",
                       "not supported",
-                      "offramp held",
                     ]),
                   }),
                   { errorMode: "ignore" },
@@ -1291,17 +1282,19 @@ The response carries the \`address\` to withdraw exactly \`amount\` USDC to, the
             },
           },
           409: {
-            description: "Offramp or balance pending",
+            description: "Offramp pending or expired",
             content: {
               "application/json": {
-                schema: resolver(
-                  union([
-                    object({ code: picklist(["offramp expired", "offramp open", "offramp pending"]) }),
-                    BalancePending,
-                  ]),
-                  { errorMode: "ignore" },
-                ),
+                schema: resolver(object({ code: picklist(["offramp expired", "offramp pending"]) }), {
+                  errorMode: "ignore",
+                }),
               },
+            },
+          },
+          503: {
+            description: "Minimum order unavailable",
+            content: {
+              "application/json": { schema: resolver(object({ code: literal("no quote") }), { errorMode: "ignore" }) },
             },
           },
         },
@@ -1373,56 +1366,15 @@ The response carries the \`address\` to withdraw exactly \`amount\` USDC to, the
           return c.json({ code: "not supported" }, 400);
         }
 
-        const userAnyId = account.replace("0x", "");
         const externalId = `${offramp}${v5(`${account}/${request.id}`, v5.URL)}`;
         root?.setAttribute("ramp.id", externalId);
-        using eligibility = overlap([manteca.getUser(account)]);
-        using found = overlap([manteca.getOfframp(externalId)]);
-        using listed = overlap([manteca.getOfframps(userAnyId)]);
-        const [userRead] = await eligibility.settled;
-        const user = unwrap(userRead);
-        if (user?.status !== "ACTIVE") {
-          root?.setAttribute("offramp.code", "not active");
-          return c.json({ code: "not active" }, 400);
-        }
-        if (user.exchange !== offramps[request.currency].exchange) {
-          root?.setAttribute("offramp.code", "not supported");
-          return c.json({ code: "not supported" }, 400);
-        }
-        const [ownRead] = await found.settled;
-        const own = unwrap(ownRead);
-        if (own) return await respond(own);
-        const [liveRead] = await listed.settled;
-        const mine =
-          liveRead.status === "fulfilled"
-            ? liveRead.value.find((synthetic) => synthetic.externalId === externalId)
-            : undefined;
-        if (mine) return await respond(mine);
-        const live = unwrap(liveRead);
-        if (live.some(({ status }) => status === "WAITING" || status === "PAUSED")) {
-          root?.setAttribute("offramp.code", "offramp pending");
-          return c.json({ code: "offramp pending" }, 409);
-        }
-        const ids = live.map(({ externalId: id }) => id);
-        if (
-          ids.length > 0 &&
-          (await database.query.transactions.findFirst({
-            where: and(inArray(transactions.id, ids), sql`${transactions.payload}->>'claim' IS NOT NULL`),
-            columns: { id: true },
-          }))
-        ) {
-          root?.setAttribute("offramp.code", "offramp pending");
-          return c.json({ code: "offramp pending" }, 409);
-        }
-        if (
-          live.some((synthetic) => {
-            const expireAt = offrampExpiry(synthetic);
-            return !!expireAt && Date.now() + reach < new Date(expireAt).getTime();
-          })
-        ) {
-          root?.setAttribute("offramp.code", "offramp open");
-          return c.json({ code: "offramp open" }, 409);
-        }
+        using eligibility = overlap([
+          manteca.getUser(account),
+          database.query.transactions.findFirst({
+            where: and(eq(transactions.id, externalId), eq(transactions.credentialId, credentialId)),
+            columns: { hashes: true, payload: true },
+          }),
+        ]);
         using attempt = overlap([
           manteca.getMinimum(),
           manteca.getDestination(payee, offramps[request.currency].exchange),
@@ -1434,88 +1386,100 @@ The response carries the \`address\` to withdraw exactly \`amount\` USDC to, the
             });
           }),
         ]);
-        using funds = overlap([manteca.balances(user.numberId)]);
-        using safety = overlap([
-          publicClient.readContract({
-            address: exaPreviewerAddress,
-            functionName: "pendingProposals",
-            abi: exaPreviewerAbi,
-            args: [account],
-          }),
-          database.query.transactions.findFirst({
-            where: and(eq(transactions.credentialId, credentialId), sql`${transactions.payload}->>'type' = 'offramp'`),
-            orderBy: sql`(${transactions.payload}->>'expireAt')::bigint DESC NULLS LAST, ${transactions.id} COLLATE "C" DESC`,
-            columns: { payload: true },
-          }),
-        ]);
-        using tip = overlap([publicClient.getBlock({ blockTag: "latest" })]);
-        const [balanceRead] = await funds.settled;
-        const { balances } = unwrap(balanceRead);
-        const free =
-          withdrawable(parseUnits(balances[offramps[request.currency].group]?.USDC ?? "0", 18)) +
-          (request.currency === "ARS" ? withdrawable(parseUnits(balances.WALLET_ARG?.USDC ?? "0", 18)) : 0n);
-        if (free > 0n) {
-          root?.setAttribute("offramp.code", "balance pending");
-          return c.json(
-            { code: "balance pending", amount: formatUnits(free, 18) } satisfies InferOutput<typeof BalancePending>,
-            409,
-          );
+        using settlement = overlap([manteca.getSettlement(request.currency, offramps[request.currency].group)]);
+        const [userRead, rowRead] = await eligibility.settled;
+        const user = unwrap(userRead);
+        if (user?.status !== "ACTIVE") {
+          root?.setAttribute("offramp.code", "not active");
+          return c.json({ code: "not active" }, 400);
         }
-        const [pendingRead, quoteRead] = await safety.settled;
-        const pending = unwrap(pendingRead);
-        const recent = safeParse(object({ address: Address }), unwrap(quoteRead)?.payload);
-        const addresses = [
-          ...live.map(({ details }) => details.depositAddress),
-          recent.success && recent.output.address,
-        ].flatMap((candidate) => {
-          const address = safeParse(Address, candidate);
-          return address.success ? [address.output] : [];
-        });
-        if (
-          pending.some(({ proposal: { market, proposalType, data } }) => {
-            if (
-              !isAddressEqual(market, marketUSDCAddress) ||
-              (proposalType !== (ProposalType.Withdraw as number) && proposalType !== (ProposalType.Redeem as number))
-            ) {
-              return false;
-            }
-            const receiver = safeParse(
-              Address,
-              (() => {
-                try {
-                  return decodeWithdraw(data);
-                } catch {
-                  return null;
-                }
-              })(),
-            );
-            return receiver.success && addresses.some((address) => isAddressEqual(address, receiver.output));
-          })
-        ) {
-          root?.setAttribute("offramp.code", "offramp pending");
-          return c.json({ code: "offramp pending" }, 409);
+        if (user.exchange !== offramps[request.currency].exchange) {
+          root?.setAttribute("offramp.code", "not supported");
+          return c.json({ code: "not supported" }, 400);
         }
-        if (addresses.length > 0) {
-          const [blockRead] = await tip.settled;
-          const head = unwrap(blockRead);
-          const withdraws = await publicClient.getContractEvents({
-            abi: marketAbi,
-            eventName: "Withdraw",
-            address: marketUSDCAddress,
-            args: { owner: account, receiver: addresses },
-            fromBlock: head.number - 60n,
-            toBlock: "latest",
-          });
-          if (withdraws.length > 0) {
+        const row = unwrap(rowRead);
+        if (row) {
+          const quoted = safeParse(OfframpQuote, row.payload);
+          if (!quoted.success) {
+            root?.setAttribute("offramp.code", "offramp expired");
+            return c.json({ code: "offramp expired" }, 409);
+          }
+          if (row.hashes.length > 0) {
             root?.setAttribute("offramp.code", "offramp pending");
             return c.json({ code: "offramp pending" }, 409);
           }
+          const nonce = BigInt(encodeOfframpNonceKey(externalId));
+          const sequence = await publicClient.readContract({
+            address: entryPoint06Address,
+            abi: entryPoint06Abi,
+            functionName: "getNonce",
+            args: [account, nonce],
+          });
+          if (sequence !== nonce << 64n) {
+            const operations = await publicClient
+              .getContractEvents({
+                address: entryPoint06Address,
+                abi: entryPoint06Abi,
+                eventName: "UserOperationEvent",
+                args: { sender: account },
+                fromBlock: 0n,
+              })
+              .then((events) => events.filter(({ args }) => args.nonce !== undefined && args.nonce >> 64n === nonce));
+            const reverted = operations.length > 0 && operations.every(({ args: { success } }) => !success);
+            root?.setAttribute("offramp.code", reverted ? "offramp expired" : "offramp pending");
+            return c.json({ code: reverted ? "offramp expired" : "offramp pending" }, 409);
+          }
+          if (Date.parse(quoted.output.priceExpireAt) > Date.now()) {
+            const [receiverRead] = await settlement.settled;
+            return await respond(quoted.output, unwrap(receiverRead));
+          }
+          const lock = await manteca.createPriceLock(user.numberId, quoted.output.currency);
+          const relocked = {
+            ...quoted.output,
+            price: lock.price,
+            priceCode: lock.code,
+            priceExpireAt: lock.expireAt,
+          } satisfies InferOutput<typeof OfframpQuote>;
+          const [updated] = await database
+            .update(transactions)
+            .set({
+              payload: sql`${transactions.payload} || ${JSON.stringify({ price: lock.price, priceCode: lock.code, priceExpireAt: lock.expireAt })}::jsonb`,
+            })
+            .where(
+              and(
+                eq(transactions.id, externalId),
+                sql`cardinality(${transactions.hashes}) = 0`,
+                sql`${transactions.payload}->>'priceCode' = ${quoted.output.priceCode}`,
+              ),
+            )
+            .returning({ id: transactions.id });
+          const current = updated
+            ? relocked
+            : await database.query.transactions
+                .findFirst({
+                  where: and(eq(transactions.id, externalId), sql`cardinality(${transactions.hashes}) = 0`),
+                  columns: { payload: true },
+                })
+                .then((found) => {
+                  const stored = safeParse(OfframpQuote, found?.payload);
+                  return stored.success ? stored.output : undefined;
+                });
+          if (!current) {
+            root?.setAttribute("offramp.code", "offramp pending");
+            return c.json({ code: "offramp pending" }, 409);
+          }
+          const [receiverRead] = await settlement.settled;
+          return await respond(current, unwrap(receiverRead));
         }
         const [minRead, destinationRead, personaRead] = await attempt.settled;
         const min = unwrap(minRead);
         const destination = unwrap(destinationRead);
         const personaAccount = unwrap(personaRead);
-        if (min && parseUnits(request.amount, 8) < parseUnits(min, 8)) {
+        if (!min) {
+          root?.setAttribute("offramp.code", "no quote");
+          return c.json({ code: "no quote" }, 503);
+        }
+        if (parseUnits(request.amount, 8) < parseUnits(min, 8)) {
           root?.setAttribute("offramp.code", "invalid order size");
           return c.json({ code: "invalid order size" }, 400);
         }
@@ -1543,12 +1507,7 @@ The response carries the \`address\` to withdraw exactly \`amount\` USDC to, the
             : !named(last.value, recipient) || !named(first.value, recipient)
               ? "name"
               : undefined;
-        if (
-          reason &&
-          (!request.recipient ||
-            request.recipient.name !== destination.recipientName ||
-            request.recipient.legalId !== destination.recipientLegalId)
-        ) {
+        if (reason) {
           captureException(new Error("offramp destination not owned"), {
             level: "warning",
             tags: { reason },
@@ -1557,147 +1516,69 @@ The response carries the \`address\` to withdraw exactly \`amount\` USDC to, the
           root?.setAttribute("offramp.code", "not owner");
           return c.json({ code: "not owner" }, 400);
         }
-        if (reason) logger.info("offramp third party", { "ramp.id": externalId, reason });
-
-        try {
-          const created = await manteca.createOfframp({
-            externalId,
-            userAnyId,
-            asset: "USDC",
-            against: request.currency,
-            assetAmount: request.amount,
-            disallowDebt: true,
-            useOverflow: false,
-            ...(request.currency === "BRL" && {
-              originDeclaration: {
-                ownerCategory: "NON_VASP", // cspell:ignore VASP
-                type: "SELF_CUSTODY",
-                holder: { personType: "REAL", isNational: true, legalId: tin },
-              },
-            }),
-            destination: { address: payee, network: offramps[request.currency].network },
-            ...(reason && {
-              sender: {
-                legalIdNationality: offramps[request.currency].exchange,
-                legalId: tin,
-                name: first.value,
-                surname: last.value,
-              },
-              recipient: { legalIdNationality: offramps[request.currency].exchange },
-            }),
+        const lock = await manteca.createPriceLock(user.numberId, request.currency);
+        const [receiverRead] = await settlement.settled;
+        const quote = {
+          type: "offramp",
+          currency: request.currency,
+          usdc: request.amount,
+          to: payee,
+          holder: { name: destination.recipientName, legalId: destination.recipientLegalId },
+          price: lock.price,
+          priceCode: lock.code,
+          priceExpireAt: lock.expireAt,
+          ...(request.currency === "BRL" && { tin }),
+        } satisfies InferOutput<typeof OfframpQuote>;
+        const [stored] = await database
+          .insert(transactions)
+          .values({ id: externalId, credentialId, hashes: [], payload: quote })
+          .onConflictDoNothing()
+          .returning({ id: transactions.id });
+        if (!stored) {
+          const raced = await database.query.transactions.findFirst({
+            where: and(eq(transactions.id, externalId), eq(transactions.credentialId, credentialId)),
+            columns: { payload: true },
           });
-          return await respond(created, "existing" in created ? undefined : request);
-        } catch (error) {
-          if (
-            error instanceof Error &&
-            (error.message === "invalid destination" || error.message === "invalid order size")
-          ) {
-            root?.setAttribute("offramp.code", error.message);
-            return c.json({ code: error.message }, 400);
-          }
-          if (error instanceof Error && error.message === "third party refused") {
-            root?.setAttribute("offramp.code", "not owner");
-            return c.json({ code: "not owner" }, 400);
-          }
-          if (error instanceof Error && error.message === "blocked uif") {
-            root?.setAttribute("offramp.code", "offramp held");
-            return c.json({ code: "offramp held" }, 400);
-          }
-          throw error;
+          if (!raced) throw new Error("offramp quote not stored");
+          return await respond(parse(OfframpQuote, raced.payload), unwrap(receiverRead));
         }
+        return await respond(quote, unwrap(receiverRead));
 
-        async function respond(
-          synthetic: InferOutput<typeof OfframpSynthetic>,
-          requested?: { amount: string; currency: string },
-        ) {
-          if (synthetic.status === "WAITING" || synthetic.status === "PAUSED") {
-            root?.setAttribute("offramp.code", "offramp pending");
-            return c.json({ code: "offramp pending" }, 409);
-          }
-          if (synthetic.status !== "ACTIVE" && synthetic.status !== "STARTING") {
-            root?.setAttribute("offramp.code", "offramp expired");
-            return c.json({ code: "offramp expired" }, 409);
-          }
-          const deposit = safeParse(Address, synthetic.details.depositAddress);
-          const order = offrampOrder(synthetic);
-          const expireAt = offrampExpiry(synthetic);
-          const price = offrampPrice(synthetic);
-          if (synthetic.status === "STARTING" && (!deposit.success || !order || !price || !expireAt)) {
-            root?.setAttribute("offramp.code", "offramp pending");
-            return c.json({ code: "offramp pending" }, 409);
-          }
-          if (
-            !deposit.success ||
-            synthetic.userExternalId?.toLowerCase() !== userAnyId.toLowerCase() ||
-            synthetic.externalId !== externalId ||
-            !order ||
-            (!!requested &&
-              (order.currency !== requested.currency ||
-                parseUnits(order.amount, 6) !== parseUnits(requested.amount, 6))) ||
-            !price ||
-            !expireAt
-          ) {
-            throw new Error("unexpected offramp", {
-              cause: {
-                status: synthetic.status,
-                fields: Object.entries({
-                  address: !deposit.success,
-                  user: synthetic.userExternalId?.toLowerCase() !== userAnyId.toLowerCase(),
-                  externalId: synthetic.externalId !== externalId,
-                  amount: !order || (!!requested && parseUnits(order.amount, 6) !== parseUnits(requested.amount, 6)),
-                  currency: !!order && !!requested && order.currency !== requested.currency,
-                  price: !price,
-                  expireAt: !expireAt,
-                }).flatMap(([field, failed]) => (failed ? [field] : [])),
-              },
-            });
-          }
-
-          const address = deposit.output;
-          if (!(Date.now() + reach < new Date(expireAt).getTime())) {
-            root?.setAttribute("offramp.code", "offramp expired");
-            return c.json({ code: "offramp expired" }, 409);
-          }
-          const quoted = await database.query.transactions.findFirst({
-            where: eq(transactions.id, externalId),
-            columns: { id: true, payload: true },
-          });
-          if (quoted && safeParse(object({ claim: string() }), quoted.payload).success) {
-            root?.setAttribute("offramp.code", "offramp pending");
-            return c.json({ code: "offramp pending" }, 409);
-          }
-          if (!quoted) {
-            const { timestamp } = await publicClient.getBlock({ blockTag: "latest" });
-            await database
-              .insert(transactions)
-              .values({
-                id: externalId,
-                credentialId,
-                hashes: [],
-                payload: { type: "offramp", address, at: Number(timestamp), expireAt: new Date(expireAt).getTime() },
+        async function respond(quoted: InferOutput<typeof OfframpQuote>, receiver: Address) {
+          const nonceKey = encodeOfframpNonceKey(externalId);
+          const userOp = request.userOp
+            ? await startSpan(
+                { name: "offramp userOp", op: "offramp.userOp", attributes: { "ramp.id": externalId } },
+                () =>
+                  prepareUserOp(
+                    credentialId,
+                    account,
+                    Promise.resolve(receiver),
+                  )({ amount: quoted.usdc, nonceKey, receiver }),
+              ).catch((error: unknown): undefined => {
+                const known = error instanceof Error && MISSES.has(error.message) ? error.message : undefined;
+                captureException(error, {
+                  level: known ? "warning" : "error",
+                  fingerprint: known ? [known] : undefined,
+                  contexts: { offramp: { id: externalId } },
+                });
               })
-              .onConflictDoNothing();
-          }
-          const newer = await database.query.transactions.findFirst({
-            where: and(
-              eq(transactions.credentialId, credentialId),
-              sql`${transactions.payload}->>'type' = 'offramp'`,
-              sql`((${transactions.payload}->>'expireAt')::bigint, ${transactions.id} COLLATE "C") > (${new Date(expireAt).getTime()}::bigint, ${externalId}::text COLLATE "C")`,
-            ),
-            columns: { id: true },
+            : undefined;
+          logger.info("offramp start", {
+            "ramp.id": externalId,
+            amount: quoted.usdc,
+            price: quoted.price,
+            expireAt: quoted.priceExpireAt,
           });
-          if (newer) {
-            root?.setAttribute("offramp.code", "offramp open");
-            return c.json({ code: "offramp open" }, 409);
-          }
-          logger.info("offramp start", { "ramp.id": externalId, amount: order.amount, price, expireAt });
           return c.json(
             {
-              address,
-              amount: order.amount,
-              currency: order.currency,
-              price,
-              expireAt,
+              receiver,
+              nonceKey,
+              amount: quoted.usdc,
+              currency: quoted.currency,
+              price: quoted.price,
+              expireAt: quoted.priceExpireAt,
+              ...(userOp && { operations: [{ chainId: chain.id, receiver, amount: quoted.usdc, userOp }] }),
             } satisfies InferOutput<typeof OfframpResponse>,
             200,
           );
@@ -2495,10 +2376,6 @@ function availability(
   return { available: false, currencies: payable, ...(step && { step }) };
 }
 
-const reach =
-  (((proposalManager.delay as Record<number, number>)[chain.id] ?? proposalManager.delay.default) + 10 + 30 + 180) *
-  1000;
-
 const unwrapped = new WeakSet<PromiseSettledResult<unknown>>();
 
 function overlap<const T extends readonly unknown[]>(
@@ -2538,15 +2415,6 @@ function named(name: string, recipient: Set<string>) {
     (word) => !["DA", "DAS", "DE", "DEL", "DI", "DO", "DOS", "LA", "LAS", "LOS", "Y"].includes(word),
   );
   return [...parts, parts.join("")].some((word) => recipient.has(word));
-}
-
-function words(name: string) {
-  return name
-    .normalize("NFD")
-    .replaceAll(/\p{M}/gu, "")
-    .toUpperCase()
-    .split(/[^A-Z]+/)
-    .filter(Boolean);
 }
 
 function payoutKey(currency: keyof typeof offramps, key: string) {
@@ -2642,11 +2510,13 @@ const OfframpDestination = pipe(string(), trim(), regex(/^(?:(?!000)\d{22}|000\d
 const OfframpCurrency = picklist(offrampFiats);
 
 const OfframpResponse = object({
-  address: Address,
+  receiver: Address,
+  nonceKey: Hex,
   amount: string(),
   currency: OfframpCurrency,
   price: string(),
   expireAt: string(),
+  operations: optional(array(object({ chainId: number(), receiver: Address, amount: string(), userOp: UserOp }))),
 });
 
 const PayLock = object({
@@ -2678,7 +2548,12 @@ const Recipient = optional(
   object({ name: pipe(string(), minLength(1), maxLength(100)), legalId: pipe(string(), minLength(1), maxLength(20)) }),
 );
 
-const OfframpRequest = { id: pipe(string(), uuid(), toLowerCase()), amount: Amount, recipient: Recipient };
+const OfframpRequest = {
+  id: pipe(string(), uuid(), toLowerCase()),
+  amount: Amount,
+  recipient: Recipient,
+  userOp: optional(boolean()),
+};
 
 const PixKey = pipe(
   string(),
@@ -2697,8 +2572,6 @@ const BrebKey = pipe(
   maxLength(92),
   check((key) => /^(?:@[\da-z]{3,30}|\+57\d{10}|\d{5,18}|[\w.+-]+@[\w-]+\.[\w.-]+)$/i.test(compact(key))),
 );
-
-const BalancePending = object({ code: literal("balance pending"), amount: string() });
 
 const PayPending = object({ code: literal("payment pending"), userOpHash: Hash });
 

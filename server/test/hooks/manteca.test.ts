@@ -17,7 +17,7 @@ import {
   type Span,
 } from "@sentry/core";
 import { captureException as captureRejection } from "@sentry/node";
-import { eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { testClient } from "hono/testing";
 import { Redis } from "ioredis";
 import { createHmac, randomUUID } from "node:crypto";
@@ -41,14 +41,14 @@ import { privateKeyToAddress } from "viem/accounts";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import deriveAddress from "@exactly/common/deriveAddress";
-import { exaAccountFactoryAddress } from "@exactly/common/generated/chain";
+import chain, { exaAccountFactoryAddress } from "@exactly/common/generated/chain";
 
 import database, { cards, credentials, transactions } from "../../database";
 import createMantecaHook from "../../hooks/manteca";
 import t, { f } from "../../i18n";
 import createOnesignal from "../../utils/onesignal";
 import publicClient from "../../utils/publicClient";
-import createManteca from "../../utils/ramps/manteca";
+import createManteca, { supportedChains } from "../../utils/ramps/manteca";
 import redis from "../../utils/redis";
 import createSardine from "../../utils/sardine";
 import createSegment from "../../utils/segment";
@@ -1862,6 +1862,665 @@ describe("manteca hook", () => {
       expect(captureException).not.toHaveBeenCalled();
     });
 
+    it("asks for a manual refund of an offramp canceled after the withdraw", async () => {
+      const events = await listen(account);
+      const { getDeposit, withdrawBalance } = spies({
+        stages: { "1": offrampSynthetic.stages["2"], "2": offrampSynthetic.stages["3"] },
+      });
+      vi.mocked(captureEvent).mockReturnValueOnce("info").mockReturnValueOnce("canceled");
+      onTestFinished(async () => {
+        await database.delete(transactions).where(eq(transactions.id, "offramp-quoted"));
+      });
+      await database.insert(transactions).values({
+        id: "offramp-quoted",
+        credentialId: "manteca-test",
+        hashes: [zeroHash],
+        payload: quoted,
+      });
+
+      const response = await postSynthetic({ externalId: "offramp-quoted" });
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+      await expect(
+        database.query.transactions.findFirst({
+          columns: { payload: true },
+          where: eq(transactions.id, "offramp-quoted"),
+        }),
+      ).resolves.toStrictEqual({
+        payload: { ...quoted, status: "CANCELLED" },
+      });
+      await vi.waitFor(() => expect(events).toHaveBeenCalledExactlyOnceWith("activity"));
+      expect(getDeposit).not.toHaveBeenCalled();
+      expect(withdrawBalance).not.toHaveBeenCalled();
+      const canceled = { ...details, externalId: "offramp-quoted" };
+      expect(vi.mocked(captureEvent).mock.calls).toStrictEqual([
+        [{ message: "MantecaSyntheticStatusUpdate", level: "info", contexts: { details: canceled } }],
+        [
+          {
+            message: "MantecaOfframpCanceledAfterWithdraw",
+            level: "error",
+            contexts: { details: canceled, refund: { amount: "0" } },
+          },
+        ],
+      ]);
+      expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith({
+        userId: account,
+        headings: t("Withdraw canceled"),
+        contents: t("Contact support to recover your funds."),
+        idempotencyKey: v5("https://exact.ly/offramp/synthetic123/CANCELLED/support", v5.URL),
+      });
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("returns the usdc manteca refunds of an offramp canceled after the withdraw", async () => {
+      const { getDeposit, withdrawBalance } = spies({
+        stages: {
+          "1": offrampSynthetic.stages["2"],
+          "2": offrampSynthetic.stages["4"],
+        },
+      });
+      vi.mocked(captureEvent).mockReturnValueOnce("info").mockReturnValueOnce("canceled");
+      onTestFinished(async () => {
+        await database.delete(transactions).where(eq(transactions.id, "offramp-quoted"));
+      });
+      await database
+        .insert(transactions)
+        .values({ id: "offramp-quoted", credentialId: "manteca-test", hashes: [zeroHash], payload: quoted });
+
+      const response = await postSynthetic({ externalId: "offramp-quoted" });
+
+      expect(response.status).toBe(200);
+      expect(getDeposit).not.toHaveBeenCalled();
+      expect(withdrawBalance).toHaveBeenCalledExactlyOnceWith("100117212", "USDC", account, {
+        amount: "1",
+        externalId: "return-synthetic123-CRYPTO_ARG",
+        legalEntity: "CRYPTO_ARG",
+        network: supportedChains[chain.id],
+        retry: false,
+      });
+      expect(vi.mocked(captureEvent).mock.calls[1]).toStrictEqual([
+        {
+          message: "MantecaOfframpCanceledAfterWithdraw",
+          level: "warning",
+          contexts: { details: { ...details, externalId: "offramp-quoted" }, refund: { amount: "1" } },
+        },
+      ]);
+      expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith({
+        userId: account,
+        headings: t("Withdraw canceled"),
+        contents: t("{{amount}} USDC is on its way back to your account.", { amount: f("1") }),
+        idempotencyKey: v5("https://exact.ly/offramp/synthetic123/CANCELLED", v5.URL),
+      });
+    });
+
+    it("buys back the fiat manteca refunds of an offramp canceled after the sale", async () => {
+      const { getDeposit, withdrawBalance } = spies({
+        stages: {
+          "1": offrampSynthetic.stages["2"],
+          "2": { stageType: "REFUND", assetToRefund: "ARS", amountToRefund: "2042.08", internalRefund: true },
+        },
+      });
+      const convertFiat = vi.spyOn(manteca, "convertFiat").mockResolvedValueOnce(true);
+      const balances = vi
+        .spyOn(manteca, "balances")
+        .mockResolvedValueOnce({ balance: { ARS: "2042.08" } } as Awaited<ReturnType<typeof manteca.balances>>);
+      vi.mocked(captureEvent).mockReturnValueOnce("info").mockReturnValueOnce("canceled");
+      onTestFinished(async () => {
+        await database.delete(transactions).where(eq(transactions.id, "offramp-quoted"));
+      });
+      await database.insert(transactions).values({
+        id: "offramp-quoted",
+        credentialId: "manteca-test",
+        hashes: [zeroHash],
+        payload: { ...quoted, status: "ACTIVE", operation: zeroHash },
+      });
+
+      await postSynthetic({ externalId: "offramp-quoted" });
+      expect(balances).toHaveBeenCalledExactlyOnceWith("100117212");
+      const response = await postSynthetic({ externalId: "offramp-quoted" });
+
+      expect(response.status).toBe(200);
+      expect(getDeposit).not.toHaveBeenCalled();
+      expect(withdrawBalance).not.toHaveBeenCalled();
+      expect(convertFiat).toHaveBeenCalledOnce();
+      expect(convertFiat.mock.calls[0]?.[0]).toBe("100117212");
+      await expect(
+        database.query.transactions.findFirst({
+          columns: { payload: true },
+          where: eq(transactions.id, "offramp-quoted"),
+        }),
+      ).resolves.toMatchObject({
+        payload: { status: "CANCELLED", reclaimable: { ARS: "2042.08" }, reclaimed: true },
+      });
+      expect(vi.mocked(captureEvent).mock.calls[1]).toStrictEqual([
+        {
+          message: "MantecaOfframpCanceledAfterWithdraw",
+          level: "warning",
+          contexts: {
+            details: { ...details, externalId: "offramp-quoted" },
+            refund: { amount: "0", fiat: { ARS: "2042.08" } },
+          },
+        },
+      ]);
+      expect(sendPushNotificationMock).not.toHaveBeenCalled();
+    });
+
+    const waited = { id: "deposit123", amount: "3000", asset: "ARS" };
+    it.each([
+      ["holds less", { ARS: "500" }, [], {}, { ARS: "500" }, "error"],
+      ["holds it only with a waiting deposit", { ARS: "3042.08" }, [waited], {}, { ARS: "42.08" }, "error"],
+      [
+        "holds it only with a deposit waiting on another cash-out",
+        { ARS: "3042.08" },
+        [],
+        { waiting: [waited] },
+        { ARS: "42.08" },
+        "error",
+      ],
+      [
+        "holds it next to a stale deposit of a reclaimed cash-out",
+        { ARS: "2042.08" },
+        [],
+        { waiting: [waited], reclaimable: { ARS: "200" }, reclaimed: true },
+        { ARS: "2042.08" },
+        "warning",
+      ],
+      [
+        "holds it only with another pending refund",
+        { ARS: "2142.08" },
+        [],
+        { reclaimable: { ARS: "200" } },
+        { ARS: "1942.08" },
+        "error",
+      ],
+      [
+        "holds it next to another pending refund that never landed",
+        { ARS: "2092.08" },
+        [],
+        { reclaimable: { ARS: "200" }, held: { ARS: "50" } },
+        { ARS: "2042.08" },
+        "warning",
+      ],
+      ["holds it", { ARS: "2042.08" }, [], {}, { ARS: "2042.08" }, "warning"],
+      ["can't be read", undefined, [], {}, {}, "error"],
+    ] as const)(
+      "reports the fiat refund of a canceled offramp when the balance %s",
+      async (_, balance, waiting, other, held, level) => {
+        const { withdrawBalance } = spies({
+          stages: {
+            "1": offrampSynthetic.stages["2"],
+            "2": { stageType: "REFUND", assetToRefund: "ARS", amountToRefund: "2042.08", internalRefund: true },
+          },
+        });
+        const failure = new Error("manteca");
+        if (balance) {
+          vi.spyOn(manteca, "balances").mockResolvedValueOnce({ balance } as Awaited<
+            ReturnType<typeof manteca.balances>
+          >);
+        } else {
+          vi.spyOn(manteca, "balances").mockRejectedValueOnce(failure);
+        }
+        vi.spyOn(manteca, "offrampState").mockResolvedValue("idle");
+        const convertFiat = vi.spyOn(manteca, "convertFiat").mockResolvedValueOnce(true);
+        vi.mocked(captureEvent)
+          .mockReturnValueOnce("info")
+          .mockReturnValueOnce("canceled")
+          .mockReturnValueOnce("info")
+          .mockReturnValueOnce("canceled");
+        onTestFinished(async () => {
+          await database.delete(transactions).where(inArray(transactions.id, ["offramp-quoted", "offramp-other"]));
+        });
+        await database.insert(transactions).values([
+          {
+            id: "offramp-quoted",
+            credentialId: "manteca-test",
+            hashes: [zeroHash],
+            payload: { ...quoted, status: "ACTIVE", operation: zeroHash, waiting },
+          },
+          {
+            id: "offramp-other",
+            credentialId: "manteca-test",
+            hashes: [],
+            payload: { type: "offramp", address: account, at: 2, expireAt: 2, claim: "holder", ...other },
+          },
+        ]);
+
+        const responses = [
+          await postSynthetic({ externalId: "offramp-quoted" }),
+          await postSynthetic({ externalId: "offramp-quoted" }),
+        ];
+
+        expect(responses.map(({ status }) => status)).toStrictEqual([200, 200]);
+        expect(convertFiat).toHaveBeenCalledOnce();
+        expect(manteca.balances).toHaveBeenCalledOnce();
+        expect(withdrawBalance).not.toHaveBeenCalled();
+        await expect(
+          database.query.transactions.findFirst({
+            columns: { payload: true },
+            where: eq(transactions.id, "offramp-quoted"),
+          }),
+        ).resolves.toMatchObject({ payload: { held } });
+        const canceled = [
+          {
+            message: "MantecaOfframpCanceledAfterWithdraw",
+            level,
+            contexts: {
+              details: { ...details, externalId: "offramp-quoted" },
+              refund: {
+                amount: "0",
+                fiat: { ARS: "2042.08" },
+                ...(level === "error" && Object.keys(held).length > 0 && { held }),
+              },
+            },
+          },
+        ];
+        expect([vi.mocked(captureEvent).mock.calls[1], vi.mocked(captureEvent).mock.calls[3]]).toStrictEqual([
+          canceled,
+          canceled,
+        ]);
+        expect(sendPushNotificationMock).not.toHaveBeenCalled();
+        expect(vi.mocked(captureException).mock.calls).toStrictEqual(balance ? [] : [[failure, { level: "error" }]]);
+      },
+    );
+
+    it("reports an older fiat refund that a cancel's refused buy-back also closes", async () => {
+      spies({
+        stages: {
+          "1": offrampSynthetic.stages["2"],
+          "2": { stageType: "REFUND", assetToRefund: "ARS", amountToRefund: "2042.08", internalRefund: true },
+        },
+      });
+      vi.spyOn(manteca, "balances").mockResolvedValueOnce({ balance: { ARS: "2242.08" } } as Awaited<
+        ReturnType<typeof manteca.balances>
+      >);
+      vi.spyOn(manteca, "convertFiat").mockResolvedValueOnce(false);
+      vi.mocked(captureEvent)
+        .mockReturnValueOnce("info")
+        .mockReturnValueOnce("refused")
+        .mockReturnValueOnce("canceled");
+      onTestFinished(async () => {
+        await database.delete(transactions).where(inArray(transactions.id, ["offramp-quoted", "offramp-older"]));
+      });
+      await database.insert(transactions).values([
+        {
+          id: "offramp-quoted",
+          credentialId: "manteca-test",
+          hashes: [zeroHash],
+          payload: { ...quoted, status: "ACTIVE", operation: zeroHash },
+        },
+        {
+          id: "offramp-older",
+          credentialId: "manteca-test",
+          hashes: [],
+          payload: {
+            type: "offramp",
+            address: account,
+            at: 1,
+            expireAt: 1,
+            claim: "holder",
+            status: "CANCELLED",
+            reclaimable: { ARS: "200" },
+          },
+        },
+      ]);
+
+      const response = await postSynthetic({ externalId: "offramp-quoted" });
+
+      expect(response.status).toBe(200);
+      await expect(
+        database.query.transactions.findMany({
+          columns: { id: true },
+          where: and(
+            inArray(transactions.id, ["offramp-quoted", "offramp-older"]),
+            sql`${transactions.payload}->'reclaimed' = 'false'::jsonb`,
+          ),
+          orderBy: transactions.id,
+        }),
+      ).resolves.toStrictEqual([{ id: "offramp-older" }, { id: "offramp-quoted" }]);
+      expect(
+        vi.mocked(captureEvent).mock.calls.map(([event]) => [event.message, event.level, event.contexts?.reclaim]),
+      ).toStrictEqual([
+        ["MantecaSyntheticStatusUpdate", "info", undefined],
+        ["MantecaOfframpReclaimRefused", "error", { offramps: ["offramp-older"], fiat: { ARS: "200" } }],
+        ["MantecaOfframpCanceledAfterWithdraw", "error", undefined],
+      ]);
+      expect(sendPushNotificationMock.mock.calls).toStrictEqual([
+        [
+          {
+            userId: account,
+            headings: t("Withdraw canceled"),
+            contents: t("Contact support to recover your funds."),
+            idempotencyKey: v5("https://exact.ly/offramp/offramp-older/reclaim", v5.URL),
+          },
+        ],
+        [
+          {
+            userId: account,
+            headings: t("Withdraw canceled"),
+            contents: t("Contact support to recover your funds."),
+            idempotencyKey: v5("https://exact.ly/offramp/synthetic123/CANCELLED/support", v5.URL),
+          },
+        ],
+      ]);
+    });
+
+    it("leaves the fiat refund of a canceled offramp pending while another cash-out pays", async () => {
+      spies({
+        stages: {
+          "1": offrampSynthetic.stages["2"],
+          "2": { stageType: "REFUND", assetToRefund: "ARS", amountToRefund: "2042.08", internalRefund: true },
+        },
+      });
+      vi.spyOn(manteca, "balances").mockResolvedValueOnce({ balance: { ARS: "2042.08" } } as Awaited<
+        ReturnType<typeof manteca.balances>
+      >);
+      vi.spyOn(manteca, "convertFiat").mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined -- deferred
+      vi.mocked(captureEvent).mockReturnValueOnce("info").mockReturnValueOnce("canceled");
+      onTestFinished(async () => {
+        await database.delete(transactions).where(eq(transactions.id, "offramp-quoted"));
+      });
+      await database.insert(transactions).values({
+        id: "offramp-quoted",
+        credentialId: "manteca-test",
+        hashes: [zeroHash],
+        payload: { ...quoted, status: "ACTIVE", operation: zeroHash },
+      });
+
+      const response = await postSynthetic({ externalId: "offramp-quoted" });
+
+      expect(response.status).toBe(200);
+      await expect(
+        database.query.transactions.findFirst({
+          columns: { payload: true },
+          where: eq(transactions.id, "offramp-quoted"),
+        }),
+      ).resolves.toStrictEqual({
+        payload: {
+          ...quoted,
+          status: "CANCELLED",
+          operation: zeroHash,
+          reclaimable: { ARS: "2042.08" },
+          held: { ARS: "2042.08" },
+        },
+      });
+      expect(vi.mocked(captureEvent).mock.calls[1]).toStrictEqual([
+        {
+          message: "MantecaOfframpCanceledAfterWithdraw",
+          level: "warning",
+          contexts: {
+            details: { ...details, externalId: "offramp-quoted" },
+            refund: { amount: "0", fiat: { ARS: "2042.08" } },
+          },
+        },
+      ]);
+      expect(sendPushNotificationMock).not.toHaveBeenCalled();
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("returns the usdc and fails the delivery when the fiat of a canceled offramp can't be bought back now", async () => {
+      const { withdrawBalance } = spies({
+        stages: {
+          "1": offrampSynthetic.stages["2"],
+          "2": { stageType: "REFUND", assetToRefund: "ARS", amountToRefund: "2042.08", internalRefund: true },
+          "3": offrampSynthetic.stages["4"],
+        },
+      });
+      vi.spyOn(manteca, "balances").mockResolvedValueOnce({ balance: { ARS: "3042.08" } } as Awaited<
+        ReturnType<typeof manteca.balances>
+      >);
+      vi.spyOn(manteca, "convertFiat").mockRejectedValueOnce(new Error("manteca"));
+      vi.mocked(captureEvent).mockReturnValueOnce("info");
+      onTestFinished(async () => {
+        await database.delete(transactions).where(eq(transactions.id, "offramp-quoted"));
+      });
+      const deposits = [{ id: "deposit123", amount: "1000", asset: "ARS" }];
+      await database.insert(transactions).values({
+        id: "offramp-quoted",
+        credentialId: "manteca-test",
+        hashes: [zeroHash],
+        payload: { ...quoted, status: "ACTIVE", operation: zeroHash, waiting: deposits },
+      });
+
+      const response = await postSynthetic({ externalId: "offramp-quoted" });
+
+      expect(response.status).toBe(500);
+      await expect(
+        database.query.transactions.findFirst({
+          columns: { payload: true },
+          where: eq(transactions.id, "offramp-quoted"),
+        }),
+      ).resolves.toMatchObject({ payload: { waiting: deposits } });
+      await expect(
+        database.query.transactions.findFirst({
+          columns: { payload: true },
+          where: eq(transactions.id, "offramp-quoted"),
+        }),
+      ).resolves.not.toHaveProperty("payload.reclaimed");
+      expect(vi.mocked(captureEvent).mock.calls.map(([event]) => event.message)).toStrictEqual([
+        "MantecaSyntheticStatusUpdate",
+      ]);
+      expect(sendPushNotificationMock).not.toHaveBeenCalled();
+      expect(withdrawBalance).toHaveBeenCalledExactlyOnceWith("100117212", "USDC", account, {
+        amount: "1",
+        externalId: "return-synthetic123-CRYPTO_ARG",
+        legalEntity: "CRYPTO_ARG",
+        network: undefined,
+        retry: false,
+      });
+      expect(vi.mocked(captureException).mock.calls).toStrictEqual([]);
+    });
+
+    it("buys back the fiat and the waiting deposits and fails the delivery when the usdc of a canceled offramp can't be returned now", async () => {
+      const { withdrawBalance } = spies({
+        stages: {
+          "1": offrampSynthetic.stages["2"],
+          "2": { stageType: "REFUND", assetToRefund: "ARS", amountToRefund: "2042.08", internalRefund: true },
+          "3": offrampSynthetic.stages["4"],
+        },
+      });
+      const failure = new Error("manteca");
+      withdrawBalance.mockRejectedValueOnce(failure);
+      vi.spyOn(manteca, "balances").mockResolvedValueOnce({ balance: { ARS: "3042.08" } } as Awaited<
+        ReturnType<typeof manteca.balances>
+      >);
+      vi.spyOn(manteca, "offrampState").mockResolvedValue("idle");
+      const convertFiat = vi.spyOn(manteca, "convertFiat").mockResolvedValueOnce(true);
+      vi.mocked(captureEvent).mockReturnValueOnce("info");
+      onTestFinished(async () => {
+        await database.delete(transactions).where(eq(transactions.id, "offramp-quoted"));
+      });
+      const deposits = [{ id: "deposit123", amount: "1000", asset: "ARS" }];
+      await database.insert(transactions).values({
+        id: "offramp-quoted",
+        credentialId: "manteca-test",
+        hashes: [zeroHash],
+        payload: { ...quoted, status: "ACTIVE", operation: zeroHash, waiting: deposits },
+      });
+
+      const response = await postSynthetic({ externalId: "offramp-quoted" });
+
+      expect(response.status).toBe(500);
+      expect(convertFiat).toHaveBeenCalledOnce();
+      await expect(
+        database.query.transactions.findFirst({
+          columns: { payload: true },
+          where: eq(transactions.id, "offramp-quoted"),
+        }),
+      ).resolves.toMatchObject({ payload: { reclaimed: true } });
+      await expect(
+        database.query.transactions.findFirst({
+          columns: { payload: true },
+          where: eq(transactions.id, "offramp-quoted"),
+        }),
+      ).resolves.not.toHaveProperty("payload.waiting");
+      expect(vi.mocked(captureEvent).mock.calls.map(([event]) => event.message)).toStrictEqual([
+        "MantecaSyntheticStatusUpdate",
+      ]);
+      expect(sendPushNotificationMock).not.toHaveBeenCalled();
+      expect(withdrawBalance).toHaveBeenCalledOnce();
+    });
+
+    it.each([
+      ["succeeds", false],
+      ["fails too", true],
+    ])("reports every usdc return of a canceled offramp that fails when the buy-back %s", async (_, buyback) => {
+      const { withdrawBalance } = spies({
+        stages: {
+          "1": offrampSynthetic.stages["2"],
+          "2": { stageType: "REFUND", assetToRefund: "ARS", amountToRefund: "2042.08", internalRefund: true },
+          "3": offrampSynthetic.stages["4"],
+          "4": { ...offrampSynthetic.stages["4"], legalEntity: "WALLET_ARG" },
+        },
+      });
+      const failures = [new Error("crypto"), new Error("wallet")];
+      const order = new Error("order");
+      withdrawBalance.mockRejectedValueOnce(failures[0]).mockRejectedValueOnce(failures[1]);
+      vi.spyOn(manteca, "balances").mockResolvedValueOnce({ balance: { ARS: "2042.08" } } as Awaited<
+        ReturnType<typeof manteca.balances>
+      >);
+      vi.spyOn(manteca, "offrampState").mockResolvedValue("idle");
+      if (buyback) vi.spyOn(manteca, "convertFiat").mockRejectedValueOnce(order);
+      else vi.spyOn(manteca, "convertFiat").mockResolvedValueOnce(true);
+      vi.mocked(captureEvent).mockReturnValueOnce("info");
+      onTestFinished(async () => {
+        await database.delete(transactions).where(eq(transactions.id, "offramp-quoted"));
+      });
+      await database.insert(transactions).values({
+        id: "offramp-quoted",
+        credentialId: "manteca-test",
+        hashes: [zeroHash],
+        payload: { ...quoted, status: "ACTIVE", operation: zeroHash },
+      });
+
+      const response = await postSynthetic({ externalId: "offramp-quoted" });
+
+      expect(response.status).toBe(500);
+      expect(withdrawBalance).toHaveBeenCalledTimes(2);
+      expect(vi.mocked(captureException).mock.calls).toStrictEqual(
+        (buyback ? failures : failures.slice(1)).map((failure) => [failure, { level: "error" }]),
+      );
+      expect(sendPushNotificationMock).not.toHaveBeenCalled();
+    });
+
+    it("keeps the waiting deposits and fails the delivery when the other cash-outs of a canceled offramp can't be read", async () => {
+      const { withdrawBalance } = spies({
+        stages: {
+          "1": offrampSynthetic.stages["2"],
+          "2": { stageType: "REFUND", assetToRefund: "ARS", amountToRefund: "2042.08", internalRefund: true },
+        },
+      });
+      vi.spyOn(manteca, "balances").mockResolvedValueOnce({ balance: { ARS: "3042.08" } } as Awaited<
+        ReturnType<typeof manteca.balances>
+      >);
+      vi.spyOn(database.query.transactions, "findMany").mockRejectedValueOnce(new Error("database"));
+      const convertFiat = vi.spyOn(manteca, "convertFiat");
+      vi.mocked(captureEvent).mockReturnValueOnce("info");
+      onTestFinished(async () => {
+        await database.delete(transactions).where(eq(transactions.id, "offramp-quoted"));
+      });
+      const deposits = [{ id: "deposit123", amount: "1000", asset: "ARS" }];
+      await database.insert(transactions).values({
+        id: "offramp-quoted",
+        credentialId: "manteca-test",
+        hashes: [zeroHash],
+        payload: { ...quoted, status: "ACTIVE", operation: zeroHash, waiting: deposits },
+      });
+
+      const response = await postSynthetic({ externalId: "offramp-quoted" });
+
+      expect(response.status).toBe(500);
+      await expect(
+        database.query.transactions.findFirst({
+          columns: { payload: true },
+          where: eq(transactions.id, "offramp-quoted"),
+        }),
+      ).resolves.toMatchObject({ payload: { waiting: deposits } });
+      expect(convertFiat).not.toHaveBeenCalled();
+      expect(withdrawBalance).not.toHaveBeenCalled();
+      expect(sendPushNotificationMock).not.toHaveBeenCalled();
+    });
+
+    it("tells the user only about the usdc when another cash-out buys back the fiat of a canceled offramp", async () => {
+      const { withdrawBalance } = spies({
+        stages: {
+          "1": offrampSynthetic.stages["2"],
+          "2": { stageType: "REFUND", assetToRefund: "ARS", amountToRefund: "2042.08", internalRefund: true },
+          "3": offrampSynthetic.stages["4"],
+        },
+      });
+      withdrawBalance.mockImplementationOnce(async () => {
+        await database
+          .update(transactions)
+          .set({ payload: sql`${transactions.payload} || '{"reclaimed":true}'::jsonb` })
+          .where(eq(transactions.id, "offramp-quoted"));
+        return true;
+      });
+      vi.spyOn(manteca, "balances").mockResolvedValueOnce({ balance: { ARS: "2042.08" } } as Awaited<
+        ReturnType<typeof manteca.balances>
+      >);
+      vi.spyOn(manteca, "offrampState").mockResolvedValue("idle");
+      vi.spyOn(manteca, "convertFiat").mockResolvedValueOnce(false);
+      vi.mocked(captureEvent).mockReturnValueOnce("info").mockReturnValueOnce("canceled");
+      onTestFinished(async () => {
+        await database.delete(transactions).where(eq(transactions.id, "offramp-quoted"));
+      });
+      await database.insert(transactions).values({
+        id: "offramp-quoted",
+        credentialId: "manteca-test",
+        hashes: [zeroHash],
+        payload: { ...quoted, status: "ACTIVE", operation: zeroHash },
+      });
+
+      const response = await postSynthetic({ externalId: "offramp-quoted" });
+
+      expect(response.status).toBe(200);
+      expect(vi.mocked(captureEvent).mock.calls.map(([event]) => [event.message, event.level])).toStrictEqual([
+        ["MantecaSyntheticStatusUpdate", "info"],
+        ["MantecaOfframpCanceledAfterWithdraw", "warning"],
+      ]);
+      expect(sendPushNotificationMock.mock.calls.map(([push]) => push.contents)).toStrictEqual([
+        t("{{amount}} USDC is on its way back to your account.", { amount: "1" }),
+      ]);
+    });
+
+    it("asks for the rest when part of manteca's refund of a canceled offramp can't be returned", async () => {
+      const { withdrawBalance } = spies({
+        stages: {
+          "1": { ...offrampSynthetic.stages["4"], legalEntity: "WALLET_ARG" },
+          "2": { stageType: "REFUND", assetToRefund: "USDC", internalRefund: true },
+          "3": { stageType: "REFUND", assetToRefund: "ARS", amountToRefund: "0", internalRefund: true },
+          "4": { stageType: "REFUND", assetToRefund: "USDT", amountToRefund: "1", internalRefund: true },
+        },
+      });
+      withdrawBalance.mockResolvedValueOnce(true);
+      vi.mocked(captureEvent).mockReturnValueOnce("info").mockReturnValueOnce("canceled");
+      onTestFinished(async () => {
+        await database.delete(transactions).where(eq(transactions.id, "offramp-quoted"));
+      });
+      await database
+        .insert(transactions)
+        .values({ id: "offramp-quoted", credentialId: "manteca-test", hashes: [zeroHash], payload: quoted });
+
+      const response = await postSynthetic({ externalId: "offramp-quoted" });
+
+      expect(response.status).toBe(200);
+      expect(withdrawBalance).toHaveBeenCalledOnce();
+      expect(captureEvent).toHaveBeenCalledWith({
+        message: "MantecaOfframpCanceledAfterWithdraw",
+        level: "error",
+        contexts: { details: { ...details, externalId: "offramp-quoted" }, refund: { amount: "1" } },
+      });
+      expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith({
+        userId: account,
+        headings: t("Withdraw canceled"),
+        contents: t("{{amount}} USDC is on its way back to your account. Contact support to recover the rest.", {
+          amount: f("1"),
+        }),
+        idempotencyKey: v5("https://exact.ly/offramp/synthetic123/CANCELLED/support", v5.URL),
+      });
+    });
+
     it("records a canceled cash-out", async () => {
       const events = await listen(account);
       const { withdrawBalance } = spies();
@@ -2274,6 +2933,49 @@ describe("manteca hook", () => {
         legalEntity: "CRYPTO_ARG",
         network: "BASE",
       });
+    });
+
+    it("moves deposits that waited to the cash-out manteca still pays, not the newest one", async () => {
+      onTestFinished(async () => {
+        await database
+          .delete(transactions)
+          .where(inArray(transactions.id, ["offramp-123", "offramp-newer", "offramp-later"]));
+      });
+      await database.insert(transactions).values(
+        (
+          [
+            ["offramp-123", 1, [{ id: "deposit123", amount: "1000", asset: "ARS" }]],
+            ["offramp-newer", 2, undefined],
+            ["offramp-later", 3, undefined],
+          ] as const
+        ).map(([id, at, waiting]) => ({
+          id,
+          credentialId: "manteca-test",
+          hashes: [],
+          payload: { type: "offramp", address: account, at, expireAt: at, claim: "holder", waiting },
+        })),
+      );
+      vi.spyOn(manteca, "convertFiat").mockResolvedValue(false);
+      vi.spyOn(manteca, "offrampState").mockResolvedValue("paying");
+      vi.spyOn(manteca, "holdOn").mockReturnValue("offramp-newer");
+      spies({ stages: offrampSynthetic.stages });
+      vi.mocked(captureEvent).mockReturnValueOnce("info").mockReturnValueOnce("refund");
+
+      const response = await postSynthetic();
+
+      expect(response.status).toBe(200);
+      expect(captureException).not.toHaveBeenCalled();
+      await expect(
+        database.query.transactions.findMany({
+          columns: { id: true, payload: true },
+          where: and(
+            inArray(transactions.id, ["offramp-123", "offramp-newer", "offramp-later"]),
+            sql`${transactions.payload} ? 'waiting'`,
+          ),
+        }),
+      ).resolves.toMatchObject([
+        { id: "offramp-newer", payload: { waiting: [{ id: "deposit123", amount: "1000", asset: "ARS" }] } },
+      ]);
     });
 
     it("moves deposits that waited to a newer cash-out still paying out", async () => {
@@ -2723,6 +3425,54 @@ describe("manteca hook", () => {
       expect(manteca.convertFiat).toHaveBeenCalledOnce();
       expect(manteca.convertBalanceToUsdc).not.toHaveBeenCalled();
       expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("closes the buy-back of deposits that waited when manteca lacks the newer cash-out", async () => {
+      onTestFinished(async () => {
+        await database.delete(transactions).where(inArray(transactions.id, ["offramp-123", "offramp-newer"]));
+      });
+      await database.insert(transactions).values([
+        {
+          id: "offramp-123",
+          credentialId: "manteca-test",
+          hashes: [],
+          payload: {
+            type: "offramp",
+            address: account,
+            at: 1,
+            expireAt: 1,
+            claim: "holder",
+            waiting: [{ id: "deposit123", amount: "1000", asset: "ARS" }],
+          },
+        },
+        {
+          id: "offramp-newer",
+          credentialId: "manteca-test",
+          hashes: [],
+          payload: { type: "offramp", address: account, at: 2, expireAt: 2, claim: "holder" },
+        },
+      ]);
+      vi.spyOn(manteca, "offrampState").mockResolvedValue("missing");
+      vi.spyOn(manteca, "convertFiat").mockResolvedValue(false);
+      vi.spyOn(manteca, "convertBalanceToUsdc").mockResolvedValue();
+      spies({
+        stages: {
+          ...offrampSynthetic.stages,
+          "6": { stageType: "REFUND", assetToRefund: "ARS", amountToRefund: "100", internalRefund: true },
+        },
+      });
+      vi.mocked(captureEvent).mockReturnValueOnce("info").mockReturnValueOnce("refund");
+
+      const response = await postSynthetic();
+
+      expect(response.status).toBe(200);
+      expect(manteca.convertFiat).toHaveBeenCalledOnce();
+      await expect(
+        database.query.transactions.findFirst({
+          columns: { payload: true },
+          where: eq(transactions.id, "offramp-123"),
+        }),
+      ).resolves.toMatchObject({ payload: { reclaimable: { ARS: "100" }, reclaimed: false } });
     });
 
     it("leaves the refunded currency to the recovery when a newer cash-out is unsettled after a buy-back", async () => {
@@ -3671,6 +4421,54 @@ describe("manteca hook", () => {
         expect(captureException).not.toHaveBeenCalled();
       });
 
+      it.each([
+        [
+          "the peso payout",
+          { ...stages["3"], asset: "ARS", amount: "2042.08" },
+          t("Withdraw completed"),
+          t("{{amount}} {{asset}} withdrawn", { amount: f("2042.08"), asset: "ARS" }),
+          "",
+        ],
+        [
+          "a check of a payout without its amount",
+          stages["3"],
+          t("Withdrawal in progress"),
+          t("We're checking your withdrawal. Contact support if it doesn't arrive."),
+          "/review",
+        ],
+      ])("tells %s of an offramp at the locked price", async (_, payout, headings, contents, step) => {
+        const { getDeposit, withdrawBalance } = spies({ stages: { "1": stages["2"], "2": payout } });
+        const getOrder = vi.spyOn(manteca, "getOrder");
+        const convertFiat = vi.spyOn(manteca, "convertFiat");
+        onTestFinished(async () => {
+          await database.delete(transactions).where(eq(transactions.id, "offramp-quoted"));
+        });
+        await database
+          .insert(transactions)
+          .values({ id: "offramp-quoted", credentialId: "manteca-test", hashes: [zeroHash], payload: quoted });
+
+        const response = await postSynthetic({ status: "COMPLETED", externalId: "offramp-quoted" });
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+        expect(getOrder).not.toHaveBeenCalled();
+        expect(getDeposit).not.toHaveBeenCalled();
+        expect(withdrawBalance).not.toHaveBeenCalled();
+        expect(convertFiat).toHaveBeenCalledOnce();
+        expect(captureEvent).toHaveBeenCalledExactlyOnceWith({
+          message: "MantecaSyntheticStatusUpdate",
+          level: "info",
+          contexts: { details: { ...completed, externalId: "offramp-quoted" } },
+        });
+        expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith({
+          userId: account,
+          headings,
+          contents,
+          idempotencyKey: v5(`https://exact.ly/offramp/synthetic123/COMPLETED${step}`, v5.URL),
+        });
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
       it("returns the usdc left after orders without an entity in either form", async () => {
         const { withdrawBalance } = spies({ stages: { ...stages, "4": { ...stages["2"], orderId: "order456" } } });
         vi.spyOn(manteca, "getOrder")
@@ -4204,7 +5002,7 @@ describe("manteca hook", () => {
         "100117212",
         {
           claimed: true,
-          reclaimable: false,
+          reclaimable: { ARS: "697.28" },
           settled: false,
           synthetic: newer,
         },
@@ -4215,6 +5013,67 @@ describe("manteca hook", () => {
         [{ message: "MantecaSyntheticStatusUpdate", level: "info", contexts: { details } }],
         [{ message: "MantecaOfframpRefund", level: "error", contexts: { details } }],
       ]);
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      [
+        "an internal ars refund",
+        { "4": { stageType: "REFUND", assetToRefund: "ARS", amountToRefund: "697.28", internalRefund: true } },
+        false,
+      ],
+      [
+        "the ars of an internal usdc and ars refund",
+        { "6": { stageType: "REFUND", assetToRefund: "ARS", amountToRefund: "697.28", internalRefund: true } },
+        true,
+      ],
+    ])("leaves %s pending while a newer offramp is in flight", async (_, refund, usdc) => {
+      const newer = `offramp-${randomUUID()}`;
+      onTestFinished(async () => {
+        await database.delete(transactions).where(inArray(transactions.id, ["offramp-123", newer]));
+      });
+      await database.insert(transactions).values([
+        {
+          id: "offramp-123",
+          credentialId: "manteca-test",
+          hashes: [],
+          payload: { type: "offramp", address: account, at: 1, expireAt: 1, claim: "holder" },
+        },
+        {
+          id: newer,
+          credentialId: "manteca-test",
+          hashes: [],
+          payload: { type: "offramp", address: account, at: 2, expireAt: 2, claim: "holder" },
+        },
+      ]);
+      vi.spyOn(manteca, "convertFiat").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined -- deferred
+      const { withdrawBalance } = spies({
+        stages: { ...offrampSynthetic.stages, ...refund },
+      });
+      vi.mocked(captureEvent).mockReturnValueOnce("info").mockReturnValueOnce("refund");
+
+      const response = await postSynthetic();
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+      expect(manteca.convertFiat).toHaveBeenCalledExactlyOnceWith(
+        "100117212",
+        {
+          claimed: true,
+          reclaimable: { ARS: "697.28" },
+          settled: false,
+          synthetic: newer,
+        },
+        expect.any(Function),
+      );
+      expect(withdrawBalance).toHaveBeenCalledTimes(usdc ? 1 : 0);
+      expect(vi.mocked(captureEvent).mock.calls).toStrictEqual([
+        [{ message: "MantecaSyntheticStatusUpdate", level: "info", contexts: { details } }],
+        [{ message: "MantecaOfframpRefund", level: "info", contexts: { details } }],
+      ]);
+      expect(sendPushNotificationMock.mock.calls.map(([notification]) => notification.contents)).toStrictEqual(
+        usdc ? [t("{{amount}} USDC is on its way back to your account.", { amount: f("1") })] : [],
+      );
       expect(captureException).not.toHaveBeenCalled();
     });
 
@@ -5573,16 +6432,20 @@ describe("manteca hook", () => {
       expect(captureException).not.toHaveBeenCalled();
     });
 
-    it("leaves the deposit for the cash-out in progress to convert", async () => {
+    it.each([
+      ["a deposit address", { type: "offramp", address: account, at: 1, expireAt: 1, claim: "holder" }, {}],
+      [
+        "the company balance",
+        { ...quoted, status: "ACTIVE", provider: "manteca", operation: zeroHash },
+        { quoted: true },
+      ],
+    ])("leaves the deposit for the cash-out in progress from %s to convert", async (_, stored, kind) => {
       onTestFinished(async () => {
         await database.delete(transactions).where(eq(transactions.id, "offramp-123"));
       });
-      await database.insert(transactions).values({
-        id: "offramp-123",
-        credentialId: "manteca-test",
-        hashes: [],
-        payload: { type: "offramp", address: account, at: 1, expireAt: 1, claim: "holder" },
-      });
+      await database
+        .insert(transactions)
+        .values({ id: "offramp-123", credentialId: "manteca-test", hashes: [], payload: stored });
       vi.spyOn(manteca, "cashingOut").mockResolvedValue(true);
       vi.spyOn(manteca, "convertBalanceToUsdc").mockResolvedValue();
       const payload = {
@@ -5606,6 +6469,7 @@ describe("manteca hook", () => {
       await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
       expect(manteca.cashingOut).toHaveBeenLastCalledWith({
         claimed: true,
+        ...kind,
         settled: false,
         reclaimable: false,
         synthetic: "offramp-123",
@@ -5615,6 +6479,71 @@ describe("manteca hook", () => {
       const row = await database.query.transactions.findFirst({ where: eq(transactions.id, "offramp-123") });
       expect(row?.payload).toMatchObject({ waiting: [{ id: "deposit123", amount: "1000", asset: "ARS" }] });
       expect((row?.payload as { waiting: unknown[] }).waiting).toHaveLength(1);
+    });
+
+    it("holds the deposit for the oldest cash-out in progress from the company balance", async () => {
+      onTestFinished(async () => {
+        await database
+          .delete(transactions)
+          .where(inArray(transactions.id, ["offramp-older", "offramp-newer", "offramp-claim"]));
+      });
+      await database.insert(transactions).values([
+        ...[
+          ["offramp-newer", "2026-12-22T16:40:40.537-03:00"],
+          ["offramp-older", "2026-12-22T16:30:40.537-03:00"],
+        ].map(([id, priceExpireAt]) => ({
+          id: String(id),
+          credentialId: "manteca-test",
+          hashes: [zeroHash],
+          payload: { ...quoted, priceExpireAt, status: "ACTIVE", provider: "manteca", operation: zeroHash },
+        })),
+        {
+          id: "offramp-claim",
+          credentialId: "manteca-test",
+          hashes: [],
+          payload: { type: "offramp", address: account, at: 1, expireAt: 1, claim: "holder" },
+        },
+      ]);
+      vi.spyOn(manteca, "cashingOut").mockResolvedValue(true);
+      vi.spyOn(manteca, "holdOn").mockReturnValue("offramp-newer");
+      vi.spyOn(manteca, "convertBalanceToUsdc").mockResolvedValue();
+      const payload = {
+        event: "DEPOSIT_DETECTED",
+        data: {
+          id: "deposit123",
+          asset: "ARS",
+          amount: "1000",
+          userExternalId,
+          userNumberId: "456",
+          userLegalId: "12345678",
+          network: "ARG_FIAT_TRANSFER",
+        },
+      };
+
+      const response = await appClient.index.$post({
+        header: { "md-webhook-signature": createSignature(payload) },
+        json: payload as never,
+      });
+
+      expect(response.status).toBe(200);
+      expect(manteca.cashingOut).toHaveBeenCalledExactlyOnceWith({
+        claimed: true,
+        queued: ["offramp-newer", "offramp-claim"],
+        quoted: true,
+        settled: false,
+        reclaimable: false,
+        synthetic: "offramp-older",
+      });
+      expect(manteca.convertBalanceToUsdc).not.toHaveBeenCalled();
+      await expect(
+        database.query.transactions.findMany({
+          columns: { id: true },
+          where: and(
+            inArray(transactions.id, ["offramp-older", "offramp-newer"]),
+            sql`${transactions.payload} ? 'waiting'`,
+          ),
+        }),
+      ).resolves.toStrictEqual([{ id: "offramp-newer" }]);
     });
 
     it("converts a deposit when the cash-out it read settled before it was recorded", async () => {
@@ -7958,6 +8887,47 @@ describe("manteca hook", () => {
       });
     });
 
+    it("reports a fiat refund left to reclaim that manteca refuses when the user turns active", async () => {
+      const id = `offramp-${randomUUID()}`;
+      onTestFinished(async () => {
+        await database.delete(transactions).where(eq(transactions.id, id));
+      });
+      await database.insert(transactions).values({
+        id,
+        credentialId: "manteca-test",
+        hashes: [],
+        payload: {
+          type: "offramp",
+          address: "0x0000000000000000000000000000000000000001",
+          at: 2,
+          expireAt: 2,
+          claim: "holder",
+          status: "CANCELLED",
+          reclaimable: { ARS: "100" },
+        },
+      });
+      vi.spyOn(segment, "track").mockReturnValue();
+      vi.mocked(manteca.convertFiat).mockResolvedValueOnce(false);
+
+      await expect(deliver({ event: "USER_CRIPTO_STATUS_UPDATE", data: profile() })).resolves.toStrictEqual({
+        code: "ok",
+      });
+
+      await expect(
+        database.query.transactions.findFirst({ columns: { payload: true }, where: eq(transactions.id, id) }),
+      ).resolves.toMatchObject({ payload: { reclaimable: { ARS: "100" }, reclaimed: false } });
+      expect(
+        vi.mocked(captureEvent).mock.calls.map(([event]) => [event.message, event.level, event.contexts?.reclaim]),
+      ).toStrictEqual([["MantecaOfframpReclaimRefused", "error", { offramps: [id], fiat: { ARS: "100" } }]]);
+      expect(sendPushNotificationMock).toHaveBeenLastCalledWith({
+        userId: account,
+        headings: t("Withdraw canceled"),
+        contents: t("Contact support to recover your funds."),
+        idempotencyKey: v5(`https://exact.ly/offramp/${id}/reclaim`, v5.URL),
+      });
+      expect(sendPushNotificationMock).toHaveBeenCalledTimes(2);
+    });
+
     it("reclaims an older cancelled offramp before a newer settled one", async () => {
       const base = `offramp-${randomUUID()}`;
       const ids = [`${base}-0`, `${base}-1`] as const;
@@ -8508,6 +9478,18 @@ const converting = {
   externalId: "transfer-64c3d4e5f6a7b8c9d0e1f2a3",
   status: "ACTIVE" as const,
   type: "RAMP_OPERATION",
+};
+
+const quoted = {
+  type: "offramp",
+  currency: "ARS",
+  usdc: "2",
+  to: "2850590940090418135201",
+  holder: { name: "PEREZ JUAN CARLOS", legalId: "20*******89" },
+  price: "1021.04",
+  priceCode: "3dfd130e-039a-4ce7-892e-e9a3a67bfb23",
+  priceExpireAt: "2026-12-22T16:30:40.537-03:00",
+  assets: "2000000",
 };
 
 const offrampSynthetic = {

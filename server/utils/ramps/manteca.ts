@@ -1,7 +1,8 @@
-import { captureException, getActiveSpan, logger, SPAN_STATUS_ERROR } from "@sentry/core";
+import { captureEvent, captureException, getActiveSpan, logger, SPAN_STATUS_ERROR } from "@sentry/core";
 import { rawTimeZones } from "@vvo/tzdb";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, ne, sql } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
+import { v5 } from "uuid";
 import {
   array,
   boolean,
@@ -11,7 +12,6 @@ import {
   getDotPath,
   is,
   literal,
-  looseObject,
   nullable,
   nullish,
   object,
@@ -46,6 +46,7 @@ import {
   stringToHex,
   withRetry,
   zeroHash,
+  type Hex,
   type Log,
 } from "viem";
 import { getUserOperationReceipt, UserOperationReceiptNotFoundError } from "viem/account-abstraction";
@@ -55,12 +56,14 @@ import chain, { marketAbi, marketUSDCAddress } from "@exactly/common/generated/c
 import parsePay from "@exactly/common/pay";
 import { Address, type Hash } from "@exactly/common/validation";
 
-import { transactions } from "../../database/schema";
+import { credentials, transactions } from "../../database/schema";
+import t from "../../i18n";
 import { getAllowedMantecaIds, isMissingOrNull, mantecaCountries } from "../persona";
 import publicClient from "../publicClient";
 import ServiceError from "../ServiceError";
 
 import type * as schema from "../../database/schema";
+import type createOnesignal from "../onesignal";
 import type createPersona from "../persona";
 import type { AccountOutput, IdentityDocument } from "../persona";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
@@ -81,6 +84,7 @@ export default function manteca(key: string, url: string) {
   let live: undefined | { at: number; value: string[] };
   const quotes = new Map<string, Quote>();
   let sampled = 0;
+  const holds = new WeakMap<object, string>();
   return {
     acceptTermsAndConditions,
     balances,
@@ -90,6 +94,7 @@ export default function manteca(key: string, url: string) {
     convertFiat,
     createOfframp,
     createOrder,
+    createPriceLock,
     executePayment,
     getDeposit,
     getDepositDetails,
@@ -97,7 +102,6 @@ export default function manteca(key: string, url: string) {
     getLimits,
     getMinimum,
     getOfframp,
-    getOfframps,
     getOrder,
     getOwner,
     getPayCountries,
@@ -112,6 +116,7 @@ export default function manteca(key: string, url: string) {
     getTopUp,
     getTransfer,
     getUser,
+    holdOn,
     initiateOnboarding,
     lockPayment,
     offrampState,
@@ -207,12 +212,27 @@ export default function manteca(key: string, url: string) {
       throw error;
     });
   }
+  function holdOn(last: Awaited<ReturnType<typeof lastOfframp>> & object) {
+    return holds.get(last) ?? last.synthetic;
+  }
   async function offrampState(last?: Awaited<ReturnType<typeof lastOfframp>>) {
     if (!last || last.settled) return "idle";
+    holds.delete(last);
     const synthetic = await getOfframp(last.synthetic);
     const ended = synthetic?.status === "COMPLETED" || synthetic?.status === "CANCELLED";
     if (!last.claimed) return synthetic && !ended ? "open" : "idle";
+    async function queued(row: NonNullable<typeof last>) {
+      for (const id of row.queued ?? []) {
+        const later = await getOfframp(id);
+        if (later && later.status !== "COMPLETED" && later.status !== "CANCELLED") {
+          holds.set(row, id);
+          return true;
+        }
+      }
+      return false;
+    }
     if (!synthetic) {
+      if (last.quoted) return (await queued(last)) ? "paying" : "idle";
       captureException(new Error("manteca offramp not found"), {
         level: "error",
         contexts: { offramp: { id: last.synthetic } },
@@ -224,6 +244,7 @@ export default function manteca(key: string, url: string) {
       level: "warning",
       contexts: { offramp: { id: last.synthetic, status: synthetic.status } },
     });
+    if (await queued(last)) return "paying";
     return "unsettled";
   }
   async function cashingOut(last?: Awaited<ReturnType<typeof lastOfframp>>) {
@@ -235,7 +256,9 @@ export default function manteca(key: string, url: string) {
     last?: Awaited<ReturnType<typeof lastOfframp>>,
     refused?: (asset: string, error: Error) => Promise<void>,
   ) {
-    if ((await offrampState(last)) !== "idle") return false;
+    const state = await offrampState(last);
+    if (state === "missing") return false;
+    if (state !== "idle") return;
     const { balance } = await balances(userAnyId);
     let reclaimed = !!last?.reclaimable;
     const retry = new Set<string>();
@@ -292,6 +315,9 @@ export default function manteca(key: string, url: string) {
         if (error.status < 500) {
           const refusal = safeParse(pipe(string(), parseJson(), object({ internalStatus: string() })), error.cause);
           if (refusal.success && refusal.output.internalStatus === "BLOCKED_UIF") throw new Error("blocked uif");
+          if (refusal.success && refusal.output.internalStatus === "DEBT_BLOCKED") {
+            throw new Error("offramp unfunded", { cause: error });
+          }
           if (
             ramp.recipient &&
             error.status === 403 &&
@@ -303,16 +329,29 @@ export default function manteca(key: string, url: string) {
           }
         }
         const cause = String(error.cause);
-        if (cause.includes("SYNTHETIC_EXISTS")) {
+        if (cause.includes("SYNTHETIC_EXISTS") || cause.includes("DUPLICATE_REQUEST")) {
           const synthetic = await getOfframp(ramp.externalId);
           if (synthetic) return { ...synthetic, existing: true as const };
         }
         if (cause.includes("MIN_SIZE")) throw new Error("invalid order size");
+        if (cause.includes("EXPIRED_LOCK") || cause.includes("PRICE_LOCK_NF")) {
+          throw new Error("expired lock", { cause: error });
+        }
         if (cause.includes("WITHDRAW_DESTINATION") || cause.includes("ADDRESS_LOOP")) {
           throw new Error("invalid destination");
         }
         return shapeless(error);
       },
+    );
+  }
+  async function createPriceLock(userAnyId: string, against: string) {
+    return await request(
+      PriceLockResponse,
+      "/crypto/v2/price-locks",
+      {},
+      { userAnyId, side: "SELL", asset: "USDC", against },
+      "POST",
+      10_000,
     );
   }
   async function createOrder(order: InferInput<typeof Order>) {
@@ -617,29 +656,6 @@ export default function manteca(key: string, url: string) {
       },
     );
   }
-  async function getOfframps(userAnyId: string) {
-    const { data } = await request(
-      object({ data: array(unknown()) }),
-      `/crypto/v2/synthetics?${String(new URLSearchParams([["userAnyId", userAnyId], ...["STARTING", "ACTIVE", "WAITING", "PAUSED"].map((status) => ["status", status]), ["type", "RAMP_OPERATION"], ["limit", "50"]]))}`,
-      {},
-      undefined,
-      "GET",
-      10_000,
-    ).catch(shapeless);
-    try {
-      return parse(
-        array(object({ ...OfframpSynthetic.entries, externalId: string() })),
-        data.filter(
-          (item) =>
-            is(looseObject({ externalId: string(), userExternalId: string() }), item) &&
-            item.externalId.startsWith(offramp) &&
-            item.userExternalId.toLowerCase() === userAnyId.toLowerCase(),
-        ),
-      ).filter((synthetic) => synthetic.stages["2"]?.side === "SELL");
-    } catch (error: unknown) {
-      return shapeless(error);
-    }
-  }
   async function getOrder(orderAnyId: string) {
     return await request(PublicOrder, `/crypto/v2/orders/${orderAnyId}`, {}, undefined, "GET", 10_000);
   }
@@ -706,8 +722,8 @@ export default function manteca(key: string, url: string) {
     quotes.set(coinPair, entry);
     return await entry.response;
   }
-  async function getSettlement(currency: string) {
-    const { [entityOf(currency)]: settlements } = await getSettlements();
+  async function getSettlement(currency: string, entity = entityOf(currency)) {
+    const { [entity]: settlements } = await getSettlements();
     if (!settlements) throw new Error("missing settlement");
     return settlements[0];
   }
@@ -1333,6 +1349,8 @@ export async function lastOfframp(
   credentialId: string,
 ): Promise<null | {
   claimed: boolean;
+  queued?: string[];
+  quoted?: true;
   reclaimable: false | Record<string, string>;
   settled: boolean;
   synthetic: string;
@@ -1341,16 +1359,34 @@ export async function lastOfframp(
     where: and(
       eq(transactions.credentialId, credentialId),
       sql`${transactions.payload}->>'type' = 'offramp'`,
-      sql`${transactions.payload} ? 'expireAt'`,
+      sql`(${transactions.payload} ? 'expireAt' OR ${transactions.payload} ? 'operation')`,
     ),
-    orderBy: sql`(${transactions.payload} ? 'claim' AND coalesce(${transactions.payload}->>'status', '') NOT IN ('COMPLETED', 'CANCELLED')) DESC, (${transactions.payload} ? 'reclaimable' AND NOT ${transactions.payload} ? 'reclaimed') DESC, (${transactions.payload}->>'expireAt')::bigint DESC, ${transactions.id} COLLATE "C" DESC`,
+    orderBy: sql`((${transactions.payload} ? 'claim' OR ${transactions.payload} ? 'operation') AND coalesce(${transactions.payload}->>'status', '') NOT IN ('COMPLETED', 'CANCELLED')) DESC, CASE WHEN ${transactions.payload} ? 'operation' AND coalesce(${transactions.payload}->>'status', '') NOT IN ('COMPLETED', 'CANCELLED') THEN (${transactions.payload}->>'priceExpireAt')::timestamptz END ASC NULLS LAST, (${transactions.payload} ? 'reclaimable' AND NOT ${transactions.payload} ? 'reclaimed') DESC, coalesce((${transactions.payload}->>'expireAt')::bigint, (extract(epoch from (${transactions.payload}->>'priceExpireAt')::timestamptz) * 1000)::bigint) DESC, ${transactions.id} COLLATE "C" DESC`, // cspell:ignore timestamptz
     columns: { id: true, payload: true },
   });
   if (!row) return null;
   const reclaimable = safeParse(Reclaimable, row.payload);
+  const settled = is(object({ status: picklist(["COMPLETED", "CANCELLED"]) }), row.payload);
+  const quoted = is(object({ operation: string(), priceCode: string() }), row.payload);
+  const queued =
+    quoted && !settled
+      ? await database.query.transactions.findMany({
+          where: and(
+            eq(transactions.credentialId, credentialId),
+            ne(transactions.id, row.id),
+            sql`${transactions.payload}->>'type' = 'offramp'`,
+            sql`(${transactions.payload} ? 'claim' OR ${transactions.payload} ? 'operation')`,
+            sql`coalesce(${transactions.payload}->>'status', '') NOT IN ('COMPLETED', 'CANCELLED')`,
+          ),
+          orderBy: sql`(${transactions.payload}->>'priceExpireAt')::timestamptz ASC NULLS LAST, ${transactions.id} COLLATE "C"`,
+          columns: { id: true },
+        })
+      : [];
   return {
-    claimed: is(object({ claim: string() }), row.payload),
-    settled: is(object({ status: picklist(["COMPLETED", "CANCELLED"]) }), row.payload),
+    claimed: is(object({ claim: string() }), row.payload) || is(object({ operation: string() }), row.payload),
+    ...(is(object({ priceCode: string() }), row.payload) && { quoted: true as const }),
+    ...(queued.length > 0 && { queued: queued.map(({ id }) => id) }),
+    settled,
     reclaimable:
       reclaimable.success && !is(object({ reclaimed: boolean() }), row.payload)
         ? reclaimable.output.reclaimable
@@ -1368,19 +1404,19 @@ export async function recoverFiat(
   userAnyId: string,
   refused?: (asset: string, error: Error) => Promise<void>,
   known?: Awaited<ReturnType<typeof lastOfframp>>,
+  onesignal?: Pick<ReturnType<typeof createOnesignal>, "sendPushNotification">,
+  own?: string,
 ) {
   const last = known === undefined ? await lastOfframp(database, credentialId) : known;
-  const pending = last?.reclaimable
-    ? await database.query.transactions.findMany({
-        where: and(
-          eq(transactions.credentialId, credentialId),
-          sql`${transactions.payload}->>'type' = 'offramp'`,
-          sql`${transactions.payload} ? 'reclaimable'`,
-          sql`NOT ${transactions.payload} ? 'reclaimed'`,
-        ),
-        columns: { id: true, payload: true },
-      })
-    : [];
+  const pending = await database.query.transactions.findMany({
+    where: and(
+      eq(transactions.credentialId, credentialId),
+      sql`${transactions.payload}->>'type' = 'offramp'`,
+      sql`${transactions.payload} ? 'reclaimable'`,
+      sql`NOT ${transactions.payload} ? 'reclaimed'`,
+    ),
+    columns: { id: true, payload: true },
+  });
   const owed = new Map<string, bigint>();
   for (const { payload } of pending) {
     if (!is(Reclaimable, payload)) continue;
@@ -1388,20 +1424,60 @@ export async function recoverFiat(
       owed.set(asset, (owed.get(asset) ?? 0n) + parseUnits(amount, 18));
     }
   }
-  const state = last?.reclaimable
-    ? {
-        ...last,
-        reclaimable: Object.fromEntries([...owed].map(([asset, amount]) => [asset, formatUnits(amount, 18)])),
-      }
-    : last;
+  const state =
+    last && owed.size > 0
+      ? {
+          ...last,
+          reclaimable: Object.fromEntries([...owed].map(([asset, amount]) => [asset, formatUnits(amount, 18)])),
+        }
+      : last;
   const reclaimed = await (refused
     ? provider.convertFiat(userAnyId, state, refused)
     : provider.convertFiat(userAnyId, state));
-  if (last?.reclaimable) {
+  if (reclaimed !== undefined && pending.length > 0) {
     await database
       .update(transactions)
       .set({ payload: sql`${transactions.payload} || ${JSON.stringify({ reclaimed })}::jsonb` })
-      .where(inArray(transactions.id, [last.synthetic, ...pending.map(({ id }) => id)]));
+      .where(
+        inArray(
+          transactions.id,
+          pending.map(({ id }) => id),
+        ),
+      );
+    const told = pending.filter(({ id }) => id !== own);
+    if (!reclaimed && onesignal && told.length > 0) {
+      const fiat = new Map<string, bigint>();
+      for (const { payload } of told) {
+        if (!is(Reclaimable, payload)) continue;
+        for (const [asset, amount] of Object.entries(payload.reclaimable)) {
+          fiat.set(asset, (fiat.get(asset) ?? 0n) + parseUnits(amount, 18));
+        }
+      }
+      captureEvent({
+        message: "MantecaOfframpReclaimRefused",
+        level: "error",
+        contexts: {
+          reclaim: {
+            offramps: told.map(({ id }) => id),
+            fiat: Object.fromEntries([...fiat].map(([asset, amount]) => [asset, formatUnits(amount, 18)])),
+          },
+        },
+      });
+      const account = await database.query.credentials
+        .findFirst({ columns: { account: true }, where: eq(credentials.id, credentialId) })
+        .then((credential) => credential?.account);
+      for (const { id } of told) {
+        if (!account) break;
+        await onesignal
+          .sendPushNotification({
+            userId: account,
+            headings: t("Withdraw canceled"),
+            contents: t("Contact support to recover your funds."),
+            idempotencyKey: v5(`https://exact.ly/offramp/${id}/reclaim`, v5.URL),
+          })
+          .catch((error: unknown) => captureException(error, { level: "error" }));
+      }
+    }
   }
   return reclaimed;
 }
@@ -1419,7 +1495,7 @@ export const currencies = ["ARS", "BRL", "USD"] as const;
 const developmentChainIds = [baseSepolia.id, optimismSepolia.id] as const;
 export const networks = ["BASE", "OPTIMISM"] as const;
 
-const supportedChains: Record<number, (typeof networks)[number] | undefined> = {
+export const supportedChains: Record<number, (typeof networks)[number] | undefined> = {
   [base.id]: "BASE",
   [baseSepolia.id]: "BASE",
   [optimism.id]: "OPTIMISM",
@@ -1573,8 +1649,9 @@ export const Offramp = object({
   asset: literal("USDC"),
   against: picklist(["ARS", "BRL", "COP"]),
   assetAmount: string(),
-  disallowDebt: literal(true),
-  useOverflow: literal(false),
+  priceCode: optional(string()),
+  skipDeposit: literal(true),
+  disallowBalance: literal(true),
   originDeclaration: optional(
     object({
       ownerCategory: literal("NON_VASP"), // cspell:ignore VASP
@@ -1613,6 +1690,21 @@ function shapeless(error: unknown): never {
     throw Object.assign(new ServiceError(error.service, error.status), { name: error.name });
   throw error;
 }
+
+export const PriceLockResponse = object({ code: string(), price: Amount, expireAt: string() });
+
+export const OfframpQuote = object({
+  type: literal("offramp"),
+  currency: picklist(["ARS", "BRL", "COP"]),
+  usdc: string(),
+  to: string(),
+  holder: object({ name: optional(string()), legalId: optional(string()) }),
+  price: string(),
+  priceCode: string(),
+  priceExpireAt: string(),
+  tin: optional(string()),
+  sender: optional(object({ legalId: string(), name: string(), surname: string() })),
+});
 
 export const OfframpSynthetic = object({
   externalId: optional(string()),
@@ -1890,7 +1982,7 @@ export function payCountry(currency: string) {
 export function currenciesOf(countries: readonly string[]) {
   return Intl.supportedValuesOf("currency").filter((currency) => countries.includes(payCountry(currency)));
 }
-const entities = ["WALLET_ARG", "CRYPTO_GLOBAL"] as const;
+const entities = ["WALLET_ARG", "CRYPTO_GLOBAL", "CRYPTO_ARG"] as const;
 export function entityOf(currency: string) {
   return currency === "ARS" ? "WALLET_ARG" : "CRYPTO_GLOBAL";
 }
@@ -2351,11 +2443,23 @@ export function encodeNonceKey(code: string) {
   return concat([nonceKeyPrefix, `0x${parse(pipe(string(), uuid()), code).split("-").join("")}`]);
 }
 
-export function decodeNonceKey(nonce: bigint) {
+export function decodeNonceKey(nonce: bigint, prefix: Hex = nonceKeyPrefix) {
   const key = numberToHex(nonce >> 64n, { size: 24 });
-  if (!key.startsWith(nonceKeyPrefix)) return;
-  const id = key.slice(nonceKeyPrefix.length);
+  if (!key.startsWith(prefix)) return;
+  const id = key.slice(prefix.length);
   return `${id.slice(0, 8)}-${id.slice(8, 12)}-${id.slice(12, 16)}-${id.slice(16, 20)}-${id.slice(20)}`;
+}
+
+export function encodeOfframpNonceKey(externalId: string) {
+  return concat([
+    offrampNonceKeyPrefix,
+    `0x${parse(pipe(string(), uuid()), externalId.slice(offramp.length)).split("-").join("")}`,
+  ]);
+}
+
+export function decodeOfframpNonceKey(nonce: bigint) {
+  const id = decodeNonceKey(nonce, offrampNonceKeyPrefix);
+  return id && `${offramp}${id}`;
 }
 
 export const offrampFiats = Object.keys(offramps) as [keyof typeof offramps, ...(keyof typeof offramps)[]];
@@ -2399,9 +2503,19 @@ function legalId(value: string) {
 }
 
 const nonceKeyPrefix = stringToHex("exa", { size: 8 });
+const offrampNonceKeyPrefix = stringToHex("exa-off", { size: 8 });
 
 type Quote = { expiry: number; response: Promise<undefined | { buy: string; sell: string }> };
 const expiries = new WeakMap<object, number>();
 export function quoteExpiry(quote: object) {
   return expiries.get(quote) ?? Date.now() + 60_000;
+}
+
+export function words(text: string) {
+  return text
+    .normalize("NFD")
+    .replaceAll(/\p{M}/gu, "")
+    .toUpperCase()
+    .split(/[^A-Z]+/)
+    .filter(Boolean);
 }
