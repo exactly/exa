@@ -42,6 +42,10 @@ export default defineConfig([
       "@typescript-eslint/no-confusing-void-expression": "off",
       "@typescript-eslint/no-import-type-side-effects": "error",
       "@typescript-eslint/no-redeclare": "off", // checked by typescript
+      "@typescript-eslint/no-deprecated": [
+        "error",
+        { allow: [{ from: "file", name: ["chain", "default", "exaChain"], path: "common/generated/chain.ts" }] },
+      ], // TODO remove with last chain use
       "@typescript-eslint/no-shadow": "error",
       "@typescript-eslint/restrict-template-expressions": ["error", { allowNumber: true }],
       "exa/prefer-string": "error",
