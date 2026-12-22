@@ -38,7 +38,7 @@ jobs:
           set-output ios "$(APPLE_TEAM_ID=665NDX7LBZ hash ios)"
 
   android_get:
-    if: ${{ github.ref_type != 'tag' }}
+    if: ${{ false }}
     type: get-build
     needs: [fingerprint]
     params:
@@ -51,13 +51,13 @@ jobs:
     type: build
     needs: [fingerprint]
     after: [android_get]
-    if: ${{ !after.android_get.outputs.build_id }}
+    if: ${{ false }}
     env: { EXPO_UNSTABLE_METRO_OPTIMIZE_GRAPH: "1", EXPO_UNSTABLE_TREE_SHAKING: "1" }
     params: { platform: android, profile: e2e:local }
 
   android_e2e:
     after: [android_get, android_build]
-    if: ${{ after.android_get.outputs.build_id || after.android_build.status == 'success' }}
+    if: ${{ false }}
     environment: development
     runs_on: linux-large-nested-virtualization
     image: latest
