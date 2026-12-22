@@ -728,10 +728,7 @@ const selected = await automation.LocalWorkspace.selectStack(
               { network, reservedPeeringRanges: [range.name], service: "servicenetworking.googleapis.com" },
               { dependsOn: databaseServices, provider },
             );
-            for (const [kind, database] of [
-              ["database", "exa"],
-              ["indexer", "indexer"],
-            ] as const) {
+            for (const kind of ["database", "indexer"] as const) {
               const instance = new sql.DatabaseInstance(
                 `${stack.name}-${kind}`,
                 {
@@ -764,11 +761,9 @@ const selected = await automation.LocalWorkspace.selectStack(
                 },
                 { dependsOn: [...databaseServices, peering], provider },
               );
-              new sql.Database(
-                `${stack.name}-${kind}-${database}`,
-                { instance: instance.name, name: database },
-                { provider },
-              );
+              if (kind === "database") {
+                new sql.Database(`${stack.name}-database-exa`, { instance: instance.name, name: "exa" }, { provider });
+              }
               if (kind === "indexer" && stack.indexer) {
                 new sql.Database(
                   `${stack.name}-indexer-${stack.name}`,
