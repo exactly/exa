@@ -1,5 +1,17 @@
 # @exactly/server
 
+## 0.29.1
+
+### Patch Changes
+
+- [#2786](https://github.com/exactly/exa/pull/2786) [`8900352`](https://github.com/exactly/exa/commit/89003524be310a926244dbcaa5162c4516a883a8) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ♻️ answer authorization declines in place
+
+- [#2610](https://github.com/exactly/exa/pull/2610) [`ef75ffd`](https://github.com/exactly/exa/commit/ef75ffdabe3f59aa608326e05108f4284ec64e78) Thanks [@pikonha](https://github.com/pikonha)! - 🥅 check qr currency before pay lock
+
+- [#2610](https://github.com/exactly/exa/pull/2610) [`ea7972e`](https://github.com/exactly/exa/commit/ea7972edc7192a7f8c08244bb2a48a3ea1d06b16) Thanks [@pikonha](https://github.com/pikonha)! - 🚸 send currency when pay isn't live in its country
+
+- [`d8b35af`](https://github.com/exactly/exa/commit/d8b35af7f944ee5eae99622cb794febfadbb14b8) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🛂 trim organization invitation roles
+
 ## 0.29.0
 
 ### Minor Changes

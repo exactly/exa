@@ -1,5 +1,17 @@
 # @exactly/mobile
 
+## 1.2.96
+
+### Patch Changes
+
+- [#2610](https://github.com/exactly/exa/pull/2610) [`6f7af6c`](https://github.com/exactly/exa/commit/6f7af6c5d455bdf8530509edef9e79726255eda6) Thanks [@pikonha](https://github.com/pikonha)! - 🚸 name the qr country pay doesn't take yet
+
+- [#2610](https://github.com/exactly/exa/pull/2610) [`860e1a0`](https://github.com/exactly/exa/commit/860e1a0ab0170fb38837fa578782eb7129d37e0b) Thanks [@pikonha](https://github.com/pikonha)! - 🚸 explain pix limit for brazilian documents
+
+- Updated dependencies [[`8900352`](https://github.com/exactly/exa/commit/89003524be310a926244dbcaa5162c4516a883a8), [`ef75ffd`](https://github.com/exactly/exa/commit/ef75ffdabe3f59aa608326e05108f4284ec64e78), [`ea7972e`](https://github.com/exactly/exa/commit/ea7972edc7192a7f8c08244bb2a48a3ea1d06b16), [`34c403c`](https://github.com/exactly/exa/commit/34c403c453ea727c7b44e6523f135ea3b17725fc), [`d8b35af`](https://github.com/exactly/exa/commit/d8b35af7f944ee5eae99622cb794febfadbb14b8)]:
+  - @exactly/server@0.29.1
+  - @exactly/common@0.1.3
+
 ## 1.2.95
 
 ### Patch Changes

@@ -1,5 +1,11 @@
 # @exactly/common
 
+## 0.1.3
+
+### Patch Changes
+
+- [#2610](https://github.com/exactly/exa/pull/2610) [`34c403c`](https://github.com/exactly/exa/commit/34c403c453ea727c7b44e6523f135ea3b17725fc) Thanks [@pikonha](https://github.com/pikonha)! - ✨ read merchant country of pay codes
+
 ## 0.1.2
 
 ### Patch Changes
