@@ -210,7 +210,7 @@ describe("e2e", () => {
             },
           },
         });
-        const response = await app.request("/hooks/block", {
+        const response = await app.request(`/hooks/block?chain=${chain.id}`, {
           method: "POST",
           headers: {
             "content-type": "application/json",

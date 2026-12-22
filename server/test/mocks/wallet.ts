@@ -44,7 +44,9 @@ vi.mock("../../utils/wallet", async (importOriginal) => {
   const keeper = create();
   return {
     ...original,
-    default: vi.fn((_account: LocalAccount, network?: Chain) => (network ? create(network) : keeper)),
+    default: vi.fn((_account: LocalAccount, network?: Chain) =>
+      network && network.id !== chain.id ? create(network) : keeper,
+    ),
     signer: vi.fn(() => Promise.resolve(account)),
   };
 });

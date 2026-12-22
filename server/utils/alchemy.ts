@@ -8,6 +8,8 @@ import { Address } from "@exactly/common/validation";
 import ServiceError from "./ServiceError";
 import verifySignature from "./verifySignature";
 
+import type { Context } from "hono";
+
 export default function alchemy(key: string) {
   const headers = { "Content-Type": "application/json", "X-Alchemy-Token": parse(pipe(string(), nonEmpty()), key) };
 
@@ -94,9 +96,9 @@ export default function alchemy(key: string) {
   }
 }
 
-export function headerValidator(signingKeys: (() => Set<string>) | Set<string>) {
+export function headerValidator(signingKeys: ((c: Context) => Set<string>) | Set<string>) {
   return validator("header", async ({ "x-alchemy-signature": signature }, c) => {
-    for (const signingKey of typeof signingKeys === "function" ? signingKeys() : signingKeys) {
+    for (const signingKey of typeof signingKeys === "function" ? signingKeys(c) : signingKeys) {
       const payload = await c.req.arrayBuffer();
       if (verifySignature({ signature, signingKey, payload })) return;
     }

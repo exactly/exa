@@ -278,6 +278,19 @@ async function start(dump = false) {
           });
         }
       }
+      await client.waitForTransactionReceipt({
+        hash: await client.writeContract({
+          address: await client.readContract({
+            address: exaPlugin,
+            functionName: "proposalManager",
+            abi: parseAbi(["function proposalManager() view returns (address)"]),
+          }),
+          functionName: "grantRole",
+          args: [keccak256(toHex("COLLECTOR_ROLE")), padHex("0x5e7", { size: 20 })],
+          abi: parseAbi(["function grantRole(bytes32 role, address account)"]),
+          account: null,
+        }),
+      });
       if (
         !(await client.readContract({
           address: parse(
