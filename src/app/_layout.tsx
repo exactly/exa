@@ -49,7 +49,7 @@ import SplineSansRegular from "../assets/fonts/SplineSans-Regular.otf";
 import SplineSansSemiBold from "../assets/fonts/SplineSans-SemiBold.otf";
 import SplineSansMonoMedium from "../assets/fonts/SplineSansMono-Medium.otf";
 import AppIcon from "../assets/icon.png";
-import ThemeProvider, { isBaseTheme } from "../components/context/ThemeProvider";
+import ThemeProvider, { isBaseTheme, isGgmTheme } from "../components/context/ThemeProvider";
 import Error from "../components/shared/Error";
 import { handlesBack } from "../components/shared/IconButton";
 import OfflineBanner from "../components/shared/OfflineBanner";
@@ -125,7 +125,7 @@ const userFeedback = feedbackIntegration({
       width: "100%",
       alignItems: "center",
       justifyContent: "center",
-      backgroundColor: isBaseTheme ? "#0000FF" : "#12A594",
+      backgroundColor: isGgmTheme ? "#6149DA" : isBaseTheme ? "#0000FF" : "#12A594",
     },
     cancelButton: {
       height: 50,
