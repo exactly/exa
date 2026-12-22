@@ -121,6 +121,7 @@ jobs:
             set -e
             adb wait-for-device shell 'while [[ -z $(getprop sys.boot_completed) ]]; do sleep 1; done'
             pnpm e2e:android:passkeys
+            pnpm e2e:android:wallet
           } > passkeys.log 2>&1 &
       - uses: eas/save_cache
         if: ${{ steps.maestro.outputs.cache_hit != 'true' }}
