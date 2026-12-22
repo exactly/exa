@@ -13,6 +13,7 @@ import { DelayedError, UnrecoverableError } from "bullmq";
 import * as v from "valibot";
 import { formatUnits, isAddressEqual, parseUnits } from "viem";
 
+import { chains } from "@exactly/common/generated/chain";
 import { Address, Hash } from "@exactly/common/validation";
 
 import { attempts, getPayment, inWindow, name, summarize, type Job } from "./job";
@@ -180,10 +181,21 @@ export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: Re
         const sent = job.data.amount === undefined ? job.data.withdraws : undefined;
         const listed =
           sent &&
-          (await manteca.getSettlements().catch(async (error: unknown) => {
-            if (lock && payment) await job.updateData({ ...job.data, payment });
-            throw error;
-          }));
+          (await Promise.all([...chains.keys()].map((network) => manteca.getSettlements(network))).then(
+            (lists) =>
+              Object.fromEntries(
+                Map.groupBy(
+                  lists.flatMap((list) => Object.entries(list)),
+                  ([entity]) => entity,
+                )
+                  .entries()
+                  .map(([entity, group]) => [entity, group.flatMap(([, addresses]) => addresses)]),
+              ),
+            async (error: unknown) => {
+              if (lock && payment) await job.updateData({ ...job.data, payment });
+              throw error;
+            },
+          ));
         const owed = listed && refundCurrency(sent, listed, payment?.currency);
         const owner = owed ? listed[entityOf(owed)] : undefined;
         const amount =
@@ -235,10 +247,11 @@ export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: Re
         });
         return "mismatch";
       }
-      const withdraws = outflows(operation.logs)
+      const market = v.parse(Address, chains.get(operation.chainId)?.marketUSDC);
+      const withdraws = outflows(operation.logs, market)
         .filter(({ args: { owner } }) => isAddressEqual(owner, account))
         .map(({ args: { receiver, assets } }) => ({ receiver: v.parse(Address, receiver), assets }));
-      const settlements = await manteca.getSettlements();
+      const settlements = await manteca.getSettlements(operation.chainId);
       const currency = refundCurrency(withdraws, settlements, job.data.payment?.currency);
       const refundable = currency ? settlements[entityOf(currency)] : undefined;
       const foreign = new Set(Object.values(settlements).flatMap((listed) => (listed === refundable ? [] : listed)));
@@ -280,7 +293,7 @@ export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: Re
             });
           });
           const withdraw = await manteca
-            .refundPayment(userOpHash, account, amount, currency)
+            .refundPayment(userOpHash, account, amount, currency, operation.chainId)
             .catch(async (error: unknown) => {
               if (error instanceof Error && error.message === "no funds") {
                 if (job.data.toppedUp && !job.data.reported?.includes("pay top up cancelled")) {

@@ -23,7 +23,6 @@ export default defineConfig({
     testTimeout: 36_666,
     hookTimeout: 36_666,
     env: {
-      ALCHEMY_BLOCK_KEY: "block",
       ALCHEMY_WEBHOOKS_KEY: "webhooks",
       APP_ORIGINS:
         "http://localhost:8081,https://business.localhost,https://secondary.example,https://secondary.example:8443",
