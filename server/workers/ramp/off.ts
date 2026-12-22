@@ -65,7 +65,7 @@ export default async function off(
   const deployment = chains.get(chainId);
   const client = clients.get(chainId);
   if (!deployment || !client) throw new UnrecoverableError("unsupported offramp network");
-  const operation = await findOperation(userOpHash, client);
+  const operation = await findOperation(userOpHash, [[chainId, client]]);
   if (!operation) throw new Error(missingOperation);
   if (
     !operation.success ||
