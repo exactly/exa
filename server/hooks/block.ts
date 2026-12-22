@@ -41,21 +41,18 @@ import {
   TransactionReceiptNotFoundError,
   withRetry,
   type LocalAccount,
+  type PublicClient,
 } from "viem";
 import { entryPoint06Abi, entryPoint06Address } from "viem/account-abstraction";
 import { optimism, optimismSepolia } from "viem/chains";
 
 import chain, {
   auditorAbi,
+  chains,
   exaAccountFactoryAbi,
   exaPluginAbi,
-  exaPluginAddress,
   exaPreviewerAbi,
-  exaPreviewerAddress,
-  factories,
   marketAbi,
-  marketUSDCAddress,
-  marketWETHAddress,
   proposalManagerAbi,
   proposalManagerAddress,
   upgradeableModularAccountAbi,
@@ -71,7 +68,7 @@ import { blockName, headerValidator } from "../utils/alchemy";
 import ensClient from "../utils/ensClient";
 import { emit } from "../utils/events";
 import { inPayTrace, linked } from "../utils/payTrace";
-import publicClient from "../utils/publicClient";
+import { clients } from "../utils/publicClient";
 import {
   decodeNonceKey,
   entityOf,
@@ -105,10 +102,9 @@ Object.assign(debug, { inspectOpts: { depth: undefined } });
 
 export default function hook({
   alchemy,
-  blockKey,
-  chainId = chain.id,
   database,
   executor,
+  legacy = legacyEmitters,
   manteca,
   onesignal,
   persona,
@@ -117,56 +113,84 @@ export default function hook({
   segment,
 }: {
   alchemy: ReturnType<typeof createAlchemy>;
-  blockKey?: string;
-  chainId?: number;
   checks: ReturnType<typeof createPay>;
   database: NodePgDatabase<typeof schema>;
   executor: LocalAccount;
+  legacy?: typeof legacyEmitters;
   manteca: ReturnType<typeof createManteca>;
   onesignal: ReturnType<typeof createOnesignal>;
   persona: ReturnType<typeof createPersona>;
   redis: Redis;
   segment: ReturnType<typeof createSegment>;
 }) {
-  const wallet = createWallet(executor);
-  const mutexes = new Map<Address, Mutex>();
-  function createMutex(address: Address) {
+  const networks = new Map(
+    [...chains.values()].map(
+      (network) =>
+        [
+          network.id,
+          {
+            ...network,
+            client: clients.get(network.id)!, // eslint-disable-line @typescript-eslint/no-non-null-assertion
+            keys: new Set<string>(),
+            wallet: createWallet(executor, network),
+          },
+        ] as const,
+    ),
+  );
+  function networkOf(chainId: number) {
+    const network = networks.get(chainId);
+    if (!network) throw new Error(`unknown network ${chainId}`);
+    return network;
+  }
+  function refresh(account: Address, chainId: number, block?: bigint | number) {
+    emit(redis, account, "proposal", { block, chainId });
+  }
+  const mutexes = new Map<string, Mutex>();
+  function createMutex(key: string) {
     const mutex = new Mutex();
-    mutexes.set(address, mutex);
+    mutexes.set(key, mutex);
     return mutex;
   }
 
   const initialized = new Set<string>();
   const foreign = new Map<string, number>();
-  let emitters: Promise<Set<Address>> | undefined;
-  function proposalEmitters() {
-    emitters ??= discoverEmitters(chainId).catch((error: unknown) => {
-      emitters = undefined;
+  const emitters = new Map<number, Promise<Set<Address>>>();
+  function proposalEmitters(chainId: number) {
+    const cached = emitters.get(chainId);
+    if (cached) return cached;
+    const discovered = discoverEmitters(networkOf(chainId), legacy[chainId]).catch((error: unknown) => {
+      emitters.delete(chainId);
       throw error;
     });
-    return emitters;
+    emitters.set(chainId, discovered);
+    return discovered;
   }
 
-  if (!blockKey) debug("missing alchemy block key");
-  const signingKeys = new Set(blockKey && [blockKey]);
   const ready = Promise.all([
-    redis
-      .zrange("withdraw", 0, Infinity, "BYSCORE")
-      .then((messages) => {
-        for (const message of messages) scheduleWithdraw(message);
-      })
-      .catch((error: unknown) => captureException(error)),
-    redis
-      .zrange("proposals", 0, Infinity, "BYSCORE")
-      .then((messages) => {
-        for (const message of messages) scheduleMessage(message);
-      })
-      .catch((error: unknown) => captureException(error)),
-    initializeAlchemy(alchemy, signingKeys),
+    ...Object.entries({ withdraw: scheduleWithdraw, proposals: scheduleMessage }).map(([queue, schedule]) =>
+      redis
+        .zrange(queue, 0, Infinity, "BYSCORE")
+        .then((messages) => {
+          for (const message of messages) {
+            try {
+              schedule(message);
+            } catch (error) {
+              captureException(error);
+            }
+          }
+        })
+        .catch((error: unknown) => captureException(error)),
+    ),
+    initializeAlchemy(alchemy, networks.values()),
   ]);
   const app = new Hono().post(
     "/",
-    headerValidator(signingKeys),
+    vValidator(
+      "query",
+      v.object({ chain: v.picklist([...networks.keys()].map(String)) }),
+      validatorHook({ code: "unknown network", status: 404, debug }),
+    ),
+    headerValidator((c) => networkOf(Number(c.req.query("chain"))).keys),
     vValidator(
       "json",
       v.object({
@@ -197,6 +221,7 @@ export default function hook({
     ),
     async (c) => {
       getActiveSpan()?.setAttribute(SEMANTIC_ATTRIBUTE_SENTRY_OP, "alchemy.block");
+      const { id: chainId, client, marketUSDC } = networkOf(Number(c.req.valid("query").chain));
       const { number, timestamp, logs } = c.req.valid("json").event.data.block;
 
       if (logs.length === 0) {
@@ -207,8 +232,7 @@ export default function hook({
       const transfers = logs
         .filter(
           ({ topics, account }) =>
-            (topics[0] === withdrawTopic || topics[0] === borrowTopic) &&
-            isAddressEqual(account.address, marketUSDCAddress),
+            (topics[0] === withdrawTopic || topics[0] === borrowTopic) && isAddressEqual(account.address, marketUSDC),
         )
         .map(({ topics, data, transaction }) => {
           const event = decodeEventLog({
@@ -227,7 +251,7 @@ export default function hook({
           };
         });
       function settle() {
-        return (transfers.length > 0 ? manteca.getSettlements() : Promise.resolve({})).then(
+        return (transfers.length > 0 ? manteca.getSettlements(chainId) : Promise.resolve({})).then(
           (settlements: Record<string, [Address, ...Address[]]>) => ({
             failure: undefined,
             settlements,
@@ -249,7 +273,7 @@ export default function hook({
       }
       setContext("alchemy", await c.req.json());
 
-      const trusted = payments ? new Set<Address>() : await proposalEmitters();
+      const trusted = payments ? new Set<Address>() : await proposalEmitters(chainId);
       const proposalsBySignature = logs.reduce((accumulator, event) => {
         if (!trusted.has(event.account.address)) {
           debug("ignored log from %s", event.account.address);
@@ -266,7 +290,7 @@ export default function hook({
         for (const { args } of decoded(() =>
           decodeEventLog({ abi: proposalManagerAbi, eventName: "ProposalNonceSet", topics, data }),
         )) {
-          emit(redis, v.parse(Address, args.account), "proposal", { block: number });
+          refresh(v.parse(Address, args.account), chainId, number);
         }
       }
       if (proposalsBySignature.size === 0 && transfers.length === 0) {
@@ -285,7 +309,7 @@ export default function hook({
             })),
           )
           .map((event) => {
-            const p = v.safeParse(Proposal, { ...event.args, timestamp, manager: event.address });
+            const p = v.safeParse(Proposal, { ...event.args, chainId, timestamp, manager: event.address });
             if (p.success) return p.output;
             captureException(new v.ValiError(p.issues), { level: "error" });
             return null;
@@ -315,21 +339,26 @@ export default function hook({
               .then((rows) => new Set(rows.map(({ account }) => account)))
           : new Set<string>();
       const now = Date.now();
-      for (const [account, expiry] of foreign) if (expiry <= now) foreign.delete(account);
+      for (const [key, expiry] of foreign) if (expiry <= now) foreign.delete(key);
       const uncached = accounts.filter(
-        (account) => !credentialed.has(account) && !initialized.has(account) && !foreign.has(account),
+        (account) =>
+          !credentialed.has(account) &&
+          !initialized.has(`${chainId}:${account}`) &&
+          !foreign.has(`${chainId}:${account}`),
       );
-      const lookups = await initializedAccounts(uncached, number);
+      const lookups = await initializedAccounts(networkOf(chainId), uncached, number);
       for (const lookup of lookups) {
         if (lookup.status === "rejected") continue;
         for (const account of lookup.value.batch) {
-          if (lookup.value.found.has(account)) initialized.add(account);
-          else foreign.set(account, now + FOREIGN_TTL);
+          if (lookup.value.found.has(account)) initialized.add(`${chainId}:${account}`);
+          else foreign.set(`${chainId}:${account}`, now + FOREIGN_TTL);
         }
       }
       const failed = lookups.find((lookup) => lookup.status === "rejected");
       if (failed) throw failed.reason;
-      const known = new Set(accounts.filter((account) => credentialed.has(account) || initialized.has(account)));
+      const known = new Set(
+        accounts.filter((account) => credentialed.has(account) || initialized.has(`${chainId}:${account}`)),
+      );
       const unknown = accounts.filter((account) => !known.has(account));
       if (unknown.length > 0) getActiveSpan()?.setAttribute("exa.unknown", unknown);
       const proposalsByAccount = new Map(proposed.entries().filter(([account]) => known.has(account)));
@@ -344,7 +373,7 @@ export default function hook({
           }
         }),
         ...oldWithdraws.map(async (event) => {
-          const withdraw = v.parse(Withdraw, { ...event.args, timestamp });
+          const withdraw = v.parse(Withdraw, { ...event.args, chainId, timestamp });
           return startSpan(
             {
               name: "schedule withdraw",
@@ -378,7 +407,7 @@ export default function hook({
             new Set(settled.map(({ transaction }) => transaction?.hash)).values().map(async (hash) => {
               const payers = new Set<string>();
               if (hash) {
-                const receipt = await withRetry(async () => await publicClient.getTransactionReceipt({ hash }), {
+                const receipt = await withRetry(async () => await client.getTransactionReceipt({ hash }), {
                   delay: ({ count }) => 200 * 2 ** count,
                   retryCount: 5,
                   shouldRetry: ({ error }) => error instanceof TransactionReceiptNotFoundError,
@@ -406,7 +435,9 @@ export default function hook({
                     failures.push(failure);
                     captureException(failure, { level: "error" });
                   }
-                  const outgoing = outflows(events).filter(({ args: { owner } }) => isAddressEqual(owner, sender));
+                  const outgoing = outflows(events, marketUSDC).filter(({ args: { owner } }) =>
+                    isAddressEqual(owner, sender),
+                  );
                   const sent = outgoing.map(({ args: { receiver, assets } }) => ({
                     receiver: v.parse(Address, receiver),
                     assets: String(assets),
@@ -569,7 +600,7 @@ export default function hook({
                             .some((settlement) => isAddressEqual(settlement, receiver)),
                         );
                         const included = withdrawn.map((withdraw) => ({
-                          id: `${chain.id}:${receipt.blockNumber}:${receipt.transactionIndex}:${withdraw.logIndex}`,
+                          id: `${chainId}:${receipt.blockNumber}:${receipt.transactionIndex}:${withdraw.logIndex}`,
                           assets: String(withdraw.args.assets),
                         }));
                         function write<T>(pending: PromiseLike<T>) {
@@ -634,6 +665,7 @@ export default function hook({
                               sender,
                               settlements,
                               logs: events,
+                              market: marketUSDC,
                               persona,
                               refund,
                               accept: (accepted) =>
@@ -743,7 +775,7 @@ export default function hook({
         const added = await redis.zadd("proposals", Number(proposal.unlock + proposal.nonce), message);
         if (added) {
           scheduleMessage(message);
-          emit(redis, proposal.account, "proposal", { block });
+          refresh(proposal.account, proposal.chainId, block);
         }
         return added;
       },
@@ -755,6 +787,7 @@ export default function hook({
     const {
       account,
       amount,
+      chainId,
       data,
       held,
       id,
@@ -768,6 +801,7 @@ export default function hook({
       timestamp,
       unlock,
     } = proposal;
+    const { client, exaPreviewer, marketUSDC, marketWETH, proposalManager, wallet } = networkOf(chainId);
     const bodySize = Buffer.byteLength(message);
 
     const processProposal = () =>
@@ -867,16 +901,16 @@ export default function hook({
                       ),
                     );
                   if (rows.length === 0) return;
-                  const external = !isAddressEqual(manager, proposalManagerAddress);
+                  const external = !isAddressEqual(manager, proposalManager);
                   if (external) {
-                    const plugins = await publicClient.readContract({
+                    const plugins = await client.readContract({
                       address: account,
                       functionName: "getInstalledPlugins",
                       abi: upgradeableModularAccountAbi,
                     });
                     const managers = await Promise.all(
                       plugins.map((plugin) =>
-                        publicClient
+                        client
                           .readContract({ address: plugin, functionName: "proposalManager", abi: exaPluginAbi })
                           .catch((error: unknown) => {
                             if (
@@ -895,7 +929,7 @@ export default function hook({
                     if (!managers.some((installed) => installed !== undefined && isAddressEqual(installed, manager)))
                       return "unmanaged";
                   }
-                  const next = await publicClient.readContract({
+                  const next = await client.readContract({
                     address: manager,
                     functionName: "nonces",
                     abi: proposalManagerAbi,
@@ -905,8 +939,8 @@ export default function hook({
                   if (next < nonce) {
                     if (external) return Date.now() < deadline ? "hold" : "stalled";
                     if (held && Date.now() < deadline) return "hold";
-                    const pending = await publicClient.readContract({
-                      address: exaPreviewerAddress,
+                    const pending = await client.readContract({
+                      address: exaPreviewer,
                       functionName: "pendingProposals",
                       abi: exaPreviewerAbi,
                       args: [account],
@@ -918,6 +952,8 @@ export default function hook({
                           timestamp: Number(idle.proposal.timestamp),
                           nonce: idle.nonce,
                           account,
+                          chainId,
+                          manager: proposalManager,
                           held: true,
                           unlock: idle.unlock,
                           retryCount: retryCount + 1,
@@ -927,8 +963,7 @@ export default function hook({
                     return "hold";
                   }
                   checkable = true;
-                  if (proposalType === ProposalType.Redeem || !isAddressEqual(market, marketUSDCAddress))
-                    return "asset";
+                  if (proposalType === ProposalType.Redeem || !isAddressEqual(market, marketUSDC)) return "asset";
                   const deposit = rows
                     .map(({ id: synthetic, payload }) => {
                       const quote = v.parse(Quote, payload);
@@ -1016,7 +1051,7 @@ export default function hook({
                     headings: t("Withdraw canceled"),
                     contents: t("Your funds stayed in your account."),
                     idempotencyKey: v5(
-                      `https://exact.ly/proposal/${chain.id}/${manager}/${account}/${nonce}/skip`,
+                      `https://exact.ly/proposal/${chainId}/${manager}/${account}/${nonce}/skip`,
                       v5.URL,
                     ),
                   })
@@ -1077,7 +1112,7 @@ export default function hook({
 
               parent.setStatus({ code: SPAN_STATUS_OK });
               if (proposalType === ProposalType.Withdraw || proposalType === ProposalType.Redeem) {
-                if (market.toLowerCase() === marketWETHAddress.toLowerCase()) {
+                if (isAddressEqual(market, marketWETH)) {
                   await skipNonce().catch((nonceError: unknown) => {
                     captureException(nonceError, {
                       level: "error",
@@ -1111,8 +1146,8 @@ export default function hook({
                   { name: "send withdraw notification", op: "notification.send", attributes: { account, receiver } },
                   () =>
                     Promise.all([
-                      publicClient.readContract({ address: market, abi: marketAbi, functionName: "decimals" }),
-                      publicClient.readContract({ address: market, abi: marketAbi, functionName: "symbol" }),
+                      client.readContract({ address: market, abi: marketAbi, functionName: "decimals" }),
+                      client.readContract({ address: market, abi: marketAbi, functionName: "symbol" }),
                       ensClient.getEnsName({ address: receiver }).catch(() => null),
                     ]).then(([decimals, symbol, ensName]) =>
                       onesignal.sendPushNotification({
@@ -1130,7 +1165,7 @@ export default function hook({
                                 recipient: ensName ?? shortenHex(receiver),
                               }),
                         idempotencyKey: v5(
-                          `https://exact.ly/proposal/${chain.id}/${proposalManagerAddress}/${account}/${nonce}`,
+                          `https://exact.ly/proposal/${chainId}/${proposalManager}/${account}/${nonce}`,
                           v5.URL,
                         ),
                       }),
@@ -1146,8 +1181,8 @@ export default function hook({
                 parent.setStatus({ code: SPAN_STATUS_OK, message: "aborted" });
                 return redis.zrem("proposals", message);
               case "NotNext": {
-                const pendingProposals = await publicClient.readContract({
-                  address: exaPreviewerAddress,
+                const pendingProposals = await client.readContract({
+                  address: exaPreviewer,
                   functionName: "pendingProposals",
                   abi: exaPreviewerAbi,
                   args: [account],
@@ -1160,6 +1195,8 @@ export default function hook({
                       timestamp: Number(idle.proposal.timestamp),
                       nonce: idle.nonce,
                       account,
+                      chainId,
+                      manager: proposalManager,
                       held: idle.nonce < nonce || held,
                       unlock: idle.unlock,
                       retryCount: retryCount + 1,
@@ -1172,8 +1209,8 @@ export default function hook({
                 return redis.zrem("proposals", message);
               }
               case "Timelocked": {
-                const pendingProposals = await publicClient.readContract({
-                  address: exaPreviewerAddress,
+                const pendingProposals = await client.readContract({
+                  address: exaPreviewer,
                   functionName: "pendingProposals",
                   abi: exaPreviewerAbi,
                   args: [account],
@@ -1181,7 +1218,7 @@ export default function hook({
                 const pending = pendingProposals.find((queued) => queued.nonce === nonce);
                 let nextUnlock = pending?.unlock;
                 if (!nextUnlock) {
-                  const latest = await publicClient.getBlock();
+                  const latest = await client.getBlock();
                   nextUnlock = latest.timestamp + 1n;
                 }
                 await scheduleProposal({ ...proposal, retryCount: retryCount + 1, unlock: nextUnlock });
@@ -1226,7 +1263,8 @@ export default function hook({
 
     setTimeout(Math.max(0, (Number(unlock) + 10) * 1000 - Date.now()))
       .then(() => {
-        const mutex = mutexes.get(account) ?? createMutex(account);
+        const key = `${chainId}:${account}`;
+        const mutex = mutexes.get(key) ?? createMutex(key);
         return continueTrace({ sentryTrace, baggage: sentryBaggage }, () =>
           withScope((scope) => {
             scope.setUser({ id: account });
@@ -1234,16 +1272,16 @@ export default function hook({
               {
                 name: "acquire mutex",
                 op: "lock.acquire",
-                attributes: { account, "lock.name": `proposal:${account}` },
+                attributes: { account, "lock.name": `proposal:${key}` },
               },
               () =>
                 mutex.runExclusive(processProposal, -Number(nonce)).finally(() => {
-                  if (!mutex.isLocked()) mutexes.delete(account);
-                  publicClient.getBlockNumber({ cacheTime: 0 }).then(
-                    (block) => emit(redis, account, "proposal", { block }),
+                  if (!mutex.isLocked()) mutexes.delete(key);
+                  client.getBlockNumber({ cacheTime: 0 }).then(
+                    (block) => refresh(account, chainId, block),
                     (error: unknown) => {
                       captureException(error, { level: "error" });
-                      emit(redis, account, "proposal");
+                      refresh(account, chainId);
                     },
                   );
                 }),
@@ -1261,7 +1299,8 @@ export default function hook({
 
   function scheduleWithdraw(message: string) {
     const withdraw = v.parse(Withdraw, deserialize(message));
-    const { id, account, market, receiver, amount, unlock, retryCount, sentryTrace, sentryBaggage } = withdraw;
+    const { id, account, chainId, market, receiver, amount, unlock, retryCount, sentryTrace, sentryBaggage } = withdraw;
+    const { client, wallet } = networkOf(chainId);
     const bodySize = Buffer.byteLength(message);
 
     const processWithdraw = () =>
@@ -1306,8 +1345,8 @@ export default function hook({
                 { name: "send withdraw notification", op: "notification.send", attributes: { account, receiver } },
                 () =>
                   Promise.all([
-                    publicClient.readContract({ address: market, abi: marketAbi, functionName: "decimals" }),
-                    publicClient.readContract({ address: market, abi: marketAbi, functionName: "symbol" }),
+                    client.readContract({ address: market, abi: marketAbi, functionName: "decimals" }),
+                    client.readContract({ address: market, abi: marketAbi, functionName: "symbol" }),
                     ensClient.getEnsName({ address: receiver }).catch(() => null),
                   ]).then(([decimals, symbol, ensName]) =>
                     onesignal.sendPushNotification({
@@ -1319,7 +1358,7 @@ export default function hook({
                         recipient: ensName ?? shortenHex(receiver),
                       }),
                       idempotencyKey: v5(
-                        `https://exact.ly/withdraw/${chain.id}/${account}/${market}/${receiver}/${amount}/${unlock}`,
+                        `https://exact.ly/withdraw/${chainId}/${account}/${market}/${receiver}/${amount}/${unlock}`,
                         v5.URL,
                       ),
                     }),
@@ -1340,7 +1379,7 @@ export default function hook({
               fingerprint: revertFingerprint(error),
             });
             if (
-              chain.id === optimismSepolia.id &&
+              chainId === optimismSepolia.id &&
               error instanceof BaseError &&
               error.cause instanceof EstimateGasExecutionError &&
               error.cause.cause instanceof ExecutionRevertedError
@@ -1387,7 +1426,9 @@ function unlessReverted(error: unknown) {
   }
 }
 
-const legacyEmitters: Partial<Record<number, { factories: Address[]; plugins: Address[] }>> = {
+type Network = NonNullable<ReturnType<typeof chains.get>>;
+
+export const legacyEmitters: Partial<Record<number, { factories: Address[]; plugins: Address[] }>> = {
   [optimism.id]: {
     factories: [
       "0x8D493AF799162Ac3f273e8918B2842447f702163",
@@ -1404,10 +1445,14 @@ const legacyEmitters: Partial<Record<number, { factories: Address[]; plugins: Ad
 const LOOKUP_BATCH = 100;
 const FOREIGN_TTL = 5 * 60_000;
 
-async function initializedAccounts(accounts: string[], blockNumber?: number) {
+async function initializedAccounts(
+  { client, factories }: { client: PublicClient; factories: Network["factories"] },
+  accounts: string[],
+  blockNumber?: number,
+) {
   if (accounts.length === 0) return [];
   const toBlock = blockNumber === undefined ? undefined : BigInt(blockNumber);
-  if (toBlock !== undefined && (await publicClient.getBlockNumber({ cacheTime: 0 })) < toBlock) {
+  if (toBlock !== undefined && (await client.getBlockNumber({ cacheTime: 0 })) < toBlock) {
     throw new Error("rpc behind block");
   }
   const batches = Array.from({ length: Math.ceil(accounts.length / LOOKUP_BATCH) }, (_, index) =>
@@ -1415,7 +1460,7 @@ async function initializedAccounts(accounts: string[], blockNumber?: number) {
   );
   return Promise.allSettled(
     batches.map(async (batch) => {
-      const logs = await publicClient.getLogs({
+      const logs = await client.getLogs({
         address: [...factories.versions, ...factories.legacy],
         event: getAbiItem({ abi: exaAccountFactoryAbi, name: "ExaAccountInitialized" }),
         args: { account: batch.map((account) => v.parse(Address, account)) },
@@ -1428,29 +1473,38 @@ async function initializedAccounts(accounts: string[], blockNumber?: number) {
   );
 }
 
-function discoverEmitters(chainId: number) {
-  const legacy = legacyEmitters[chainId] ?? { factories: [], plugins: [] };
+function discoverEmitters(
+  {
+    client,
+    exaPlugin,
+    factories,
+    proposalManager,
+  }: Pick<Network, "exaPlugin" | "factories" | "proposalManager"> & { client: PublicClient },
+  legacy?: { factories: Address[]; plugins: Address[] },
+) {
   return Promise.all(
-    [...new Set([...factories.versions, ...factories.legacy, ...legacy.factories])].map((factory) =>
-      publicClient
+    [...new Set([...factories.versions, ...factories.legacy, ...(legacy?.factories ?? [])])].map((factory) =>
+      client
         .readContract({ address: factory, abi: exaAccountFactoryAbi, functionName: "EXA_PLUGIN" })
         .catch(unlessReverted),
     ),
   )
     .then((plugins) =>
       Promise.all(
-        [...new Set([...plugins.filter((plugin) => plugin !== undefined), ...legacy.plugins])].map(async (plugin) => [
-          plugin,
-          await publicClient
-            .readContract({ address: plugin, abi: exaPluginAbi, functionName: "proposalManager" })
-            .catch(unlessReverted),
-        ]),
+        [...new Set([...plugins.filter((plugin) => plugin !== undefined), ...(legacy?.plugins ?? [])])].map(
+          async (plugin) => [
+            plugin,
+            await client
+              .readContract({ address: plugin, abi: exaPluginAbi, functionName: "proposalManager" })
+              .catch(unlessReverted),
+          ],
+        ),
       ),
     )
     .then(
       (addresses) =>
         new Set(
-          [exaPluginAddress, proposalManagerAddress, ...addresses.flat()]
+          [exaPlugin, proposalManager, ...addresses.flat()]
             .filter((address) => address !== undefined)
             .map((address) => v.parse(Address, address))
             .toSorted(),
@@ -1476,11 +1530,8 @@ const proposalsQuery = logsQuery(
             "0x0c652a21d96e4efed065c3ef5961e4be681be99b95dd55126669ae9be95767e0" # Proposed (legacy)
             "${proposalNonceSetTopic}" # ProposalNonceSet`,
 );
-const outflowsQuery = logsQuery(
-  [marketUSDCAddress],
-  `"${withdrawTopic}" # Withdraw
-            "${borrowTopic}" # BorrowAtMaturity`,
-);
+const outflowTopics = `"${withdrawTopic}" # Withdraw
+            "${borrowTopic}" # BorrowAtMaturity`;
 function logsQuery(addresses: string[], topics: string) {
   return `#graphql
 {
@@ -1509,61 +1560,84 @@ function logsQuery(addresses: string[], topics: string) {
   }
 }`;
 }
-async function initializeAlchemy(alchemy: ReturnType<typeof createAlchemy>, signingKeys: Set<string>) {
-  const hooks = await alchemy
+async function initializeAlchemy(
+  alchemy: ReturnType<typeof createAlchemy>,
+  networks: Iterable<{ alchemyNetwork: string; id: number; keys: Set<string>; marketUSDC: string }>,
+) {
+  const named = await alchemy
     .getWebhooks()
     .then((webhooks) =>
       webhooks.filter(
-        ({ is_active, name, network, webhook_type }) =>
-          is_active && name === blockName && network === chain.alchemyNetwork && webhook_type === "GRAPHQL",
+        ({ is_active, name, webhook_type }) => is_active && name === blockName && webhook_type === "GRAPHQL",
       ),
     );
-  const [url] = hooks[0]?.webhook_url.split("?") ?? [];
+  const [url] = named[0]?.webhook_url.split("?") ?? [];
   if (!url) throw new Error("missing block webhook");
-  for (const { signing_key } of hooks) signingKeys.add(signing_key);
-  const subscriptions = [proposalsQuery, outflowsQuery].map((query) => ({
-    query,
-    search: `?query=${createHash("sha256").update(query).digest("hex")}`,
-  }));
-  const subscribed = (webhookUrl: string) => subscriptions.some(({ search }) => webhookUrl.endsWith(search));
-  const created = await Promise.allSettled(
-    subscriptions
-      .filter(({ search }) => !hooks.some(({ webhook_url }) => webhook_url.endsWith(search)))
-      .map(async ({ query, search }) => {
-        const webhook = await alchemy.createWebhook({
-          name: blockName,
-          webhook_type: "GRAPHQL",
-          webhook_url: `${url}${search}`,
-          graphql_query: { skip_empty_messages: true, query },
-        });
-        signingKeys.add(webhook.signing_key);
-        return webhook;
-      }),
+  const plans = await Promise.all(
+    [...networks].map(async ({ alchemyNetwork, id, keys, marketUSDC }) => {
+      const hooks = named.filter(({ network }) => network === alchemyNetwork);
+      for (const { signing_key } of hooks) keys.add(signing_key);
+      const subscriptions = [proposalsQuery, logsQuery([marketUSDC], outflowTopics)].map((query) => ({
+        query,
+        search: `?chain=${id}&query=${createHash("sha256").update(query).digest("hex")}`,
+      }));
+      const subscribed = (webhookUrl: string) => subscriptions.some(({ search }) => webhookUrl.endsWith(search));
+      const results = await Promise.allSettled(
+        subscriptions
+          .filter(({ search }) => !hooks.some(({ webhook_url }) => webhook_url.endsWith(search)))
+          .map(async ({ query, search }) => {
+            const webhook = await alchemy.createWebhook({
+              name: blockName,
+              network: alchemyNetwork,
+              webhook_type: "GRAPHQL",
+              webhook_url: `${url}${search}`,
+              graphql_query: { skip_empty_messages: true, query },
+            });
+            keys.add(webhook.signing_key);
+            return webhook;
+          }),
+      );
+      return {
+        created: results.filter((result) => result.status === "fulfilled").map(({ value }) => value),
+        failure: results.find((result) => result.status === "rejected"),
+        keys,
+        served: hooks.some(
+          ({ webhook_url }) =>
+            !subscribed(webhook_url) && new URL(webhook_url).searchParams.get("chain") === String(id),
+        ),
+        stale: hooks.filter(
+          ({ webhook_url: current }, index) =>
+            !subscribed(current) ||
+            hooks.findIndex(({ webhook_url }) => webhook_url.split("?")[1] === current.split("?")[1]) !== index,
+        ),
+      };
+    }),
   );
-  const missing = created.find((result): result is PromiseRejectedResult => result.status === "rejected");
-  if (missing) {
-    await Promise.all(
-      created
-        .filter((result) => result.status === "fulfilled")
-        .map(({ value: { id, signing_key } }) =>
+  const fatal = plans.find(({ failure, served }) => failure && !served)?.failure;
+  await Promise.all(
+    plans
+      .filter(({ failure }) => fatal ?? failure)
+      .flatMap(({ created, keys }) =>
+        created.map(({ id, signing_key }) =>
           alchemy.deleteWebhook(id).then(
-            () => signingKeys.delete(signing_key),
+            () => keys.delete(signing_key),
             (error: unknown) => captureException(error, { level: "warning" }),
           ),
         ),
-    );
-    if (hooks.every(({ webhook_url }) => subscribed(webhook_url))) throw missing.reason;
-    captureException(missing.reason, { level: "error" });
-    return;
-  }
-  const stale = hooks.filter(
-    ({ webhook_url: current }, index) =>
-      !subscribed(current) ||
-      hooks.findIndex(({ webhook_url }) => webhook_url.split("?")[1] === current.split("?")[1]) !== index,
+      ),
   );
-  const results = await Promise.allSettled(stale.map(({ id }) => alchemy.deleteWebhook(id)));
-  const failure = results.find((result): result is PromiseRejectedResult => result.status === "rejected");
-  if (failure) captureException(failure.reason, { level: "warning" });
+  if (fatal) throw fatal.reason;
+  await Promise.all(
+    plans.map(async ({ failure, stale }) => {
+      if (failure) {
+        captureException(failure.reason, { level: "error" });
+        return;
+      }
+      const results = await Promise.allSettled(stale.map(({ id }) => alchemy.deleteWebhook(id)));
+      const kept = results.find((result) => result.status === "rejected");
+      if (kept) captureException(kept.reason, { level: "warning" });
+    }),
+  );
 }
 
 const Proposal = v.pipe(
@@ -1571,6 +1645,7 @@ const Proposal = v.pipe(
     account: Address,
     amount: v.bigint(),
     data: Hex,
+    chainId: v.optional(v.number(), chain.id),
     held: v.optional(v.boolean(), false),
     manager: v.optional(Address, proposalManagerAddress),
     market: Address,
@@ -1595,6 +1670,7 @@ const Withdraw = v.pipe(
     market: Address,
     receiver: Address,
     amount: v.bigint(),
+    chainId: v.optional(v.number(), chain.id),
     unlock: v.bigint(),
     retryCount: v.optional(v.pipe(v.number(), v.integer(), v.minValue(0)), 0),
     timestamp: v.optional(v.number()),

@@ -73,7 +73,6 @@ const hooks = {
   block: () =>
     createBlockHook({
       alchemy,
-      blockKey: env.ALCHEMY_BLOCK_KEY,
       database,
       executor: keeper,
       manteca,

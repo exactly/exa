@@ -51,13 +51,13 @@ import {
 import { getUserOperationReceipt, UserOperationReceiptNotFoundError } from "viem/account-abstraction";
 import { base, baseSepolia, optimism, optimismSepolia } from "viem/chains";
 
-import chain, { marketAbi, marketUSDCAddress } from "@exactly/common/generated/chain";
+import chain, { marketAbi } from "@exactly/common/generated/chain";
 import parsePay from "@exactly/common/pay";
 import { Address, type Hash } from "@exactly/common/validation";
 
 import { transactions } from "../../database/schema";
 import { getAllowedMantecaIds, isMissingOrNull, mantecaCountries } from "../persona";
-import publicClient from "../publicClient";
+import { clients } from "../publicClient";
 import ServiceError from "../ServiceError";
 
 import type * as schema from "../../database/schema";
@@ -706,13 +706,13 @@ export default function manteca(key: string, url: string) {
     quotes.set(coinPair, entry);
     return await entry.response;
   }
-  async function getSettlement(currency: string) {
-    const { [entityOf(currency)]: settlements } = await getSettlements();
+  async function getSettlement(currency: string, chainId: number = chain.id) {
+    const { [entityOf(currency)]: settlements } = await getSettlements(chainId);
     if (!settlements) throw new Error("missing settlement");
     return settlements[0];
   }
-  async function getSettlements() {
-    const find = await getAddresses();
+  async function getSettlements(chainId: number = chain.id) {
+    const find = await getAddresses(chainId);
     return Object.fromEntries(
       entities.flatMap((entity) => {
         const [first, ...others] = find("SETTLEMENT", entity);
@@ -720,7 +720,7 @@ export default function manteca(key: string, url: string) {
       }),
     );
   }
-  async function getAddresses() {
+  async function getAddresses(chainId: number = chain.id) {
     if (!company || Date.now() >= company.expiry) {
       const previous = company?.response;
       company = {
@@ -743,7 +743,7 @@ export default function manteca(key: string, url: string) {
     const {
       value: { banking },
     } = await company.response;
-    const network = supportedChains[chain.id];
+    const network = supportedChains[chainId];
     return (kind: "SETTLEMENT", entity: string) =>
       banking.addresses
         .filter(
@@ -1015,11 +1015,17 @@ export default function manteca(key: string, url: string) {
       throw error;
     });
   }
-  async function refundPayment(userOpHash: string, address: Address, amount: bigint, currency: string) {
+  async function refundPayment(
+    userOpHash: string,
+    address: Address,
+    amount: bigint,
+    currency: string,
+    chainId: number,
+  ) {
     const user = refundCurrencies.includes(currency) && principal(payCountry(currency));
     if (!user) throw new Error("not supported currency");
     const entity = entityOf(currency);
-    const network = supportedChains[chain.id];
+    const network = supportedChains[chainId];
     if (!network) throw new Error("not supported chain id");
     const destination = { address, network };
     const { [network]: lock } = await request(
@@ -2134,6 +2140,7 @@ export async function pay(
     success,
     lock: settled,
     logs,
+    market,
     persona,
     refund,
     settlements,
@@ -2144,6 +2151,7 @@ export async function pay(
     accept: (lock: InferOutput<typeof PaymentLockResponse>) => Promise<unknown>;
     lock: PromiseSettledResult<InferOutput<typeof PaymentLockResponse> | null | undefined> | undefined;
     logs: Log[];
+    market: `0x${string}`;
     nonce: bigint;
     persona: Pick<ReturnType<typeof createPersona>, "getDocument">;
     refund: boolean;
@@ -2165,7 +2173,7 @@ export async function pay(
     outcome("reverted");
     return { code: "invalid payment" };
   }
-  const withdraws = outflows(logs).filter(
+  const withdraws = outflows(logs, market).filter(
     ({ args }) =>
       isAddressEqual(args.owner, sender) &&
       Object.values(settlements)
@@ -2310,9 +2318,9 @@ export function extend(body: object) {
   };
 }
 
-export function outflows(logs: Log[]) {
+export function outflows(logs: Log[], market: `0x${string}`) {
   return parseEventLogs({ abi: marketAbi, eventName: ["Withdraw", "BorrowAtMaturity"], logs })
-    .filter(({ address }) => isAddressEqual(address, marketUSDCAddress))
+    .filter(({ address }) => isAddressEqual(address, market))
     .map((log) => ({
       ...log,
       args: {
@@ -2325,10 +2333,28 @@ export function outflows(logs: Log[]) {
 
 export async function findOperation(hash: string | undefined) {
   if (!hash || !isHash(hash)) return;
-  return await getUserOperationReceipt(publicClient, { hash }).catch((error: unknown) => {
-    if (error instanceof UserOperationReceiptNotFoundError || error instanceof InvalidParamsRpcError) return;
-    throw error;
-  });
+  const lookups = [...clients].map(([chainId, client]) =>
+    getUserOperationReceipt(client, { hash }).then(
+      (operation) => ({ ...operation, chainId, client }),
+      (error: unknown) => {
+        if (error instanceof UserOperationReceiptNotFoundError || error instanceof InvalidParamsRpcError) return;
+        throw error;
+      },
+    ),
+  );
+  try {
+    return await Promise.any(
+      lookups.map(async (lookup) => {
+        const operation = await lookup;
+        if (!operation) throw new Error("pay operation not found");
+        return operation;
+      }),
+    );
+  } catch {
+    const results = await Promise.allSettled(lookups);
+    const failure = results.find((result) => result.status === "rejected");
+    if (failure) throw failure.reason;
+  }
 }
 
 export function classify<const T extends string, const F extends string>(
