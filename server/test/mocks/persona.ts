@@ -43,6 +43,7 @@ const mock = vi.hoisted(() => {
         current().getUnknownAccount(...parameters),
       getValidDocumentForManteca: (...parameters: Parameters<Persona["getValidDocumentForManteca"]>) =>
         current().getValidDocumentForManteca(...parameters),
+      printInquiry: (...parameters: Parameters<Persona["printInquiry"]>) => current().printInquiry(...parameters),
       resumeInquiry: (...parameters: Parameters<Persona["resumeInquiry"]>) => current().resumeInquiry(...parameters),
       searchAccounts: (...parameters: Parameters<Persona["searchAccounts"]>) => current().searchAccounts(...parameters),
       updateCardLimit: (...parameters: Parameters<Persona["updateCardLimit"]>) =>
