@@ -670,7 +670,7 @@ This webhook is currently triggered when a user adds their card to a digital wal
 | 5 | `POST /webhook` response shape gains `name` | `{ url, transaction?, card?, user?, secret }` | `{ name, url, transaction?, card?, user?, secret }` | Not breaking if clients ignored unknown fields, but valibot/zod consumers should add `name` to the schema |
 | 6 | `POST /webhook` accepts name via path | Required `name` field in body | Name accepted as path param (`POST /webhook/:name`) **or** body field; path wins when both present; missing both → `400 { "code": "invalid name" }` | Prefer the path form for new code; the body form still works for backwards compatibility |
 | 7 | `name` must match slug regex `^[a-z0-9-]{1,64}$` | Any string accepted | Invalid path name → `400 { "code": "invalid name" }` (on `GET/POST/PATCH/DELETE /:name`); invalid body name → `400 { "code": "bad request" }` | Pick names with lowercase letters, digits, and hyphens (≤64 chars) for new webhooks; existing names are looked up exactly, so a legacy name outside the pattern is not reachable through `/:name` and normalizing it client-side targets a different webhook |
-| 8 | URL validation rejects non-https and private/loopback hosts | The first webhook API accepted any URL string; the `isValid` helper added these same checks before this change | Rejects: non-`https:`, unresolvable hosts, and addresses in `127.0.0.0/8`, `10/8`, `172.16/12`, `192.168/16`, `169.254/16`, `0.0.0.0`, `::1`, `fc00::/7`, `fe80::/10`, `2001:db8::/32` → `400 { "code": "invalid url" }` on `POST` and `PATCH` (the handler catches the validation error and returns only `code`; no `message` array is sent despite the OpenAPI schema allowing one) | Use only public https endpoints; update local-dev tunnels (ngrok et al. — must resolve to a public IP) |
+| 8 | URL validation rejects non-https and private/loopback hosts | The first webhook API accepted any URL string; the `isValid` helper added these same checks before this change | Rejects: non-`https:`, unresolvable hosts, and addresses in `127.0.0.0/8`, `10/8`, `172.16/12`, `192.168/16`, `169.254/16`, `0.0.0.0`, `::1`, `fc00::/7`, `fe80::/10`, `2001:db8::/32` → `400 { "code": "invalid url" }` on `POST` and `PATCH` | Use only public https endpoints; update local-dev tunnels (ngrok et al. — must resolve to a public IP) |
 | 9 | New `PATCH /webhook/:name` endpoint | Not available | Partial update; omitted fields preserved; `null` on a per-event URL clears it; the parent group is dropped when empty; `404` if the webhook is missing; secret preserved and not returned | Use `PATCH` for any field change; do not re-`POST` the same name |
 | 10 | `DELETE /webhook` body → `DELETE /webhook/:name` path | Name passed as a `{ "name": "..." }` JSON body | Name is a **required path param**; body ignored | Move the name to the URL; remove the JSON body and `content-type: application/json` from delete requests |
 | 11 | `DELETE` no longer silent on missing name | Unknown name returned `200 { "code": "ok" }` | `404 { "code": "not found" }` | Stop relying on an idempotent "ok" — treat 404 as already-deleted if that's acceptable |
@@ -715,10 +715,10 @@ PATCH /webhook/main      { "url": "https://example.com/b" }                   ->
 POST /webhook/main-prod  { "url": "https://example.com/hooks" }   -> 201
 
 # invalid name in path
-POST /webhook/Main_Prod  { "url": "https://example.com/hooks" }   -> 400 { "code":"invalid name", … }
+POST /webhook/Main_Prod  { "url": "https://example.com/hooks" }   -> 400 { "code":"invalid name" }
 
 # invalid name in body
-POST /webhook            { "name": "Main_Prod", "url": "https://example.com/hooks" }  -> 400 { "code":"bad request", … }
+POST /webhook            { "name": "Main_Prod", "url": "https://example.com/hooks" }  -> 400 { "code":"bad request" }
 ```
 
 #### Break #8 — URL validation: https + public address
