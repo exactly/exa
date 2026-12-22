@@ -118,7 +118,7 @@ export default function Calculator() {
                 borderColor="borderNeutralSoft focus:borderBrandStrong focus-visible:borderBrandStrong"
                 borderRadius="r2"
                 borderWidth={1}
-                alignItems="center"
+                alignItems="baseline"
                 gap="s2"
                 paddingHorizontal="s3"
                 overflow="hidden"
@@ -140,7 +140,8 @@ export default function Calculator() {
                   }}
                   selectTextOnFocus
                   fontSize={20}
-                  padding="s0"
+                  paddingHorizontal="s0"
+                  paddingVertical="s3_5"
                   textAlign="right"
                   value={input}
                   flex={1}

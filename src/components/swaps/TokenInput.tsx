@@ -198,6 +198,7 @@ export default function TokenInput({
                     enterKeyHint="done"
                     inputAccessoryViewID={id}
                     borderWidth="s0"
+                    height="4"
                     numberOfLines={1}
                     flex={1}
                     width="100%"

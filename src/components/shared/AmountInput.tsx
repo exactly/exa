@@ -19,6 +19,8 @@ export default function AmountInput({
   const endRef = useRef(value.length);
   return (
     <Input
+      height="auto"
+      lineHeight="web:normal"
       {...properties}
       autoComplete="off"
       inputMode="decimal"

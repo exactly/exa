@@ -62,7 +62,7 @@ import useSingleMutation from "../../utils/useSingleMutation";
 import useTimeZone from "../../utils/useTimeZone";
 import exa from "../../utils/wagmi/exa";
 import waitForCalls from "../../utils/waitForCalls";
-import AmountInput from "../shared/AmountInput";
+import AmountField from "../shared/AmountField";
 import AssetLogo from "../shared/AssetLogo";
 import IconButton from "../shared/IconButton";
 import SafeView from "../shared/SafeView";
@@ -104,9 +104,6 @@ export default function Pay() {
   const beginKYC = useBeginKYC();
   const [focused, setFocused] = useState(false);
   const inputRef = useRef<null | TamaguiElement>(null);
-  const [room, setRoom] = useState(0);
-  const [digits, setDigits] = useState(0);
-  const [unit, setUnit] = useState(0);
   const focusedRef = useRef(false);
   const depositingRef = useRef(false);
   const settingUpRef = useRef(false);
@@ -973,7 +970,6 @@ export default function Pay() {
 
   const entered = parseAmount(amount) > 0n;
   const color = insufficient ? "uiErrorSecondary" : entered ? "uiNeutralPrimary" : "uiNeutralPlaceholder";
-  const size = room && digits ? Math.min(56, Math.max(20, Math.floor((probe * room * 0.9) / (digits + unit)))) : 56;
 
   return (
     <SafeView fullScreen backgroundColor="backgroundMild">
@@ -998,73 +994,21 @@ export default function Pay() {
           ) : lock || lockError ? null : (
             <Skeleton width={getTokens().space.s12.val} height={getTokens().space.s4.val} />
           )}
-          <YStack
-            gap="s5"
-            alignItems="center"
-            alignSelf="stretch"
-            onLayout={({ nativeEvent }) => {
-              setRoom(nativeEvent.layout.width);
-            }}
-          >
+          <YStack gap="s5" alignItems="center" alignSelf="stretch">
             {open ? (
-              <XStack
-                gap="s2"
-                alignItems="center"
-                justifyContent="center"
-                maxWidth="100%"
-                hitSlop={12}
-                onPress={() => {
-                  inputRef.current?.focus();
-                }}
-              >
-                <Text
-                  aria-hidden
-                  position="absolute"
-                  opacity={0}
-                  fontSize={probe}
-                  numberOfLines={1}
-                  onLayout={({ nativeEvent }) => {
-                    setDigits(nativeEvent.layout.width);
-                  }}
-                >
-                  {amount || "0"}
-                </Text>
-                <Text
-                  aria-hidden
-                  position="absolute"
-                  opacity={0}
-                  fontSize={probe}
-                  numberOfLines={1}
-                  onLayout={({ nativeEvent }) => {
-                    setUnit(nativeEvent.layout.width);
-                  }}
-                >
-                  {symbol}
-                </Text>
-                <Text fontSize={size} lineHeight="64px" color={color}>
-                  {symbol}
-                </Text>
-                <AmountInput
+              <>
+                <AmountField
                   ref={inputRef}
                   aria-label={t("Amount")}
-                  placeholder="0"
+                  symbol={symbol}
                   value={amount}
                   decimals={2}
                   onChangeText={setAmount}
                   readOnly={sending}
                   enterKeyHint="done"
                   inputAccessoryViewID={accessoryId}
-                  fontSize={size}
-                  width={Platform.OS === "web" || !amount ? (digits * size) / probe : undefined}
-                  height="s9"
-                  paddingVertical="s0"
-                  paddingHorizontal={Platform.OS === "web" || !amount ? "s0" : "s2"}
-                  borderWidth={0}
-                  backgroundColor="transparent"
-                  textAlign="center"
-                  maxWidth="100%"
                   color={color}
-                  placeholderTextColor="uiNeutralPlaceholder"
+                  {...(Platform.OS !== "web" && !!amount && { paddingHorizontal: "s2", width: "auto" })}
                 />
                 {Platform.OS === "ios" && !sending && (
                   <InputAccessoryView nativeID={accessoryId}>
@@ -1089,7 +1033,7 @@ export default function Pay() {
                     </XStack>
                   </InputAccessoryView>
                 )}
-              </XStack>
+              </>
             ) : display.amount ? (
               <Text largeTitle color="uiNeutralPrimary">
                 {display.amount}
@@ -1444,5 +1388,3 @@ function withdraw(assets: bigint, receiver: Address, owner: Address, chainId = c
     data: encodeFunctionData({ abi: marketAbi, functionName: "withdraw", args: [assets, receiver, owner] }),
   };
 }
-
-const probe = 12;

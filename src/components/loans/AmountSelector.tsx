@@ -57,7 +57,6 @@ export default function AmountSelector({
             />
             <AmountInput
               aria-label={t("Amount")}
-              height="auto"
               decimals={selectedMarket?.decimals ?? 18}
               onChangeText={(text) => {
                 setInput(text);
