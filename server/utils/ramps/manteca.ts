@@ -1603,17 +1603,12 @@ export const offramps = {
   { exchange: (typeof exchanges)[number]; group: string; network: InferInput<typeof Offramp>["destination"]["network"] }
 >;
 
-export class UnexpectedResponse extends Error {
-  constructor(issues: BaseIssue<unknown>[]) {
-    super("unexpected manteca response", {
-      cause: issues.map((issue) => ({ type: issue.type, path: getDotPath(issue) })),
-    });
-    this.name = "UnexpectedResponse";
-  }
-}
-
 function shapeless(error: unknown): never {
-  if (error instanceof ValiError) throw new UnexpectedResponse(error.issues);
+  if (error instanceof ValiError) {
+    throw new Error("unexpected manteca response", {
+      cause: error.issues.map((issue: BaseIssue<unknown>) => ({ type: issue.type, path: getDotPath(issue) })),
+    });
+  }
   if (error instanceof ServiceError)
     throw Object.assign(new ServiceError(error.service, error.status), { name: error.name });
   throw error;

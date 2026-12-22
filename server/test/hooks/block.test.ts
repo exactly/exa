@@ -128,7 +128,6 @@ import createManteca, {
   entityOf,
   outflows,
   refundCurrencies,
-  UnexpectedResponse,
   type OfframpSynthetic,
 } from "../../utils/ramps/manteca";
 import redis, { bullmq } from "../../utils/redis";
@@ -1928,12 +1927,13 @@ describe("proposal", () => {
     });
 
     it("skips a synthetic that does not parse without retrying", async () => {
-      const getOfframp = vi.spyOn(manteca, "getOfframp").mockRejectedValue(new UnexpectedResponse([]));
+      const error = new Error("unexpected manteca response", { cause: [{ type: "string", path: "externalId" }] });
+      const getOfframp = vi.spyOn(manteca, "getOfframp").mockRejectedValue(error);
 
       await expect(expectSkip("expired", { captured: false })).resolves.toBe("expired");
 
       expect(getOfframp).toHaveBeenCalledOnce();
-      expect(captureException).toHaveBeenCalledExactlyOnceWith(expect.any(UnexpectedResponse), {
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
         level: "warning",
         fingerprint: ["offramp-check", "{{ default }}"],
       });

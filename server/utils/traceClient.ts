@@ -1,7 +1,6 @@
 import { parse } from "valibot";
 import {
   AccountStateConflictError,
-  BaseError,
   createPublicClient,
   formatTransactionRequest,
   http,
@@ -151,19 +150,9 @@ function serializeAccountStateOverride({
 function serializeStateMapping(stateMapping?: StateMapping) {
   if (!stateMapping || stateMapping.length === 0) return;
   return stateMapping.reduce<RpcStateMapping>((accumulator, { slot, value }) => {
-    if (slot.length !== 66) throw new InvalidBytesLengthError({ size: slot.length, targetSize: 66, type: "hex" });
-    if (value.length !== 66) throw new InvalidBytesLengthError({ size: value.length, targetSize: 66, type: "hex" });
+    if (slot.length !== 66) throw new Error(`Hex is expected to be 66 hex long, but is ${slot.length} hex long.`);
+    if (value.length !== 66) throw new Error(`Hex is expected to be 66 hex long, but is ${value.length} hex long.`);
     accumulator[slot] = value;
     return accumulator;
   }, {});
-}
-export class InvalidBytesLengthError extends BaseError {
-  constructor({ size, targetSize, type }: { size: number; targetSize: number; type: "bytes" | "hex" }) {
-    super(
-      `${type.charAt(0).toUpperCase()}${type
-        .slice(1)
-        .toLowerCase()} is expected to be ${targetSize} ${type} long, but is ${size} ${type} long.`,
-      { name: "InvalidBytesLengthError" },
-    );
-  }
 }

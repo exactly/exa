@@ -84,7 +84,6 @@ import {
   pay,
   refundCurrencies,
   refundCurrency,
-  UnexpectedResponse,
 } from "../utils/ramps/manteca";
 import revertFingerprint from "../utils/revertFingerprint";
 import validatorHook from "../utils/validatorHook";
@@ -948,7 +947,7 @@ export default function hook({
                       return await manteca.getOfframp(deposit.synthetic);
                     } catch (error: unknown) {
                       captureException(error, { level: "warning", fingerprint: ["offramp-check", "{{ default }}"] });
-                      if (error instanceof UnexpectedResponse) return null;
+                      if (error instanceof Error && error.message === "unexpected manteca response") return null;
                       const delay = Math.min(5000 * 2 ** attempt, 60_000);
                       if (Date.now() + delay >= deadline) return "unavailable";
                       await setTimeout(delay);

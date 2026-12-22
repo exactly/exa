@@ -26,7 +26,6 @@ import createManteca, {
   refundCurrencies,
   refundCurrency,
   taxCountries,
-  UnexpectedResponse,
   withLicenses,
 } from "../../utils/ramps/manteca";
 import ServiceError from "../../utils/ServiceError";
@@ -3389,7 +3388,7 @@ describe("manteca utils", () => {
     ])("rejects a synthetic with %s", async (_, change) => {
       vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchResponse({ status: "ACTIVE", ...change }));
 
-      await expect(manteca.getOfframp("offramp-123")).rejects.toThrow(UnexpectedResponse);
+      await expect(manteca.getOfframp("offramp-123")).rejects.toThrow("unexpected manteca response");
     });
 
     it("returns null when the synthetic is not found", async () => {
