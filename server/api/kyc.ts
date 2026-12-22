@@ -48,7 +48,7 @@ import { credentials, walletAddresses } from "../database/schema";
 import { origin } from "../utils/appOrigin";
 import clientIP from "../utils/clientIP";
 import decodePublicKey from "../utils/decodePublicKey";
-import { Application, UpdateApplicationRequest as ApplicationUpdate, BusinessApplicationError } from "../utils/panda";
+import { Application, UpdateApplicationRequest as ApplicationUpdate } from "../utils/panda";
 import {
   BUSINESS_PANDA_REPRESENTATIVE_TEMPLATE,
   BUSINESS_TEMPLATE,
@@ -507,34 +507,31 @@ The \`business\` and \`panda-business\` scopes need a business account, and answ
 
         if (scope === "panda-business") {
           const ip = c.req.valid("header")?.ip;
-          if (!ip) {
-            return c.json({ code: "bad request", message: ["missing valid client IP address"] }, 400);
-          }
+          if (!ip) return c.json({ code: "bad request" }, 400);
           try {
             let application = await panda.getCompanyApplication(credentialId);
             if (!application) {
               const inquiry = await persona.getInquiry(credentialId, BUSINESS_TEMPLATE);
-              if (!inquiry) throw new BusinessApplicationError("business inquiry not started", "not started");
-              if (inquiry.attributes["reference-id"] !== credentialId)
-                throw new BusinessApplicationError("business inquiry does not match credential", "bad request");
+              if (!inquiry) return c.json({ code: "not started" }, 400);
+              if (inquiry.attributes["reference-id"] !== credentialId) return c.json({ code: "bad request" }, 400);
               switch (inquiry.attributes.status) {
                 case "created":
                 case "expired":
                 case "pending":
-                  throw new BusinessApplicationError("business inquiry is not started", "not started");
+                  return c.json({ code: "not started" }, 400);
                 case "failed":
                 case "declined":
-                  throw new BusinessApplicationError("business inquiry failed", "bad kyb");
+                  return c.json({ code: "bad kyb" }, 400);
                 case "completed":
                 case "needs_review":
-                  throw new BusinessApplicationError("business inquiry is not complete", "processing");
+                  return c.json({ code: "processing" }, 400);
                 case "approved":
                   break;
               }
               const personaAccount = await persona.getAccount(credentialId, "business");
-              if (!personaAccount) throw new BusinessApplicationError("business account not started", "not started");
+              if (!personaAccount) return c.json({ code: "not started" }, 400);
               if (personaAccount.attributes["reference-id"] !== credentialId)
-                throw new BusinessApplicationError("business account is not complete", "processing");
+                return c.json({ code: "processing" }, 400);
               const profile = merge(personaAccount.attributes.fields, inquiry.attributes.fields);
               const result = safeParse(BusinessFields, profile);
               if (!result.success) {
@@ -546,71 +543,68 @@ The \`business\` and \`panda-business\` scopes need a business account, and answ
                       (issue.kind === "validation" && issue.received === "0"),
                   )
                 )
-                  throw new BusinessApplicationError("business account is not complete", "processing");
-                throw new BusinessApplicationError("invalid business Persona fields", "bad request");
+                  return c.json({ code: "processing" }, 400);
+                return c.json({ code: "bad request" }, 400);
               }
               const fields = result.output;
-              const owners = [
+              const owners: Parameters<typeof panda.createCompanyApplication>[1]["ultimateBeneficialOwners"] = [];
+              for (const index of [
                 ...new Set(
                   Object.keys(profile)
                     .filter((key) => key.startsWith("ubo_"))
                     .map((key) => Number(/_(\d+)$/.exec(key)?.[1] ?? 1)),
                 ),
-              ]
-                .toSorted((a, b) => a - b)
-                .flatMap((index) => {
-                  const address = index + 2;
-                  const block = {
-                    birth_date: profile[index === 1 ? "ubo_birth_date" : `ubo_birth_date_${index}`],
-                    city: profile[`city_${address}`],
-                    country_code: profile[`country_code_${address}`],
-                    country_id: profile[`ubo_country_id_${index}`],
-                    email: profile[`ubo_email_${index}`],
-                    id: profile[`ubo_id_${index}`],
-                    last_name: profile[`ubo_last_name_${index}`],
-                    name: profile[`ubo_name_${index}`],
-                    postal_code: profile[`postal_code_${address}`],
-                    street_1: profile[`street_1_${address}`],
-                    street_2: profile[`street_2_${index + 1}`],
-                    subdivision: profile[`subdivision_${address}`],
-                  };
-                  if (Object.values(block).every((value) => is(nullish(pipe(string(), trim(), maxLength(0))), value)))
-                    return [];
-                  const parsed = safeParse(UboFields, block);
-                  if (!parsed.success) {
-                    setContext("validation", { flatten: flatten(parsed.issues) });
-                    if (
-                      parsed.issues.every(
-                        (issue) =>
-                          (issue.kind === "schema" && (issue.received === "null" || issue.input === undefined)) ||
-                          (issue.kind === "validation" && issue.received === "0"),
-                      )
+              ].toSorted((a, b) => a - b)) {
+                const address = index + 2;
+                const block = {
+                  birth_date: profile[index === 1 ? "ubo_birth_date" : `ubo_birth_date_${index}`],
+                  city: profile[`city_${address}`],
+                  country_code: profile[`country_code_${address}`],
+                  country_id: profile[`ubo_country_id_${index}`],
+                  email: profile[`ubo_email_${index}`],
+                  id: profile[`ubo_id_${index}`],
+                  last_name: profile[`ubo_last_name_${index}`],
+                  name: profile[`ubo_name_${index}`],
+                  postal_code: profile[`postal_code_${address}`],
+                  street_1: profile[`street_1_${address}`],
+                  street_2: profile[`street_2_${index + 1}`],
+                  subdivision: profile[`subdivision_${address}`],
+                };
+                if (Object.values(block).every((value) => is(nullish(pipe(string(), trim(), maxLength(0))), value)))
+                  continue;
+                const parsed = safeParse(UboFields, block);
+                if (!parsed.success) {
+                  setContext("validation", { flatten: flatten(parsed.issues) });
+                  if (
+                    parsed.issues.every(
+                      (issue) =>
+                        (issue.kind === "schema" && (issue.received === "null" || issue.input === undefined)) ||
+                        (issue.kind === "validation" && issue.received === "0"),
                     )
-                      throw new BusinessApplicationError("business account is not complete", "processing");
-                    throw new BusinessApplicationError("invalid business Persona fields", "bad request");
-                  }
-                  const ubo = parsed.output;
-                  return [
-                    {
-                      address: {
-                        line1: ubo.street_1,
-                        line2: ubo.street_2,
-                        city: ubo.city,
-                        region: ubo.subdivision,
-                        postalCode: ubo.postal_code,
-                        countryCode: ubo.country_code,
-                      },
-                      birthDate: ubo.birth_date,
-                      countryOfIssue: ubo.country_id,
-                      email: ubo.email,
-                      firstName: ubo.name,
-                      lastName: ubo.last_name,
-                      nationalId: ubo.id,
-                    },
-                  ];
+                  )
+                    return c.json({ code: "processing" }, 400);
+                  return c.json({ code: "bad request" }, 400);
+                }
+                const ubo = parsed.output;
+                owners.push({
+                  address: {
+                    line1: ubo.street_1,
+                    line2: ubo.street_2,
+                    city: ubo.city,
+                    region: ubo.subdivision,
+                    postalCode: ubo.postal_code,
+                    countryCode: ubo.country_code,
+                  },
+                  birthDate: ubo.birth_date,
+                  countryOfIssue: ubo.country_id,
+                  email: ubo.email,
+                  firstName: ubo.name,
+                  lastName: ubo.last_name,
+                  nationalId: ubo.id,
                 });
+              }
               const [owner] = owners;
-              if (!owner) throw new BusinessApplicationError("business account is not complete", "processing");
+              if (!owner) return c.json({ code: "processing" }, 400);
               application = await panda.createCompanyApplication(credentialId, {
                 name: fields.business_name,
                 address: {
@@ -691,10 +685,10 @@ The \`business\` and \`panda-business\` scopes need a business account, and answ
             }
             return c.json({ ...state, code }, 200);
           } catch (error: unknown) {
-            if (error instanceof BusinessApplicationError)
-              return c.json({ code: error.code, message: [error.message] }, 400);
-            if (error instanceof ServiceError && error.status === 400)
-              return c.json({ code: "bad request", message: [error.message] }, 400);
+            if (error instanceof ServiceError && error.status === 400) {
+              captureException(error, { level: "error" });
+              return c.json({ code: "bad request" }, 400);
+            }
             throw error;
           }
         }

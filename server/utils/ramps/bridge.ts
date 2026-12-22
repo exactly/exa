@@ -46,7 +46,6 @@ import { Address } from "@exactly/common/validation";
 import { credentials } from "../../database/schema";
 import exceptionType from "../exceptionType";
 import { latinAddress, latinName, normalizePostalCode } from "../identity";
-import { BusinessApplicationError } from "../panda";
 import {
   BridgeAccount,
   BUSINESS_TEMPLATE,
@@ -1461,20 +1460,19 @@ export default function bridge(key: string, url: string) {
     switch (params.accountType) {
       case "business": {
         const inquiry = await persona.getInquiry(params.credentialId, BUSINESS_TEMPLATE);
-        if (!inquiry) throw new BusinessApplicationError("business inquiry not started", "not started");
-        if (inquiry.attributes["reference-id"] !== params.credentialId)
-          throw new BusinessApplicationError("business inquiry does not match credential", "bad request");
+        if (!inquiry) throw new Error("not started");
+        if (inquiry.attributes["reference-id"] !== params.credentialId) throw new Error("bad request");
         switch (inquiry.attributes.status) {
           case "created":
           case "expired":
           case "pending":
-            throw new BusinessApplicationError("business inquiry is not started", "not started");
+            throw new Error("not started");
           case "failed":
           case "declined":
-            throw new BusinessApplicationError("business inquiry failed", "bad kyb");
+            throw new Error("bad kyb");
           case "completed":
           case "needs_review":
-            throw new BusinessApplicationError("business inquiry is not complete", "processing");
+            throw new Error("processing");
           case "approved":
             break;
         }

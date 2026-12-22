@@ -69,7 +69,6 @@ import { proposalManager } from "@exactly/plugin/deploy.json";
 import { canRetry } from "./kyc";
 import { credentials, transactions } from "../database/schema";
 import clientIP from "../utils/clientIP";
-import { BusinessApplicationError } from "../utils/panda";
 import { inPayTrace, linked } from "../utils/payTrace";
 import {
   ADDRESS_TEMPLATE,
@@ -829,7 +828,16 @@ Returns \`pending\` while a verification is in review. When the provider needs m
                 });
               }
             } catch (error) {
-              if (error instanceof BusinessApplicationError) return c.json({ code: error.code }, 400);
+              if (
+                error instanceof Error &&
+                !(error instanceof ServiceError) &&
+                (error.message === "bad kyb" ||
+                  error.message === "bad request" ||
+                  error.message === "not started" ||
+                  error.message === "processing")
+              ) {
+                return c.json({ code: error.message }, 400);
+              }
               const inquiry =
                 error instanceof Error &&
                 (error.message === "missing fields" ||

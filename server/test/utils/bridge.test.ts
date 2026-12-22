@@ -353,7 +353,7 @@ describe("bridge utils", () => {
           credentialId: "cred-1",
           customerId: null,
         }),
-      ).rejects.toMatchObject({ message: "business inquiry not started", code: "not started" });
+      ).rejects.toThrow(new Error("not started"));
       expect(getAccount).not.toHaveBeenCalled();
       expect(fetchSpy).not.toHaveBeenCalled();
     });
@@ -373,20 +373,20 @@ describe("bridge utils", () => {
           credentialId: "cred-1",
           customerId: null,
         }),
-      ).rejects.toMatchObject({ message: "business inquiry does not match credential", code: "bad request" });
+      ).rejects.toThrow(new Error("bad request"));
       expect(getAccount).not.toHaveBeenCalled();
       expect(fetchSpy).not.toHaveBeenCalled();
     });
 
     it.each([
-      ["created", "business inquiry is not started", "not started"],
-      ["expired", "business inquiry is not started", "not started"],
-      ["pending", "business inquiry is not started", "not started"],
-      ["failed", "business inquiry failed", "bad kyb"],
-      ["declined", "business inquiry failed", "bad kyb"],
-      ["completed", "business inquiry is not complete", "processing"],
-      ["needs_review", "business inquiry is not complete", "processing"],
-    ] as const)("rejects a %s business inquiry", async (status, message, code) => {
+      ["created", "not started"],
+      ["expired", "not started"],
+      ["pending", "not started"],
+      ["failed", "bad kyb"],
+      ["declined", "bad kyb"],
+      ["completed", "processing"],
+      ["needs_review", "processing"],
+    ] as const)("rejects a %s business inquiry", async (status, code) => {
       vi.spyOn(persona, "getInquiry").mockResolvedValueOnce({
         ...businessInquiry,
         attributes: { ...businessInquiry.attributes, status },
@@ -401,7 +401,7 @@ describe("bridge utils", () => {
           credentialId: "cred-1",
           customerId: null,
         }),
-      ).rejects.toMatchObject({ message, code });
+      ).rejects.toThrow(new Error(code));
       expect(getAccount).not.toHaveBeenCalled();
       expect(fetchSpy).not.toHaveBeenCalled();
     });

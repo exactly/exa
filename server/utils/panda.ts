@@ -921,14 +921,6 @@ export function signIssuerOp(
     message: { account, amount: amount < 0n ? -amount : amount, timestamp },
   });
 }
-export class BusinessApplicationError extends Error {
-  constructor(
-    message: string,
-    readonly code: "bad kyb" | "bad request" | "not started" | "processing",
-  ) {
-    super(message);
-  }
-}
 
 const mutexes = new Map<Address, MutexInterface>();
 const timeout = (proposalManager.delay as Record<number, number>)[chain.id] ?? proposalManager.delay.default * 1000;

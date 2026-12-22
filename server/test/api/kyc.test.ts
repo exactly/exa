@@ -2795,10 +2795,7 @@ describe("authenticated", () => {
         expect(getCompanyApplication).not.toHaveBeenCalled();
         expect(createCompanyApplication).not.toHaveBeenCalled();
         expect(persona.getInquiry).not.toHaveBeenCalled();
-        await expect(response.json()).resolves.toStrictEqual({
-          code: "bad request",
-          message: ["missing valid client IP address"],
-        });
+        await expect(response.json()).resolves.toStrictEqual({ code: "bad request" });
       });
 
       it("returns ok when the company application, checkbox and representative inquiries are approved", async () => {
@@ -3093,10 +3090,7 @@ describe("authenticated", () => {
 
         expect(response.status).toBe(400);
         expect(createCompanyApplication).not.toHaveBeenCalled();
-        await expect(response.json()).resolves.toStrictEqual({
-          code: "processing",
-          message: ["business account is not complete"],
-        });
+        await expect(response.json()).resolves.toStrictEqual({ code: "processing" });
       });
 
       it("returns processing without ultimate beneficial owners", async () => {
@@ -3111,10 +3105,7 @@ describe("authenticated", () => {
 
         expect(response.status).toBe(400);
         expect(createCompanyApplication).not.toHaveBeenCalled();
-        await expect(response.json()).resolves.toStrictEqual({
-          code: "processing",
-          message: ["business account is not complete"],
-        });
+        await expect(response.json()).resolves.toStrictEqual({ code: "processing" });
       });
 
       it("returns not started without a business inquiry", async () => {
@@ -3127,10 +3118,7 @@ describe("authenticated", () => {
         expect(response.status).toBe(400);
         expect(getInquiry).toHaveBeenCalledWith(businessId, BUSINESS_TEMPLATE);
         expect(createCompanyApplication).not.toHaveBeenCalled();
-        await expect(response.json()).resolves.toStrictEqual({
-          code: "not started",
-          message: ["business inquiry not started"],
-        });
+        await expect(response.json()).resolves.toStrictEqual({ code: "not started" });
       });
 
       it("returns bad request when the business inquiry does not match the credential", async () => {
@@ -3142,21 +3130,18 @@ describe("authenticated", () => {
 
         expect(response.status).toBe(400);
         expect(createCompanyApplication).not.toHaveBeenCalled();
-        await expect(response.json()).resolves.toStrictEqual({
-          code: "bad request",
-          message: ["business inquiry does not match credential"],
-        });
+        await expect(response.json()).resolves.toStrictEqual({ code: "bad request" });
       });
 
       it.each([
-        ["created", "not started", "business inquiry is not started"],
-        ["expired", "not started", "business inquiry is not started"],
-        ["pending", "not started", "business inquiry is not started"],
-        ["failed", "bad kyb", "business inquiry failed"],
-        ["declined", "bad kyb", "business inquiry failed"],
-        ["completed", "processing", "business inquiry is not complete"],
-        ["needs_review", "processing", "business inquiry is not complete"],
-      ] as const)("returns a %s business inquiry as %s", async (status, code, message) => {
+        ["created", "not started"],
+        ["expired", "not started"],
+        ["pending", "not started"],
+        ["failed", "bad kyb"],
+        ["declined", "bad kyb"],
+        ["completed", "processing"],
+        ["needs_review", "processing"],
+      ] as const)("returns a %s business inquiry as %s", async (status, code) => {
         vi.spyOn(panda, "getCompanyApplication").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
         mockInquiry({ status });
         const createCompanyApplication = vi.spyOn(panda, "createCompanyApplication");
@@ -3165,7 +3150,7 @@ describe("authenticated", () => {
 
         expect(response.status).toBe(400);
         expect(createCompanyApplication).not.toHaveBeenCalled();
-        await expect(response.json()).resolves.toStrictEqual({ code, message: [message] });
+        await expect(response.json()).resolves.toStrictEqual({ code });
       });
 
       it("returns not started without a business account", async () => {
@@ -3179,10 +3164,7 @@ describe("authenticated", () => {
         expect(response.status).toBe(400);
         expect(getAccount).toHaveBeenCalledWith(businessId, "business");
         expect(createCompanyApplication).not.toHaveBeenCalled();
-        await expect(response.json()).resolves.toStrictEqual({
-          code: "not started",
-          message: ["business account not started"],
-        });
+        await expect(response.json()).resolves.toStrictEqual({ code: "not started" });
       });
 
       it("returns processing for a business account without fields", async () => {
@@ -3199,10 +3181,7 @@ describe("authenticated", () => {
 
         expect(response.status).toBe(400);
         expect(createCompanyApplication).not.toHaveBeenCalled();
-        await expect(response.json()).resolves.toStrictEqual({
-          code: "processing",
-          message: ["business account is not complete"],
-        });
+        await expect(response.json()).resolves.toStrictEqual({ code: "processing" });
       });
 
       it("returns processing when the business account does not match the credential", async () => {
@@ -3215,10 +3194,7 @@ describe("authenticated", () => {
 
         expect(response.status).toBe(400);
         expect(createCompanyApplication).not.toHaveBeenCalled();
-        await expect(response.json()).resolves.toStrictEqual({
-          code: "processing",
-          message: ["business account is not complete"],
-        });
+        await expect(response.json()).resolves.toStrictEqual({ code: "processing" });
       });
 
       it.each([["business_name"], ["ubo_email_1"]] as const)("returns processing without %s", async (name) => {
@@ -3231,10 +3207,7 @@ describe("authenticated", () => {
 
         expect(response.status).toBe(400);
         expect(createCompanyApplication).not.toHaveBeenCalled();
-        await expect(response.json()).resolves.toStrictEqual({
-          code: "processing",
-          message: ["business account is not complete"],
-        });
+        await expect(response.json()).resolves.toStrictEqual({ code: "processing" });
       });
 
       it("returns bad request for a business field with the wrong type", async () => {
@@ -3247,10 +3220,7 @@ describe("authenticated", () => {
 
         expect(response.status).toBe(400);
         expect(createCompanyApplication).not.toHaveBeenCalled();
-        await expect(response.json()).resolves.toStrictEqual({
-          code: "bad request",
-          message: ["invalid business Persona fields"],
-        });
+        await expect(response.json()).resolves.toStrictEqual({ code: "bad request" });
       });
 
       it.each([
@@ -3388,32 +3358,20 @@ describe("authenticated", () => {
       });
 
       it.each([
-        ["a malformed line2", { ...businessFields, street_2: 123 }, "bad request", "invalid business Persona fields"],
+        ["a malformed line2", { ...businessFields, street_2: 123 }, "bad request"],
         [
           "a missing business name",
           Object.fromEntries(Object.entries(businessFields).filter(([field]) => field !== "business_name")),
           "processing",
-          "business account is not complete",
         ],
         [
           "a missing company description",
           Object.fromEntries(Object.entries(businessFields).filter(([field]) => field !== "company_description")),
           "processing",
-          "business account is not complete",
         ],
-        [
-          "a partially filled ultimate beneficial owner",
-          { ...businessFields, ubo_name_2: "John" },
-          "processing",
-          "business account is not complete",
-        ],
-        [
-          "an ultimate beneficial owner with the wrong type",
-          { ...businessFields, ubo_name_1: 123 },
-          "bad request",
-          "invalid business Persona fields",
-        ],
-      ])("rejects %s", async (_, fields, code, message) => {
+        ["a partially filled ultimate beneficial owner", { ...businessFields, ubo_name_2: "John" }, "processing"],
+        ["an ultimate beneficial owner with the wrong type", { ...businessFields, ubo_name_1: 123 }, "bad request"],
+      ])("rejects %s", async (_, fields, code) => {
         vi.spyOn(panda, "getCompanyApplication").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
         mockInquiry();
         mockAccount({ fields });
@@ -3423,23 +3381,20 @@ describe("authenticated", () => {
 
         expect(response.status).toBe(400);
         expect(createCompanyApplication).not.toHaveBeenCalled();
-        await expect(response.json()).resolves.toStrictEqual({ code, message: [message] });
+        await expect(response.json()).resolves.toStrictEqual({ code });
       });
 
       it("returns bad request when panda rejects the company application", async () => {
         mockProfile();
         vi.spyOn(panda, "getCompanyApplication").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
-        vi.spyOn(panda, "createCompanyApplication").mockRejectedValueOnce(
-          new ServiceError("Panda", 400, '{"message":"invalid company"}', undefined, "invalid company"),
-        );
+        const error = new ServiceError("Panda", 400, '{"message":"invalid company"}', undefined, "invalid company");
+        vi.spyOn(panda, "createCompanyApplication").mockRejectedValueOnce(error);
 
         const response = await submit("panda-business", { "do-connecting-ip": "127.0.0.1" });
 
         expect(response.status).toBe(400);
-        await expect(response.json()).resolves.toStrictEqual({
-          code: "bad request",
-          message: ["invalid company"],
-        });
+        await expect(response.json()).resolves.toStrictEqual({ code: "bad request" });
+        expect(captureException).toHaveBeenCalledExactlyOnceWith(error, { level: "error" });
         expect(segment.track).not.toHaveBeenCalled();
       });
     });

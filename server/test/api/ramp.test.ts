@@ -69,7 +69,6 @@ import deploy from "@exactly/plugin/deploy.json";
 import route from "../../api/ramp";
 import database, { credentials, transactions } from "../../database";
 import authenticate from "../../middleware/auth";
-import { BusinessApplicationError } from "../../utils/panda";
 import createPersona, {
   ADDRESS_TEMPLATE,
   MANTECA_TEMPLATE_EXTRA_FIELDS,
@@ -2803,21 +2802,51 @@ describe("ramp api", () => {
         expect(onboarding).not.toHaveBeenCalled();
       });
 
-      it("returns 400 when the business profile is not approved", async () => {
-        await setBridgeCredential({ bridgeId: null, salt: business });
-        vi.spyOn(bridge, "onboarding").mockRejectedValue(
-          new BusinessApplicationError("business account is not complete", "processing"),
-        );
+      it.each(["bad kyb", "bad request", "not started", "processing"])(
+        "returns 400 when the business profile is %s",
+        async (code) => {
+          await setBridgeCredential({ bridgeId: null, salt: business });
+          vi.spyOn(bridge, "onboarding").mockRejectedValue(new Error(code));
 
-        const response = await appClient.index.$post(
-          { json: { provider: "bridge", acceptedTermsId: "terms_789" } },
-          { headers: { "test-credential-id": "ramp-bridge" } },
-        );
+          const response = await appClient.index.$post(
+            { json: { provider: "bridge", acceptedTermsId: "terms_789" } },
+            { headers: { "test-credential-id": "ramp-bridge" } },
+          );
 
-        expect(response.status).toBe(400);
-        await expect(response.json()).resolves.toStrictEqual({ code: "processing" });
-        expect(captureException).not.toHaveBeenCalled();
-      });
+          expect(response.status).toBe(400);
+          await expect(response.json()).resolves.toStrictEqual({ code });
+          expect(captureException).not.toHaveBeenCalled();
+          expect(segment.track).not.toHaveBeenCalled();
+        },
+      );
+
+      it.each(["bad kyb", "bad request", "not started", "processing"])(
+        "returns 500 when a service answers onboarding with %s",
+        async (message) => {
+          await setBridgeCredential({ bridgeId: null, salt: business });
+          const error = new ServiceError("Bridge", 400, JSON.stringify({ message }));
+          vi.spyOn(bridge, "onboarding").mockRejectedValue(error);
+
+          const response = await appClient.index.$post(
+            { json: { provider: "bridge", acceptedTermsId: "terms_789" } },
+            { headers: { "test-credential-id": "ramp-bridge" } },
+          );
+
+          expect(response.status).toBe(500);
+          expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
+            level: "error",
+            contexts: {
+              credential: {
+                account: deriveAddress(factory, { x: padHex(privateKeyToAddress(padHex("0xbee"))), y: zeroHash }),
+                bridgeId: null,
+                salt: business,
+                source: null,
+              },
+            },
+          });
+          expect(segment.track).not.toHaveBeenCalled();
+        },
+      );
 
       it.each(["email already exists", "not supported account type", "not supported chain id"])(
         "returns 400 for %s",
