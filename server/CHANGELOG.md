@@ -1,5 +1,39 @@
 # @exactly/server
 
+## 0.29.0
+
+### Minor Changes
+
+- [#2772](https://github.com/exactly/exa/pull/2772) [`c987fc4`](https://github.com/exactly/exa/commit/c987fc46b1ae06e38c0ce9d95ac0786db7d04ca2) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🔥 drop business application error messages
+
+- [#2788](https://github.com/exactly/exa/pull/2788) [`f48d7d8`](https://github.com/exactly/exa/commit/f48d7d8a8e79e22e222941493fa8971a94fb5b82) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ⚰️ drop legacy answer field
+
+- [#2458](https://github.com/exactly/exa/pull/2458) [`ad486f1`](https://github.com/exactly/exa/commit/ad486f129a4111c8d46dca30fdecae0d854fc335) Thanks [@pikonha](https://github.com/pikonha)! - ✨ convert held manteca deposits on return
+
+- [#2788](https://github.com/exactly/exa/pull/2788) [`c8d9db7`](https://github.com/exactly/exa/commit/c8d9db7e43da65ff2e2d18cd9eec8ef9c869477d) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ⚰️ drop error messages from answers
+
+- [#2689](https://github.com/exactly/exa/pull/2689) [`e1bb1e6`](https://github.com/exactly/exa/commit/e1bb1e675070049b893d117db5035a214a48706a) Thanks [@pikonha](https://github.com/pikonha)! - ✨ execute pays borrowed in installments
+
+- [#2689](https://github.com/exactly/exa/pull/2689) [`42644c3`](https://github.com/exactly/exa/commit/42644c377bea19d8fe4f430ace0ae3681d63b0d8) Thanks [@pikonha](https://github.com/pikonha)! - ✨ list installments of pays borrowed in installments
+
+- [#2725](https://github.com/exactly/exa/pull/2725) [`012b8e3`](https://github.com/exactly/exa/commit/012b8e33194015a4768b6f4a228314f692069f26) Thanks [@pikonha](https://github.com/pikonha)! - ✨ quote manteca onramp minimum
+
+- [#2343](https://github.com/exactly/exa/pull/2343) [`e308687`](https://github.com/exactly/exa/commit/e308687f4aec401f830eaa1563a964d24d6201d8) Thanks [@pikonha](https://github.com/pikonha)! - ✨ convert manteca virtual account deposits to usdc
+
+### Patch Changes
+
+- [#2700](https://github.com/exactly/exa/pull/2700) [`b2f063d`](https://github.com/exactly/exa/commit/b2f063dbad608f136771cd4b74122cbf97ec35b8) Thanks [@patitonar](https://github.com/patitonar)! - 🐛 requeue credit on poke retries
+
+- [#2713](https://github.com/exactly/exa/pull/2713) [`4136528`](https://github.com/exactly/exa/commit/413652874e1447574e511b404a63f52ad28f3ed2) Thanks [@patitonar](https://github.com/patitonar)! - 🛂 reject personal kyc from business accounts
+
+- [#2788](https://github.com/exactly/exa/pull/2788) [`0901434`](https://github.com/exactly/exa/commit/09014346561d3676e77f96a2009457f100007caf) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🥅 report kyc applications refused by panda
+
+- [#2772](https://github.com/exactly/exa/pull/2772) [`d82f6e1`](https://github.com/exactly/exa/commit/d82f6e1e18e7a95058f4fc2a50c19b83887fd6a1) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🥅 reject invalid company applications
+
+- [#2774](https://github.com/exactly/exa/pull/2774) [`f42b331`](https://github.com/exactly/exa/commit/f42b33180e1b6735f5e791156c1d6ad1a31a4752) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 📈 trace kyc inquiries across hooks
+
+- [#2760](https://github.com/exactly/exa/pull/2760) [`3e84424`](https://github.com/exactly/exa/commit/3e8442457fd36df9f1ffdeca9e775b9a663b2be4) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🥅 reject unverifiable passkey responses
+
 ## 0.28.0
 
 ### Minor Changes

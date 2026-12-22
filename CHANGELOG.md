@@ -1,5 +1,50 @@
 # @exactly/mobile
 
+## 1.2.95
+
+### Patch Changes
+
+- [#2789](https://github.com/exactly/exa/pull/2789) [`4e0eeb0`](https://github.com/exactly/exa/commit/4e0eeb09b248ea1c6d88754cc8406deca1581d58) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 💄 redesign send review
+
+- [#2725](https://github.com/exactly/exa/pull/2725) [`775b1ce`](https://github.com/exactly/exa/commit/775b1cef65ff3c20877ccd8c0d9e093f42e3397f) Thanks [@pikonha](https://github.com/pikonha)! - 🐛 show manteca onramp minimum
+
+- [#2783](https://github.com/exactly/exa/pull/2783) [`5548061`](https://github.com/exactly/exa/commit/55480611e4b0baaad81a0f78dc2f2fe3c1e9177a) Thanks [@dieguezguille](https://github.com/dieguezguille)! - ⚡️ use placeholder app previewer address
+
+- [#2774](https://github.com/exactly/exa/pull/2774) [`e3aeaba`](https://github.com/exactly/exa/commit/e3aeabaac2191f50ad84e589ef68c5f36cf3b7c1) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 📈 trace card onboarding end to end
+
+- [#2777](https://github.com/exactly/exa/pull/2777) [`c9070ca`](https://github.com/exactly/exa/commit/c9070ca9bfe57cae42ae70963865ed482e1b5a43) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🐛 fix sheet drag on reopen, close animation, height under status bar and escape on locked sheets
+
+- [#2759](https://github.com/exactly/exa/pull/2759) [`47824e7`](https://github.com/exactly/exa/commit/47824e73dc6765b7b17bedc8be4f410a3443505c) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🥅 handle cross-device passkey errors
+
+- [#2757](https://github.com/exactly/exa/pull/2757) [`1d1ad5f`](https://github.com/exactly/exa/commit/1d1ad5fb585af3d0cf99c64cae079bf5e7e1df9c) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🥅 retry android passkey registration on invalid state
+
+- [#2783](https://github.com/exactly/exa/pull/2783) [`1a5e9b7`](https://github.com/exactly/exa/commit/1a5e9b797a4e04cdc359b23f9d5fe2b022c90657) Thanks [@dieguezguille](https://github.com/dieguezguille)! - ⚡️ skip unrelated query events in sheets
+
+- [#2729](https://github.com/exactly/exa/pull/2729) [`c87e1db`](https://github.com/exactly/exa/commit/c87e1db06e7bb5eb83c5008b01182c364fa6bba6) Thanks [@franm91](https://github.com/franm91)! - ⚡️ sign the pay user operation from the lock
+
+- [#2780](https://github.com/exactly/exa/pull/2780) [`5b87a9b`](https://github.com/exactly/exa/commit/5b87a9b24f4ae375e363e386fa380ffa9095b003) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🐛 limit apple error key to passkey errors
+
+- [#2784](https://github.com/exactly/exa/pull/2784) [`0dd0fb4`](https://github.com/exactly/exa/commit/0dd0fb45ea2e3aa3a4bacf6da106711eeea51cd4) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 📈 trace repay end to end
+
+- [#2675](https://github.com/exactly/exa/pull/2675) [`e50a70c`](https://github.com/exactly/exa/commit/e50a70c21a7bb2b5e3bb64560527eca828a6d6f0) Thanks [@patitonar](https://github.com/patitonar)! - 🛂 block links from starting ramp onboarding
+
+- [#2779](https://github.com/exactly/exa/pull/2779) [`d88d78f`](https://github.com/exactly/exa/commit/d88d78feff994ff1f8b42b8e57170da4dc2590c4) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🥅 add tombstones to android native crashes
+
+- [#2777](https://github.com/exactly/exa/pull/2777) [`a87cd5e`](https://github.com/exactly/exa/commit/a87cd5ece91b366fa87e8ae126fafc533ea8a1ad) Thanks [@dieguezguille](https://github.com/dieguezguille)! - ✨ refresh sheets with grab handle
+
+- [#2776](https://github.com/exactly/exa/pull/2776) [`c12a962`](https://github.com/exactly/exa/commit/c12a9626fb19e69dcad9130ef2db24ceb20061cd) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🐛 hold last layout keyframe on android
+
+- [#2659](https://github.com/exactly/exa/pull/2659) [`cd03469`](https://github.com/exactly/exa/commit/cd034690c8f7a26b6988152bc3e6b40c82f89e5d) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🚸 prevent swap layout shifts
+
+- [#2729](https://github.com/exactly/exa/pull/2729) [`b2459fa`](https://github.com/exactly/exa/commit/b2459fa83930c184b8047fe93d750689c7205e29) Thanks [@franm91](https://github.com/franm91)! - ✨ pay from any network
+
+- [#2787](https://github.com/exactly/exa/pull/2787) [`d6201d9`](https://github.com/exactly/exa/commit/d6201d9fc27691f4f5a9b38751c08779d009ef03) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🐛 skip gecko stack parser on native
+
+- [#2795](https://github.com/exactly/exa/pull/2795) [`690314a`](https://github.com/exactly/exa/commit/690314aa5e9fcad16c44b3e5c5f43fcacb80e01d) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🐛 show only normalized ens names
+
+- Updated dependencies [[`c987fc4`](https://github.com/exactly/exa/commit/c987fc46b1ae06e38c0ce9d95ac0786db7d04ca2), [`b2f063d`](https://github.com/exactly/exa/commit/b2f063dbad608f136771cd4b74122cbf97ec35b8), [`4136528`](https://github.com/exactly/exa/commit/413652874e1447574e511b404a63f52ad28f3ed2), [`f48d7d8`](https://github.com/exactly/exa/commit/f48d7d8a8e79e22e222941493fa8971a94fb5b82), [`0901434`](https://github.com/exactly/exa/commit/09014346561d3676e77f96a2009457f100007caf), [`ad486f1`](https://github.com/exactly/exa/commit/ad486f129a4111c8d46dca30fdecae0d854fc335), [`d82f6e1`](https://github.com/exactly/exa/commit/d82f6e1e18e7a95058f4fc2a50c19b83887fd6a1), [`c8d9db7`](https://github.com/exactly/exa/commit/c8d9db7e43da65ff2e2d18cd9eec8ef9c869477d), [`e1bb1e6`](https://github.com/exactly/exa/commit/e1bb1e675070049b893d117db5035a214a48706a), [`f42b331`](https://github.com/exactly/exa/commit/f42b33180e1b6735f5e791156c1d6ad1a31a4752), [`42644c3`](https://github.com/exactly/exa/commit/42644c377bea19d8fe4f430ace0ae3681d63b0d8), [`3e84424`](https://github.com/exactly/exa/commit/3e8442457fd36df9f1ffdeca9e775b9a663b2be4), [`012b8e3`](https://github.com/exactly/exa/commit/012b8e33194015a4768b6f4a228314f692069f26), [`e308687`](https://github.com/exactly/exa/commit/e308687f4aec401f830eaa1563a964d24d6201d8)]:
+  - @exactly/server@0.29.0
+
 ## 1.2.94
 
 ### Patch Changes

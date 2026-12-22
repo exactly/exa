@@ -1,5 +1,11 @@
 # @exactly/docs
 
+## 0.1.8
+
+### Patch Changes
+
+- [#2788](https://github.com/exactly/exa/pull/2788) [`044cc74`](https://github.com/exactly/exa/commit/044cc742b71bc180ac7fa8fd1b9c9a9358d88089) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 📝 drop message array from webhook errors
+
 ## 0.1.7
 
 ### Patch Changes
