@@ -164,8 +164,7 @@ export default function Pay() {
       const preparedKey = prepareKeyOf(target);
       const state = queryClient.getQueryState<Prepared>(preparedKey);
       const prepared = state?.data ?? served(target, via(target));
-      if (!prepared)
-        throw new UnsentError("payment not sent", { cause: new MissingOperationError("no user operation") });
+      if (!prepared) throw new UnsentError("payment not sent", { cause: new Error("no user operation") });
       const { chainId, operation, receiver } = prepared;
       const deadline = Date.parse(target.expireAt) - 30_000;
       const signs: [number, number][] = [];
@@ -403,7 +402,7 @@ export default function Pay() {
       if (payingRef.current || isUsable(previous.operation, baseFee)) return previous;
       tried.add(locked.code);
       refresh().catch(reportError);
-      throw new MissingOperationError("user operation outdated");
+      throw new Error("user operation outdated");
     }
     const server = served(locked, via(locked));
     if (!server) {
@@ -411,7 +410,7 @@ export default function Pay() {
         relocked.add(code);
         refresh().catch(reportError);
       }
-      throw new MissingOperationError("no user operation");
+      throw new Error("no user operation");
     }
     relocked.delete(code);
     return server;
@@ -1277,8 +1276,6 @@ type Lock = Awaited<ReturnType<typeof lockPayment>>;
 class UnconfirmedError extends Error {}
 class ExpiredError extends Error {}
 class UnsentError extends Error {}
-
-class MissingOperationError extends Error {}
 
 type Prepared = {
   chainId: number;
