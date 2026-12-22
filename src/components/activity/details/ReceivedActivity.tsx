@@ -13,7 +13,7 @@ import { marketAbi } from "@exactly/common/generated/hooks";
 import shortenHex from "@exactly/common/shortenHex";
 
 import TransactionDetails, { AddressRow } from "./TransactionDetails";
-import { client } from "../../../utils/ensOptions";
+import { client, ensName } from "../../../utils/ensOptions";
 import publicClient from "../../../utils/publicClient";
 import useAccount from "../../../utils/useAccount";
 import useMarkets from "../../../utils/useMarkets";
@@ -129,9 +129,12 @@ export default function ReceivedActivity({
     queryFn: sender
       ? chain.id === anvil.id
         ? () => null
-        : async () =>
-            (await client.getEnsName({ address: sender, coinType: toCoinType(chain.id) })) ??
-            (await client.getEnsName({ address: sender }))
+        : async () => {
+            const primary =
+              (await client.getEnsName({ address: sender, coinType: toCoinType(chain.id) })) ??
+              (await client.getEnsName({ address: sender }));
+            return primary && ensName(primary) === primary ? primary : null;
+          }
       : skipToken,
     meta: { warnError: () => true },
     retry: false,
