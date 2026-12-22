@@ -1257,7 +1257,7 @@ describe("proposal", () => {
       );
       const hash = await (sendRawTransaction.mock.results[0]?.value as Promise<Hex> | undefined);
 
-      await expect(anvilClient.getTransactionReceipt({ hash: hash ?? zeroHash })).resolves.toMatchObject({
+      await expect(anvilClient.waitForTransactionReceipt({ hash: hash ?? zeroHash })).resolves.toMatchObject({
         status: "success",
       });
       expect(row).toStrictEqual({
