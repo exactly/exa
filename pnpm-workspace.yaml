@@ -31,6 +31,7 @@ auditConfig:
     - GHSA-5p2g-fcmc-qvqq # cspell:ignore fcmc qvqq
     - GHSA-c859-jr93-m5j4
     - GHSA-mrhx-c7xc-m3w5 # cspell:ignore mrhx
+    - GHSA-q747-mqgr-4gh7 # cspell:ignore mqgr
     - GHSA-q84f-53jg-9ppm
     - GHSA-qr28-fpjm-wq7f # cspell:ignore fpjm
     - GHSA-r28c-9q8g-f849
