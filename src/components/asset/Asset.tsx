@@ -27,11 +27,11 @@ import {
   isRestricted,
   isSendable,
   isStock,
-  lifiTokensOptions,
   marketOpen,
   statsOptions,
   stockAbi,
   swappable,
+  tokenOptions,
   toShares,
 } from "../../utils/lifi";
 import queryClient from "../../utils/queryClient";
@@ -69,7 +69,9 @@ export default function Asset() {
   const insets = useInsets();
   const navigation = useNavigation();
   const params = safeParse(Search, useLocalSearchParams());
-  const { data: tokens } = useQuery(lifiTokensOptions);
+  const { data: token } = useQuery(
+    tokenOptions(params.success ? params.output.chainId : 0, params.success ? params.output.address : undefined),
+  );
   const allowlists = useAllowlists();
   const { data: deposits } = useDeposits();
   const { markets, externalAssets, crossChainAssets, isExternal, isBalancesPending } = usePortfolio({ deposits });
@@ -104,10 +106,6 @@ export default function Asset() {
   const [setup, setSetup] = useState(false);
   if (!params.success) return <Redirect href="/(main)/(home)" />;
   const { chainId, address } = params.output;
-  const token = tokens?.find(
-    (candidate) =>
-      (candidate.chainId as number) === chainId && candidate.address.toLowerCase() === address.toLowerCase(),
-  );
   const held = [...externalAssets, ...crossChainAssets].find(
     (asset) => asset.chainId === chainId && asset.address.toLowerCase() === address.toLowerCase(),
   );
@@ -124,11 +122,10 @@ export default function Asset() {
       : undefined;
   const external = protocol ? undefined : held;
   if (
-    tokens &&
+    token === null &&
     markets &&
     !isBalancesPending &&
     !networkMarketsLoading.has(chainId) &&
-    !token &&
     !protocol &&
     !external
   ) {

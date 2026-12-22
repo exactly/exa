@@ -63,6 +63,7 @@ import {
   routeCalls,
   tokenAmountsToBalances,
   tokenCorrelation,
+  tokenKey,
   type RouteFrom,
   type TokenBalance,
 } from "../../utils/lifi";
@@ -397,13 +398,13 @@ export default function Bridge() {
     ],
   );
 
-  const sourceKey = source && keyOf(source.chain, source.address);
+  const sourceKey = source && tokenKey(source.chain, source.address);
   const effectiveDestination =
     selectedDestination &&
     selectedDestination.source === sourceKey &&
     ((!isExaSender &&
       selectedDestination.chain === chain.id &&
-      keyOf(selectedDestination.chain, selectedDestination.address) === sourceKey) ||
+      tokenKey(selectedDestination.chain, selectedDestination.address) === sourceKey) ||
       collateralAssets.get(selectedDestination.chain)?.has(selectedDestination.address.toLowerCase()))
       ? selectedDestination
       : source && sourceToken
@@ -1560,7 +1561,7 @@ export default function Bridge() {
               setAssetMatch({ chainId, destination, token });
               return;
             }
-            if (keyOf(chainId, token.address) !== sourceKey) setRequested({ amount: 0n, whole: false });
+            if (tokenKey(chainId, token.address) !== sourceKey) setRequested({ amount: 0n, whole: false });
             setSelectedSource({ chain: chainId, address: token.address.toLowerCase() });
           }}
         />
@@ -1573,14 +1574,14 @@ export default function Bridge() {
           onClose={() => setAssetMatch(undefined)}
           onConfirm={() => {
             if (!assetMatch) return;
-            if (keyOf(assetMatch.chainId, assetMatch.token.address) !== sourceKey) {
+            if (tokenKey(assetMatch.chainId, assetMatch.token.address) !== sourceKey) {
               setRequested({ amount: 0n, whole: false });
             }
             setSelectedSource({ chain: assetMatch.chainId, address: assetMatch.token.address.toLowerCase() });
             setSelectedDestination({
               address: assetMatch.destination.address,
               chain: assetMatch.destination.chain,
-              source: keyOf(assetMatch.chainId, assetMatch.token.address),
+              source: tokenKey(assetMatch.chainId, assetMatch.token.address),
             });
             setAssetMatch(undefined);
           }}
@@ -1715,8 +1716,4 @@ function byNetwork<T>(results: { data?: { markets?: T }; isLoading: boolean }[])
 function pick(id: number, tokens: Token[] | undefined, symbol: string) {
   const token = tokens?.find((candidate) => candidate.symbol === symbol);
   return token && { address: token.address, chain: id, symbol: token.symbol };
-}
-
-function keyOf(chainId: number, address: string) {
-  return `${chainId}:${address.toLowerCase()}`;
 }

@@ -62,11 +62,11 @@ import {
   classify,
   getRouteFrom,
   lifiChainsOptions,
-  lifiTokensOptions,
   quoteValidity,
   routeCalls,
   statsOptions,
   statusOptions,
+  tokenOptions,
   trackable,
 } from "../../utils/lifi";
 import networkOptions, { marketWETH } from "../../utils/networkOptions";
@@ -170,10 +170,14 @@ export default function Confirm() {
   const isNativeTransfer = !!external && externalAddress === zeroAddress;
 
   const { data: chains } = useQuery(lifiChainsOptions);
-  const { data: tokens, isFetching: isTokensFetching, refetch: refetchTokens } = useQuery(lifiTokensOptions);
   const routed =
     destinationChain !== payChain ||
     (typeof toToken === "string" && toToken.toLowerCase() !== payDelivered?.toLowerCase());
+  const {
+    data: destinationToken,
+    isFetching: isTokenFetching,
+    refetch: refetchToken,
+  } = useQuery(tokenOptions(destinationChain, typeof toToken === "string" && routed ? toToken : undefined));
   const { data: destinationStats } = useQuery({
     ...statsOptions(destinationChain, typeof toToken === "string" ? toToken : zeroAddress),
     enabled: typeof toToken === "string" && routed && !!payDelivered,
@@ -204,23 +208,18 @@ export default function Confirm() {
         symbol: paySymbol,
       };
     }
-    const token = tokens?.find(
-      (item) =>
-        item.chainId === (destinationChain as typeof item.chainId) &&
-        item.address.toLowerCase() === toToken.toLowerCase(),
-    );
-    if (token) {
+    if (destinationToken) {
       return {
-        address: token.address,
-        decimals: token.decimals,
-        logoURI: token.logoURI,
-        price: parseAmount(destinationStats?.priceUSD ?? token.priceUSD, 18),
-        symbol: token.symbol,
+        address: destinationToken.address,
+        decimals: destinationToken.decimals,
+        logoURI: destinationToken.logoURI,
+        price: parseAmount(destinationStats?.priceUSD ?? destinationToken.priceUSD, 18),
+        symbol: destinationToken.symbol,
       };
     }
   }, [
     toToken,
-    tokens,
+    destinationToken,
     destinationStats?.priceUSD,
     destinationChain,
     payChain,
@@ -940,7 +939,7 @@ export default function Confirm() {
       ? undefined
       : (routed && route ? route.estimate.executionDuration : 0) + (market ? Number(proposalDelay) : 0);
   const arrivalEstimate = arrival === undefined ? undefined : estimate(arrival);
-  const destinationFailure = routed && !destination && !isTokensFetching;
+  const destinationFailure = routed && !destination && !isTokenFetching;
   const transient =
     !!routeError &&
     classify(routeError) === "quote" &&
@@ -1396,7 +1395,7 @@ export default function Confirm() {
                   (routed
                     ? route
                       ? !market && !transferEstimate && isTransferEstimating
-                      : isRouteFetching || (!destination && isTokensFetching)
+                      : isRouteFetching || (!destination && isTokenFetching)
                     : market
                       ? !proposeSimulation && !proposeError && isProposePending
                       : isErc20TransferSimulating || isWrapFetching || isTransferEstimating)
@@ -1505,7 +1504,7 @@ export default function Confirm() {
                           failure !== "route" &&
                           failure !== "liquidity" &&
                           (isRouteFetching ||
-                            isTokensFetching ||
+                            isTokenFetching ||
                             isErc20TransferSimulating ||
                             isWrapFetching ||
                             isTransferEstimating)
@@ -1554,7 +1553,7 @@ export default function Confirm() {
                           else router.dismissTo("/send-funds/receiver");
                           break;
                         default:
-                          (destinationFailure ? refetchTokens() : refetchRoute()).catch(reportError);
+                          (destinationFailure ? refetchToken() : refetchRoute()).catch(reportError);
                       }
                     }}
                   >

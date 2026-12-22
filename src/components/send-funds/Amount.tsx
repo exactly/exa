@@ -28,14 +28,7 @@ import { TriangleAlert } from "../../generated/icons/TriangleAlert";
 import deployedOptions from "../../utils/deployedOptions";
 import floorCents from "../../utils/floorCents";
 import { presentArticle } from "../../utils/intercom";
-import {
-  isSendable,
-  lifiChainsOptions,
-  lifiTokensOptions,
-  priceAge,
-  reachOptions,
-  statsOptions,
-} from "../../utils/lifi";
+import { isSendable, lifiChainsOptions, priceAge, reachOptions, statsOptions, tokenOptions } from "../../utils/lifi";
 import networkOptions, { marketWETH } from "../../utils/networkOptions";
 import parseAmount from "../../utils/parseAmount";
 import reportError from "../../utils/reportError";
@@ -95,27 +88,15 @@ export default function Amount() {
   const { data: reach } = useQuery(reachOptions);
   const allowlists = useAllowlists();
   const {
-    data: tokens,
-    isPending: isTokensPending,
-    isFetching: isTokensFetching,
-    isError: isTokensError,
-    refetch: refetchTokens,
-  } = useQuery(lifiTokensOptions);
+    data: destinationToken,
+    isPending: isTokenPending,
+    isFetching: isTokenFetching,
+    isError: isTokenError,
+    refetch: refetchToken,
+  } = useQuery(tokenOptions(destinationChain, typeof toToken === "string" ? toToken : undefined));
   const { data: swapSheetHidden } = useQuery<boolean>({ queryKey: ["settings", "swap-sheet"] });
   const { data: banner = 0 } = useQuery<number>({ queryKey: ["banner"] });
   const { data: advanced } = useQuery<boolean>({ queryKey: ["settings", "advanced-mode"] });
-
-  const destinationToken = useMemo(
-    () =>
-      typeof toToken === "string"
-        ? tokens?.find(
-            (token) =>
-              token.chainId === (destinationChain as typeof token.chainId) &&
-              token.address.toLowerCase() === toToken.toLowerCase(),
-          )
-        : undefined,
-    [tokens, toToken, destinationChain],
-  );
 
   const payChains = useMemo(
     () =>
@@ -276,7 +257,7 @@ export default function Amount() {
   const exceeds = !!pay && fromAmount > available;
   const sentUSD = destination ? floorCents((destinationAmount * destination.price) / destinationUnit) : 0n;
   const coarse = entry.mode === "usd" && !routed && amount > 0n && sentUSD > amount;
-  const unavailable = typeof toToken === "string" && !isTokensPending && !destination;
+  const unavailable = typeof toToken === "string" && !isTokenPending && !destination;
   const expired = [
     ...(routed && entry.mode === "token" ? [destinationStats] : []),
     ...(!max && pay?.type === "external" && (routed || entry.mode === "usd") ? [payStats] : []),
@@ -286,8 +267,8 @@ export default function Amount() {
     !priceFailed && !!destination && destination.price <= 0n && (mode === "usd" || entry.mode === "usd" || routed);
   const unpricedPay = !priceFailed && !unpriced && routed && !!paySymbol && payPrice <= 0n;
   const blocked = unavailable || priceFailed;
-  const failed = isTokensError || priceFailed;
-  const waiting = (typeof toToken === "string" && isTokensPending) || expired.length > 0;
+  const failed = isTokenError || priceFailed;
+  const waiting = (typeof toToken === "string" && isTokenPending) || expired.length > 0;
 
   if (!payOverride && typeof toToken !== "string") return <Redirect href="/send-funds/asset" />;
 
@@ -673,10 +654,10 @@ export default function Amount() {
           {blocked && (
             <Button
               primary
-              loading={priceFailed ? expired.some(({ isFetching }) => isFetching) : isTokensError && isTokensFetching}
+              loading={priceFailed ? expired.some(({ isFetching }) => isFetching) : isTokenError && isTokenFetching}
               onPress={() => {
                 if (priceFailed) for (const { refetch } of expired) refetch().catch(reportError);
-                else if (isTokensError) refetchTokens().catch(reportError);
+                else if (isTokenError) refetchToken().catch(reportError);
                 else router.dismissTo({ pathname: "/send-funds/asset", params: { receiver, ens, chainType, network } });
               }}
             >

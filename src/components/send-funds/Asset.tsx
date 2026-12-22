@@ -25,7 +25,15 @@ import { Search } from "../../generated/icons/Search";
 import { TrendingUp } from "../../generated/icons/TrendingUp";
 import { isUnsupported, revalidateUnsupported } from "../../utils/deployedOptions";
 import { presentArticle } from "../../utils/intercom";
-import { isSendable, isStock, lifiChainsOptions, lifiTokensOptions, reachOptions } from "../../utils/lifi";
+import {
+  isSendable,
+  isStock,
+  lifiChainsOptions,
+  lifiTokensOptions,
+  networkTokensOptions,
+  reachOptions,
+  tokenOptions,
+} from "../../utils/lifi";
 import { marketWETH } from "../../utils/networkOptions";
 import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
@@ -80,12 +88,18 @@ export default function AssetSelection() {
   const { data: chains } = useQuery(lifiChainsOptions);
   const { data: reach, isError: reachFailed, refetch: refetchReach } = useQuery(reachOptions);
   const allowlists = useAllowlists();
+  const search = query.trim().toLowerCase();
+  const top = useQuery(lifiTokensOptions);
+  const searched = useQuery({
+    ...networkTokensOptions(typeof filter === "number" ? filter : undefined),
+    enabled: !!advanced && !!search && filter !== "stocks",
+  });
+  const tokens = (searched.isEnabled ? searched.data : undefined) ?? top.data;
   const {
-    data: tokens,
-    isPending: isTokensPending,
-    isError: isTokensError,
+    isLoading: isTokensLoading,
+    isLoadingError: isTokensError,
     refetch: refetchTokens,
-  } = useQuery(lifiTokensOptions);
+  } = searched.isEnabled ? searched : top;
 
   const { hidden, pending } = useMemo(() => {
     const weth = marketWETH(chain.id);
@@ -233,8 +247,6 @@ export default function AssetSelection() {
     () => [...chips.slice(0, 10), ...chips.slice(10).filter((item) => item.id === filter)],
     [chips, filter],
   );
-
-  const search = query.trim().toLowerCase();
 
   const { owned, masked } = useMemo(() => {
     const matching =
@@ -431,7 +443,7 @@ export default function AssetSelection() {
           trending.length === 0 &&
           !isPending &&
           !isBalancesPending &&
-          !isTokensPending &&
+          !isTokensLoading &&
           !masked &&
           !checking &&
           !isTokensError &&
@@ -600,8 +612,7 @@ export default function AssetSelection() {
                     {t("Trending last 24h")}
                   </Text>
                 </XStack>
-                {isTokensPending && <Skeleton width="100%" height={40} />}
-                {isTokensError && !tokens && (
+                {isTokensError && (
                   <XStack
                     gap="s3"
                     alignItems="center"
@@ -651,6 +662,7 @@ export default function AssetSelection() {
                       subtitle={token.name}
                       label={t("{{symbol}} on {{network}}", { symbol: token.symbol, network: chainName })}
                       onPress={() => {
+                        queryClient.setQueryData(tokenOptions(token.chainId, token.address).queryKey, token);
                         router.push({
                           pathname: "/send-funds/amount",
                           params: {
@@ -666,7 +678,7 @@ export default function AssetSelection() {
                     />
                   );
                 })}
-                {checking && !isTokensPending && !isTokensError && <Skeleton width="100%" height={40} />}
+                {(isTokensLoading || (checking && !isTokensError)) && <Skeleton width="100%" height={40} />}
               </YStack>
             )}
           </YStack>

@@ -11,6 +11,8 @@ import {
   getToken,
   getTokens,
   getTools,
+  HTTPError,
+  SDKError,
   type ChainId,
   type Estimate,
   type ExtendedChain,
@@ -18,6 +20,7 @@ import {
   type TokenAmount,
 } from "@lifi/sdk";
 import { base58, bech32, bech32m, createBase58check } from "@scure/base";
+import { experimental_createQueryPersister as createQueryPersister } from "@tanstack/query-persist-client-core";
 import { queryOptions, skipToken, experimental_streamedQuery as streamedQuery } from "@tanstack/react-query";
 import {
   array,
@@ -56,11 +59,12 @@ import {
   zeroAddress,
   type Address,
 } from "viem";
-import { base } from "viem/chains";
+import { anvil, base } from "viem/chains";
 
 import alchemyAPIKey from "@exactly/common/alchemyAPIKey";
 import chain, {
   alchemyChains,
+  allowlists as allowlisted,
   auditorAddress,
   exaAddress,
   exaPreviewerAbi,
@@ -78,8 +82,9 @@ import { WAD } from "@exactly/lib";
 
 import adaptiveFetch from "./adaptiveFetch";
 import publicClient from "./publicClient";
-import queryClient, { isServer } from "./queryClient";
+import queryClient, { cacheStorage, isServer } from "./queryClient";
 import reportError, { classifyError } from "./reportError";
+import release from "../generated/release";
 
 export const chainTypes = [ChainType.EVM, ChainType.MVM, ChainType.SVM, ChainType.TVM, ChainType.UTXO]; // cspell:ignore UTXO
 
@@ -115,12 +120,22 @@ export const reachOptions = queryOptions({
 
 export const priceAge = 5 * 60_000;
 
+const tokenCache = createQueryPersister({
+  storage: lifiURL && chain.id !== anvil.id && !isServer ? cacheStorage : undefined,
+  buster: release,
+  prefix: `lifi-${chain.id}`,
+  serialize: (query) => ((query.state.data as TokenList).partial ? "" : JSON.stringify(query)),
+});
+
 export const lifiTokensOptions = queryOptions({
   queryKey: ["lifi", "tokens"],
   staleTime: Infinity,
   gcTime: Infinity,
   retry: 3,
-  queryFn: async () => {
+  persister: tokenCache.persisterFn,
+  select: ({ tokens }: TokenList) => tokens,
+  queryFn: async (): Promise<TokenList> => {
+    const at = Date.now();
     if (!lifiURL) {
       if (!exaPreviewerCode) throw new Error("missing exa previewer code");
       const markets = await publicClient.readContract({
@@ -132,20 +147,81 @@ export const lifiTokensOptions = queryOptions({
           args: [auditorAddress, marketUSDCAddress, proposalManagerAddress],
         }),
       });
-      return marketTokens(markets);
+      return { at, complete: [chain.id], partial: false, tokens: marketTokens(markets), unlisted: [] };
     }
     ensureConfig();
-    const { tokens } = await getTokens({ chainTypes, orderBy: "volumeUSD24H" });
-    const allTokens = Object.values(tokens)
-      .flat()
-      .filter((token) => token.verificationStatus !== "flagged")
-      .sort((a, b) => Number(b.address === exaAddress) - Number(a.address === exaAddress));
-    if (!allTokens.some((token) => token.chainId === (chain.id as typeof token.chainId))) {
-      throw new Error("missing destination tokens");
-    }
-    return allTokens;
+    const home = [...protocols.keys()];
+    const [top, full] = await Promise.all([
+      getTokens({ chainTypes, orderBy: "volumeUSD24H", limit: topTokens }),
+      getTokens({ chains: home as ChainId[], orderBy: "volumeUSD24H" }),
+    ]);
+    const lists = { ...top.tokens, ...full.tokens };
+    if (!lists[chain.id]?.length) throw new Error("missing destination tokens");
+    const complete = Object.entries(lists).flatMap(([id, { length }]) =>
+      home.includes(Number(id)) || length < topTokens ? [Number(id)] : [],
+    );
+    const missing = await Promise.all(
+      Object.entries(lists).flatMap(([id, listed]) =>
+        complete.includes(Number(id))
+          ? []
+          : (allowlisted[id] ?? [])
+              .filter((target) => !listed.some(({ address }) => address.toLowerCase() === target.toLowerCase()))
+              .map((target) => queryClient.fetchQuery(listingOptions(Number(id), target)).catch(() => undefined)),
+      ),
+    );
+    return {
+      at,
+      complete,
+      partial: missing.includes(undefined),
+      tokens: slim([...Object.values(lists).flat(), ...missing.filter((token) => !!token)]),
+      unlisted: [],
+    };
   },
 });
+
+export function networkTokensOptions(chainId?: number) {
+  return queryOptions({
+    queryKey: ["lifi", "network", chainId],
+    staleTime: Infinity,
+    gcTime: chainId === undefined ? 5 * 60_000 : Infinity,
+    retry: 3,
+    queryFn: async () => {
+      ensureConfig();
+      const list = await queryClient.fetchQuery(lifiTokensOptions);
+      if (!lifiURL) return list.tokens;
+      if (chainId !== undefined && list.complete.includes(chainId)) {
+        return list.tokens.filter((token) => (token.chainId as number) === chainId);
+      }
+      const { tokens } = await getTokens({
+        chainTypes,
+        chains: chainId === undefined ? undefined : [chainId as ChainId],
+        orderBy: "volumeUSD24H",
+      });
+      return slim(Object.values(tokens).flat());
+    },
+  });
+}
+
+export function tokenOptions(chainId: number, address: string | undefined) {
+  return queryOptions({
+    queryKey: ["lifi", "token", chainId, address?.toLowerCase()],
+    staleTime: Infinity,
+    retry: false,
+    initialData: () => {
+      const list = queryClient.getQueryData(lifiTokensOptions.queryKey);
+      return address && list ? tokenIndex(list).get(tokenKey(chainId, address)) : undefined;
+    },
+    queryFn: address
+      ? async () => {
+          const list = await queryClient.fetchQuery(lifiTokensOptions);
+          return (
+            tokenIndex(list).get(tokenKey(chainId, address)) ??
+            (list.complete.includes(chainId) ? null : queryClient.fetchQuery(listingOptions(chainId, address)))
+          );
+        }
+      : skipToken,
+  });
+}
 
 export function statsOptions(chainId: number, address: string) {
   return queryOptions({
@@ -217,28 +293,44 @@ export function balancesOptions(account: Address | undefined) {
       async *streamFn({ queryKey, signal }) {
         if (!account) return;
         ensureConfig();
-        const [chains, lifiTokens] = await Promise.all([config.getChains(), queryClient.fetchQuery(lifiTokensOptions)]);
-        const known =
-          knownTokens.get(lifiTokens) ??
-          new Map(lifiTokens.map((token) => [`${token.chainId}:${token.address.toLowerCase()}`, token]));
-        knownTokens.set(lifiTokens, known);
-        const list = queryClient.getQueryState(lifiTokensOptions.queryKey);
-        const listAt = list?.data === lifiTokens ? list.dataUpdatedAt : 0;
+        const [chains, list] = await Promise.all([config.getChains(), queryClient.fetchQuery(lifiTokensOptions)]);
+        const { at: listAt } = list;
+        const known = tokenIndex(list);
+        const found: Pick<TokenList, "complete" | "tokens" | "unlisted"> = { complete: [], tokens: [], unlisted: [] };
         const fresh = Date.now() - listAt <= priceAge;
         const saved = queryClient.getQueryData<Record<number, HeldToken[]>>(queryKey);
         const repricing: Promise<Record<number, HeldToken[]> | undefined>[] = [];
-        for await (const [id, holdings, at] of getWalletBalances(account, lifiTokens, chains, signal)) {
+        for await (const [id, holdings, at, listed] of getWalletBalances(account, list, chains, signal)) {
+          const extra = new Map(listed?.map((token) => [tokenKey(id, token.address), token]));
+          const priced = ({ address }: { address: string }) =>
+            fresh && (known.has(tokenKey(id, address)) || extra.has(tokenKey(id, address)));
+          if (listed) {
+            const keys = holdings.map(({ address }) => tokenKey(id, address)).filter((key) => !known.has(key));
+            found.unlisted.push(...keys.filter((key) => !extra.has(key)));
+            if (unsupported.has(id)) found.complete.push(id);
+            found.tokens.push(
+              ...(unsupported.has(id)
+                ? listed.filter(({ address }) => !known.has(tokenKey(id, address)))
+                : keys.flatMap((key) => extra.get(key) ?? [])),
+            );
+          }
           const held = holdings.flatMap(({ address, amount }) => {
-            const token = known.get(`${id}:${address.toLowerCase()}`);
+            const key = tokenKey(id, address);
+            const token =
+              known.get(key) ??
+              extra.get(key) ??
+              (listed || list.complete.includes(id)
+                ? undefined
+                : saved?.[id]?.find((entry) => tokenKey(id, entry.address) === key));
             if (!token) return [];
-            if (fresh) return [{ ...token, amount, at }];
+            if (priced(token)) return [{ ...token, amount, at }];
             const priceUSD =
               heldPrice(token, listAt) ??
               saved?.[id]?.find((entry) => entry.address === token.address && entry.at > listAt)?.priceUSD ??
               token.priceUSD;
             return [{ ...token, priceUSD, amount, at }];
           });
-          if (!fresh) {
+          if (!held.every((token) => priced(token))) {
             repricing.push(
               Promise.all(
                 held.map((token) => queryClient.prefetchQuery(statsOptions(token.chainId, token.address))),
@@ -254,6 +346,22 @@ export function balancesOptions(account: Address | undefined) {
             );
           }
           yield { [id]: held };
+        }
+        if (Object.values(found).some(({ length }) => length > 0)) {
+          queryClient.setQueryData(
+            lifiTokensOptions.queryKey,
+            (current) =>
+              current === list
+                ? {
+                    ...list,
+                    complete: [...list.complete, ...found.complete],
+                    tokens: [...list.tokens, ...found.tokens],
+                    unlisted: [...new Set([...list.unlisted, ...found.unlisted])],
+                  }
+                : current,
+            { updatedAt: listAt },
+          );
+          tokenCache.persistQueryByKey(lifiTokensOptions.queryKey, queryClient).catch(reportError);
         }
         for (const chunk of await Promise.all(repricing)) if (chunk) yield chunk;
       },
@@ -695,8 +803,7 @@ export function getBridgeSources(
 
     if (networks.has(id)) {
       for (const { token, usdValue } of balances) {
-        const key = `${id}:${token.address.toLowerCase()}`;
-        usdByToken[key] = usdValue;
+        usdByToken[tokenKey(id, token.address)] = usdValue;
       }
     }
 
@@ -735,11 +842,11 @@ export function getBridgeSources(
   };
 }
 
-async function* getWalletBalances(account: Address, lifiTokens: Token[], chains: ExtendedChain[], signal: AbortSignal) {
+async function* getWalletBalances(account: Address, list: TokenList, chains: ExtendedChain[], signal: AbortSignal) {
   const balanceOf = encodeFunctionData({ abi: erc20Abi, functionName: "balanceOf", args: [account] });
   const getEthBalance = encodeFunctionData({ abi: multicall3Abi, functionName: "getEthBalance", args: [account] });
-  const tokensByChain: Partial<Record<number, Token[]>> = {};
-  for (const token of lifiTokens) (tokensByChain[token.chainId] ??= []).push(token);
+  const known = tokenIndex(list);
+  const unlisted = new Set(list.unlisted);
   const failures: { active: boolean; error: unknown; id: number }[] = [];
   let scanned = 0;
   const pending = new Set(
@@ -760,14 +867,17 @@ async function* getWalletBalances(account: Address, lifiTokens: Token[], chains:
               const held: Holding[] = [];
               const balance = BigInt(native);
               if (balance > 0n) held.push({ address: zeroAddress, amount: balance });
-              const listed = (tokensByChain[id] ?? []).filter(({ address }) => address !== zeroAddress);
-              for (const page of typeof first !== "string" && first.pageKey
+              const paged = typeof first !== "string" && !!first.pageKey;
+              const targets = (paged ? await queryClient.fetchQuery(networkTokensOptions(id)) : []).filter(
+                ({ address }) => address !== zeroAddress,
+              );
+              for (const page of paged
                 ? await Promise.all(
-                    Array.from({ length: Math.ceil(listed.length / 100) }, (_, chunk) =>
+                    Array.from({ length: Math.ceil(targets.length / 100) }, (_, chunk) =>
                       rpc(
                         url,
                         "alchemy_getTokenBalances",
-                        [account, listed.slice(chunk * 100, chunk * 100 + 100).map(({ address }) => address)],
+                        [account, targets.slice(chunk * 100, chunk * 100 + 100).map(({ address }) => address)],
                         signal,
                       ),
                     ),
@@ -781,13 +891,24 @@ async function* getWalletBalances(account: Address, lifiTokens: Token[], chains:
                   if (amount > 0n) held.push({ address: contractAddress, amount });
                 }
               }
-              return [id, held, at] as const;
+              return [
+                id,
+                held,
+                at,
+                !list.complete.includes(id) &&
+                held.some(({ address }) => {
+                  const key = tokenKey(id, address);
+                  return !known.has(key) && !unlisted.has(key);
+                })
+                  ? await queryClient.fetchQuery(networkTokensOptions(id)).catch(() => undefined)
+                  : undefined,
+              ] as const;
             }
           } catch (error) {
             if (id !== chain.id) throw error;
           }
         }
-        const listed = tokensByChain[id] ?? [];
+        const listed = await queryClient.fetchQuery(networkTokensOptions(id));
         const rpcUrls = url ? [url] : await config.getRPCUrls().then((urls) => urls[id as ChainId] ?? []);
         const client = createPublicClient({
           transport: fallback(
@@ -817,7 +938,7 @@ async function* getWalletBalances(account: Address, lifiTokens: Token[], chains:
               return amount > 0n ? [{ address, amount }] : [];
             });
           }),
-        ).then((results) => [id, results.flat(), at] as const);
+        ).then((results) => [id, results.flat(), at, list.complete.includes(id) ? null : listed] as const);
       } catch (error) {
         if (id === chain.id) throw error;
         failures.push({ active: AppState.currentState === "active", error, id });
@@ -900,7 +1021,9 @@ async function rpc(url: string, method: string, params: unknown[], signal: Abort
       await response.json().catch(() => undefined),
     );
     const error = body.success ? body.output.error : undefined;
-    return error?.code === -32_600 && error.message.includes("not enabled") ? unsupportedMethod : undefined;
+    return error?.code === -32_600 && /not enabled|unsupported method/i.test(error.message)
+      ? unsupportedMethod
+      : undefined;
   }
   if (!response.ok) {
     throw new HttpRequestError({ url: url.slice(0, url.lastIndexOf("/")), status: response.status, body: { method } });
@@ -927,7 +1050,48 @@ const Balances = object({
   ),
 });
 
-const knownTokens = new WeakMap<Token[], Map<string, Token>>();
+type TokenList = { at: number; complete: number[]; partial: boolean; tokens: Token[]; unlisted: string[] };
+
+const topTokens = 50;
+const indexes = new WeakMap<TokenList, Map<string, Token>>();
+
+function tokenIndex(list: TokenList) {
+  const index =
+    indexes.get(list) ?? new Map(list.tokens.map((token) => [tokenKey(token.chainId, token.address), token]));
+  indexes.set(list, index);
+  return index;
+}
+
+export function tokenKey(chainId: number | string, address: string) {
+  return `${chainId}:${address.toLowerCase()}`;
+}
+
+function listingOptions(chainId: number, address: string) {
+  return queryOptions({
+    queryKey: ["lifi", "listing", chainId, address.toLowerCase()],
+    retry: 3,
+    queryFn: async () => {
+      ensureConfig();
+      try {
+        return slim([await getToken(chainId as ChainId, address)])[0] ?? null;
+      } catch (error) {
+        if (error instanceof SDKError && error.cause instanceof HTTPError && [400, 404].includes(error.cause.status)) {
+          return null;
+        }
+        throw error;
+      }
+    },
+  });
+}
+
+function slim(tokens: Token[]) {
+  return tokens
+    .filter(({ verificationStatus }) => verificationStatus !== "flagged")
+    .map(({ address, chainId, decimals, logoURI, name, priceUSD, symbol }): Token => {
+      return { address, chainId, decimals, logoURI, name, priceUSD, symbol };
+    })
+    .sort((a, b) => Number(b.address === exaAddress) - Number(a.address === exaAddress));
+}
 
 const weekdays = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", weekday: "short" });
 const hours = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour: "numeric", hourCycle: "h23" });
