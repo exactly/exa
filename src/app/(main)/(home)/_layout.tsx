@@ -1,23 +1,31 @@
-import React, { memo, useCallback, useRef, useState, type ComponentRef } from "react";
+import React, { memo, useCallback, useLayoutEffect, useMemo, useRef, useState, type ComponentRef } from "react";
 import { useTranslation } from "react-i18next";
-import { Platform, type View as NativeView } from "react-native";
-import {
+import { I18nManager, Platform, useWindowDimensions, type View as NativeView } from "react-native";
+import { GestureDetector, GestureStateManager, useManualGesture } from "react-native-gesture-handler";
+import Animated, {
   cancelAnimation,
   Easing,
   interpolate,
+  scrollTo,
+  useAnimatedReaction,
+  useAnimatedRef,
   useAnimatedStyle,
+  useDerivedValue,
   useReducedMotion,
   useSharedValue,
   withDelay,
   withRepeat,
   withSequence,
+  withSpring,
   withTiming,
+  type AnimatedRef,
 } from "react-native-reanimated";
+import { scheduleOnRN, scheduleOnUI } from "react-native-worklets";
 
 import { BlurTargetView } from "expo-blur";
 import { selectionAsync } from "expo-haptics";
 import { LinearGradient } from "expo-linear-gradient";
-import { useFocusEffect, useRouter } from "expo-router";
+import { useFocusEffect, unstable_useIsNavigating as useIsNavigating, useRouter } from "expo-router";
 import { TabSlot, TabTrigger, useTabsWithTriggers } from "expo-router/build/ui/index";
 import Head from "expo-router/head";
 
@@ -45,7 +53,7 @@ import { reload } from "../../../utils/update";
 import useInsets from "../../../utils/useInsets";
 import useIsBusiness from "../../../utils/useIsBusiness";
 import usePendingOperations from "../../../utils/usePendingOperations";
-import { emitTabPress } from "../../../utils/useTabPress";
+import { emitTabPress, openAtTop } from "../../../utils/useTabPress";
 import useTimeZone from "../../../utils/useTimeZone";
 
 const tabs = [
@@ -54,6 +62,10 @@ const tabs = [
   { name: "pay-mode", title: "Payments", href: "/pay-mode", Icon: CalendarCheck, artboard: "CalendarCheck" },
   { name: "activity", title: "Activity", href: "/activity", Icon: History, artboard: "History" },
 ] as const;
+
+const screens = tabs.map(({ name }) => name);
+const pitch = 4000;
+const web = Platform.OS === "web";
 
 function TabItem({
   artboard,
@@ -95,14 +107,18 @@ function TabItem({
 
 export default function HomeLayout() {
   "use no memo"; // HACK expo-router only gives tab screens their new params when this layout renders its content again
-  const { NavigationContent, state } = useTabsWithTriggers({
+  const { NavigationContent, navigation, state } = useTabsWithTriggers({
     triggers: tabs.map(({ name, href }) => ({ type: "internal", name, href })),
   });
+  const { width } = useWindowDimensions();
   const [height, setHeight] = useState(0);
   const blurRef = useRef<ComponentRef<typeof NativeView>>(null);
+  const focused = tabs.findIndex(({ name }) => name === state.routes[state.index]?.name);
+  const [initial] = useState(focused);
+  const pager = useAnimatedRef<Animated.ScrollView>();
   return (
     <>
-      {Platform.OS === "web" && (
+      {web && (
         <Head>
           <title>Exa App</title>
           <meta
@@ -115,21 +131,73 @@ export default function HomeLayout() {
         <View flex={1}>
           <BlurTargetView ref={blurRef} style={{ flex: 1 }}>
             <TabBarContext value={height}>
-              <TabSlot style={{ flex: 1 }} />
+              {web ? (
+                <TabSlot style={{ flex: 1 }} />
+              ) : (
+                <Animated.ScrollView
+                  ref={pager}
+                  horizontal
+                  scrollEnabled={false}
+                  scrollsToTop={false}
+                  showsHorizontalScrollIndicator={false}
+                  style={{ direction: "ltr" }}
+                  contentOffset={{ x: initial * pitch, y: 0 }}
+                  contentContainerStyle={{ width: tabs.length * pitch }}
+                >
+                  <TabSlot
+                    detachInactiveScreens={false}
+                    renderFn={(descriptor, { isFocused, loaded }) => (
+                      <View
+                        aria-hidden={!isFocused}
+                        collapsable={false}
+                        position="absolute"
+                        top="s0"
+                        bottom="s0"
+                        left={tabs.findIndex(({ name }) => name === descriptor.route.name) * pitch}
+                        width={width}
+                        direction={I18nManager.isRTL ? "rtl" : "ltr"}
+                      >
+                        {loaded && descriptor.render()}
+                      </View>
+                    )}
+                  />
+                </Animated.ScrollView>
+              )}
             </TabBarContext>
           </BlurTargetView>
           {height > 0 && <ProgressiveBlur height={height + 24} color="backgroundMild" target={blurRef} />}
-          <TabBar
-            focused={tabs.findIndex(({ name }) => name === state.routes[state.index]?.name)}
-            onHeight={setHeight}
-          />
+          <TabBar focused={focused} navigation={navigation} onHeight={setHeight} pager={pager} />
         </View>
       </NavigationContent>
     </>
   );
 }
 
-const TabBar = memo(function TabBar({ focused, onHeight }: { focused: number; onHeight: (height: number) => void }) {
+/* istanbul ignore next */
+function firstFinger<T extends { id: number }>(touches: T[]) {
+  "worklet"; // HACK react compiler moves inline callbacks out of worklets, and calling them on the ui thread crashes
+  return touches.find(({ id }) => id === 0);
+}
+
+function Idle({ onIdle }: { onIdle: () => void }) {
+  const navigating = useIsNavigating();
+  useLayoutEffect(() => {
+    if (!navigating) onIdle();
+  }, [navigating, onIdle]);
+  return null;
+}
+
+const TabBar = memo(function TabBar({
+  focused,
+  navigation,
+  onHeight,
+  pager,
+}: {
+  focused: number;
+  navigation: ReturnType<typeof useTabsWithTriggers>["navigation"];
+  onHeight: (height: number) => void;
+  pager: AnimatedRef<Animated.ScrollView>;
+}) {
   const { t } = useTranslation();
   const router = useRouter();
   const business = useIsBusiness();
@@ -152,7 +220,112 @@ const TabBar = memo(function TabBar({ focused, onHeight }: { focused: number; on
   const attention = useSharedValue(0);
   const [button, setButton] = useState(0);
   const insets = useInsets();
-  const [width, setWidth] = useState(0);
+  const [layout, setLayout] = useState({ width: 0, height: 0, initial: focused });
+  const { width, height, initial } = layout;
+  const current = useSharedValue(focused);
+  const mounted = useSharedValue<Record<number, boolean>>({ [focused]: true });
+  const touched = useSharedValue(-1);
+  const pressed = useSharedValue(-1);
+  const lifts = useSharedValue(0);
+  const selected = useDerivedValue(
+    /* istanbul ignore next */ () => (pressed.get() === -1 ? current.get() : pressed.get()),
+  );
+  const openRef = useRef(focused);
+  const liftRef = useRef({ count: 0, index: focused });
+  const focusedRef = useRef(focused);
+  const barRef = useRef<ComponentRef<typeof XStack>>(null);
+  function measure() {
+    const next = barRef.current?.getBoundingClientRect();
+    if (!next?.width || Math.abs(next.width - width) < 1) return;
+    setLayout({ width: next.width, height: next.height, initial: width === 0 ? focused : selected.get() }); // eslint-disable-line @eslint-react/set-state-in-effect -- width before paint
+  }
+  useLayoutEffect(measure);
+  const press = useCallback(
+    (index: number) => {
+      const tab = tabs[index];
+      if (!tab) return;
+      selectionAsync().catch(reportError);
+      const open = openRef.current === index;
+      (open && index === focusedRef.current ? reload() : Promise.resolve(false))
+        .then((reloaded) => {
+          if (!reloaded) emitTabPress(tab.name, open || web);
+        })
+        .catch(reportError);
+      if (open || web) return;
+      openRef.current = index;
+      navigation.jumpTo(tab.name);
+    },
+    [navigation],
+  );
+  const step = width / tabs.length;
+  const gesture = useMemo(() => {
+    function lift(count: number, index: number) {
+      liftRef.current = { count, index };
+      press(index);
+    }
+    return {
+      enabled: !web,
+      hitSlop: { top: 4, bottom: 4 },
+      onTouchesDown: /* istanbul ignore next */ ({ changedTouches: [finger], handlerTag, numberOfTouches }) => {
+        "worklet";
+        if (!finger || numberOfTouches > 1) return;
+        const index = Math.floor(finger.x / step);
+        if (!mounted.get()[index]) {
+          GestureStateManager.fail(handlerTag);
+          return;
+        }
+        touched.set(index);
+        pressed.set(index);
+        GestureStateManager.activate(handlerTag);
+      },
+      onTouchesMove: /* istanbul ignore next */ ({ changedTouches }) => {
+        "worklet";
+        const finger = firstFinger(changedTouches);
+        if (!finger || touched.get() === -1) return;
+        const x = finger.x - touched.get() * step;
+        const inside = x >= -20 && x <= step + 20 && finger.y >= -24 && finger.y <= height + 34;
+        pressed.set(inside ? touched.get() : -1);
+      },
+      onTouchesUp: /* istanbul ignore next */ ({ changedTouches, handlerTag }) => {
+        "worklet";
+        if (!firstFinger(changedTouches)) return;
+        const index = pressed.get();
+        const name = screens[index];
+        if (name) {
+          if (index !== current.get()) openAtTop(name);
+          current.set(index);
+          scrollTo(pager, index * pitch, 0, false);
+          lifts.set(lifts.get() + 1);
+          scheduleOnRN(lift, lifts.get(), index);
+        }
+        touched.set(-1);
+        pressed.set(-1);
+        GestureStateManager.deactivate(handlerTag);
+      },
+      onTouchesCancel: /* istanbul ignore next */ ({ handlerTag }) => {
+        "worklet";
+        touched.set(-1);
+        pressed.set(-1);
+        GestureStateManager.fail(handlerTag);
+      },
+    } satisfies Parameters<typeof useManualGesture>[0];
+  }, [current, height, lifts, mounted, pager, press, pressed, step, touched]);
+  const touch = useManualGesture(gesture);
+  const highlight = useAnimatedRef<Animated.ScrollView>();
+  const span = step * (tabs.length - 1);
+  const offset = span - initial * step;
+  useLayoutEffect(() => {
+    if (web) highlight.current?.scrollTo({ x: offset, animated: false });
+  }, [highlight, offset]);
+  const position = useDerivedValue(
+    /* istanbul ignore next */ () => withSpring(selected.get(), { mass: 1.2, stiffness: 675, damping: 56.9 }),
+  );
+  useAnimatedReaction(
+    /* istanbul ignore next */ () => ({ position: position.get(), span }),
+    /* istanbul ignore next */ (next, previous) => {
+      if (previous?.span) scrollTo(highlight, span - next.position * step, 0, false);
+    },
+  );
   const introducing =
     !business && pay?.available === true && (introSeen === false || intro) && prompting === false && focused === 0;
   useFocusEffect(
@@ -161,24 +334,21 @@ const TabBar = memo(function TabBar({ focused, onHeight }: { focused: number; on
       const linear = (duration: number) => ({ duration, easing: Easing.linear });
       setIntro(true);
       queryClient.setQueryData(["settings", "pay-intro-seen"], true);
-      enter.value = withDelay(900, withTiming(1, linear(500)));
-      badge.value = withDelay(
-        1050,
-        withSequence(withTiming(1, linear(500)), withDelay(1250, withTiming(2, linear(450)))),
-      );
-      swap.value = withDelay(2800, withTiming(1, linear(450)));
-      reveal.value = withDelay(2800, withTiming(1, linear(570)));
-      leave.value = withDelay(7800, withTiming(1, linear(500)));
+      enter.set(withDelay(900, withTiming(1, linear(500))));
+      badge.set(withDelay(1050, withSequence(withTiming(1, linear(500)), withDelay(1250, withTiming(2, linear(450))))));
+      swap.set(withDelay(2800, withTiming(1, linear(450))));
+      reveal.set(withDelay(2800, withTiming(1, linear(570))));
+      leave.set(withDelay(7800, withTiming(1, linear(500))));
       if (!reduced) {
-        shimmer.value = withDelay(3500, withRepeat(withTiming(1, linear(3400)), -1));
-        nudge.value = withDelay(3800, withRepeat(withTiming(1, linear(1600)), -1));
+        shimmer.set(withDelay(3500, withRepeat(withTiming(1, linear(3400)), -1)));
+        nudge.set(withDelay(3800, withRepeat(withTiming(1, linear(1600)), -1)));
       }
       const end = setTimeout(() => setIntro(false), 8300);
       return () => {
         clearTimeout(end);
         for (const value of [enter, badge, swap, reveal, leave, shimmer, nudge]) {
           cancelAnimation(value);
-          value.value = 0;
+          value.set(0);
         }
         setIntro(false);
       };
@@ -188,10 +358,10 @@ const TabBar = memo(function TabBar({ focused, onHeight }: { focused: number; on
   useFocusEffect(
     useCallback(() => {
       if (!ringing) return;
-      ring.value = withDelay(1500, withRepeat(withTiming(1, { duration: 2200, easing: Easing.linear }), -1));
+      ring.set(withDelay(1500, withRepeat(withTiming(1, { duration: 2200, easing: Easing.linear }), -1)));
       return () => {
         cancelAnimation(ring);
-        ring.value = 0;
+        ring.set(0);
       };
     }, [ringing, ring]),
   );
@@ -199,10 +369,10 @@ const TabBar = memo(function TabBar({ focused, onHeight }: { focused: number; on
   useFocusEffect(
     useCallback(() => {
       if (!attending) return;
-      attention.value = withDelay(1500, withRepeat(withTiming(1, { duration: 10_000, easing: Easing.linear }), -1));
+      attention.set(withDelay(1500, withRepeat(withTiming(1, { duration: 10_000, easing: Easing.linear }), -1)));
       return () => {
         cancelAnimation(attention);
-        attention.value = 0;
+        attention.set(0);
       };
     }, [attending, attention]),
   );
@@ -349,6 +519,27 @@ const TabBar = memo(function TabBar({ focused, onHeight }: { focused: number; on
         if (nativeEvent.layout.height > 0) onHeight(nativeEvent.layout.height);
       }}
     >
+      <Idle
+        onIdle={() => {
+          const { count, index } = liftRef.current;
+          if (!web && index !== focused && lifts.get() === count) {
+            pager.current?.scrollTo({ x: focused * pitch, animated: false });
+          }
+          liftRef.current.index = focused;
+          openRef.current = focused;
+          focusedRef.current = focused;
+          requestAnimationFrame(() => {
+            scheduleOnUI(
+              /* istanbul ignore next */ () => {
+                "worklet";
+                mounted.set({ ...mounted.get(), [focused]: true });
+                if (lifts.get() === count) current.set(focused);
+                if (!web) scrollTo(pager, current.get() * pitch, 0, false);
+              },
+            );
+          });
+        }}
+      />
       <XStack marginHorizontal="s4" gap="s3_5" alignItems="center">
         <XStack
           flex={1}
@@ -360,47 +551,73 @@ const TabBar = memo(function TabBar({ focused, onHeight }: { focused: number; on
           overflow="hidden"
         >
           <AnimatedView flex={1} style={tabsStyle}>
-            <XStack flex={1} role="tablist" onLayout={({ nativeEvent }) => setWidth(nativeEvent.layout.width)}>
-              {focused !== -1 && width > 0 && (
-                <View
-                  position="absolute"
-                  top={-7}
-                  bottom={-7}
-                  width={width / tabs.length + 12}
-                  x={(focused * width) / tabs.length - 6}
-                  transition={{ preset: "quick", bounce: 0, duration: 265 }}
-                  borderRadius="r_0"
-                  backgroundColor="interactiveDisabled"
-                />
-              )}
-              {tabs.map(({ name, title, href, Icon, artboard }, index) => (
-                <TabTrigger
-                  key={name}
-                  name={name}
-                  href={href}
-                  role="tab"
-                  aria-label={t(title)}
-                  aria-selected={index === focused}
-                  hitSlop={{ top: 4, bottom: 4 }}
-                  style={{ flex: 1 }}
-                  onPress={() => {
-                    selectionAsync().catch(reportError);
-                    (index === focused ? reload() : Promise.resolve(false))
-                      .then((reloaded) => {
-                        if (!reloaded) emitTabPress(name);
-                      })
-                      .catch(reportError);
-                  }}
-                >
-                  <TabItem
-                    artboard={artboard}
-                    Icon={Icon}
-                    isFocused={index === focused}
-                    notifies={name === "activity"}
+            <GestureDetector gesture={touch}>
+              <XStack
+                ref={barRef}
+                flex={1}
+                direction="ltr"
+                role="tablist"
+                onLayout={() => {
+                  measure();
+                  if (web) highlight.current?.scrollTo({ x: span - focused * step, animated: false });
+                }}
+              >
+                {width === 0 ? (
+                  <View
+                    position="absolute"
+                    top={-7}
+                    bottom={-7}
+                    left={`${(focused * 100) / tabs.length}%`}
+                    right={`${((tabs.length - 1 - focused) * 100) / tabs.length}%`}
+                    marginHorizontal={-6}
+                    borderRadius="r_0"
+                    backgroundColor="interactiveDisabled"
                   />
-                </TabTrigger>
-              ))}
-            </XStack>
+                ) : (
+                  <Animated.ScrollView
+                    ref={highlight}
+                    horizontal
+                    scrollEnabled={false}
+                    showsHorizontalScrollIndicator={false}
+                    pointerEvents="none"
+                    aria-hidden
+                    accessibilityState={{ disabled: true }} // HACK keeps keyboard focus out on android
+                    scrollsToTop={false}
+                    scrollEventThrottle={60_000}
+                    contentOffset={{ x: offset, y: 0 }}
+                    style={{ position: "absolute", top: -7, bottom: -7, left: -6, right: -6 }}
+                    contentContainerStyle={{ width: pitch * 2, paddingLeft: span }}
+                  >
+                    <View width={step + 12} borderRadius="r_0" backgroundColor="interactiveDisabled" />
+                  </Animated.ScrollView>
+                )}
+                {tabs.map(({ name, title, href, Icon, artboard }, index) => (
+                  <TabTrigger
+                    key={name}
+                    name={name}
+                    href={href}
+                    role="tab"
+                    aria-label={t(title)}
+                    aria-selected={index === focused}
+                    hitSlop={{ top: 4, bottom: 4 }}
+                    style={{ flex: 1 }}
+                    delayLongPress={1e9}
+                    onPress={(event) => {
+                      if (!web) event.preventDefault();
+                      if (!web && index !== focused) scheduleOnUI(openAtTop, name);
+                      press(index);
+                    }}
+                  >
+                    <TabItem
+                      artboard={artboard}
+                      Icon={Icon}
+                      isFocused={index === focused}
+                      notifies={name === "activity"}
+                    />
+                  </TabTrigger>
+                ))}
+              </XStack>
+            </GestureDetector>
           </AnimatedView>
           {intro && (
             <AnimatedView

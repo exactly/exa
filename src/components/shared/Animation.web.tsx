@@ -20,6 +20,7 @@ export default function Animation({
   name,
   colors: overrides,
   fallback,
+  paused: _,
   ref,
   trigger,
   ...properties

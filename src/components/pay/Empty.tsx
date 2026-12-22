@@ -2,6 +2,8 @@ import React from "react";
 import { useTranslation } from "react-i18next";
 import { StyleSheet } from "react-native";
 
+import { useIsFocused } from "expo-router";
+
 import { YStack } from "tamagui";
 
 import exaCardBlob from "../../assets/images/exa-card-blob.svg";
@@ -13,11 +15,13 @@ import View from "../shared/View";
 
 export default function Empty() {
   const { t } = useTranslation();
+  const focused = useIsFocused();
   return (
     <View fullScreen padding="s5" alignItems="center" justifyContent="center" backgroundColor="backgroundSoft">
       <YStack gap="s6" alignItems="center" justifyContent="center">
         <Animation
           name="empty"
+          paused={!focused}
           width="70%"
           aspectRatio={1}
           fallback={
