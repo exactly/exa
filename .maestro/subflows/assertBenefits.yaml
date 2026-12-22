@@ -2,6 +2,7 @@ appId: ${APP_ID ?? "app.exactly"}
 ---
 - swipe: { from: Send and receive USD and EUR, direction: LEFT }
 - tapOn: Financial tools for your company
+- assertVisible: Visa Corporate cards for your team
 - runFlow: { file: scrollTo.yaml, env: { element: Create business account } }
 - runFlow: { file: tapAria.yaml, env: { aria: Close } }
 - swipe: { from: Financial tools for your company, direction: RIGHT }
