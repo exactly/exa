@@ -75,6 +75,7 @@ export default {
         category: ["BROWSABLE", "DEFAULT"], // cspell:ignore browsable
         data: [{ scheme: "https", host: domain }],
       },
+      { action: "VIEW", category: ["BROWSABLE", "DEFAULT"], data: [{ scheme: "wc" }] },
     ],
     permissions: ["android.permission.CAMERA"],
     userInterfaceStyle: "automatic",
