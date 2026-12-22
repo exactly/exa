@@ -1032,8 +1032,10 @@ The admin should add a member using [addMember method](https://www.better-auth.c
           if (error instanceof ServiceError) {
             switch (error.status) {
               case 400:
+                captureException(error, { level: "error" });
                 return c.json({ code: "invalid encryption" }, 400);
               case 401:
+                captureException(error, { level: "error" });
                 return c.json({ code: "invalid payload" }, 401);
             }
           }
@@ -1096,6 +1098,7 @@ The admin should add a member using [addMember method](https://www.better-auth.c
           await panda.updateApplication(credential.pandaId, payload);
         } catch (error) {
           if (error instanceof ServiceError && error.status === 400) {
+            captureException(error, { level: "error" });
             return c.json({ code: "bad request" }, 400);
           }
           throw error;

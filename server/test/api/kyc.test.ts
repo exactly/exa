@@ -4267,9 +4267,8 @@ S2kN/NOykbyVL4lgtUzf0IfkwpCHWOrrpQA4yKk3kQRAenP7rOZThdiNNzz4U2BE
 
         describe("panda errors", () => {
           it("returns invalid encryption on bad request", async () => {
-            vi.spyOn(panda, "submitApplication").mockRejectedValueOnce(
-              new ServiceError("Panda", 400, '{"message":"bad encryption"}', undefined, "bad encryption"),
-            );
+            const error = new ServiceError("Panda", 400, '{"message":"bad encryption"}', undefined, "bad encryption");
+            vi.spyOn(panda, "submitApplication").mockRejectedValueOnce(error);
             const credential = await database.query.credentials.findFirst({
               where: eq(credentials.id, account),
             });
@@ -4296,13 +4295,12 @@ S2kN/NOykbyVL4lgtUzf0IfkwpCHWOrrpQA4yKk3kQRAenP7rOZThdiNNzz4U2BE
 
             expect(response.status).toBe(400);
             await expect(response.json()).resolves.toStrictEqual({ code: "invalid encryption" });
-            expect(captureException).not.toHaveBeenCalled();
+            expect(captureException).toHaveBeenCalledExactlyOnceWith(error, { level: "error" });
           });
 
           it("returns invalid payload on unauthorized", async () => {
-            vi.spyOn(panda, "submitApplication").mockRejectedValueOnce(
-              new ServiceError("Panda", 401, '{"message":"invalid data"}', undefined, "invalid data"),
-            );
+            const error = new ServiceError("Panda", 401, '{"message":"invalid data"}', undefined, "invalid data");
+            vi.spyOn(panda, "submitApplication").mockRejectedValueOnce(error);
             const credential = await database.query.credentials.findFirst({
               where: eq(credentials.id, account),
             });
@@ -4329,7 +4327,7 @@ S2kN/NOykbyVL4lgtUzf0IfkwpCHWOrrpQA4yKk3kQRAenP7rOZThdiNNzz4U2BE
 
             expect(response.status).toBe(401);
             await expect(response.json()).resolves.toStrictEqual({ code: "invalid payload" });
-            expect(captureException).not.toHaveBeenCalled();
+            expect(captureException).toHaveBeenCalledExactlyOnceWith(error, { level: "error" });
           });
 
           it("propagates panda errors with unexpected status to global handler", async () => {
@@ -4498,9 +4496,8 @@ S2kN/NOykbyVL4lgtUzf0IfkwpCHWOrrpQA4yKk3kQRAenP7rOZThdiNNzz4U2BE
 
         it("returns 400 when panda rejects the update", async () => {
           await database.update(credentials).set({ pandaId: "pandaId" }).where(eq(credentials.id, account));
-          vi.spyOn(panda, "updateApplication").mockRejectedValueOnce(
-            new ServiceError("Panda", 400, '{"message":"application is no longer editable"}'),
-          );
+          const error = new ServiceError("Panda", 400, '{"message":"application is no longer editable"}');
+          vi.spyOn(panda, "updateApplication").mockRejectedValueOnce(error);
 
           const response = await appClient.application.$patch(
             { json: { firstName: "john-updated" } },
@@ -4509,7 +4506,7 @@ S2kN/NOykbyVL4lgtUzf0IfkwpCHWOrrpQA4yKk3kQRAenP7rOZThdiNNzz4U2BE
 
           expect(response.status).toBe(400);
           await expect(response.json()).resolves.toStrictEqual({ code: "bad request" });
-          expect(captureException).not.toHaveBeenCalled();
+          expect(captureException).toHaveBeenCalledExactlyOnceWith(error, { level: "error" });
         });
 
         it("propagates panda errors with unexpected status to global handler", async () => {
