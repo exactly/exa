@@ -2,7 +2,7 @@ import { queryOptions, skipToken } from "@tanstack/react-query";
 import { readContract } from "@wagmi/core/actions";
 import { ethAddress, isAddress, zeroAddress } from "viem";
 
-import { allowlists, appPreviewerAbi, appPreviewerDeployedCode, chains } from "@exactly/common/generated/chain";
+import chain, { allowlists, appPreviewerAbi, appPreviewerDeployedCode, chains } from "@exactly/common/generated/chain";
 
 import { lifiTokensOptions } from "./lifi";
 import queryClient from "./queryClient";
@@ -21,7 +21,7 @@ export default function networkOptions(account: Address | undefined, chainId: nu
             chainId,
             account,
           ]);
-          const contracts = chains.get(chainId);
+          const contracts = chains[chainId];
           const { wallet, protocol } = await readContract(exaConfig, {
             chainId,
             abi: appPreviewerAbi,
@@ -41,7 +41,7 @@ export default function networkOptions(account: Address | undefined, chainId: nu
                   ].map((target) => target.toLowerCase() as Address),
                 ),
               ],
-              contracts
+              contracts?.auditor
                 ? { auditor: contracts.auditor, previewer: contracts.previewer, ratePreviewer: contracts.ratePreviewer }
                 : { auditor: zeroAddress, previewer: zeroAddress, ratePreviewer: zeroAddress },
             ],
@@ -94,20 +94,25 @@ export default function networkOptions(account: Address | undefined, chainId: nu
   });
 }
 
+export const networks = [
+  chain.id,
+  ...Object.values(chains).flatMap(({ auditor, id }) => (auditor && id !== chain.id ? [id] : [])),
+];
+
 export function refreshNetworks() {
   return queryClient.invalidateQueries({
     queryKey: ["network"],
     refetchType: "active",
-    predicate: ({ queryKey }) => chains.has(Number(queryKey[1])),
+    predicate: ({ queryKey }) => !!chains[Number(queryKey[1])]?.auditor,
   });
 }
 
 export function marketWETH(chainId: number) {
-  return chains.get(chainId)?.marketWETH;
+  return chains[chainId]?.marketWETH;
 }
 
 export function network(chainId: number) {
-  const found = chains.get(chainId);
-  if (!found) throw new Error(`unknown network ${chainId}`);
+  const found = chains[chainId];
+  if (!found?.auditor) throw new Error(`unknown network ${chainId}`);
   return found;
 }

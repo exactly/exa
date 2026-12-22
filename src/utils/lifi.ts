@@ -60,9 +60,9 @@ import { base } from "viem/chains";
 
 import alchemyAPIKey from "@exactly/common/alchemyAPIKey";
 import chain, {
-  alchemyChains,
   auditorAddress,
   exaAddress,
+  chains as exaChains,
   exaPreviewerAbi,
   exaPreviewerCode,
   lifiURL,
@@ -70,7 +70,6 @@ import chain, {
   marketWETHAddress,
   mockSwapperAbi,
   proposalManagerAddress,
-  chains as protocols,
   swapperAddress,
 } from "@exactly/common/generated/chain";
 import { Address as AddressSchema, Hex } from "@exactly/common/validation";
@@ -684,7 +683,10 @@ export function getBridgeSources(
 ): BridgeSources {
   const usdByChain: Record<number, number> = {};
   const usdByToken: Record<string, number> = {};
-  const networks = new Set<number>([chain.id, ...protocols.keys()]);
+  const networks = new Set<number>([
+    chain.id,
+    ...Object.values(exaChains).flatMap(({ auditor, id }) => (auditor ? [id] : [])),
+  ]);
   const tokensByChain: Record<number, Token[]> = Object.fromEntries([...networks].map((id) => [id, []]));
   for (const token of allTokens) if (networks.has(token.chainId)) tokensByChain[token.chainId]?.push(token);
   const balancesByChain: Record<number, TokenBalance[]> = {};
@@ -912,7 +914,7 @@ const unsupportedMethod = Symbol("unsupported method");
 const unsupported = new Set<number>();
 
 const alchemyURLs = Object.fromEntries(
-  [...alchemyChains.values()].map(({ id, rpcUrls }) => [id, `${rpcUrls.alchemy.http[0]}/${alchemyAPIKey}`]),
+  Object.values(exaChains).map(({ id, rpcUrls }) => [id, `${rpcUrls.alchemy.http[0]}/${alchemyAPIKey}`]),
 );
 
 const Balances = object({

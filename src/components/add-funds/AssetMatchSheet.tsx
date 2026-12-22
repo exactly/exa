@@ -6,7 +6,7 @@ import { XStack, YStack } from "tamagui";
 
 import { useQuery } from "@tanstack/react-query";
 
-import chain, { chains as protocols } from "@exactly/common/generated/chain";
+import chain, { chains } from "@exactly/common/generated/chain";
 
 import { ArrowRight } from "../../generated/icons/ArrowRight";
 import { Check } from "../../generated/icons/Check";
@@ -41,8 +41,7 @@ export default function AssetMatchSheet({
 }) {
   const { t } = useTranslation();
   const { data: lifiChains } = useQuery(lifiChainsOptions);
-  const networkName = (id = chain.id) =>
-    lifiChains?.find((c) => c.id === id)?.name ?? (protocols.get(id) ?? chain).name;
+  const networkName = (id = chain.id) => lifiChains?.find((c) => c.id === id)?.name ?? (chains[id] ?? chain).name;
   return (
     <ModalSheet open={open} onClose={onClose} scrollsUnderInset>
       <ScrollView showsVerticalScrollIndicator={false} maxHeight="web:100vh">

@@ -2,7 +2,7 @@ import { useCallback, useEffect } from "react";
 
 import { useQueries, useQuery, type UseQueryResult } from "@tanstack/react-query";
 
-import chain, { alchemyChains, allowlists } from "@exactly/common/generated/chain";
+import chain, { allowlists, chains as exaChains } from "@exactly/common/generated/chain";
 
 import { lifiTokensOptions } from "./lifi";
 import networkOptions from "./networkOptions";
@@ -50,7 +50,7 @@ export default function useAllowlists() {
 
 export const chains = Object.keys(allowlists)
   .map(Number)
-  .filter((id) => Number.isInteger(id) && (id === chain.id || alchemyChains.get(id)?.smartAccount));
+  .filter((id) => Number.isInteger(id) && (id === chain.id || exaChains[id]?.smartAccount));
 
 const snapshot = Object.entries(allowlists).map(
   ([id, targets]) => [Number(id), targets && new Set(targets.map((target) => target.toLowerCase()))] as const,

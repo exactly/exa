@@ -2,10 +2,9 @@ import { useCallback, useMemo } from "react";
 
 import { useQueries, type UseQueryResult } from "@tanstack/react-query";
 
-import chain, { chains } from "@exactly/common/generated/chain";
 import { floatingDepositRates, WAD, withdrawLimit } from "@exactly/lib";
 
-import networkOptions from "./networkOptions";
+import networkOptions, { networks } from "./networkOptions";
 import useAccount from "./useAccount";
 
 import type { ProtocolAsset } from "./usePortfolio";
@@ -72,7 +71,7 @@ export function useWithdrawableDeposits() {
 export function useNetworkMarkets() {
   const { address: account } = useAccount();
   const results = useQueries({
-    queries: ids.map((chainId) => networkOptions(account, chainId)),
+    queries: networks.map((chainId) => networkOptions(account, chainId)),
     combine: useCallback(
       <T>(previews: UseQueryResult<T>[]) => previews.map(({ data, isPending }) => ({ data, isPending })),
       [],
@@ -80,18 +79,17 @@ export function useNetworkMarkets() {
   });
   return useMemo(
     () => ({
-      markets: new Map(ids.map((chainId, index) => [chainId, results[index]?.data?.markets] as const)),
+      markets: new Map(networks.map((chainId, index) => [chainId, results[index]?.data?.markets] as const)),
       rates: new Map(
-        ids.map((chainId, index) => {
+        networks.map((chainId, index) => {
           const data = results[index]?.data;
           return [chainId, data?.snapshot ? floatingDepositRates(data.snapshot, Number(data.timestamp)) : []] as const;
         }),
       ),
-      loading: new Set(ids.filter((_, index) => results[index]?.isPending)),
+      loading: new Set(networks.filter((_, index) => results[index]?.isPending)),
     }),
     [results],
   );
 }
 
-const remotes = chains.has(chain.id) ? [...chains.keys()].filter((id) => id !== chain.id) : [];
-const ids = [chain.id, ...remotes];
+const remotes = networks.slice(1);

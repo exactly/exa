@@ -92,8 +92,8 @@ export default function Network() {
   if (!asset) return <Redirect href="/add-funds/assets" />;
   const collateral = supportedAssets.includes(asset);
   const receivable = isPending || !tokens || collateral || matches.has(chain.id);
-  const usable = [...chains.values()].filter(({ id }) =>
-    id === chain.id ? collateral : remotes.has(id) && cards.has(id),
+  const usable = Object.values(chains).filter(
+    ({ auditor, id }) => auditor && (id === chain.id ? collateral : remotes.has(id) && cards.has(id)),
   );
   const native = usable.length > 0 ? usable : receivable ? [chain] : [];
   const names = networkNames(

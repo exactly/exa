@@ -1000,7 +1000,7 @@ The admin should add a member using [addMember method](https://www.better-auth.c
 
         if (siweMessage.domain !== new URL(origin(c.req.raw)).host) return c.json({ code: "no permission" }, 403);
 
-        if (!siweMessage.chainId || !chains.has(siweMessage.chainId)) return c.json({ code: "bad chain" }, 400);
+        if (!siweMessage.chainId || !chains[siweMessage.chainId]?.auditor) return c.json({ code: "bad chain" }, 400);
 
         const { verify, ...body } = payload;
         const hash =

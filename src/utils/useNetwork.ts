@@ -4,5 +4,5 @@ import chain, { chains } from "@exactly/common/generated/chain";
 
 export default function useNetwork() {
   const id = Number(useLocalSearchParams().chainId);
-  return chains.has(id) ? id : chain.id;
+  return chains[id]?.auditor ? id : chain.id;
 }

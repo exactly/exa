@@ -2,9 +2,7 @@ import { useCallback } from "react";
 
 import { useQueries, type UseQueryResult } from "@tanstack/react-query";
 
-import { chains } from "@exactly/common/generated/chain";
-
-import networkOptions, { network } from "./networkOptions";
+import networkOptions, { network, networks } from "./networkOptions";
 import useAccount from "./useAccount";
 
 import type useMarkets from "./useMarkets";
@@ -48,5 +46,3 @@ export default function useDebts(query?: { refetchInterval?: number }) {
     ),
   });
 }
-
-const networks = [...chains.keys()];

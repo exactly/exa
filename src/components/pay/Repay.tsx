@@ -13,7 +13,7 @@ import { digits, nonEmpty, parse, pipe, safeParse, string, transform } from "val
 import { ContractFunctionExecutionError, ContractFunctionRevertedError, encodeFunctionData, erc20Abi } from "viem";
 import { useBytecode, useReadContract, useSendCalls } from "wagmi";
 
-import { alchemyChains } from "@exactly/common/generated/chain";
+import { chains } from "@exactly/common/generated/chain";
 import { integrationPreviewerAbi, marketAbi } from "@exactly/common/generated/hooks";
 import ProposalType from "@exactly/common/ProposalType";
 import { Address } from "@exactly/common/validation";
@@ -417,7 +417,7 @@ export default function Repay() {
         {
           amount: format(deficit.amount, deficit.token, language),
           symbol: deficit.token.symbol,
-          network: alchemyChains.get(chainId)?.name ?? String(chainId),
+          network: chains[chainId]?.name ?? String(chainId),
         },
       )
     : undefined;
