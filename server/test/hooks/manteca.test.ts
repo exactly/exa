@@ -5332,6 +5332,25 @@ describe("manteca hook", () => {
         expect(captureException).not.toHaveBeenCalled();
       });
 
+      it("fails a completed conversion without an order stage", async () => {
+        vi.spyOn(manteca, "getRampSynthetic").mockResolvedValue({
+          ...conversion,
+          stages: { "2": { stageType: "WITHDRAW", legalEntity: "CRYPTO_BRL" } },
+        });
+        const payload = { event: "SYNTHETIC_STATUS_UPDATE", data: { ...details, status: "COMPLETED" } };
+
+        const response = await appClient.index.$post({
+          header: { "md-webhook-signature": createSignature(payload) },
+          json: payload as never,
+        });
+
+        expect(response.status).toBe(500);
+        expect(segment.track).not.toHaveBeenCalled();
+        expect(sardineCustomer).not.toHaveBeenCalled();
+        expect(sendPushNotificationMock).not.toHaveBeenCalled();
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
       it("reports failed push and risk calls of a completed conversion", async () => {
         const push = new Error("onesignal down");
         const risk = new Error("sardine down");
