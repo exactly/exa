@@ -1412,7 +1412,12 @@ The response locks the \`price\` in \`currency\` per USDC until \`expireAt\`. Pa
         } satisfies InferOutput<typeof OfframpQuote>;
         const [stored] = await database
           .insert(transactions)
-          .values({ id: externalId, credentialId, hashes: [], payload: quote })
+          .values({
+            id: externalId,
+            credentialId,
+            hashes: [],
+            payload: { ...quote, attempt: request.id, raw: { destination } },
+          })
           .onConflictDoNothing()
           .returning({ id: transactions.id });
         if (!stored) {

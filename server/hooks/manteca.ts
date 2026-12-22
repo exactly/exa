@@ -930,6 +930,12 @@ export default function hook({
                   ({ stageType, asset }) => stageType === "WITHDRAW" && !!asset && Object.hasOwn(offramps, asset),
                 )
               : undefined;
+          const withdrawId = safeParse(string(), payout?.withdrawId);
+          const receipt = withdrawId.success
+            ? manteca.getFullWithdraw(withdrawId.output).catch((error: unknown) => {
+                captureException(error, { level: "warning", contexts: { offramp: { id: externalId } } });
+              })
+            : undefined;
           const paid = safeParse(Amount, payout?.amount);
           const destination = safeParse(object({ address: string() }), payout?.destination);
           if (payout && !paid.success) {
@@ -942,6 +948,7 @@ export default function hook({
           if (account.success) setUser({ id: account.output });
           let waiting: InferOutput<typeof Waiting> = [];
           const settle = async (status: string, reclaimable?: Record<string, string>) => {
+            const withdraw = await receipt;
             const previous = database.$with("previous").as(
               database
                 .select({
@@ -961,7 +968,9 @@ export default function hook({
                   ...(reclaimable && { reclaimable }),
                   ...(paid.success && { amount: Number(paid.output) }),
                   ...(destination.success && { destination: destination.output.address }),
-                })}::jsonb`,
+                })}::jsonb || jsonb_build_object('raw', COALESCE(${transactions.payload}->'raw', '{}'::jsonb) || ${JSON.stringify(
+                  { synthetic, ...(withdraw?.nationalId && { withdraw }) },
+                )}::jsonb)`,
               })
               .from(previous)
               .where(and(eq(transactions.id, previous.id), sql`${transactions.payload}->>'type' = 'offramp'`))
