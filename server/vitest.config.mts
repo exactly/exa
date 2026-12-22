@@ -74,6 +74,7 @@ YQIDAQAB
 -----END PUBLIC KEY-----`,
       PERSONA_WEBHOOK_SECRET: "persona",
       POSTGRES_URL: "postgres://postgres:postgres@localhost:8432/postgres?sslmode=disable", // cspell:ignore sslmode
+      EVENTS_REDIS_URLS: JSON.stringify(["redis://localhost:8479", "redis://localhost:8480"]),
       REDIS_URL: "redis://localhost:8479",
       SARDINE_API_KEY: "sardine",
       SARDINE_API_URL: "https://api.sardine.ai",
