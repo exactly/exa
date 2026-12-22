@@ -267,6 +267,8 @@ frontend.use(
         "https://*.ingest.us.sentry.io",
         "https://raw.githubusercontent.com",
         "https://reference-data-directory.vercel.app", // https://docs.chain.link/data-feeds/price-feeds/addresses
+        "https://api.web3modal.org",
+        "wss://relay.walletconnect.org",
         // #region segment https://www.twilio.com/docs/segment/connections/sources/catalog/libraries/website/javascript/faq#does-segment-support-using-strict-content-security-policy-csp-on-the-page
         "https://api.segment.io",
         "https://cdn.segment.com",
@@ -307,6 +309,7 @@ frontend.use(
       ],
       childSrc: [
         "'self'",
+        "https://verify.walletconnect.org",
         "https://inquiry.withpersona.com", // https://docs.withpersona.com/embedded-flow-security#embedding-the-persona-iframe
         // #region bridge
         "https://bridge.withpersona.com", // https://apidocs.bridge.xyz/platform/customers/customers/kyclinks#embedding-as-an-iframe
@@ -357,6 +360,7 @@ frontend.use(
         "https://optimistic.etherscan.io",
         "https://raw.githubusercontent.com",
         "https://avatars.githubusercontent.com",
+        "https://api.web3modal.org",
         "https://play-lh.googleusercontent.com", // https://developer.mozilla.org/en-US/docs/Web/Progressive_web_apps/Manifest/Reference/related_applications
         // #region lifi token logos https://li.quest/v1/tokens
         "https://ipfs.io",
