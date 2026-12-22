@@ -17,7 +17,8 @@ import { FlashlightOff } from "../../generated/icons/FlashlightOff";
 import { X } from "../../generated/icons/X";
 import reportError from "../../utils/reportError";
 import { cover } from "../../utils/update";
-import useInsets from "../../utils/useInsets";
+import useInsets, { useEdges } from "../../utils/useInsets";
+import usePose from "../../utils/usePose";
 import zxing from "../../utils/zxing";
 import Animation from "../shared/Animation";
 import IconButton from "../shared/IconButton";
@@ -36,17 +37,25 @@ export default function Scanner({
   onScan: (data: string) => boolean;
   paused?: boolean;
 }) {
-  const { top, bottom } = useInsets();
+  const { top, bottom, left, right } = useEdges();
+  const pose = usePose();
   const windowSize = useWindowDimensions();
   const [layout, setLayout] = useState<{ height: number; width: number }>();
   const { height, width } = layout ?? windowSize;
 
   const [active, setActive] = useState(true);
   const [torch, setTorch] = useState(false);
-  const hole = Math.min(width, height) * (288 / 390);
+  const start = pose ? left : 0;
+  const area = (pose === "wide" ? width / 2 : pose ? width - right : width) - start;
+  const hole = Math.min(area, height) * (pose === "tall" ? 0.38 : pose ? 0.56 : 288 / 390);
+  const x = start + (area - hole) / 2;
   const corners = hole * (340 / 288);
   const y = Math.min(
-    top + getTokens().space.s3.val + getTokens().size["3.5"].val + getTokens().space.s9.val + (corners - hole) / 2,
+    top +
+      getTokens().space.s3.val +
+      getTokens().size["3.5"].val +
+      (pose === "tall" ? 0 : getTokens().space.s9.val) +
+      (corners - hole) / 2,
     (height - hole) / 2,
   );
   const [permission, requestPermission, getPermission] = useCameraPermissions();
@@ -124,8 +133,9 @@ export default function Scanner({
         setLayout({ height: nativeEvent.layout.height, width: nativeEvent.layout.width });
       }}
     >
-      {active && (
+      {(active || pose) && (
         <CameraView
+          {...(pose && { active })}
           barcodeScannerSettings={{ barcodeTypes: ["qr"] }}
           onBarcodeScanned={
             ready && !paused
@@ -135,7 +145,7 @@ export default function Scanner({
                     // HACK expo-camera web reports wrong view coordinates
                     const cx = cornerPoints.reduce((sum, point) => sum + point.x, 0) / cornerPoints.length;
                     const cy = cornerPoints.reduce((sum, point) => sum + point.y, 0) / cornerPoints.length;
-                    if (cx < (width - hole) / 2 || cx > (width + hole) / 2 || cy < y || cy > y + hole) return;
+                    if (cx < x || cx > x + hole || cy < y || cy > y + hole) return;
                   }
                   lastRef.current = data;
                   if (!onScan(data)) return;
@@ -167,17 +177,23 @@ export default function Scanner({
           </YStack>
         </View>
       ) : (
-        <Frame corners={corners} height={height} hole={hole} width={width} x={(width - hole) / 2} y={y} />
+        <Frame corners={corners} height={height} hole={hole} width={width} x={x} y={y} />
       )}
-      <View position="absolute" left={0} right={0} bottom={bottom + getTokens().space.s7.val} alignItems="center">
+      <View
+        position="absolute"
+        left={start}
+        width={area}
+        bottom={bottom + getTokens().space.s7.val}
+        alignItems="center"
+      >
         {children}
       </View>
       {!isError && Platform.OS !== "web" && (
         <View
           position="absolute"
           top={y + (hole + corners) / 2 + getTokens().space.s5.val}
-          left={0}
-          right={0}
+          left={start}
+          width={area}
           alignItems="center"
         >
           <View
@@ -205,10 +221,17 @@ export default function Scanner({
 }
 
 function Back({ onClose }: { onClose: () => void }) {
-  const { top } = useInsets();
+  const { top, left } = useEdges();
   const { t } = useTranslation();
   return (
-    <View position="absolute" borderRadius="r_0" backgroundColor="transparent" top={top} left="s4" padding="s3">
+    <View
+      position="absolute"
+      borderRadius="r_0"
+      backgroundColor="transparent"
+      top={top}
+      left={left + getTokens().space.s4.val}
+      padding="s3"
+    >
       <IconButton
         icon={ArrowLeft}
         color={getTokens().color.grayscaleLight1.val}
@@ -246,13 +269,14 @@ export function ScanError({ children }: { children: string }) {
 }
 
 function Denied({ onClose, onSettings }: { onClose: () => void; onSettings: () => void }) {
-  const { bottom } = useInsets();
+  const { bottom, left, right } = useInsets();
   const { t } = useTranslation();
   return (
     <View
       fullScreen
       backgroundColor="grayscaleLight12"
-      paddingHorizontal="s4"
+      paddingLeft={left + getTokens().space.s4.val}
+      paddingRight={right + getTokens().space.s4.val}
       paddingBottom={bottom + getTokens().space.s7.val}
     >
       <YStack flex={1} justifyContent="center" paddingHorizontal="s5">
@@ -314,7 +338,7 @@ function Frame({
         colors={{ accent: getTokens().color.grayscaleLight6.val }}
         position="absolute"
         top={y - (corners * 1.2 - hole) / 2}
-        left={(width - corners * 1.2) / 2}
+        left={x - (corners * 1.2 - hole) / 2}
         width={corners * 1.2}
         height={corners * 1.2}
         fallback={

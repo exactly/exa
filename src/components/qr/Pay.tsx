@@ -1,12 +1,12 @@
-import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { InputAccessoryView, Keyboard, Platform } from "react-native";
 import { FadeOut, useReducedMotion } from "react-native-reanimated";
 
 import { notificationAsync, NotificationFeedbackType } from "expo-haptics";
-import { Redirect, useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
+import { Redirect, useFocusEffect, useLocalSearchParams, useRouter, type Href } from "expo-router";
 
-import { getTokens, XStack, YStack, type TamaguiElement } from "tamagui";
+import { getTokens, ScrollView, XStack, YStack, type TamaguiElement } from "tamagui";
 
 import { getEntryPoint } from "@aa-sdk/core";
 import { continueTrace, getTraceData } from "@sentry/browser";
@@ -47,7 +47,7 @@ import { X } from "../../generated/icons/X";
 import { baseFeeOptions, isSponsored, isUsable } from "../../utils/accountClient";
 import { getSymbol } from "../../utils/currencies";
 import errorToast from "../../utils/errorToast";
-import { returnAfterFunding } from "../../utils/fundingExit";
+import fundingExit, { returnAfterFunding } from "../../utils/fundingExit";
 import { present } from "../../utils/intercom";
 import networkOptions, { network, refreshNetworks } from "../../utils/networkOptions";
 import parseAmount from "../../utils/parseAmount";
@@ -59,6 +59,7 @@ import useAccount from "../../utils/useAccount";
 import useBeginKYC from "../../utils/useBeginKYC";
 import useCover from "../../utils/useCover";
 import useDraft from "../../utils/useDraft";
+import usePose from "../../utils/usePose";
 import useSingleMutation from "../../utils/useSingleMutation";
 import useTimeZone from "../../utils/useTimeZone";
 import exa from "../../utils/wagmi/exa";
@@ -83,6 +84,7 @@ export default function Pay() {
     i18n: { language },
   } = useTranslation();
   const router = useRouter();
+  const pose = usePose();
   const accessoryId = useId();
   const { qr } = useLocalSearchParams();
   const code = typeof qr === "string" ? qr : "";
@@ -111,8 +113,20 @@ export default function Pay() {
   const [focused, setFocused] = useState(false);
   const inputRef = useRef<null | TamaguiElement>(null);
   const focusedRef = useRef(false);
-  const depositingRef = useRef(false);
+  const [returning] = useState(() => !!pose && fundingExit() !== undefined);
+  const depositingRef = useRef(returning);
+  const leavingRef = useRef(false);
   const settingUpRef = useRef(false);
+  const route = { pathname: "/qr/pay", params: { qr: code } } satisfies Href;
+  function leave(href: Href) {
+    if (pose) {
+      leavingRef.current = true;
+      returnAfterFunding(route);
+      queryClient.setQueryData(["draft", `qr/pay/${code}`], amount);
+      router.dismissTo("/qr");
+    }
+    router.push(href);
+  }
   const payingRef = useRef(false);
   useFocusEffect(
     useCallback(() => {
@@ -134,7 +148,12 @@ export default function Pay() {
       };
     }, []),
   );
-  useEffect(() => () => returnAfterFunding(), []);
+  useEffect(
+    () => () => {
+      if (!leavingRef.current) returnAfterFunding();
+    },
+    [],
+  );
   useEffect(
     () => () => {
       cancel(code, "LEFT");
@@ -739,7 +758,7 @@ export default function Pay() {
                 onSuccess(result) {
                   if (result.status === "cancel") return;
                   if (result.status === "blocked") {
-                    router.push("/(main)/getting-started");
+                    leave("/(main)/getting-started");
                     return;
                   }
                   refresh().catch(reportError);
@@ -1019,7 +1038,7 @@ export default function Pay() {
             <IconButton icon={CircleHelp} aria-label={t("QR payments exchange rate")} onPress={showRates} />
           </XStack>
 
-          <YStack flex={1} gap="s7" paddingTop="s7" alignItems="center">
+          <Summary>
             {recipient ? (
               <Text emphasized subHeadline primary textAlign="center">
                 {t("Pay {{recipient}}", { recipient })}
@@ -1134,7 +1153,7 @@ export default function Pay() {
                 )}
               </XStack>
             </YStack>
-          </YStack>
+          </Summary>
 
           <YStack gap="s3">
             {insufficient && (
@@ -1201,8 +1220,8 @@ export default function Pay() {
               primary
               onPress={() => {
                 depositingRef.current = true;
-                returnAfterFunding({ pathname: "/qr/pay", params: { qr: code } });
-                router.push("/add-funds");
+                returnAfterFunding(route);
+                leave("/add-funds");
               }}
             >
               <Button.Text>{t("Add funds")}</Button.Text>
@@ -1305,6 +1324,22 @@ export default function Pay() {
 
 const terminal = new Set(["COMPLETED", "CANCELLED", "EXPIRED", "FAILED", "REFUNDED"]);
 const CONFIRM_TIMEOUT = 300_000;
+
+function Summary({ children }: { children: ReactNode }) {
+  const pose = usePose();
+  const tall = pose === "tall";
+  const content = (
+    <YStack flex={1} gap={tall ? "s4_5" : "s7"} paddingTop={tall ? "s0" : "s7"} alignItems="center">
+      {children}
+    </YStack>
+  );
+  if (!pose) return content;
+  return (
+    <ScrollView flex={1} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+      {content}
+    </ScrollView>
+  );
+}
 
 function rejected(error: unknown) {
   return error instanceof APIError && rejections.has(error.text);
