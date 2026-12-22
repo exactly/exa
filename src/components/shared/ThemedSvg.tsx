@@ -11,21 +11,21 @@ export default function ThemedSvg({ xml, ...properties }: SvgProps & { xml: unkn
   const theme = useTheme();
   const elementId = useId().replaceAll(":", "");
   const brandHue = hueOf(theme.iconBrandDefault.val);
-  const isBaseTheme = useThemeName() === "light_base";
+  const branded = ["light_base", "light_ggm"].includes(useThemeName());
   const themed = useMemo(
-    () => inject(xml as string, elementId, brandHue, isBaseTheme),
-    [xml, elementId, brandHue, isBaseTheme],
+    () => inject(xml as string, elementId, brandHue, branded),
+    [xml, elementId, brandHue, branded],
   );
   return <SvgXml xml={themed} override={properties} />;
 }
 
-function inject(xml: string, prefix: string, brandHue: number, isBaseTheme: boolean) {
+function inject(xml: string, prefix: string, brandHue: number, branded: boolean) {
   return xml
     .replaceAll(/\bid="([^"]+)"/g, (_, id) => `id="${prefix}${id}"`)
     .replaceAll(/url\(#([^)]+)\)/g, (_, id) => `url(#${prefix}${id})`)
     .replaceAll(/(\bhref|xlink:href)="#([^"]+)"/g, (_, attribute, id) => `${attribute}="#${prefix}${id}"`)
     .replaceAll(/var\(--s([0-9a-f]{6}),#[0-9a-f]{6}\)/g, (_, hex: string) =>
-      isBaseTheme ? recolor(hex, brandHue) : `#${hex}`,
+      branded ? recolor(hex, brandHue) : `#${hex}`,
     );
 }
 
