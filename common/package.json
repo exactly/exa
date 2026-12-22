@@ -4,11 +4,11 @@
   "private": true,
   "scripts": {
     "prepare:git": "nx prepare:git common",
-    "generate:alchemy": "node alchemy.mts",
+    "generate:alchemy": "node script/alchemy.mts",
     "generate:wagmi": "wagmi generate",
     "git:unshallow": "nx git:unshallow common",
     "test": "nx test common",
-    "test:alchemy": "node alchemy.mts --check",
+    "test:alchemy": "node script/alchemy.mts --check",
     "test:ts": "tsc --pretty ${GITHUB_ACTIONS:+false}"
   },
   "engines": {
@@ -143,7 +143,7 @@
         "dependsOn": [],
         "inputs": [
           "{projectRoot}/alchemy.json",
-          "{projectRoot}/alchemy.mts",
+          "{projectRoot}/script/alchemy.mts",
           {
             "runtime": "curl -fsS https://app-api.alchemy.com/trpc/config.getNetworkConfig"
           }
