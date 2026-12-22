@@ -21,7 +21,7 @@ export default function networkOptions(account: Address | undefined, chainId: nu
     queryKey: ["network", chainId, account],
     queryFn: account
       ? async () => {
-          const tokens = queryClient.getQueryData(lifiTokensOptions.queryKey);
+          const tokens = queryClient.getQueryData(lifiTokensOptions.queryKey)?.tokens;
           const previous = queryClient.getQueryData<{ markets?: { logoURI?: string; market: string }[] }>([
             "network",
             chainId,

@@ -3,7 +3,7 @@ import { entryPoint06Abi } from "viem/account-abstraction";
 
 import { alchemyChains } from "@exactly/common/generated/chain";
 
-import { lifiChainsOptions, lifiTokensOptions } from "./lifi";
+import { lifiChainsOptions, tokenOptions } from "./lifi";
 import queryClient from "./queryClient";
 
 import type { Address, Hex } from "viem";
@@ -51,10 +51,7 @@ export default async function paidFee(
   }
   const transfer = [...charged].find(([, value]) => value > 0n);
   if (!transfer) return null;
-  const tokens = await queryClient.ensureQueryData(lifiTokensOptions).catch(() => undefined);
-  const token = tokens?.find(
-    ({ address, chainId: id }) => (id as number) === chainId && isAddressEqual(address as Address, transfer[0]),
-  );
+  const token = await queryClient.fetchQuery(tokenOptions(chainId, transfer[0])).catch(() => undefined);
   if (!token) return;
   return {
     amount: Number(formatUnits(transfer[1], token.decimals)),

@@ -88,6 +88,21 @@ const storage = {
   removeItem: (name: string) => base.removeItem(name),
   setItem: (name: string, value: string) => (frozen ? Promise.resolve() : base.setItem(name, value)),
 };
+export const cacheStorage = {
+  getItem: (name: string) =>
+    storage.getItem(name).catch((error: unknown) => {
+      reportError(error);
+      return null;
+    }),
+  removeItem: (name: string) =>
+    storage.removeItem(name).catch((error: unknown) => {
+      reportError(error);
+    }),
+  setItem: (name: string, value: string) =>
+    value.length > 1_750_000
+      ? reportError(new Error("cache entry too large"))
+      : storage.setItem(name, value).catch(reportError),
+};
 export const persister = createAsyncStoragePersister({
   key,
   serialize: serializeClient,
