@@ -19,7 +19,7 @@ import { base } from "viem/chains";
 import { useReadContract, useSimulateContract } from "wagmi";
 import { hashFn } from "wagmi/query";
 
-import chain, { alchemyChains } from "@exactly/common/generated/chain";
+import chain, { alchemyChains, factoryChains } from "@exactly/common/generated/chain";
 import { auditorAbi, marketAbi, upgradeableModularAccountAbi } from "@exactly/common/generated/hooks";
 import ProposalType from "@exactly/common/ProposalType";
 import revertReason from "@exactly/common/revertReason";
@@ -334,8 +334,11 @@ export default function Swaps() {
     () => candidates.filter((token) => held.has(`${token.chainId}:${token.address}`)),
     [candidates, held],
   );
-  const hasStocks = candidates.some((token) => isStock(allowlists, token));
-  const tabs = !restricted && (isLifiLoading || isChainsLoading || isBaseLoading || hasStocks);
+  const tabs =
+    !restricted &&
+    [...factoryChains.keys()].some((chainId) =>
+      [...(allowlists[chainId] ?? [])].some((address) => isStock(allowlists, { address, chainId })),
+    );
   const stocks =
     tabs && (mode ? mode === "stocks" : toToken ? isStock(allowlists, toToken.token) : filter === "stocks");
   useEffect(() => {
@@ -1344,10 +1347,6 @@ export default function Swaps() {
               {t("Deposit assets to start swapping.")}
             </Text>
           </YStack>
-        ) : tabs && !hasStocks ? (
-          <YStack flex={1} justifyContent="center" alignItems="center" padding="s4">
-            <Spinner size="large" color="uiBrandSecondary" />
-          </YStack>
         ) : (
           <>
             {tabs && (
@@ -1452,7 +1451,7 @@ export default function Swaps() {
                                   ? (findDeposit(tokenData.token)?.floatingDepositAssets ?? 0n)
                                   : 0n)
                               }
-                              disabled={!paying}
+                              disabled={!paying || !tokenData}
                               isLoading={isLifiLoading || !tokenData || isRouteLoading}
                               isActive={paying}
                               isDanger={paying && showWarning}
