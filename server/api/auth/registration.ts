@@ -193,7 +193,6 @@ export default function route({
                 schema: resolver(
                   object({
                     code: picklist(["bad credential"]),
-                    legacy: optional(string()),
                     message: optional(array(string())),
                   }),
                 ),
@@ -300,7 +299,6 @@ export default function route({
                       "no registration",
                       "backup eligibility required",
                     ]),
-                    legacy: optional(string()),
                     message: optional(array(string())),
                     aaguid: optional(string()),
                   }),
@@ -316,7 +314,7 @@ export default function route({
             description: "Internal server error",
             content: {
               "application/json": {
-                schema: resolver(object({ code: picklist(["ouch"]), legacy: optional(string()) })),
+                schema: resolver(object({ code: picklist(["ouch"]) })),
               },
             },
           },
@@ -414,7 +412,7 @@ export default function route({
         if (!sessionId) return c.json({ code: "bad session" }, 400);
         if (factory && !factories.versions.includes(factory)) return c.json({ code: "bad factory" }, 400);
         const challenge = await redis.getdel(`session:${sessionId}`);
-        if (!challenge) return c.json({ code: "no registration", legacy: "no registration" }, 400);
+        if (!challenge) return c.json({ code: "no registration" }, 400);
 
         let webauthn: undefined | WebAuthnCredential;
         let tags: ReturnType<typeof passkey> = [];
@@ -437,7 +435,7 @@ export default function route({
                   signature: attestation.signature,
                 }))
               ) {
-                return c.json({ code: "bad registration", legacy: "bad registration" }, 400);
+                return c.json({ code: "bad registration" }, 400);
               }
               break;
             }
@@ -456,7 +454,7 @@ export default function route({
                 expectedChallenge: challenge,
                 supportedAlgorithmIDs: [cose.COSEALG.ES256],
               });
-              if (!verified) return c.json({ code: "bad registration", legacy: "bad registration" }, 400);
+              if (!verified) return c.json({ code: "bad registration" }, 400);
               const { aaguid, credential, credentialDeviceType } = registrationInfo;
               getActiveSpan()?.setAttributes({
                 "webauthn.aaguid": aaguid,
@@ -467,13 +465,10 @@ export default function route({
                 isAddress(attestation.id, { strict: false }) ||
                 !onCurve(credential.publicKey)
               ) {
-                return c.json({ code: "bad registration", legacy: "bad registration" }, 400);
+                return c.json({ code: "bad registration" }, 400);
               }
               if (credentialDeviceType !== "multiDevice") {
-                return c.json(
-                  { code: "backup eligibility required", legacy: "backup eligibility required", aaguid },
-                  400,
-                );
+                return c.json({ code: "backup eligibility required", aaguid }, 400);
               }
               webauthn = credential;
               tags = passkey({
@@ -486,7 +481,7 @@ export default function route({
           }
         } catch (error) {
           captureException(error, { level: "error", tags: { unhandled: true } });
-          return c.json({ code: "ouch", legacy: "ouch" }, 500);
+          return c.json({ code: "ouch" }, 500);
         }
 
         const allowedOrigin = origin(c.req.raw);
@@ -520,7 +515,7 @@ export default function route({
             return c.json({ code: "already registered" }, 409);
           }
           captureException(error, { level: "error", tags: { unhandled: true } });
-          return c.json({ code: "ouch", legacy: "ouch" }, 500);
+          return c.json({ code: "ouch" }, 500);
         }
       },
     );

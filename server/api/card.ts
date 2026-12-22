@@ -298,7 +298,6 @@ function decrypt(base64Secret: string, base64Iv: string, secretKey: string): str
                 schema: resolver(
                   object({
                     code: picklist(["bad request", "bad session id"]),
-                    legacy: optional(string()),
                     message: optional(array(string())),
                   }),
                 ),

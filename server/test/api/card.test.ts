@@ -2519,16 +2519,14 @@ describe("authenticated", () => {
     vi.spyOn(panda, "getProcessorDetails").mockRejectedValueOnce(new ServiceError("Panda", 404, "not found"));
 
     const server = new Hono().route("/api/card", app);
-    server.onError((_error, c) =>
-      c.json({ code: "unexpected error", legacy: "unexpected error" }, 555 as UnofficialStatusCode),
-    );
+    server.onError((_error, c) => c.json({ code: "unexpected error" }, 555 as UnofficialStatusCode));
 
     const response = await server.request("http://example.com/api/card?scope=provisioning", {
       headers: { sessionid: "fakeSession", "test-credential-id": "default" },
     });
 
     expect(response.status).toBe(555);
-    await expect(response.json()).resolves.toStrictEqual({ code: "unexpected error", legacy: "unexpected error" });
+    await expect(response.json()).resolves.toStrictEqual({ code: "unexpected error" });
   });
 
   it("propagates stale card provisioning errors when user lookup fails", async () => {

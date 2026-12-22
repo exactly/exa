@@ -296,7 +296,6 @@ describe("authentication", () => {
       expect(response.status).toBe(400);
       await expect(response.json()).resolves.toStrictEqual({
         code: "bad credential",
-        legacy: "bad credential",
         message: [message],
       });
       expect(response.headers.get("x-session-id")).toBeNull();
@@ -592,7 +591,6 @@ describe("authentication", () => {
     expect(response.status).toBe(400);
     await expect(response.json()).resolves.toStrictEqual({
       code: "bad headers",
-      legacy: "bad headers",
       message: ['client-platform Invalid type: Expected "ios" but received "desktop"'],
     });
     expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("bad headers"), {
@@ -665,7 +663,7 @@ describe("authentication", () => {
     );
 
     expect(response.status).toBe(400);
-    expect(await response.json()).toStrictEqual({ code: "no authentication", legacy: "no authentication" });
+    expect(await response.json()).toStrictEqual({ code: "no authentication" });
     await expect(redis.get("test-key")).resolves.toBe("test-challenge");
     await expect(redis.get("session:test-session")).resolves.toBe("test-challenge");
     expect(verifyAuthenticationResponse).not.toHaveBeenCalled();
@@ -1030,7 +1028,6 @@ describe("authentication", () => {
     expect(response.status).toBe(400);
     await expect(response.json()).resolves.toStrictEqual({
       code: "bad headers",
-      legacy: "bad headers",
       message: [message],
     });
     expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("bad headers"), {
@@ -1144,7 +1141,7 @@ describe("authentication", () => {
     );
 
     expect(response.status).toBe(400);
-    await expect(response.json()).resolves.toStrictEqual({ code: "no credential", legacy: "no credential" });
+    await expect(response.json()).resolves.toStrictEqual({ code: "no credential" });
     expect(verifyAuthenticationResponse).not.toHaveBeenCalled();
     expect(captureException).not.toHaveBeenCalled();
   });
@@ -1676,7 +1673,7 @@ describe("authentication", () => {
     );
 
     expect(response.status).toBe(500);
-    expect(await response.json()).toStrictEqual({ code: "ouch", legacy: "ouch" });
+    expect(await response.json()).toStrictEqual({ code: "ouch" });
     expect(response.headers.getSetCookie().some((cookie) => cookie.startsWith("credential_id="))).toBe(false);
     expect(captureException).toHaveBeenCalledExactlyOnceWith(error, { level: "error", tags: { unhandled: true } });
     await expect(database.query.credentials.findFirst({ where: eq(credentials.id, id) })).resolves.toBeUndefined();
@@ -1878,7 +1875,7 @@ describe("registration", () => {
     );
 
     expect(response.status).toBe(400);
-    expect(await response.json()).toStrictEqual({ code: "no registration", legacy: "no registration" });
+    expect(await response.json()).toStrictEqual({ code: "no registration" });
     await expect(redis.get("test-key")).resolves.toBe("test-challenge");
     await expect(redis.get("session:test-session")).resolves.toBe("test-challenge");
     expect(verifyRegistrationResponse).not.toHaveBeenCalled();
@@ -1917,7 +1914,7 @@ describe("registration", () => {
     const response = await postRegistrationWebauthn({ id, rawId: id });
 
     expect(response.status).toBe(400);
-    await expect(response.json()).resolves.toStrictEqual({ code: "bad registration", legacy: "bad registration" });
+    await expect(response.json()).resolves.toStrictEqual({ code: "bad registration" });
     await expect(database.query.credentials.findFirst({ where: eq(credentials.id, id) })).resolves.toBeUndefined();
   });
 
@@ -1939,7 +1936,7 @@ describe("registration", () => {
     });
 
     expect(response.status).toBe(400);
-    await expect(response.json()).resolves.toStrictEqual({ code: "bad registration", legacy: "bad registration" });
+    await expect(response.json()).resolves.toStrictEqual({ code: "bad registration" });
     await expect(
       database.query.credentials.findFirst({ where: eq(credentials.id, "YXV0aDpyZWdpc3RyYXRpb24tY3VydmU") }), // cspell:ignore Wdpc Vydm
     ).resolves.toBeUndefined();
@@ -2013,7 +2010,7 @@ describe("registration", () => {
     const response = await postRegistrationWebauthn();
 
     expect(response.status).toBe(500);
-    expect(await response.json()).toStrictEqual({ code: "ouch", legacy: "ouch" });
+    expect(await response.json()).toStrictEqual({ code: "ouch" });
     expect(captureException).toHaveBeenCalledExactlyOnceWith(error, { level: "error", tags: { unhandled: true } });
   });
 
@@ -2278,7 +2275,6 @@ describe("registration", () => {
     expect(response.status).toBe(400);
     await expect(response.json()).resolves.toStrictEqual({
       code: "bad headers",
-      legacy: "bad headers",
       message: [message],
     });
     expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("bad headers"), {
@@ -2337,7 +2333,6 @@ describe("registration", () => {
     expect(response.status).toBe(400);
     await expect(response.json()).resolves.toStrictEqual({
       code: "bad headers",
-      legacy: "bad headers",
       message: ['client-platform Invalid type: Expected "ios" but received "desktop"'],
     });
     expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("bad headers"), {

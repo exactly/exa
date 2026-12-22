@@ -31,7 +31,7 @@ export default function supervise<App extends Hono | undefined = undefined>(
               ? ["{{ default }}", error.name, error.message]
               : undefined,
         });
-        return c.json({ code: "unexpected error", legacy: "unexpected error" }, 555 as UnofficialStatusCode);
+        return c.json({ code: "unexpected error" }, 555 as UnofficialStatusCode);
       });
       await handle.ready;
       if (handle.check) return shutdown();

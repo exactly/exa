@@ -679,7 +679,6 @@ describe("with reference", () => {
       expect(response.status).toBe(200);
       await expect(response.json()).resolves.toStrictEqual({
         code: "bad persona",
-        legacy: "bad persona",
         message: [
           "data/attributes/payload Invalid type: Expected Object but received Object",
           message,
@@ -1791,7 +1790,6 @@ describe("business representative", () => {
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toStrictEqual({
       code: "bad persona",
-      legacy: "bad persona",
       message: expect.arrayContaining([
         'data/attributes/fields/authUserEmail/value Invalid email: Received "not an email"',
       ]) as unknown,
@@ -1822,7 +1820,6 @@ describe("business representative", () => {
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toStrictEqual({
       code: "bad persona",
-      legacy: "bad persona",
       message: expect.arrayContaining([
         `data/attributes/fields/${field}/value Invalid length: Expected !0 but received 0`,
       ]) as unknown,

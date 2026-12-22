@@ -114,7 +114,7 @@ describe("authenticated", () => {
 
         expect(getUnknownAccount).toHaveBeenCalledExactlyOnceWith("bob");
         expect(getInquiry).not.toHaveBeenCalled();
-        await expect(response.json()).resolves.toStrictEqual({ code: "ok", legacy: "ok" });
+        await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
         expect(response.headers.get("User-Country")).toBe("AR");
         expect(response.status).toBe(200);
       });
@@ -144,7 +144,7 @@ describe("authenticated", () => {
         );
 
         expect(fetchSpy).toHaveBeenCalledOnce();
-        await expect(response.json()).resolves.toStrictEqual({ code: "ok", legacy: "ok" });
+        await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
         expect(response.headers.get("User-Country")).toBe("AR");
         expect(captureException).not.toHaveBeenCalled();
         expect(response.status).toBe(200);
@@ -159,7 +159,7 @@ describe("authenticated", () => {
           { headers: { "test-credential-id": "bob", SessionID: "fakeSession" } },
         );
 
-        await expect(response.json()).resolves.toStrictEqual({ code: "ok", legacy: "ok" });
+        await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
         expect(response.headers.get("User-Country")).toBeNull();
         expect(captureException).not.toHaveBeenCalled();
         expect(response.status).toBe(200);
@@ -175,7 +175,7 @@ describe("authenticated", () => {
           { headers: { "test-credential-id": "bob", SessionID: "fakeSession" } },
         );
 
-        await expect(response.json()).resolves.toStrictEqual({ code: "ok", legacy: "ok" });
+        await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
         expect(response.headers.get("User-Country")).toBeNull();
         expect(captureException).toHaveBeenCalledWith(error, {
           level: "error",
@@ -196,7 +196,7 @@ describe("authenticated", () => {
         );
 
         expect(getPendingInquiryTemplate).toHaveBeenCalledWith("bob", "basic");
-        await expect(response.json()).resolves.toStrictEqual({ code: "ok", legacy: "ok" });
+        await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
         expect(response.status).toBe(200);
       });
 
@@ -214,7 +214,7 @@ describe("authenticated", () => {
 
         expect(getPendingInquiryTemplate).toHaveBeenCalledWith("bob", "basic");
         expect(getInquiry).toHaveBeenCalledWith("bob", PANDA_TEMPLATE);
-        await expect(response.json()).resolves.toStrictEqual({ code: "not started", legacy: "kyc not started" });
+        await expect(response.json()).resolves.toStrictEqual({ code: "not started" });
         expect(response.status).toBe(400);
       });
 
@@ -235,7 +235,7 @@ describe("authenticated", () => {
 
         expect(getPendingInquiryTemplate).toHaveBeenCalledWith("bob", "basic");
         expect(getInquiry).toHaveBeenCalledWith("bob", PANDA_TEMPLATE);
-        await expect(response.json()).resolves.toStrictEqual({ code: "ok", legacy: "ok" });
+        await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
         expect(response.status).toBe(200);
         expect(captureException).toHaveBeenCalledWith(new Error("inquiry approved but account not updated"), {
           level: "error",
@@ -263,7 +263,7 @@ describe("authenticated", () => {
           { headers: { "test-credential-id": "bob" } },
         );
 
-        await expect(response.json()).resolves.toStrictEqual({ code: "ok", legacy: "ok" });
+        await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
         expect(response.status).toBe(200);
         expect(vi.mocked(captureException).mock.calls).toStrictEqual(
           reported
@@ -294,7 +294,7 @@ describe("authenticated", () => {
 
         expect(getPendingInquiryTemplate).toHaveBeenCalledWith("bob", "basic");
         expect(getInquiry).toHaveBeenCalledWith("bob", PANDA_TEMPLATE);
-        await expect(response.json()).resolves.toStrictEqual({ code: "not started", legacy: "kyc not started" });
+        await expect(response.json()).resolves.toStrictEqual({ code: "not started" });
         expect(response.status).toBe(400);
       });
 
@@ -315,7 +315,7 @@ describe("authenticated", () => {
 
         expect(getPendingInquiryTemplate).toHaveBeenCalledWith("bob", "basic");
         expect(getInquiry).toHaveBeenCalledWith("bob", PANDA_TEMPLATE);
-        await expect(response.json()).resolves.toStrictEqual({ code: "not started", legacy: "kyc not started" });
+        await expect(response.json()).resolves.toStrictEqual({ code: "not started" });
         expect(response.status).toBe(400);
       });
 
@@ -336,7 +336,7 @@ describe("authenticated", () => {
 
         expect(getPendingInquiryTemplate).toHaveBeenCalledWith("bob", "basic");
         expect(getInquiry).toHaveBeenCalledWith("bob", PANDA_TEMPLATE);
-        await expect(response.json()).resolves.toStrictEqual({ code: "not started", legacy: "kyc not started" });
+        await expect(response.json()).resolves.toStrictEqual({ code: "not started" });
         expect(response.status).toBe(400);
       });
 
@@ -357,7 +357,7 @@ describe("authenticated", () => {
 
         expect(getPendingInquiryTemplate).toHaveBeenCalledWith("bob", "basic");
         expect(getInquiry).toHaveBeenCalledWith("bob", PANDA_TEMPLATE);
-        await expect(response.json()).resolves.toStrictEqual({ code: "processing", legacy: "kyc not approved" });
+        await expect(response.json()).resolves.toStrictEqual({ code: "processing" });
         expect(response.status).toBe(400);
       });
 
@@ -378,7 +378,7 @@ describe("authenticated", () => {
 
         expect(getPendingInquiryTemplate).toHaveBeenCalledWith("bob", "basic");
         expect(getInquiry).toHaveBeenCalledWith("bob", PANDA_TEMPLATE);
-        await expect(response.json()).resolves.toStrictEqual({ code: "processing", legacy: "kyc not approved" });
+        await expect(response.json()).resolves.toStrictEqual({ code: "processing" });
         expect(response.status).toBe(400);
       });
 
@@ -403,7 +403,7 @@ describe("authenticated", () => {
         expect(getPendingInquiryTemplate).toHaveBeenCalledWith("bob", "basic");
         expect(getInquiry).toHaveBeenCalledWith("bob", PANDA_TEMPLATE);
         expect(getFailedInquiries).toHaveBeenCalledWith("bob", PANDA_TEMPLATE, 3);
-        await expect(response.json()).resolves.toStrictEqual({ code: "not started", legacy: "kyc not started" });
+        await expect(response.json()).resolves.toStrictEqual({ code: "not started" });
         expect(response.status).toBe(400);
       });
 
@@ -428,7 +428,7 @@ describe("authenticated", () => {
         expect(getPendingInquiryTemplate).toHaveBeenCalledWith("bob", "basic");
         expect(getInquiry).toHaveBeenCalledWith("bob", PANDA_TEMPLATE);
         expect(getFailedInquiries).toHaveBeenCalledWith("bob", PANDA_TEMPLATE, 3);
-        await expect(response.json()).resolves.toStrictEqual({ code: "bad kyc", legacy: "kyc not approved" });
+        await expect(response.json()).resolves.toStrictEqual({ code: "bad kyc" });
         expect(response.status).toBe(400);
       });
 
@@ -449,7 +449,7 @@ describe("authenticated", () => {
 
         expect(getPendingInquiryTemplate).toHaveBeenCalledWith("bob", "basic");
         expect(getInquiry).toHaveBeenCalledWith("bob", PANDA_TEMPLATE);
-        await expect(response.json()).resolves.toStrictEqual({ code: "bad kyc", legacy: "kyc not approved" });
+        await expect(response.json()).resolves.toStrictEqual({ code: "bad kyc" });
         expect(response.status).toBe(400);
       });
     });
@@ -484,7 +484,6 @@ describe("authenticated", () => {
         expect(getPendingInquiryTemplate).toHaveBeenCalledWith("bob", "basic");
         await expect(response.json()).resolves.toStrictEqual({
           code: "already approved",
-          legacy: "kyc already approved",
         });
         expect(response.status).toBe(400);
       });
@@ -507,7 +506,6 @@ describe("authenticated", () => {
         expect(getPendingInquiryTemplate).toHaveBeenCalledWith("bob", "basic");
         await expect(response.json()).resolves.toStrictEqual({
           code: "already approved",
-          legacy: "kyc already approved",
         });
         expect(response.status).toBe(400);
         expect(captureException).toHaveBeenCalledWith(new Error("inquiry approved but account not updated"), {
@@ -531,7 +529,6 @@ describe("authenticated", () => {
 
         await expect(response.json()).resolves.toStrictEqual({
           code: "already approved",
-          legacy: "kyc already approved",
         });
         expect(response.status).toBe(400);
         expect(captureException).not.toHaveBeenCalled();
@@ -955,7 +952,7 @@ describe("authenticated", () => {
         expect(getInquiry).toHaveBeenCalledWith("bob", PANDA_TEMPLATE);
         expect(getFailedInquiries).toHaveBeenCalledWith("bob", PANDA_TEMPLATE, 3);
         expect(createInquiry).not.toHaveBeenCalled();
-        await expect(response.json()).resolves.toStrictEqual({ code: "failed", legacy: "kyc failed" });
+        await expect(response.json()).resolves.toStrictEqual({ code: "failed" });
         expect(response.status).toBe(400);
       });
 
@@ -975,7 +972,7 @@ describe("authenticated", () => {
 
         expect(getPendingInquiryTemplate).toHaveBeenCalledWith("bob", "basic");
         expect(getInquiry).toHaveBeenCalledWith("bob", PANDA_TEMPLATE);
-        await expect(response.json()).resolves.toStrictEqual({ code: "failed", legacy: "kyc failed" });
+        await expect(response.json()).resolves.toStrictEqual({ code: "failed" });
         expect(response.status).toBe(400);
       });
 
@@ -995,7 +992,7 @@ describe("authenticated", () => {
 
         expect(getPendingInquiryTemplate).toHaveBeenCalledWith("bob", "basic");
         expect(getInquiry).toHaveBeenCalledWith("bob", PANDA_TEMPLATE);
-        await expect(response.json()).resolves.toStrictEqual({ code: "processing", legacy: "kyc failed" });
+        await expect(response.json()).resolves.toStrictEqual({ code: "processing" });
         expect(response.status).toBe(400);
       });
 
@@ -1014,7 +1011,7 @@ describe("authenticated", () => {
 
         expect(getPendingInquiryTemplate).toHaveBeenCalledWith("bob", "basic");
         expect(getInquiry).toHaveBeenCalledWith("bob", PANDA_TEMPLATE);
-        await expect(response.json()).resolves.toStrictEqual({ code: "processing", legacy: "kyc failed" });
+        await expect(response.json()).resolves.toStrictEqual({ code: "processing" });
         expect(response.status).toBe(400);
       });
     });
@@ -1045,7 +1042,7 @@ describe("authenticated", () => {
 
       expect(readContract).not.toHaveBeenCalled();
       expect(getPendingInquiryTemplate).toHaveBeenCalledWith("bob", "basic");
-      await expect(response.json()).resolves.toStrictEqual({ code: "ok", legacy: "ok" });
+      await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
       expect(response.status).toBe(200);
     });
 
@@ -1064,7 +1061,7 @@ describe("authenticated", () => {
 
       expect(readContract).toHaveBeenCalledOnce();
       expect(getPendingInquiryTemplate).toHaveBeenCalledWith("bob", "basic");
-      await expect(response.json()).resolves.toStrictEqual({ code: "ok", legacy: "ok" });
+      await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
       expect(response.status).toBe(200);
     });
 
@@ -1083,7 +1080,7 @@ describe("authenticated", () => {
 
       expect(readContract).toHaveBeenCalledOnce();
       expect(getPendingInquiryTemplate).toHaveBeenCalledWith("bob", "basic");
-      await expect(response.json()).resolves.toStrictEqual({ code: "ok", legacy: "ok" });
+      await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
       expect(response.status).toBe(200);
     });
 
@@ -1111,7 +1108,7 @@ describe("authenticated", () => {
 
       expect(getInquiry).toHaveBeenCalledWith("bob", CRYPTOMATE_TEMPLATE);
       expect(getInquiry).toHaveBeenCalledWith("bob", PANDA_TEMPLATE);
-      await expect(response.json()).resolves.toStrictEqual({ code: "legacy kyc", legacy: "legacy kyc" });
+      await expect(response.json()).resolves.toStrictEqual({ code: "legacy kyc" });
       expect(response.status).toBe(200);
     });
 
@@ -1146,7 +1143,7 @@ describe("authenticated", () => {
       expect(getInquiry).toHaveBeenCalledWith("bob", CRYPTOMATE_TEMPLATE);
       expect(getInquiry).toHaveBeenCalledWith("bob", PANDA_TEMPLATE);
       expect(getPendingInquiryTemplate).toHaveBeenCalledWith("bob", "basic");
-      await expect(response.json()).resolves.toStrictEqual({ code: "not started", legacy: "kyc not started" });
+      await expect(response.json()).resolves.toStrictEqual({ code: "not started" });
       expect(response.status).toBe(400);
     });
 
@@ -1174,7 +1171,7 @@ describe("authenticated", () => {
       );
 
       expect(getPendingInquiryTemplate).toHaveBeenCalledWith("bob", "basic");
-      await expect(response.json()).resolves.toStrictEqual({ code: "ok", legacy: "ok" });
+      await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
       expect(response.status).toBe(200);
     });
 
@@ -1194,7 +1191,7 @@ describe("authenticated", () => {
       );
 
       expect(getPendingInquiryTemplate).toHaveBeenCalledWith("bob", "basic");
-      await expect(response.json()).resolves.toStrictEqual({ code: "ok", legacy: "ok" });
+      await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
       expect(response.status).toBe(200);
     });
   });
@@ -1213,7 +1210,7 @@ describe("authenticated", () => {
         );
 
         expect(getPendingInquiryTemplate).toHaveBeenCalledWith("bob", "manteca");
-        await expect(response.json()).resolves.toStrictEqual({ code: "ok", legacy: "ok" });
+        await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
         expect(response.status).toBe(200);
       });
 
@@ -1232,7 +1229,7 @@ describe("authenticated", () => {
         expect(persona.getUnknownAccount).toHaveBeenCalledExactlyOnceWith("bob");
         expect(evaluateAccount).toHaveBeenCalledExactlyOnceWith(unknownAccount, "manteca");
         expect(getAccount).not.toHaveBeenCalled();
-        await expect(response.json()).resolves.toStrictEqual({ code: "ok", legacy: "ok" });
+        await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
         expect(response.headers.get("User-Country")).toBe("AR");
         expect(response.status).toBe(200);
       });
@@ -1264,7 +1261,7 @@ describe("authenticated", () => {
 
         expect(getPendingInquiryTemplate).toHaveBeenCalledWith("bob", "manteca");
         expect(getInquiry).toHaveBeenCalledWith("bob", MANTECA_TEMPLATE_EXTRA_FIELDS);
-        await expect(response.json()).resolves.toStrictEqual({ code: "not started", legacy: "kyc not started" });
+        await expect(response.json()).resolves.toStrictEqual({ code: "not started" });
         expect(response.status).toBe(400);
       });
 
@@ -1282,7 +1279,7 @@ describe("authenticated", () => {
 
         expect(getPendingInquiryTemplate).toHaveBeenCalledWith("bob", "manteca");
         expect(getInquiry).toHaveBeenCalledWith("bob", MANTECA_TEMPLATE_WITH_ID_CLASS);
-        await expect(response.json()).resolves.toStrictEqual({ code: "not started", legacy: "kyc not started" });
+        await expect(response.json()).resolves.toStrictEqual({ code: "not started" });
         expect(response.status).toBe(400);
       });
 
@@ -1302,7 +1299,7 @@ describe("authenticated", () => {
         );
 
         expect(getPendingInquiryTemplate).toHaveBeenCalledWith("bob", "manteca");
-        await expect(response.json()).resolves.toStrictEqual({ code: "ok", legacy: "ok" });
+        await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
         expect(response.status).toBe(200);
         expect(captureException).toHaveBeenCalledWith(new Error("inquiry approved but account not updated"), {
           level: "error",
@@ -1326,7 +1323,7 @@ describe("authenticated", () => {
         );
 
         expect(getPendingInquiryTemplate).toHaveBeenCalledWith("bob", "manteca");
-        await expect(response.json()).resolves.toStrictEqual({ code: "not started", legacy: "kyc not started" });
+        await expect(response.json()).resolves.toStrictEqual({ code: "not started" });
         expect(response.status).toBe(400);
       });
 
@@ -1346,7 +1343,7 @@ describe("authenticated", () => {
         );
 
         expect(getPendingInquiryTemplate).toHaveBeenCalledWith("bob", "manteca");
-        await expect(response.json()).resolves.toStrictEqual({ code: "bad kyc", legacy: "kyc not approved" });
+        await expect(response.json()).resolves.toStrictEqual({ code: "bad kyc" });
         expect(response.status).toBe(400);
       });
     });
@@ -1366,7 +1363,6 @@ describe("authenticated", () => {
         expect(getPendingInquiryTemplate).toHaveBeenCalledWith("bob", "manteca");
         await expect(response.json()).resolves.toStrictEqual({
           code: "already approved",
-          legacy: "kyc already approved",
         });
         expect(response.status).toBe(400);
       });
@@ -1491,7 +1487,7 @@ describe("authenticated", () => {
 
         expect(getPendingInquiryTemplate).toHaveBeenCalledWith("bob", "manteca");
         expect(getInquiry).toHaveBeenCalledWith("bob", MANTECA_TEMPLATE_EXTRA_FIELDS);
-        await expect(response.json()).resolves.toStrictEqual({ code: "failed", legacy: "kyc failed" });
+        await expect(response.json()).resolves.toStrictEqual({ code: "failed" });
         expect(response.status).toBe(400);
       });
 
@@ -1512,7 +1508,6 @@ describe("authenticated", () => {
         expect(getPendingInquiryTemplate).toHaveBeenCalledWith("bob", "manteca");
         await expect(response.json()).resolves.toStrictEqual({
           code: "already approved",
-          legacy: "kyc already approved",
         });
         expect(response.status).toBe(400);
         expect(captureException).toHaveBeenCalledWith(new Error("inquiry approved but account not updated"), {
@@ -1537,7 +1532,7 @@ describe("authenticated", () => {
         );
 
         expect(getPendingInquiryTemplate).toHaveBeenCalledWith("bob", "bridge");
-        await expect(response.json()).resolves.toStrictEqual({ code: "ok", legacy: "ok" });
+        await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
         expect(response.status).toBe(200);
       });
 
@@ -1553,7 +1548,7 @@ describe("authenticated", () => {
 
         expect(persona.getUnknownAccount).toHaveBeenCalledExactlyOnceWith("bob");
         expect(getAccount).not.toHaveBeenCalled();
-        await expect(response.json()).resolves.toStrictEqual({ code: "ok", legacy: "ok" });
+        await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
         expect(response.headers.get("User-Country")).toBe("AR");
         expect(response.status).toBe(200);
       });
@@ -1585,7 +1580,7 @@ describe("authenticated", () => {
 
         expect(getPendingInquiryTemplate).toHaveBeenCalledWith("bob", "bridge");
         expect(getInquiry).toHaveBeenCalledWith("bob", PANDA_TEMPLATE);
-        await expect(response.json()).resolves.toStrictEqual({ code: "not started", legacy: "kyc not started" });
+        await expect(response.json()).resolves.toStrictEqual({ code: "not started" });
         expect(response.status).toBe(400);
       });
 
@@ -1605,7 +1600,7 @@ describe("authenticated", () => {
         );
 
         expect(getPendingInquiryTemplate).toHaveBeenCalledWith("bob", "bridge");
-        await expect(response.json()).resolves.toStrictEqual({ code: "ok", legacy: "ok" });
+        await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
         expect(response.status).toBe(200);
         expect(captureException).toHaveBeenCalledWith(new Error("inquiry approved but account not updated"), {
           level: "error",
@@ -1629,7 +1624,7 @@ describe("authenticated", () => {
         );
 
         expect(getPendingInquiryTemplate).toHaveBeenCalledWith("bob", "bridge");
-        await expect(response.json()).resolves.toStrictEqual({ code: "not started", legacy: "kyc not started" });
+        await expect(response.json()).resolves.toStrictEqual({ code: "not started" });
         expect(response.status).toBe(400);
       });
 
@@ -1649,7 +1644,7 @@ describe("authenticated", () => {
         );
 
         expect(getPendingInquiryTemplate).toHaveBeenCalledWith("bob", "bridge");
-        await expect(response.json()).resolves.toStrictEqual({ code: "bad kyc", legacy: "kyc not approved" });
+        await expect(response.json()).resolves.toStrictEqual({ code: "bad kyc" });
         expect(response.status).toBe(400);
       });
     });
@@ -1669,7 +1664,6 @@ describe("authenticated", () => {
         expect(getPendingInquiryTemplate).toHaveBeenCalledWith("bob", "bridge");
         await expect(response.json()).resolves.toStrictEqual({
           code: "already approved",
-          legacy: "kyc already approved",
         });
         expect(response.status).toBe(400);
       });
@@ -1769,7 +1763,7 @@ describe("authenticated", () => {
 
         expect(getPendingInquiryTemplate).toHaveBeenCalledWith("bob", "bridge");
         expect(getInquiry).toHaveBeenCalledWith("bob", PANDA_TEMPLATE);
-        await expect(response.json()).resolves.toStrictEqual({ code: "failed", legacy: "kyc failed" });
+        await expect(response.json()).resolves.toStrictEqual({ code: "failed" });
         expect(response.status).toBe(400);
       });
 
@@ -1790,7 +1784,6 @@ describe("authenticated", () => {
         expect(getPendingInquiryTemplate).toHaveBeenCalledWith("bob", "bridge");
         await expect(response.json()).resolves.toStrictEqual({
           code: "already approved",
-          legacy: "kyc already approved",
         });
         expect(response.status).toBe(400);
         expect(captureException).toHaveBeenCalledWith(new Error("inquiry approved but account not updated"), {
@@ -2104,7 +2097,7 @@ describe("authenticated", () => {
           { headers: { "test-credential-id": "unknown" } },
         );
 
-        await expect(response.json()).resolves.toStrictEqual({ code: "no credential", legacy: "no credential" });
+        await expect(response.json()).resolves.toStrictEqual({ code: "no credential" });
         expect(response.status).toBe(500);
       });
 
@@ -2369,10 +2362,7 @@ describe("authenticated", () => {
         await expect(
           Promise.all(responses.map(async (response) => [response.status, await response.json()])),
         ).resolves.toStrictEqual(
-          Array.from({ length: 2 }, () => [
-            400,
-            { code: "bad request", legacy: "bad request", message: ["scope business disabled"] },
-          ]),
+          Array.from({ length: 2 }, () => [400, { code: "bad request", message: ["scope business disabled"] }]),
         );
       },
     );
@@ -3442,7 +3432,6 @@ describe("authenticated", () => {
         expect(businessNotStarted.status).toBe(400);
         await expect(businessNotStarted.json()).resolves.toStrictEqual({
           code: "not started",
-          legacy: "kyc not started",
         });
 
         const tokens = await submit("business");
@@ -3468,7 +3457,6 @@ describe("authenticated", () => {
         expect(businessCompleted.status).toBe(400);
         await expect(businessCompleted.json()).resolves.toStrictEqual({
           code: "processing",
-          legacy: "kyc not approved",
         });
 
         getPendingInquiryTemplate.mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
@@ -3478,7 +3466,7 @@ describe("authenticated", () => {
         });
         const businessApproved = await getStatus("business");
         expect(businessApproved.status).toBe(200);
-        await expect(businessApproved.json()).resolves.toStrictEqual({ code: "ok", legacy: "ok" });
+        await expect(businessApproved.json()).resolves.toStrictEqual({ code: "ok" });
 
         const getCompanyApplication = vi.spyOn(panda, "getCompanyApplication").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
         const pandaNotStarted = await getStatus("panda-business");
@@ -3727,7 +3715,6 @@ describe("authenticated", () => {
 
           await expect(response.json()).resolves.toStrictEqual({
             code: "ok",
-            legacy: "ok",
             status: "approved",
             reason: "",
           });
@@ -3745,7 +3732,6 @@ describe("authenticated", () => {
           expect(response.status).toBe(400);
           await expect(response.json()).resolves.toStrictEqual({
             code: "not started",
-            legacy: "not started",
           });
         });
       });
@@ -3989,7 +3975,6 @@ describe("authenticated", () => {
           expect(response.status).toBe(400);
           await expect(response.json()).resolves.toMatchObject({
             code: "bad request",
-            legacy: "bad request",
           });
         });
 
@@ -4432,7 +4417,7 @@ S2kN/NOykbyVL4lgtUzf0IfkwpCHWOrrpQA4yKk3kQRAenP7rOZThdiNNzz4U2BE
           const body = calls[0]?.[1]?.body;
 
           expect(response.status).toBe(200);
-          await expect(response.json()).resolves.toStrictEqual({ code: "ok", legacy: "ok" });
+          await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
           expect(mockFetch).toHaveBeenCalledWith(
             expect.stringContaining(`/issuing/applications/user/pandaId`),
             expect.objectContaining({
@@ -4467,7 +4452,7 @@ S2kN/NOykbyVL4lgtUzf0IfkwpCHWOrrpQA4yKk3kQRAenP7rOZThdiNNzz4U2BE
 
           const body = mockFetch.mock.calls[0]?.[1]?.body;
           expect(response.status).toBe(200);
-          await expect(response.json()).resolves.toStrictEqual({ code: "ok", legacy: "ok" });
+          await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
           expect(JSON.parse(body as string)).toStrictEqual(json);
         });
 
@@ -4481,7 +4466,6 @@ S2kN/NOykbyVL4lgtUzf0IfkwpCHWOrrpQA4yKk3kQRAenP7rOZThdiNNzz4U2BE
           expect(response.status).toBe(400);
           await expect(response.json()).resolves.toStrictEqual({
             code: "not started",
-            legacy: "not started",
           });
         });
 
@@ -4500,7 +4484,6 @@ S2kN/NOykbyVL4lgtUzf0IfkwpCHWOrrpQA4yKk3kQRAenP7rOZThdiNNzz4U2BE
           expect(response.status).toBe(400);
           await expect(response.json()).resolves.toStrictEqual({
             code: "bad request",
-            legacy: "bad request",
             message: expect.any(Array), // eslint-disable-line @typescript-eslint/no-unsafe-assignment
           });
         });
@@ -4588,7 +4571,6 @@ S2kN/NOykbyVL4lgtUzf0IfkwpCHWOrrpQA4yKk3kQRAenP7rOZThdiNNzz4U2BE
         expect(response.status).toBe(400);
         await expect(response.json()).resolves.toStrictEqual({
           code: "not started",
-          legacy: "kyc not started",
         });
       });
 
@@ -4606,7 +4588,7 @@ S2kN/NOykbyVL4lgtUzf0IfkwpCHWOrrpQA4yKk3kQRAenP7rOZThdiNNzz4U2BE
         );
 
         expect(response.status).toBe(400);
-        await expect(response.json()).resolves.toStrictEqual({ code: "processing", legacy: "kyc not approved" });
+        await expect(response.json()).resolves.toStrictEqual({ code: "processing" });
       });
 
       it("keeps a failed business inquiry final", async () => {
@@ -4628,9 +4610,9 @@ S2kN/NOykbyVL4lgtUzf0IfkwpCHWOrrpQA4yKk3kQRAenP7rOZThdiNNzz4U2BE
         );
 
         expect(status.status).toBe(400);
-        await expect(status.json()).resolves.toStrictEqual({ code: "bad kyc", legacy: "kyc not approved" });
+        await expect(status.json()).resolves.toStrictEqual({ code: "bad kyc" });
         expect(submit.status).toBe(400);
-        await expect(submit.json()).resolves.toStrictEqual({ code: "failed", legacy: "kyc failed" });
+        await expect(submit.json()).resolves.toStrictEqual({ code: "failed" });
         expect(createInquiry).not.toHaveBeenCalled();
       });
 
@@ -4644,7 +4626,7 @@ S2kN/NOykbyVL4lgtUzf0IfkwpCHWOrrpQA4yKk3kQRAenP7rOZThdiNNzz4U2BE
         );
 
         expect(response.status).toBe(200);
-        await expect(response.json()).resolves.toStrictEqual({ code: "ok", legacy: "ok" });
+        await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
         expect(getPendingInquiryTemplate).toHaveBeenCalledWith(businessId, "business");
         expect(getInquiry).not.toHaveBeenCalled();
         expect(captureException).not.toHaveBeenCalled();
@@ -4694,7 +4676,7 @@ S2kN/NOykbyVL4lgtUzf0IfkwpCHWOrrpQA4yKk3kQRAenP7rOZThdiNNzz4U2BE
         );
 
         expect(response.status).toBe(200);
-        await expect(response.json()).resolves.toStrictEqual({ code: "ok", legacy: "ok" });
+        await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
         expect(response.headers.get("User-Country")).toBe(country);
         expect(getAccount).toHaveBeenCalledWith(businessId, "business");
         expect(getInquiry).toHaveBeenCalledWith(businessId, BUSINESS_TEMPLATE);
@@ -4713,7 +4695,7 @@ S2kN/NOykbyVL4lgtUzf0IfkwpCHWOrrpQA4yKk3kQRAenP7rOZThdiNNzz4U2BE
         );
 
         expect(response.status).toBe(200);
-        await expect(response.json()).resolves.toStrictEqual({ code: "ok", legacy: "ok" });
+        await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
         expect(response.headers.get("User-Country")).toBeNull();
         expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
           level: "error",

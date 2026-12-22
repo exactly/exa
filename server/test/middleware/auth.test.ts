@@ -34,7 +34,7 @@ describe("auth middleware", () => {
   it("rejects expired cookie", async () => {
     const response = await request(`credential.${Date.now() - 1}`);
     expect(response.status).toBe(401);
-    await expect(response.json()).resolves.toStrictEqual({ code: "unauthorized", legacy: "unauthorized" });
+    await expect(response.json()).resolves.toStrictEqual({ code: "unauthorized" });
   });
 
   it("accepts expiry issued by a server with a skewed clock", async () => {
@@ -55,7 +55,7 @@ describe("auth middleware", () => {
   it("rejects cookie without expiry", async () => {
     const response = await request("credential");
     expect(response.status).toBe(401);
-    await expect(response.json()).resolves.toStrictEqual({ code: "unauthorized", legacy: "unauthorized" });
+    await expect(response.json()).resolves.toStrictEqual({ code: "unauthorized" });
   });
 
   it("rejects cookie with tampered expiry", async () => {

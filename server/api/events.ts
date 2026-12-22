@@ -51,9 +51,7 @@ Get everything again after every \`ready\`, since changes made while disconnecte
           description: "Bad request",
           content: {
             "application/json": {
-              schema: resolver(
-                object({ code: literal("bad request"), legacy: literal("bad request"), message: array(string()) }),
-              ),
+              schema: resolver(object({ code: literal("bad request"), message: array(string()) })),
             },
           },
         },

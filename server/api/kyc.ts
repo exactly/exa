@@ -82,7 +82,6 @@ const canonicalize = import("canonicalize").then(({ default: serialize }) => ser
 
 const KYCStatusResponse = object({
   code: pipe(string(), metadata({ examples: ["ok"] })),
-  legacy: pipe(string(), metadata({ examples: ["ok"] })),
   reason: pipe(string(), metadata({ examples: ["", "BAD_SELFIE"] })),
   status: pipe(string(), metadata({ examples: ["approved", "denied"] })),
 });
@@ -120,7 +119,6 @@ const businessSteps = [
 function buildBaseResponse(example = "string") {
   return object({
     code: pipe(string(), metadata({ examples: [example] })),
-    legacy: pipe(string(), metadata({ examples: [example] })),
   });
 }
 
@@ -169,7 +167,7 @@ The \`business\` and \`panda-business\` scopes need a business account, and answ
               "application/json": {
                 schema: resolver(
                   union([
-                    object({ code: picklist(["ok", "legacy kyc"]), legacy: optional(string()) }),
+                    object({ code: picklist(["ok", "legacy kyc"]) }),
                     object({ code: picklist(["ok", "processing"]), ...BusinessStatus.entries }),
                   ]),
                 ),
@@ -193,7 +191,6 @@ The \`business\` and \`panda-business\` scopes need a business account, and answ
                         "representative",
                         "terms",
                       ]),
-                      legacy: optional(string()),
                       message: optional(array(string())),
                     }),
                     object({ code: literal("bad kyb"), ...BusinessStatus.entries }),
@@ -206,7 +203,7 @@ The \`business\` and \`panda-business\` scopes need a business account, and answ
             description: "Credential not found",
             content: {
               "application/json": {
-                schema: resolver(object({ code: literal("no credential"), legacy: optional(string()) })),
+                schema: resolver(object({ code: literal("no credential") })),
               },
             },
           },
@@ -229,7 +226,7 @@ The \`business\` and \`panda-business\` scopes need a business account, and answ
           columns: { id: true, account: true, pandaId: true, factory: true, publicKey: true, salt: true },
           where: eq(credentials.id, credentialId),
         });
-        if (!credential) return c.json({ code: "no credential", legacy: "no credential" }, 500);
+        if (!credential) return c.json({ code: "no credential" }, 500);
         if (isBusinessScope(scope) && tenant(credential.salt) !== "business") {
           return c.json({ code: "not supported" }, 400);
         }
@@ -328,11 +325,11 @@ The \`business\` and \`panda-business\` scopes need a business account, and answ
             const countryCode = unknownAccount?.data[0]?.attributes["country-code"];
             countryCode && c.header("User-Country", countryCode);
           }
-          return c.json({ code: "ok", legacy: "ok" }, 200);
+          return c.json({ code: "ok" }, 200);
         }
 
         if (await isLegacy(credentialId, account, credential.factory, credential.publicKey, credential.salt, persona)) {
-          return c.json({ code: "legacy kyc", legacy: "legacy kyc" }, 200);
+          return c.json({ code: "legacy kyc" }, 200);
         }
 
         const unknownAccount =
@@ -373,7 +370,7 @@ The \`business\` and \`panda-business\` scopes need a business account, and answ
                   }))
               : unknownAccount?.data[0]?.attributes["country-code"];
           countryCode && c.header("User-Country", countryCode);
-          return c.json({ code: "ok", legacy: "ok" }, 200);
+          return c.json({ code: "ok" }, 200);
         }
         const inquiry = await persona.getInquiry(credentialId, inquiryTemplateId);
         if (
@@ -382,7 +379,7 @@ The \`business\` and \`panda-business\` scopes need a business account, and answ
             scope !== "business" &&
             (await canRetry(credentialId, inquiryTemplateId, persona)))
         ) {
-          return c.json({ code: "not started", legacy: "kyc not started" }, 400);
+          return c.json({ code: "not started" }, 400);
         }
         switch (inquiry.attributes.status) {
           case "approved":
@@ -392,17 +389,17 @@ The \`business\` and \`panda-business\` scopes need a business account, and answ
                 contexts: { inquiry: { templateId: inquiryTemplateId, referenceId: credentialId } },
               });
             }
-            return c.json({ code: "ok", legacy: "ok" }, 200);
+            return c.json({ code: "ok" }, 200);
           case "created":
           case "pending":
           case "expired":
-            return c.json({ code: "not started", legacy: "kyc not started" }, 400);
+            return c.json({ code: "not started" }, 400);
           case "completed":
           case "needs_review":
-            return c.json({ code: "processing", legacy: "kyc not approved" }, 400);
+            return c.json({ code: "processing" }, 400);
           case "failed":
           case "declined":
-            return c.json({ code: "bad kyc", legacy: "kyc not approved" }, 400);
+            return c.json({ code: "bad kyc" }, 400);
           default:
             throw new Error("unknown inquiry status");
         }
@@ -453,7 +450,6 @@ The \`business\` and \`panda-business\` scopes need a business account, and answ
                         "not supported",
                         "processing",
                       ]),
-                      legacy: optional(string()),
                       message: optional(array(string())),
                     }),
                     object({ code: literal("bad kyb"), ...BusinessApplication.entries }),
@@ -470,7 +466,7 @@ The \`business\` and \`panda-business\` scopes need a business account, and answ
             description: "Credential not found",
             content: {
               "application/json": {
-                schema: resolver(object({ code: literal("no credential"), legacy: optional(string()) })),
+                schema: resolver(object({ code: literal("no credential") })),
               },
             },
           },
@@ -494,7 +490,7 @@ The \`business\` and \`panda-business\` scopes need a business account, and answ
           columns: { id: true, account: true, pandaId: true, salt: true, source: true },
           where: eq(credentials.id, credentialId),
         });
-        if (!credential) return c.json({ code: "no credential", legacy: "no credential" }, 500);
+        if (!credential) return c.json({ code: "no credential" }, 500);
         if (isBusinessScope(scope) && tenant(credential.salt) !== "business") {
           return c.json({ code: "not supported" }, 400);
         }
@@ -744,7 +740,7 @@ The \`business\` and \`panda-business\` scopes need a business account, and answ
           return c.json({ code: "not supported" }, 400);
         }
         if (!inquiryTemplateId) {
-          return c.json({ code: "already approved", legacy: "kyc already approved" }, 400);
+          return c.json({ code: "already approved" }, 400);
         }
 
         const inquiry = await persona.getInquiry(credentialId, inquiryTemplateId);
@@ -782,13 +778,13 @@ The \`business\` and \`panda-business\` scopes need a business account, and answ
                 contexts: { inquiry: { templateId: inquiryTemplateId, referenceId: credentialId } },
               });
             }
-            return c.json({ code: "already approved", legacy: "kyc already approved" }, 400);
+            return c.json({ code: "already approved" }, 400);
           case "failed":
           case "declined":
-            return c.json({ code: "failed", legacy: "kyc failed" }, 400);
+            return c.json({ code: "failed" }, 400);
           case "completed":
           case "needs_review":
-            return c.json({ code: "processing", legacy: "kyc failed" }, 400);
+            return c.json({ code: "processing" }, 400);
           case "pending":
           case "created":
           case "expired":
@@ -933,7 +929,7 @@ The admin should add a member using [addMember method](https://www.better-auth.c
                       code: literal("invalid payload"),
                       message: string(),
                     }),
-                    object({ code: literal("unauthorized"), legacy: literal("unauthorized") }),
+                    object({ code: literal("unauthorized") }),
                     object({
                       code: string(),
                     }),
@@ -967,7 +963,7 @@ The admin should add a member using [addMember method](https://www.better-auth.c
             description: "Credential not found",
             content: {
               "application/json": {
-                schema: resolver(object({ code: literal("no credential"), legacy: optional(string()) })),
+                schema: resolver(object({ code: literal("no credential") })),
               },
             },
           },
@@ -1107,7 +1103,6 @@ The admin should add a member using [addMember method](https://www.better-auth.c
                     object({ code: literal("not supported") }),
                     object({
                       ...buildBaseResponse("bad request").entries,
-                      legacy: optional(pipe(string(), metadata({ examples: ["bad request"] }))),
                       message: optional(array(string())),
                     }),
                   ]),
@@ -1119,7 +1114,7 @@ The admin should add a member using [addMember method](https://www.better-auth.c
             description: "Credential not found",
             content: {
               "application/json": {
-                schema: resolver(object({ code: literal("no credential"), legacy: optional(string()) })),
+                schema: resolver(object({ code: literal("no credential") })),
               },
             },
           },
@@ -1133,14 +1128,14 @@ The admin should add a member using [addMember method](https://www.better-auth.c
           columns: { id: true, account: true, pandaId: true, salt: true },
           where: eq(credentials.id, credentialId),
         });
-        if (!credential) return c.json({ code: "no credential", legacy: "no credential" }, 500);
+        if (!credential) return c.json({ code: "no credential" }, 500);
         if (tenant(credential.salt) === "business") {
           return c.json({ code: "not supported" }, 400);
         }
         setUser({ id: parse(Address, credential.account) });
         setContext("exa", { credential });
         if (!credential.pandaId) {
-          return c.json({ code: "not started", legacy: "not started" }, 400);
+          return c.json({ code: "not started" }, 400);
         }
         try {
           await panda.updateApplication(credential.pandaId, payload);
@@ -1150,7 +1145,7 @@ The admin should add a member using [addMember method](https://www.better-auth.c
           }
           throw error;
         }
-        return c.json({ code: "ok", legacy: "ok" }, 200);
+        return c.json({ code: "ok" }, 200);
       },
     )
     .get(
@@ -1190,7 +1185,7 @@ The admin should add a member using [addMember method](https://www.better-auth.c
             description: "Credential not found",
             content: {
               "application/json": {
-                schema: resolver(object({ code: literal("no credential"), legacy: optional(string()) })),
+                schema: resolver(object({ code: literal("no credential") })),
               },
             },
           },
@@ -1202,18 +1197,18 @@ The admin should add a member using [addMember method](https://www.better-auth.c
           columns: { id: true, account: true, pandaId: true, salt: true },
           where: eq(credentials.id, credentialId),
         });
-        if (!credential) return c.json({ code: "no credential", legacy: "no credential" }, 500);
+        if (!credential) return c.json({ code: "no credential" }, 500);
         if (tenant(credential.salt) === "business") {
           return c.json({ code: "not supported" }, 400);
         }
         setUser({ id: parse(Address, credential.account) });
         setContext("exa", { credential });
         if (!credential.pandaId) {
-          return c.json({ code: "not started", legacy: "not started" }, 400);
+          return c.json({ code: "not started" }, 400);
         }
         const status = await panda.getApplicationStatus(credential.pandaId);
         return c.json(
-          { code: "ok", legacy: "ok", status: status.applicationStatus, reason: status.applicationReason ?? "unknown" },
+          { code: "ok", status: status.applicationStatus, reason: status.applicationReason ?? "unknown" },
           200,
         );
       },

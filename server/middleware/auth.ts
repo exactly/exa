@@ -18,7 +18,7 @@ export default function auth(secret: string): Auth {
         const [, credentialId, expires] = (cookie ? /^(.+)\.(\d+)$/.exec(cookie) : null) ?? [];
         const remaining = Number(expires) - Date.now();
         if (!credentialId || !(remaining > 0 && remaining <= AUTH_EXPIRY + 60_000)) {
-          c.res = c.json({ code: "unauthorized", legacy: "unauthorized" }, 401);
+          c.res = c.json({ code: "unauthorized" }, 401);
           return;
         }
         c.req.addValidatedData("cookie", { credentialId, expires: Number(expires) });
@@ -36,7 +36,7 @@ const documentation = describeRoute({
       description: "Missing or expired credential",
       content: {
         "application/json": {
-          schema: resolver(object({ code: literal("unauthorized"), legacy: literal("unauthorized") })),
+          schema: resolver(object({ code: literal("unauthorized") })),
         },
       },
     },

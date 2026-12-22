@@ -39,7 +39,6 @@ export default function validatorHook<
       return c.json(
         {
           code,
-          legacy: code,
           message: result.issues.length > 0 ? buildIssueMessages(result.issues) : undefined,
         },
         status,

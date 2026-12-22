@@ -2,7 +2,7 @@ import { setUser } from "@sentry/node";
 import { eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { describeRoute, resolver } from "hono-openapi";
-import { literal, object, optional, parse, string, type InferOutput } from "valibot";
+import { literal, object, parse, type InferOutput } from "valibot";
 
 import { Address, Credential } from "@exactly/common/validation";
 
@@ -29,7 +29,7 @@ export default function route({ auth, database }: { auth: Auth; database: NodePg
           description: "Credential not found",
           content: {
             "application/json": {
-              schema: resolver(object({ code: literal("no credential"), legacy: optional(string()) })),
+              schema: resolver(object({ code: literal("no credential") })),
             },
           },
         },
@@ -42,7 +42,7 @@ export default function route({ auth, database }: { auth: Auth; database: NodePg
         where: eq(credentials.id, credentialId),
         columns: { publicKey: true, account: true, factory: true, salt: true },
       });
-      if (!credential) return c.json({ code: "no credential", legacy: "no credential" }, 500);
+      if (!credential) return c.json({ code: "no credential" }, 500);
       setUser({ id: parse(Address, credential.account) });
       return c.json(
         {

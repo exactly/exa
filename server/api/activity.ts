@@ -122,7 +122,6 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
               schema: resolver(
                 object({
                   code: picklist(["bad request", "invalid maturity"]),
-                  legacy: optional(string()),
                   message: optional(array(string())),
                 }),
               ),
@@ -133,7 +132,7 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
           description: "Credential not found",
           content: {
             "application/json": {
-              schema: resolver(object({ code: literal("no credential"), legacy: optional(string()) })),
+              schema: resolver(object({ code: literal("no credential") })),
             },
           },
         },
@@ -214,7 +213,7 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
           },
         },
       });
-      if (!credential) return c.json({ code: "no credential", legacy: "no credential" }, 500);
+      if (!credential) return c.json({ code: "no credential" }, 500);
       const account = parse(Address, credential.account);
       setUser({ id: account });
 

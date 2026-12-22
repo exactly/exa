@@ -7,7 +7,6 @@
 - **db**: drizzle schema is truth. the client is created once at startup and passed in.
 - **auth**: passkeys/webauthn primary. logic in middleware.
 - **http codes**: use http to the fullest. non-200 codes for expected cases. 500 is fine for situations that shouldn't happen (type guards, etc.).
-- **legacy field**: the `{ code, legacy }` error response pattern is deprecated. new code should omit `legacy`.
 
 ## latency
 

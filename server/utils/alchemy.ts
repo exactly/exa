@@ -100,7 +100,7 @@ export function headerValidator(signingKeys: (() => Set<string>) | Set<string>) 
       const payload = await c.req.arrayBuffer();
       if (verifySignature({ signature, signingKey, payload })) return;
     }
-    return c.json({ code: "unauthorized", legacy: "unauthorized" }, 401);
+    return c.json({ code: "unauthorized" }, 401);
   });
 }
 

@@ -169,7 +169,6 @@ describe("supervise", () => {
     expect(response.headers.get("content-type")).toBe("application/json");
     await expect(response.json()).resolves.toStrictEqual({
       code: "unexpected error",
-      legacy: "unexpected error",
     });
     expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
       level: "error",

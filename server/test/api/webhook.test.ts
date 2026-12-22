@@ -274,7 +274,6 @@ describe("webhook", () => {
         expect(response.status).toBe(400);
         await expect(response.json()).resolves.toStrictEqual({
           code: "invalid name",
-          legacy: "invalid name",
           message: ["name invalid name"],
         });
       });

@@ -115,7 +115,6 @@ export default function route({
                 schema: resolver(
                   object({
                     code: pipe(literal("invalid name"), metadata({ examples: ["invalid name"] })),
-                    legacy: optional(string()),
                     message: optional(array(string())),
                   }),
                 ),
@@ -209,7 +208,6 @@ export default function route({
                 schema: resolver(
                   object({
                     code: pipe(string(), metadata({ examples: ["invalid name", "bad request", "invalid url"] })),
-                    legacy: optional(string()),
                     message: optional(array(string())),
                   }),
                 ),
@@ -319,7 +317,6 @@ export default function route({
                 schema: resolver(
                   object({
                     code: pipe(string(), metadata({ examples: ["invalid name", "bad request", "invalid url"] })),
-                    legacy: optional(string()),
                     message: optional(array(string())),
                   }),
                 ),
@@ -432,7 +429,6 @@ export default function route({
                 schema: resolver(
                   object({
                     code: pipe(literal("invalid name"), metadata({ examples: ["invalid name"] })),
-                    legacy: optional(string()),
                     message: optional(array(string())),
                   }),
                 ),

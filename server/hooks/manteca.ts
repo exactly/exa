@@ -358,7 +358,7 @@ export default function hook({
           validation: { issues: result.issues.map((issue) => ({ type: issue.type, path: getDotPath(issue) })) },
         },
       });
-      return c.json({ code: "bad manteca", legacy: "bad manteca" }, 200);
+      return c.json({ code: "bad manteca" }, 200);
     }),
     (c, next) => {
       const payload = c.req.valid("json");
@@ -1418,6 +1418,6 @@ function headerValidator(signingKey: string) {
   return validator("header", async ({ "md-webhook-signature": signature }, c) => {
     const payload = await c.req.arrayBuffer();
     if (verifySignature({ signature, signingKey, payload })) return;
-    return c.json({ code: "unauthorized", legacy: "unauthorized" }, 401);
+    return c.json({ code: "unauthorized" }, 401);
   });
 }

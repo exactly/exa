@@ -56,10 +56,7 @@ describe("validation error hook", () => {
         fingerprint: ["{{ default }}", "bad request"],
         contexts: { validation: { ...result, flatten: flatten(result.issues) } },
       });
-      expect(mockContext.json).toHaveBeenCalledWith(
-        expect.objectContaining({ code: "bad request", legacy: "bad request" }),
-        400,
-      );
+      expect(mockContext.json).toHaveBeenCalledWith(expect.objectContaining({ code: "bad request" }), 400);
     });
 
     it("should capture exception and return 400 when captureException is provided", () => {
@@ -73,10 +70,7 @@ describe("validation error hook", () => {
         fingerprint: ["{{ default }}", "bad request"],
         contexts: { validation: { ...result, flatten: flatten(result.issues) } },
       });
-      expect(mockContext.json).toHaveBeenCalledWith(
-        expect.objectContaining({ code: "bad request", legacy: "bad request" }),
-        400,
-      );
+      expect(mockContext.json).toHaveBeenCalledWith(expect.objectContaining({ code: "bad request" }), 400);
     });
 
     it("should return custom error code and message when provided", () => {
@@ -87,10 +81,7 @@ describe("validation error hook", () => {
       if (result.success) throw new Error("validation should fail");
       hook(result, mockContext);
 
-      expect(mockContext.json).toHaveBeenCalledWith(
-        expect.objectContaining({ code: customErrorMessage, legacy: customErrorMessage }),
-        401,
-      );
+      expect(mockContext.json).toHaveBeenCalledWith(expect.objectContaining({ code: customErrorMessage }), 401);
 
       expect(captureException).toHaveBeenCalledWith(new Error(customErrorMessage), {
         fingerprint: ["{{ default }}", customErrorMessage],
@@ -109,7 +100,6 @@ describe("validation error hook", () => {
       expect(mockContext.json).toHaveBeenCalledWith(
         expect.objectContaining({
           code: "bad request",
-          legacy: "bad request",
           message: result.issues.map((issue) => `${issue.path?.map((p) => p.key).join("/")} ${issue.message}`),
         }),
         400,
@@ -128,10 +118,7 @@ describe("validation error hook", () => {
 
       expect(mockText).not.toHaveBeenCalled();
       expect(mockDebug).not.toHaveBeenCalled();
-      expect(mockContext.json).toHaveBeenCalledWith(
-        expect.objectContaining({ code: "bad request", legacy: "bad request" }),
-        400,
-      );
+      expect(mockContext.json).toHaveBeenCalledWith(expect.objectContaining({ code: "bad request" }), 400);
     });
   });
 });

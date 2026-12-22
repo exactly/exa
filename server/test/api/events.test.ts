@@ -230,7 +230,6 @@ describe("events api", () => {
     expect(response.status).toBe(400);
     await expect(response.json()).resolves.toStrictEqual({
       code: "bad request",
-      legacy: "bad request",
       message: [message],
     });
     expect(captureException).toHaveBeenCalledWith(new Error("bad request"), {

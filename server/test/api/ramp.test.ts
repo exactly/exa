@@ -474,7 +474,6 @@ describe("ramp api", () => {
       expect(response.status).toBe(400);
       await expect(response.json()).resolves.toStrictEqual({
         code: "bad request",
-        legacy: "bad request",
         message: ['redirectURL Invalid URL: Received "/callback"'],
       });
       expect(mantecaSpy).not.toHaveBeenCalled();
@@ -716,7 +715,6 @@ describe("ramp api", () => {
         expect(response.status).toBe(400);
         await expect(response.json()).resolves.toStrictEqual({
           code: "bad request",
-          legacy: "bad request",
           message: [
             'currency Invalid key: Expected "currency" but received undefined',
             'direction Invalid type: Expected ("onramp" | "on") but received "pay"',
@@ -739,7 +737,7 @@ describe("ramp api", () => {
         const response = await app.request(`/quote${query}`);
 
         expect(response.status).toBe(400);
-        await expect(response.json()).resolves.toStrictEqual({ code: "bad request", legacy: "bad request", message });
+        await expect(response.json()).resolves.toStrictEqual({ code: "bad request", message });
         expect(getQuote).not.toHaveBeenCalled();
         expect(captureNodeException).toHaveBeenCalledExactlyOnceWith(new Error("bad request"), {
           fingerprint: ["{{ default }}", "bad request"],
@@ -1074,7 +1072,7 @@ describe("ramp api", () => {
           const response = await app.request(`/quote?${query}`);
 
           expect(response.status).toBe(401);
-          await expect(response.json()).resolves.toStrictEqual({ code: "unauthorized", legacy: "unauthorized" });
+          await expect(response.json()).resolves.toStrictEqual({ code: "unauthorized" });
           expect(getQuote).not.toHaveBeenCalled();
         },
       );
@@ -1701,7 +1699,6 @@ describe("ramp api", () => {
             expect(response.status).toBe(400);
             await expect(response.json()).resolves.toStrictEqual({
               code: "bad request",
-              legacy: "bad request",
               message: [expect.stringMatching(/^externalAccountId Invalid format/)],
             });
             expect(getCustomerSpy).not.toHaveBeenCalled();
@@ -2895,7 +2892,7 @@ describe("ramp api", () => {
         });
 
         expect(response.status).toBe(400);
-        await expect(response.json()).resolves.toMatchObject({ code: "bad onboarding", legacy: "bad onboarding" });
+        await expect(response.json()).resolves.toMatchObject({ code: "bad onboarding" });
       });
 
       it("returns 400 when country is denylisted", async () => {
@@ -9844,7 +9841,6 @@ describe("ramp api", () => {
       expect(response.status).toBe(400);
       await expect(response.json()).resolves.toStrictEqual({
         code: "bad request",
-        legacy: "bad request",
         message: expect.arrayContaining(["accountNumber IBAN"]) as unknown,
       });
       expect(createSpy).not.toHaveBeenCalled();
@@ -9875,7 +9871,6 @@ describe("ramp api", () => {
       expect(response.status).toBe(400);
       await expect(response.json()).resolves.toStrictEqual({
         code: "bad request",
-        legacy: "bad request",
         message: expect.arrayContaining(["accountNumber IBAN"]) as unknown,
       });
       expect(createSpy).not.toHaveBeenCalled();
@@ -9906,7 +9901,6 @@ describe("ramp api", () => {
       expect(response.status).toBe(400);
       await expect(response.json()).resolves.toStrictEqual({
         code: "bad request",
-        legacy: "bad request",
         message: expect.arrayContaining(["accountNumber IBAN checksum"]) as unknown,
       });
       expect(createSpy).not.toHaveBeenCalled();
@@ -10102,7 +10096,6 @@ describe("ramp api", () => {
       expect(response.status).toBe(400);
       await expect(response.json()).resolves.toStrictEqual({
         code: "bad request",
-        legacy: "bad request",
         message: [expect.stringMatching(/^id Invalid format/)],
       });
       expect(getCustomerSpy).not.toHaveBeenCalled();
@@ -10239,7 +10232,6 @@ describe("ramp api", () => {
       expect(response.status).toBe(400);
       await expect(response.json()).resolves.toStrictEqual({
         code: "bad request",
-        legacy: "bad request",
         message: [expect.stringMatching(/^id Invalid format/)],
       });
       expect(getCustomerSpy).not.toHaveBeenCalled();
