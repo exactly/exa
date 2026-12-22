@@ -1,0 +1,116 @@
+From d932721949a6b34833852e9097b242ff30aabb8f Mon Sep 17 00:00:00 2001
+From: guillermo dieguez <dev@guillermodieguez.com>
+Date: Tue, 22 Dec 2026 13:18:39 +0000
+Subject: [PATCH] fix: skip a WebView that closes or navigates while it is read
+
+The devtools client takes the first websocket frame as the reply. When a page closes during the read, that frame is the Inspector.detached event, and when it navigates to another process, the reply is the "Inspected target navigated or closed" error. Both throw, so the flow fails. Wait for the reply instead of an event, and fail with an IOException when the websocket closes first or the page is gone, so the capture skips that WebView like any other lost connection.
+---
+ .../DadbChromeDevToolsClient.kt               | 18 +++++++++--
+ .../DadbChromeDevToolsClientTest.kt           | 32 +++++++++++++++++++
+ 2 files changed, 48 insertions(+), 2 deletions(-)
+
+diff --git a/maestro-client/src/main/java/maestro/android/chromedevtools/DadbChromeDevToolsClient.kt b/maestro-client/src/main/java/maestro/android/chromedevtools/DadbChromeDevToolsClient.kt
+index a992d1a..90ad714 100644
+--- a/maestro-client/src/main/java/maestro/android/chromedevtools/DadbChromeDevToolsClient.kt
++++ b/maestro-client/src/main/java/maestro/android/chromedevtools/DadbChromeDevToolsClient.kt
+@@ -1,6 +1,7 @@
+ package maestro.android.chromedevtools
+ 
+ import com.fasterxml.jackson.core.JsonProcessingException
++import com.fasterxml.jackson.core.JsonToken
+ import com.fasterxml.jackson.core.StreamReadConstraints
+ import com.fasterxml.jackson.core.exc.StreamConstraintsException
+ import com.fasterxml.jackson.core.type.TypeReference
+@@ -256,9 +257,10 @@ class DadbChromeDevToolsClient internal constructor(
+             json.readValue<DevToolsResponse<T>>(response, responseType).result
+         } catch (e: JsonProcessingException) {
+             // A read-constraint trip is the page's own content -> TEST_ERROR (as in decodeSnapshot). A CDP
+-            // error/event frame is ambiguous without id-matching, so it stays retryable INFRA_ERROR. Both
++            // error frame is ambiguous without id-matching, so it stays retryable INFRA_ERROR. Both
+             // fail loudly so degradeTo won't swallow them.
+             if (e.isCausedByReadConstraint()) throw MaestroException.WebViewInspectionFailure(WEBVIEW_TOO_COMPLEX_MESSAGE, e)
++            if ("\"message\":\"$TARGET_CLOSED_MESSAGE\"" in response) throw IOException(TARGET_CLOSED_MESSAGE, e)
+             throw IllegalStateException("Failed to parse DOM snapshot from $method on $socketName: $response", e)
+         }
+     }
+@@ -285,7 +287,11 @@ class DadbChromeDevToolsClient internal constructor(
+                 .build(),
+             object : WebSocketListener() {
+                 override fun onMessage(webSocket: WebSocket, text: String) {
+-                    future.complete(text)
++                    if (!isEvent(text)) future.complete(text)
++                }
++
++                override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
++                    future.completeExceptionally(IOException("Websocket closed before the response: $code $reason"))
+                 }
+ 
+                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+@@ -310,6 +316,13 @@ class DadbChromeDevToolsClient internal constructor(
+         }
+     }
+ 
++    private fun isEvent(frame: String): Boolean =
++        try {
++            json.factory.createParser(frame).use { it.nextToken() == JsonToken.START_OBJECT && it.nextFieldName() == "method" }
++        } catch (_: JsonProcessingException) {
++            false
++        }
++
+     private fun getWebViewInfos(socketName: String): List<WebViewInfo> {
+         val call = okhttp.newCall(Request.Builder()
+             .url("http://$socketName/json")
+@@ -586,6 +599,7 @@ class DadbChromeDevToolsClient internal constructor(
+         // One bound for every devtools step: the per-webview websocket wait and the
+         // `cat /proc/net/unix` discovery shell call. Both answer in milliseconds on a healthy device.
+         private const val DEVTOOLS_STEP_TIMEOUT_MS = 5_000L
++        private const val TARGET_CLOSED_MESSAGE = "Inspected target navigated or closed"
+ 
+         // Two JSON levels per DOM node, so 2000 ≈ 1000 nodes deep — past real pages (QuintoAndar ~500).
+         // On a large stack the parser trips this cap first; on a small worker thread stack (512KB–1MB)
+diff --git a/maestro-client/src/test/java/maestro/android/chromedevtools/DadbChromeDevToolsClientTest.kt b/maestro-client/src/test/java/maestro/android/chromedevtools/DadbChromeDevToolsClientTest.kt
+index 40a6d60..8211b90 100644
+--- a/maestro-client/src/test/java/maestro/android/chromedevtools/DadbChromeDevToolsClientTest.kt
++++ b/maestro-client/src/test/java/maestro/android/chromedevtools/DadbChromeDevToolsClientTest.kt
+@@ -770,6 +770,38 @@ class DadbChromeDevToolsClientTest {
+         }
+     }
+ 
++    @Test
++    fun `a WebView that closes while it is read is skipped`() {
++        val streams = ArrayDeque<() -> AdbStream>(listOf(
++            { CannedHttpStream(httpResponse(webViewListing("/devtools/page/1"))) },
++            { WebSocketServerStream("""{"method":"Inspector.detached","params":{"reason":"target_closed"}}""") },
++        ))
++        val dadb = FakeDadb(
++            onShell = { socketListing("webview_devtools_remote_111") },
++            onOpen = { streams.removeFirst()() },
++        )
++
++        clientOver(dadb).use { client ->
++            assertThat(client.getWebViewTreeNodes()).isEmpty()
++        }
++    }
++
++    @Test
++    fun `a WebView that navigates while it is read is skipped`() {
++        val streams = ArrayDeque<() -> AdbStream>(listOf(
++            { CannedHttpStream(httpResponse(webViewListing("/devtools/page/1"))) },
++            { WebSocketServerStream("""{"id":1,"error":{"code":-32000,"message":"Inspected target navigated or closed"}}""") },
++        ))
++        val dadb = FakeDadb(
++            onShell = { socketListing("webview_devtools_remote_111") },
++            onOpen = { streams.removeFirst()() },
++        )
++
++        clientOver(dadb).use { client ->
++            assertThat(client.getWebViewTreeNodes()).isEmpty()
++        }
++    }
++
+     @Test
+     fun `a WebView whose DOM defeats in-page JSON serialization is a test-side failure, not infra`() {
+         val errorFrame =
+-- 
+2.43.0
+
