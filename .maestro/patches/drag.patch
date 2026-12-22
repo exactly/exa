@@ -1,0 +1,195 @@
+From 1570890b8e87c0be852447203f8ee7f25eaba11d Mon Sep 17 00:00:00 2001
+From: guillermo dieguez <dev@guillermodieguez.com>
+Date: Tue, 22 Dec 2026 03:24:44 +0000
+Subject: [PATCH] fix: send Android swipes on their own schedule
+
+Android swipes went through `adb shell input swipe`, which waits for the app to handle each event and stamps the next one after that wait. When a busy app holds the last move for more than 40 ms, the lift carries a time that Android's VelocityTracker reads as a finger that stopped, so the release has no velocity and a swipe that needs it to turn a page or fling springs back. A real touchscreen stamps its events when they happen, however busy the app is.
+
+Send the swipe from the device server instead: touch down, one move every 16 ms, then lift, each paced to wall time and stamped with the time it was scheduled for. Only the lift waits for the app, so the command still returns once the swipe is handled.
+---
+ .../java/dev/mobile/maestro/InputInjector.kt  | 49 ++++++++++++++++++-
+ .../mobile/maestro/MaestroDriverService.kt    | 21 ++++++++
+ .../java/maestro/drivers/AndroidDriver.kt     | 14 +++++-
+ .../src/main/proto/maestro_android.proto      | 12 +++++
+ 4 files changed, 92 insertions(+), 4 deletions(-)
+
+diff --git a/maestro-android/src/androidTest/java/dev/mobile/maestro/InputInjector.kt b/maestro-android/src/androidTest/java/dev/mobile/maestro/InputInjector.kt
+index 606abbf..5a94201 100644
+--- a/maestro-android/src/androidTest/java/dev/mobile/maestro/InputInjector.kt
++++ b/maestro-android/src/androidTest/java/dev/mobile/maestro/InputInjector.kt
+@@ -7,6 +7,7 @@ import android.view.InputDevice
+ import android.view.InputEvent
+ import android.view.KeyCharacterMap
+ import android.view.KeyEvent
++import android.view.MotionEvent
+ import androidx.test.uiautomator.UiDevice
+ import java.lang.reflect.InvocationTargetException
+ import java.lang.reflect.Method
+@@ -43,9 +44,35 @@ internal class InputInjector(
+             send(method, keyEvent(eventTime, KeyEvent.ACTION_UP, keyCode, metaState))
+     }
+ 
+-    private fun send(method: Method, event: InputEvent): Boolean {
++    fun swipe(startX: Int, startY: Int, endX: Int, endY: Int, durationMs: Long) {
++        val steps = (durationMs / SWIPE_FRAME_MS).coerceAtLeast(1)
++        val downTime = SystemClock.uptimeMillis()
++
++        fun dispatch(action: Int, step: Long) {
++            val elapsedMs = durationMs * step / steps
++            val progress = step.toFloat() / steps
++            val sync = action == MotionEvent.ACTION_UP
++            Thread.sleep((downTime + elapsedMs - SystemClock.uptimeMillis()).coerceAtLeast(0))
++            val event = touchEvent(
++                downTime,
++                downTime + elapsedMs,
++                action,
++                startX + (endX - startX) * progress,
++                startY + (endY - startY) * progress,
++            )
++            val method = injectInputEventMethod
++            if (method == null) uiAutomation.injectInputEvent(event, sync) else send(method, event, sync)
++            event.recycle()
++        }
++
++        dispatch(MotionEvent.ACTION_DOWN, 0)
++        for (step in 1..steps) dispatch(MotionEvent.ACTION_MOVE, step)
++        dispatch(MotionEvent.ACTION_UP, steps)
++    }
++
++    private fun send(method: Method, event: InputEvent, sync: Boolean = true): Boolean {
+         try {
+-            return method.invoke(uiAutomation, event, /* sync = */ true, /* waitForAnimations = */ false) as Boolean
++            return method.invoke(uiAutomation, event, sync, /* waitForAnimations = */ false) as Boolean
+         } catch (e: InvocationTargetException) {
+             // Surface the real failure (for example a SecurityException) the way a direct call would.
+             throw e.cause ?: e
+@@ -59,7 +86,25 @@ internal class InputInjector(
+         )
+     }
+ 
++    private fun touchEvent(downTime: Long, eventTime: Long, action: Int, x: Float, y: Float): MotionEvent {
++        val properties = MotionEvent.PointerProperties().apply {
++            id = 0
++            toolType = MotionEvent.TOOL_TYPE_FINGER
++        }
++        val coords = MotionEvent.PointerCoords().apply {
++            this.x = x
++            this.y = y
++            pressure = 1f
++            size = 1f
++        }
++        return MotionEvent.obtain(
++            downTime, eventTime, action, 1, arrayOf(properties), arrayOf(coords),
++            0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0,
++        )
++    }
++
+     private companion object {
+         private const val TAG = "Maestro"
++        private const val SWIPE_FRAME_MS = 16L
+     }
+ }
+diff --git a/maestro-android/src/androidTest/java/dev/mobile/maestro/MaestroDriverService.kt b/maestro-android/src/androidTest/java/dev/mobile/maestro/MaestroDriverService.kt
+index 4cfb572..730261d 100644
+--- a/maestro-android/src/androidTest/java/dev/mobile/maestro/MaestroDriverService.kt
++++ b/maestro-android/src/androidTest/java/dev/mobile/maestro/MaestroDriverService.kt
+@@ -65,6 +65,7 @@ import maestro_android.inputTextResponse
+ import maestro_android.launchAppResponse
+ import maestro_android.screenshotResponse
+ import maestro_android.setLocationResponse
++import maestro_android.swipeResponse
+ import maestro_android.tapResponse
+ import maestro_android.viewHierarchyResponse
+ import org.junit.Test
+@@ -274,6 +275,26 @@ class Service(
+         }
+     }
+ 
++    override fun swipe(
++        request: MaestroAndroid.SwipeRequest,
++        responseObserver: StreamObserver<MaestroAndroid.SwipeResponse>
++    ) {
++        try {
++            inputInjector.swipe(
++                request.startX,
++                request.startY,
++                request.endX,
++                request.endY,
++                request.durationMs
++            )
++
++            responseObserver.onNext(swipeResponse {})
++            responseObserver.onCompleted()
++        } catch (t: Throwable) {
++            responseObserver.onError(t.internalError())
++        }
++    }
++
+     override fun addMedia(responseObserver: StreamObserver<MaestroAndroid.AddMediaResponse>): StreamObserver<MaestroAndroid.AddMediaRequest> {
+         return object : StreamObserver<MaestroAndroid.AddMediaRequest> {
+ 
+diff --git a/maestro-client/src/main/java/maestro/drivers/AndroidDriver.kt b/maestro-client/src/main/java/maestro/drivers/AndroidDriver.kt
+index ccc8c0c..34c7877 100644
+--- a/maestro-client/src/main/java/maestro/drivers/AndroidDriver.kt
++++ b/maestro-client/src/main/java/maestro/drivers/AndroidDriver.kt
+@@ -395,7 +395,17 @@ class AndroidDriver(
+     }
+ 
+     override fun swipe(start: Point, end: Point, durationMs: Long) {
+-        shell("input swipe ${start.x} ${start.y} ${end.x} ${end.y} $durationMs")
++        connection.execute("swipe") {
++            it.swipe(
++                swipeRequest {
++                    startX = start.x
++                    startY = start.y
++                    endX = end.x
++                    endY = end.y
++                    this.durationMs = durationMs
++                }
++            )
++        }.orThrow()
+     }
+ 
+     override fun swipe(swipeDirection: SwipeDirection, durationMs: Long) {
+@@ -482,7 +492,7 @@ class AndroidDriver(
+ 
+     private fun directionalSwipe(durationMs: Long, start: Point, end: Point) {
+         metrics.measured("operation", mapOf("command" to "directionalSwipe", "durationMs" to durationMs.toString())) {
+-            shell("input swipe ${start.x} ${start.y} ${end.x} ${end.y} $durationMs")
++            swipe(start, end, durationMs)
+         }
+     }
+ 
+diff --git a/maestro-proto/src/main/proto/maestro_android.proto b/maestro-proto/src/main/proto/maestro_android.proto
+index 51a65d5..1a56cb3 100644
+--- a/maestro-proto/src/main/proto/maestro_android.proto
++++ b/maestro-proto/src/main/proto/maestro_android.proto
+@@ -12,6 +12,8 @@ service MaestroDriver {
+ 
+   rpc tap(TapRequest) returns (TapResponse) {}
+ 
++  rpc swipe(SwipeRequest) returns (SwipeResponse) {}
++
+   rpc inputText(InputTextRequest) returns (InputTextResponse) {}
+ 
+   rpc eraseAllText(EraseAllTextRequest) returns (EraseAllTextResponse) {}
+@@ -76,6 +78,16 @@ message TapRequest {
+ 
+ message TapResponse {}
+ 
++message SwipeRequest {
++  uint32 startX = 1;
++  uint32 startY = 2;
++  uint32 endX = 3;
++  uint32 endY = 4;
++  uint64 durationMs = 5;
++}
++
++message SwipeResponse {}
++
+ message InputTextRequest {
+   string text = 1;
+ }
+-- 
+2.43.0
+
