@@ -9,6 +9,7 @@ import { object, parse, string } from "valibot";
 import domain from "@exactly/common/domain";
 import links from "@exactly/common/links";
 
+import { follow } from "../utils/apps";
 import queryClient from "../utils/queryClient";
 import reportError from "../utils/reportError";
 
@@ -16,7 +17,7 @@ const KEY = "update.route";
 const Marker = object({ path: string(), route: string() });
 
 export function redirectSystemPath({ path, initial }: { initial: boolean; path: string }) {
-  if (!initial && path.startsWith("exactly://wallet")) return "";
+  if (!initial && (follow(path, "link") || path.startsWith("exactly://wallet"))) return "";
   let target: string | undefined;
   try {
     const extracted = extractExpoPathFromURL([], path);
@@ -48,6 +49,7 @@ export function redirectSystemPath({ path, initial }: { initial: boolean; path: 
         const marker = parse(Marker, JSON.parse(saved));
         if (marker.path === path) return marker.route;
       }
+      if (follow(path, "cold")) return "/";
       if (target && target !== "/")
         queryClient.setQueryData<string>(["deeplink"], (previous) => previous ?? home(target));
       if (!target) browse(path);
