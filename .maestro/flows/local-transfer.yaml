@@ -1,0 +1,12 @@
+appId: ${APP_ID ?? "app.exactly"}
+env:
+  method: ${method ?? "webauthn"}
+tags: [parallel]
+---
+- assertTrue: '${http.post("http://localhost:3000/e2e/updates/reset", { body: "" }).ok}'
+- runFlow: ../subflows/launch.yaml
+- runFlow: ../subflows/assertNotifications.yaml
+- runFlow: ../subflows/transfer.yaml
+- runFlow: ../subflows/passkeys.yaml
+- runFlow: ../subflows/eth.yaml
+- runFlow: ../subflows/storeCoverage.yaml
