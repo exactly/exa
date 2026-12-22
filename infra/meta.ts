@@ -763,6 +763,13 @@ const selected = await automation.LocalWorkspace.selectStack(
                 { instance: instance.name, name: database },
                 { provider },
               );
+              if (kind === "indexer" && stack.indexer) {
+                new sql.Database(
+                  `${stack.name}-indexer-${stack.name}`,
+                  { instance: instance.name, name: stack.name },
+                  { provider },
+                );
+              }
               for (const { id, [kind]: roles } of users) {
                 if (!roles) continue;
                 new sql.User(
