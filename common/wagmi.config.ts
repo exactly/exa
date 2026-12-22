@@ -135,7 +135,7 @@ export default defineConfig([
           });
           const networkConfig: Record<
             string,
-            undefined | { network: string; slug: string; testnet?: boolean; webhooks?: boolean }
+            undefined | { name: string; network: string; slug: string; testnet?: boolean; webhooks?: boolean }
           > = alchemyNetworks;
           const slugs = Object.fromEntries(
             Object.entries(networkConfig).flatMap(([id, config]) => (config ? [[id, config.slug]] : [])),
@@ -184,8 +184,12 @@ export default defineConfig([
             ],
           };
           function chainFields(id: number | string) {
+            const network = networkConfig[id];
+            const name = Object.values(chains).find((c) => c.id === Number(id))?.name ?? network?.name;
             return {
-              ...(networkConfig[id]?.testnet && { testnet: true }),
+              ...(network && { name: name?.replace(/(?<!^OP) Mainnet$/, "") }),
+              ...(chainId === optimism.id && Number(id) === optimism.id && { name: `Optimism (${optimism.name})` }),
+              ...(network?.testnet && { testnet: true }),
               ...((id in deploy.accounts.swapper || id in factoryChainBlocks) && {
                 swapper: getAddress(perChain(deploy.accounts.swapper, Number(id))),
               }),
@@ -233,7 +237,6 @@ export default defineConfig([
                 ? `{ ...${name}, rpcUrls: { ...${name}.rpcUrls, alchemy: { http: ["${url}"] } }, alchemyNetwork: "${alchemyNetwork}"${fieldSource(id)} }`
                 : JSON.stringify({
                     id: Number(id),
-                    name: network,
                     rpcUrls: {
                       default: { http: [chain ? url : anvil.rpcUrls.default.http[0]] },
                       alchemy: { http: [url] },
