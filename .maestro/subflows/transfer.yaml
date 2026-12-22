@@ -25,7 +25,10 @@ appId: ${APP_ID ?? "app.exactly"}
 - tapOn: Send
 - tapOn: Digital assets
 - assertVisible: Send to
-- runFlow: { file: tapAria.yaml, env: { aria: "0x000000000000000000000000000000000000dEaD" } }
+- tapOn: Enter ENS or wallet address
+- inputText: dead.test
+- hideKeyboard
+- tapOn: { text: Continue, enabled: true }
 - runFlow: { file: tapAria.yaml, env: { aria: Select network } }
 - tapOn: { text: Anvil, below: All networks }
 - tapOn: Search assets
@@ -45,6 +48,7 @@ appId: ${APP_ID ?? "app.exactly"}
 - runFlow: { file: tapAria.yaml, env: { aria: Back } }
 - runFlow: { file: tapAria.yaml, env: { aria: Back } }
 - assertVisible: Send to
+- runFlow: { file: tapAria.yaml, env: { aria: Clear } }
 - runFlow: { file: tapAria.yaml, env: { aria: Edit contact } }
 - assertVisible: Delete contact
 - runFlow: { file: tapAria.yaml, env: { aria: Delete contact } }
