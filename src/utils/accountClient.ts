@@ -103,6 +103,7 @@ import {
   type Hex,
   type Transport,
 } from "viem";
+import { AccountNotDeployedError } from "viem/account-abstraction";
 import {
   getBalance,
   readContract,
@@ -449,21 +450,22 @@ export default async function createAccountClient({ credentialId, factory, x, y,
     const cached = initCodes.get(rpc.chain.id);
     if (cached) return cached;
     const { address, abi } = getEntryPoint(rpc.chain);
-    const promise = rpc
-      .readContract({ address, abi, functionName: "getDepositInfo", args: [factory] })
-      .then(async ({ staked }) => {
+    const promise = (async () => {
+      let ready: boolean;
+      try {
+        const { staked } = await rpc.readContract({ address, abi, functionName: "getDepositInfo", args: [factory] });
         if (staked) return concatHex([factory, accountInit({ x, y, salt })]);
-        if (!(await rpc.getCode({ address: factory }))) throw new DeploymentError("factory");
-        for (let attempt = 0; attempt < 30; attempt++) {
+        ready = !!(await rpc.getCode({ address: factory }));
+        for (let attempt = 0; ready && attempt < 30; attempt++) {
           await new Promise((resolve) => setTimeout(resolve, 2000));
           if (await rpc.getCode({ address: accountAddress })) return "0x";
         }
-        throw new DeploymentError("account");
-      })
-      .catch((error: unknown) => {
-        if (!(error instanceof DeploymentError)) initCodes.delete(rpc.chain.id);
+      } catch (error: unknown) {
+        initCodes.delete(rpc.chain.id);
         throw error;
-      });
+      }
+      throw ready ? new AccountNotDeployedError({}) : new Error("factory not deployed");
+    })();
     initCodes.set(rpc.chain.id, promise);
     return promise;
   }
@@ -1152,13 +1154,4 @@ export async function sendOwnerCalls({ chainId = chain.id, experimental_fallback
   }
   if (!hash) throw new Error("no calls");
   return { id: concat([hash, numberToHex(chainId, { size: 32 }), TX_MAGIC_ID]) };
-}
-
-export class DeploymentError extends Error {
-  missing: "account" | "factory";
-  constructor(missing: "account" | "factory") {
-    super(`${missing} not deployed`);
-    this.missing = missing;
-    this.name = "DeploymentError";
-  }
 }

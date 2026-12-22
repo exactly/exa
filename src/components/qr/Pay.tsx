@@ -142,7 +142,7 @@ export default function Pay() {
   );
   const { mutateAsync: mutateSendCalls } = useSendCalls();
   const payment = useSingleMutation({
-    mutationFn: async (target: Lock): Promise<void> => {
+    mutationFn: async (target: Lock): Promise<"unconfirmed" | undefined> => {
       payingRef.current = true;
       if (!target.code || !account) throw new Error("payment not ready");
       const { nonceKey } = target;
@@ -162,55 +162,83 @@ export default function Pay() {
       const preparedKey = prepareKeyOf(target);
       const state = queryClient.getQueryState<Prepared>(preparedKey);
       const prepared = state?.data ?? served(target, via(target));
-      if (!prepared) throw new UnsentError("payment not sent", { cause: new Error("no user operation") });
+      if (!prepared) {
+        const error = new Error("no user operation");
+        finish(nonceKey, "FAILED", "internal_error");
+        queryClient.removeQueries({ queryKey: ["ramp", "pay", "prepare"] });
+        relocked.add(code);
+        refresh().catch(reportError);
+        reportError(error);
+        payment.reset();
+        errorToast(error, t("Something went wrong. Please try again."));
+        return;
+      }
       const { chainId, operation, receiver } = prepared;
       const deadline = Date.parse(target.expireAt) - 30_000;
       const signs: [number, number][] = [];
-      const { id, capabilities } = await traced("send", { nonce: nonceKey, parent: root }, async (span) => {
-        const started = timestampInSeconds();
-        tried.add(target.code);
-        try {
-          return await mutateSendCalls({
-            chainId,
-            calls: [withdraw(owed(target), receiver, sender, chainId)],
-            capabilities: {
-              nonceKey,
-              deadline,
-              signed: (start: number, end: number) => signs.push([start, end]),
-              operation,
-              fresh: true,
-            },
-          });
-        } finally {
-          const first = signs[0];
-          const last = signs.at(-1);
-          if (first && last) {
-            for (const [step, start, end] of [
-              ["build", started, first[0]],
-              ...signs.map(([signing, signed]) => ["sign", signing, signed] as const),
-              ["submit", last[1], timestampInSeconds()],
-            ] as const) {
-              startInactiveSpan({
-                name: `pay ${step}`,
-                op: `pay.${step}`,
-                parentSpan: span,
-                startTime: start,
-                attributes: { "pay.nonce": nonceKey },
-              }).end(end);
+      let calls: Awaited<ReturnType<typeof mutateSendCalls>>;
+      try {
+        calls = await traced("send", { nonce: nonceKey, parent: root }, async (span) => {
+          const started = timestampInSeconds();
+          tried.add(target.code);
+          try {
+            return await mutateSendCalls({
+              chainId,
+              calls: [withdraw(owed(target), receiver, sender, chainId)],
+              capabilities: {
+                nonceKey,
+                deadline,
+                signed: (start: number, end: number) => signs.push([start, end]),
+                operation,
+                fresh: true,
+              },
+            });
+          } finally {
+            const first = signs[0];
+            const last = signs.at(-1);
+            if (first && last) {
+              for (const [step, start, end] of [
+                ["build", started, first[0]],
+                ...signs.map(([signing, signed]) => ["sign", signing, signed] as const),
+                ["submit", last[1], timestampInSeconds()],
+              ] as const) {
+                startInactiveSpan({
+                  name: `pay ${step}`,
+                  op: `pay.${step}`,
+                  parentSpan: span,
+                  startTime: start,
+                  attributes: { "pay.nonce": nonceKey },
+                }).end(end);
+              }
             }
           }
-        }
-      }).catch(async (error: unknown) => {
-        if (
+        });
+      } catch (error: unknown) {
+        const unsure =
           signs.length > 0 &&
           ((error instanceof BaseError &&
             !!error.walk((cause) => cause instanceof HttpRequestError || cause instanceof TimeoutError)) ||
-            (await sent(sender, nonceKey, chainId).catch(() => true)))
-        )
-          throw new UnconfirmedError("payment unconfirmed", { cause: error });
-        if (Date.now() >= deadline) throw new ExpiredError("payment price expired", { cause: error });
-        throw new UnsentError("payment not sent", { cause: error });
-      });
+            (await sent(sender, nonceKey, chainId).catch(() => true)));
+        const late = !unsure && Date.now() >= deadline;
+        const cancelled = classifyError(error).authKnown;
+        finish(nonceKey, cancelled ? "CANCELLED" : "FAILED", cancelled ? "cancelled" : "internal_error");
+        queryClient.removeQueries({ queryKey: ["ramp", "pay", "prepare"] });
+        if (unsure) {
+          reportError(new Error("payment unconfirmed", { cause: error }));
+          if (!cancelled) return "unconfirmed";
+        } else if (!late) {
+          if (cancelled) tried.delete(target.code);
+          else {
+            relocked.add(code);
+            refresh().catch(reportError);
+          }
+          reportError(error);
+        }
+        payment.reset();
+        if (!unsure && !late && !cancelled) errorToast(error, t("Something went wrong. Please try again."));
+        return;
+      }
+      const { id, capabilities } = calls;
       if (!isHex(id)) throw new Error("bad calls id");
       const hash = sliceHex(id, 0, 32);
       trace.hash = hash;
@@ -245,22 +273,12 @@ export default function Pay() {
       payingRef.current = false;
     },
     onError(error, target) {
-      const unsent = error instanceof UnsentError;
-      const cancelled = classifyError(unsent ? error.cause : error).authKnown;
       if (target.code) {
+        const cancelled = classifyError(error).authKnown;
         finish(target.nonceKey, cancelled ? "CANCELLED" : "FAILED", cancelled ? "cancelled" : "internal_error");
-        if (unsent && cancelled) tried.delete(target.code);
       }
       queryClient.removeQueries({ queryKey: ["ramp", "pay", "prepare"] });
-      if (unsent && !cancelled) {
-        relocked.add(code);
-        refresh().catch(reportError);
-      }
-      if (error instanceof ExpiredError || reportError(unsent ? error.cause : error).authKnown) payment.reset();
-      else if (unsent) {
-        payment.reset();
-        errorToast(error.cause, t("Something went wrong. Please try again."));
-      }
+      if (reportError(error).authKnown) payment.reset();
     },
   });
 
@@ -539,13 +557,10 @@ export default function Pay() {
     staleTime: Infinity,
     retry: 2,
   });
-  const failed =
-    (payment.isError && !(payment.error instanceof UnconfirmedError)) ||
-    (missing && onchain.data === false) ||
-    active?.status === "FAILED";
+  const failed = payment.isError || (missing && onchain.data === false) || active?.status === "FAILED";
   const stuck = active?.status === "CANCELLED" || active?.status === "EXPIRED";
   const unconfirmed =
-    payment.error instanceof UnconfirmedError ||
+    payment.data === "unconfirmed" ||
     (missing && (onchain.data === true || onchain.isError)) ||
     (!!tracked && !completed && !refunding && !refunded && now - tracked.submittedAt > CONFIRM_TIMEOUT);
   const shown = { ...display, recipient };
@@ -1306,10 +1321,6 @@ function owed({ amount }: { amount: string }) {
 }
 
 type Lock = Awaited<ReturnType<typeof lockPayment>>;
-
-class UnconfirmedError extends Error {}
-class ExpiredError extends Error {}
-class UnsentError extends Error {}
 
 type Prepared = {
   chainId: number;

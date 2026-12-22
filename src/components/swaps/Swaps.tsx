@@ -15,6 +15,7 @@ import { useQueries, useQuery, type UseQueryResult } from "@tanstack/react-query
 import { readContract } from "@wagmi/core/actions";
 import { parse, safeParse } from "valibot";
 import { BaseError, encodeFunctionData, erc20Abi, formatUnits, getAddress, maxUint256, zeroAddress } from "viem";
+import { AccountNotDeployedError } from "viem/account-abstraction";
 import { base } from "viem/chains";
 import { useReadContract, useSimulateContract } from "wagmi";
 import { hashFn } from "wagmi/query";
@@ -46,7 +47,7 @@ import { OctagonX } from "../../generated/icons/OctagonX";
 import { RefreshCw } from "../../generated/icons/RefreshCw";
 import { Repeat } from "../../generated/icons/Repeat";
 import { TriangleAlert } from "../../generated/icons/TriangleAlert";
-import { DeploymentError, estimateCalls } from "../../utils/accountClient";
+import { estimateCalls } from "../../utils/accountClient";
 import decodeProposal from "../../utils/decodeProposal";
 import deployedOptions, { deploymentMessage, stakedOptions } from "../../utils/deployedOptions";
 import errorToast from "../../utils/errorToast";
@@ -793,8 +794,7 @@ export default function Swaps() {
     : (swapExecuteProposalError ?? proposalEstimateError);
   const undeployed =
     settingUp ||
-    (prepareError instanceof BaseError &&
-      !!prepareError.walk((cause) => cause instanceof DeploymentError && cause.missing === "account"));
+    (prepareError instanceof BaseError && !!prepareError.walk((cause) => cause instanceof AccountNotDeployedError));
   const wrapped = !!route && "wrapped" in route && route.wrapped === true;
   const { data: dust } = useReadContract({
     address: wrapped && route.spend.token !== zeroAddress ? route.spend.token : undefined,
