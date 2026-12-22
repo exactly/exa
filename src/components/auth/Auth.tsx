@@ -30,6 +30,8 @@ import reportError from "../../utils/reportError";
 import { origin } from "../../utils/server";
 import useAspectRatio from "../../utils/useAspectRatio";
 import useAuth from "../../utils/useAuth";
+import { narrow, useWindowInsets } from "../../utils/useInsets";
+import usePose from "../../utils/usePose";
 import ConnectSheet from "../shared/ConnectSheet";
 import IconButton from "../shared/IconButton";
 import SafeView from "../shared/SafeView";
@@ -54,7 +56,14 @@ export default function Auth() {
 
   const { width, height, fontScale } = useWindowDimensions();
   const aspectRatio = useAspectRatio();
-  const itemWidth = Math.max(Platform.OS === "web" ? height * aspectRatio : width, 250);
+  const pose = usePose();
+  const wide = pose === "wide";
+  const split = wide || pose === "tall";
+  const insets = useWindowInsets();
+  const itemWidth = Math.max(
+    wide ? width / 2 : Platform.OS === "web" ? height * aspectRatio : width - insets.left - insets.right,
+    250,
+  );
 
   const pages = useSyncExternalStore(
     subscribe,
@@ -125,9 +134,21 @@ export default function Auth() {
   const loading = loadingAuth || loadingContext || loadingOwner;
 
   return (
-    <SafeView fullScreen backgroundColor="backgroundSoft">
+    <SafeView
+      fullScreen
+      backgroundColor="backgroundSoft"
+      {...(split && { padding: "s0", flexDirection: wide ? "row" : "column" })}
+    >
       {!loadingContext && !embeddingContext && (
-        <View padded paddingBottom="s0" flexDirection="row" justifyContent="flex-end" alignSelf="stretch" zIndex={1}>
+        <View
+          padded
+          paddingBottom="s0"
+          flexDirection="row"
+          justifyContent="flex-end"
+          alignSelf="stretch"
+          zIndex={1}
+          {...(split && { position: "absolute", top: insets.top, right: insets.right })}
+        >
           <IconButton
             icon={Headset}
             color="uiNeutralSecondary"
@@ -138,24 +159,52 @@ export default function Auth() {
           />
         </View>
       )}
-      <View flex={1} overflow="hidden" onLayout={({ nativeEvent }) => setStage(nativeEvent.layout.height)}>
-        {stage !== undefined && (
-          <Carousel
-            data={pages}
-            itemSize={itemWidth}
-            style={{ width: itemWidth, height: stage }}
-            loop
-            autoplay={playing}
-            autoplayInterval={5000}
-            animation={{ type: "timing", duration: 512, easing: Easing.bezier(0.7, 0, 0.3, 1) }}
-            onSnapToItem={handleSnapToItem}
-            onProgressChange={handleProgressChange}
-            renderItem={({ item, relativeProgress }) => <ListItem item={item} animationValue={relativeProgress} />}
-          />
-        )}
+      <View
+        {...(wide ? { width: width / 2 } : { height: 0, flexGrow: 1 })}
+        {...(split && {
+          paddingTop: insets.top,
+          paddingBottom: "s6",
+          backgroundColor: "interactiveBaseBrandSoftDefault",
+        })}
+      >
+        <View flex={1} overflow="hidden" onLayout={({ nativeEvent }) => setStage(nativeEvent.layout.height)}>
+          {stage !== undefined && (
+            <Carousel
+              key={Platform.OS === "web" ? undefined : itemWidth}
+              data={pages}
+              defaultIndex={activeIndex}
+              itemSize={itemWidth}
+              style={{ width: itemWidth, height: stage }}
+              loop
+              autoplay={playing}
+              autoplayInterval={5000}
+              animation={{ type: "timing", duration: 512, easing: Easing.bezier(0.7, 0, 0.3, 1) }}
+              onSnapToItem={handleSnapToItem}
+              onProgressChange={handleProgressChange}
+              renderItem={({ item, relativeProgress }) => <ListItem item={item} animationValue={relativeProgress} />}
+            />
+          )}
+        </View>
       </View>
-      <View padded flexDirection="column" alignSelf="stretch" alignItems="center" justifyContent="flex-end">
-        <View flexDirection="column" alignSelf="stretch" gap="s6">
+      <View
+        padded
+        flexDirection="column"
+        alignSelf="stretch"
+        alignItems="center"
+        justifyContent="flex-end"
+        {...(split && {
+          width: wide ? width / 2 : undefined,
+          paddingTop: "s6",
+          paddingBottom: insets.bottom + 16,
+          paddingRight: insets.right + 16,
+        })}
+      >
+        <View
+          flexDirection="column"
+          alignSelf="stretch"
+          gap="s6"
+          {...(split && { maxWidth: narrow, width: "100%", alignSelf: "center" })}
+        >
           <View flexDirection="row" justifyContent="center">
             <Pagination
               length={pages.length}

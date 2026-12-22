@@ -4,7 +4,7 @@ import { AppState } from "react-native";
 
 import { Redirect, useLocalSearchParams, useRouter } from "expo-router";
 
-import { ScrollView, YStack } from "tamagui";
+import { YStack } from "tamagui";
 
 import { useMutation, useQuery } from "@tanstack/react-query";
 
@@ -24,11 +24,11 @@ import useBack from "../../utils/useBack";
 import useTimeZone from "../../utils/useTimeZone";
 import Animation from "../shared/Animation";
 import IconButton from "../shared/IconButton";
+import Poster from "../shared/Poster";
 import SafeView from "../shared/SafeView";
 import Button from "../shared/StyledButton";
 import Text from "../shared/Text";
 import ThemedSvg from "../shared/ThemedSvg";
-import View from "../shared/View";
 
 export default function Setup() {
   const router = useRouter();
@@ -136,64 +136,62 @@ export default function Setup() {
   }
 
   return (
-    <SafeView fullScreen>
-      <View gap="s4_5" fullScreen padded>
-        <IconButton alignSelf="flex-start" icon={ArrowLeft} aria-label={t("Back")} onPress={close} />
-        <ScrollView flex={1}>
-          <YStack flex={1} padding="s4" gap="s6" justifyContent="center">
-            <Animation
-              name="verify"
-              width="70%"
-              aspectRatio={1}
-              alignSelf="center"
-              fallback={
-                <View width="100%" aspectRatio={1} justifyContent="center" alignItems="center">
-                  <ThemedSvg xml={faceId} width="100%" height="100%" />
-                </View>
-              }
-            />
-            <YStack gap="s4">
-              <Text title emphasized textAlign="center" color="interactiveTextBrandDefault">
-                {t("Add your ID or passport to pay with QR")}
+    <Poster
+      gap="s6"
+      header={<IconButton icon={ArrowLeft} aria-label={t("Back")} onPress={close} />}
+      picture={
+        <Animation
+          name="verify"
+          width="100%"
+          aspectRatio={1}
+          fallback={<ThemedSvg xml={faceId} width="100%" height="100%" />}
+        />
+      }
+      footer={
+        <>
+          {support && (
+            <YStack gap="s3">
+              <Text caption color="uiErrorSecondary" textAlign="center">
+                {t("We couldn’t verify your document. Contact support so we can check what happened.")}
               </Text>
-              <Text color="uiNeutralPlaceholder" footnote textAlign="center">
-                {t("Merchants need a national ID or passport to accept the payment.")}
-              </Text>
+              <Button
+                transparent
+                onPress={() => {
+                  present().catch(reportError);
+                }}
+              >
+                <Button.Text>{t("Contact support")}</Button.Text>
+                <Button.Icon>
+                  <Headset />
+                </Button.Icon>
+              </Button>
             </YStack>
-          </YStack>
-        </ScrollView>
-        {support && (
-          <YStack gap="s3">
-            <Text caption color="uiErrorSecondary" textAlign="center">
-              {t("We couldn’t verify your document. Contact support so we can check what happened.")}
-            </Text>
-            <Button
-              transparent
-              onPress={() => {
-                present().catch(reportError);
-              }}
-            >
-              <Button.Text>{t("Contact support")}</Button.Text>
-              <Button.Icon>
-                <Headset />
-              </Button.Icon>
-            </Button>
-          </YStack>
-        )}
-        <Button
-          primary
-          disabled={starting}
-          loading={starting}
-          onPress={() => {
-            addDocument();
-          }}
-        >
-          <Button.Text>{t("Add document")}</Button.Text>
-          <Button.Icon>
-            <ArrowRight />
-          </Button.Icon>
-        </Button>
-      </View>
-    </SafeView>
+          )}
+          <Button
+            primary
+            disabled={starting}
+            loading={starting}
+            onPress={() => {
+              addDocument();
+            }}
+          >
+            <Button.Text>{t("Add document")}</Button.Text>
+            <Button.Icon>
+              <ArrowRight />
+            </Button.Icon>
+          </Button>
+        </>
+      }
+      compact
+    >
+      <YStack gap="s4">
+        <Text title emphasized textAlign="center" color="interactiveTextBrandDefault">
+          {t("Add your ID or passport to pay with QR")}
+        </Text>
+        <Text color="uiNeutralPlaceholder" footnote textAlign="center">
+          {t("Merchants need a national ID or passport to accept the payment.")}
+        </Text>
+      </YStack>
+    </Poster>
   );
 }
