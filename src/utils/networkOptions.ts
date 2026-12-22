@@ -1,14 +1,8 @@
 import { queryOptions, skipToken } from "@tanstack/react-query";
 import { readContract } from "@wagmi/core/actions";
-import { getContractAddress, isAddress, zeroAddress, zeroHash } from "viem";
+import { ethAddress, isAddress, zeroAddress } from "viem";
 
-import {
-  allowlists,
-  appPreviewerAbi,
-  appPreviewerCode,
-  appPreviewerDeployedCode,
-  chains,
-} from "@exactly/common/generated/chain";
+import { allowlists, appPreviewerAbi, appPreviewerDeployedCode, chains } from "@exactly/common/generated/chain";
 
 import { lifiTokensOptions } from "./lifi";
 import queryClient from "./queryClient";
@@ -31,7 +25,7 @@ export default function networkOptions(account: Address | undefined, chainId: nu
           const { wallet, protocol } = await readContract(exaConfig, {
             chainId,
             abi: appPreviewerAbi,
-            address: appPreviewerAddress,
+            address: ethAddress,
             functionName: "preview",
             args: [
               account,
@@ -51,7 +45,7 @@ export default function networkOptions(account: Address | undefined, chainId: nu
                 ? { auditor: contracts.auditor, previewer: contracts.previewer, ratePreviewer: contracts.ratePreviewer }
                 : { auditor: zeroAddress, previewer: zeroAddress, ratePreviewer: zeroAddress },
             ],
-            stateOverride: [{ address: appPreviewerAddress, code: appPreviewerDeployedCode }],
+            stateOverride: [{ address: ethAddress, code: appPreviewerDeployedCode }],
           });
           return {
             allowlist:
@@ -99,13 +93,6 @@ export default function networkOptions(account: Address | undefined, chainId: nu
     meta: { events: ["activity", "card", "pay", "proposal"], reportOnce: true, rerun: true },
   });
 }
-
-const appPreviewerAddress = getContractAddress({
-  bytecode: appPreviewerCode,
-  from: zeroAddress,
-  opcode: "CREATE2",
-  salt: zeroHash,
-});
 
 export function refreshNetworks() {
   return queryClient.invalidateQueries({

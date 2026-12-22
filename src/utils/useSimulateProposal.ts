@@ -2,18 +2,17 @@ import {
   encodeAbiParameters,
   encodeErrorResult,
   encodeFunctionData,
-  getContractAddress,
+  ethAddress,
   multicall3Abi,
   parseAbi,
   slice,
   zeroAddress,
-  zeroHash,
   type Address,
   type Hex,
 } from "viem";
 import { ChainNotConfiguredError, useReadContract, useReadContracts, type UseWriteContractReturnType } from "wagmi";
 
-import chain, { alchemyChains, appPreviewerCode, appPreviewerDeployedCode } from "@exactly/common/generated/chain";
+import chain, { alchemyChains, appPreviewerDeployedCode } from "@exactly/common/generated/chain";
 import {
   appPreviewerAbi,
   auditorAbi,
@@ -218,7 +217,7 @@ export function useProposalPreview({
     multicallAddress: multicall3Address,
     contracts: [
       {
-        address: previewerAddress,
+        address: ethAddress,
         abi: appPreviewerAbi,
         functionName: "preview",
         args: account
@@ -253,7 +252,7 @@ export function useProposalPreview({
       },
     ] as const,
     allowFailure: false,
-    stateOverride: [{ address: previewerAddress, code: appPreviewerDeployedCode }],
+    stateOverride: [{ address: ethAddress, code: appPreviewerDeployedCode }],
     query: {
       enabled: enabled && !!account && !!multicall3Address,
       refetchInterval: ({ state: { data, error } }) =>
@@ -489,9 +488,3 @@ const outdatedAbi = [
     "function withdraw()",
   ]),
 ];
-const previewerAddress = getContractAddress({
-  bytecode: appPreviewerCode,
-  from: zeroAddress,
-  opcode: "CREATE2",
-  salt: zeroHash,
-});
