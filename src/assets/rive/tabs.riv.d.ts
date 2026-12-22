@@ -16,6 +16,7 @@ declare const asset: RiveFileSource<{
   viewModels: {
     Theme: {
       accent: 'color';
+      draw: 'trigger';
     };
   };
   referencedAssets: {};
