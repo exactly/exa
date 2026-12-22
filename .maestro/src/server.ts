@@ -6,6 +6,7 @@ import {
   encodeAbiParameters,
   erc20Abi,
   ethAddress,
+  hexToNumber,
   keccak256,
   pad,
   toBytes,
@@ -19,7 +20,7 @@ import {
 import { publicKeyToAddress } from "viem/accounts";
 import { parseUnits } from "viem/utils";
 
-import { readContract } from "./anvil";
+import anvil, { readContract } from "./anvil";
 
 export function activity(asset: Address, toAddress: Address, value: number, hash: Hash = zeroHash, network?: string) {
   const payload = JSON.stringify({
@@ -95,13 +96,16 @@ export function block(
       },
     },
   });
-  const { ok, status, body } = http.post("http://localhost:3000/hooks/block", {
-    headers: {
-      "content-type": "application/json",
-      "x-alchemy-signature": bytesToHex(hmac(sha256, utf8ToBytes("block"), utf8ToBytes(payload))),
+  const { ok, status, body } = http.post(
+    `http://localhost:3000/hooks/block?chain=${hexToNumber(anvil("eth_chainId", []))}`,
+    {
+      headers: {
+        "content-type": "application/json",
+        "x-alchemy-signature": bytesToHex(hmac(sha256, utf8ToBytes("block"), utf8ToBytes(payload))),
+      },
+      body: payload,
     },
-    body: payload,
-  });
+  );
   if (!ok) throw new Error(`${status} ${body}`);
 }
 
