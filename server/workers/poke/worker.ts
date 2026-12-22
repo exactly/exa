@@ -26,7 +26,7 @@ import { own } from "../../supervise";
 import decodePublicKey from "../../utils/decodePublicKey";
 import { emit } from "../../utils/events";
 import remember from "../../utils/liquidity";
-import publicClient from "../../utils/publicClient";
+import publicClient, { clients } from "../../utils/publicClient";
 import revertFingerprint from "../../utils/revertFingerprint";
 import createWallet, { headroom } from "../../utils/wallet";
 import { floor } from "../credit/job";
@@ -190,23 +190,30 @@ export default function worker({
         const pending: Address[] = [];
         let poked = false;
         const unfunded =
-          chain.id === exaChain.id &&
           !job.data.credit &&
           balances.some(({ balance }) => balance > 0n) &&
-          (await publicClient
-            .readContract({
-              address: contracts.auditor,
-              functionName: "accountLiquidity",
-              abi: auditorAbi,
-              args: [job.data.account, zeroAddress, 0n],
-            })
-            .then(
-              ([collateral]) => collateral < floor,
-              (error: unknown) => {
-                captureException(error, { level: "warning", tags: { queue: name, job: job.name } });
-                return true;
-              },
-            ));
+          (await Promise.allSettled(
+            [...chains].flatMap(([id, { auditor }]) => {
+              const reader = clients.get(id);
+              return reader
+                ? [
+                    reader.readContract({
+                      address: auditor,
+                      functionName: "accountLiquidity",
+                      abi: auditorAbi,
+                      args: [job.data.account, zeroAddress, 0n],
+                    }),
+                  ]
+                : [];
+            }),
+          ).then(
+            (liquidity) =>
+              liquidity.reduce((total, read) => {
+                if (read.status === "fulfilled") return total + read.value[0];
+                captureException(read.reason, { level: "warning", tags: { queue: name, job: job.name } });
+                return total;
+              }, 0n) < floor,
+          ));
         if (unfunded) await job.updateData({ ...job.data, credit: true });
         for (const [index, { asset, balance }] of balances.entries()) {
           if (hasETH && asset === WETH) continue;
