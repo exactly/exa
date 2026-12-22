@@ -120,7 +120,7 @@ import {
 import { session, signals } from "../utils/sardine";
 import { tenant } from "../utils/segment";
 import ServiceError from "../utils/ServiceError";
-import buildUserOp, { UserOp } from "../utils/userOp";
+import prepareUserOp, { UserOp } from "../utils/userOp";
 import vValidator from "../utils/validator";
 import validatorHook from "../utils/validatorHook";
 import { checkDelay, getPayment, PayCompleted, Payment } from "../workers/pay/job";
@@ -1872,6 +1872,17 @@ A lock to the same recipient for the same \`assetAmount\` in \`asset\` as a paym
           return c.json({ code: "no document", asset: declared, country }, 400);
         }
         if (licenses.status === "rejected") captureException(licenses.reason, { level: "warning" });
+        const buildUserOp = payment.userOp
+          ? prepareUserOp(
+              credentialId,
+              parse(Address, credential.account),
+              manteca.getSettlements().then((settlements) => {
+                const [settlement] = Object.values(settlements).flat();
+                if (!settlement) throw new Error("missing settlement");
+                return settlement;
+              }),
+            )
+          : undefined;
         const name = personaAccount.attributes.fields.name.value;
         async function lockWith({ legalId, legalIdNationality }: NonNullable<typeof document>) {
           const locked = await manteca.lockPayment({
@@ -2028,9 +2039,9 @@ A lock to the same recipient for the same \`assetAmount\` in \`asset\` as a paym
             asset,
             assetAmount: lock.paymentAssetAmount,
           };
-          const userOp = payment.userOp
+          const userOp = buildUserOp
             ? await startSpan({ name: "pay userOp", op: "pay.userOp", attributes: { "pay.code": lock.code } }, () =>
-                buildUserOp(credentialId, parse(Address, credential.account), paying),
+                buildUserOp(paying),
               ).catch((error: unknown): undefined => {
                 const known = error instanceof Error && MISSES.has(error.message) ? error.message : undefined;
                 captureException(error, {

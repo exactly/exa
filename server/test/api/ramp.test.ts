@@ -83,16 +83,23 @@ import redis from "../../utils/redis";
 import createSardine, { session } from "../../utils/sardine";
 import createSegment from "../../utils/segment";
 import ServiceError from "../../utils/ServiceError";
-import buildUserOp from "../../utils/userOp";
+import prepareUserOp from "../../utils/userOp";
 import createPay from "../../workers/pay/queue";
 import anvilClient from "../anvilClient";
 
 import type * as UserOpModule from "../../utils/userOp";
 
 vi.mock("@sentry/core", { spy: true });
+const buildUserOp = vi.hoisted(() => vi.fn<ReturnType<typeof prepareUserOp>>());
 vi.mock("../../utils/userOp", async (importOriginal) => ({
   ...(await importOriginal<typeof UserOpModule>()),
-  default: vi.fn(() => Promise.resolve()),
+  default: vi.fn<typeof prepareUserOp>((_, __, first) => {
+    const settled = Promise.allSettled([first]);
+    return async (paying) => {
+      await settled;
+      return buildUserOp(paying);
+    };
+  }),
 }));
 
 const bridge = createBridge(
@@ -6711,6 +6718,20 @@ describe("ramp api", () => {
     });
 
     describe("lock", () => {
+      const userOp = {
+        sender: account,
+        nonce: "0x65786100000000008d0f05d6fb174adc8003de9a0ec9c77a0000000000000000",
+        initCode: "0x",
+        callData: "0xca1d",
+        callGasLimit: "0x1",
+        verificationGasLimit: "0x2",
+        preVerificationGas: "0x3",
+        maxFeePerGas: "0x4",
+        maxPriorityFeePerGas: "0x5",
+        paymasterAndData: "0x9a",
+        signature: "0x",
+      } as const;
+
       beforeEach(() => {
         vi.spyOn(manteca, "getPayCountries").mockResolvedValue(["AR", "BR"]);
         vi.spyOn(manteca, "getMinimum").mockResolvedValue("0.1");
@@ -6777,20 +6798,7 @@ describe("ramp api", () => {
         vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
         vi.spyOn(manteca, "lockPayment").mockResolvedValueOnce(lock);
         vi.spyOn(manteca, "getSettlement").mockResolvedValueOnce(settlement);
-        const userOp = {
-          sender: account,
-          nonce: "0x65786100000000008d0f05d6fb174adc8003de9a0ec9c77a0000000000000000",
-          initCode: "0x",
-          callData: "0xca1d",
-          callGasLimit: "0x1",
-          verificationGasLimit: "0x2",
-          preVerificationGas: "0x3",
-          maxFeePerGas: "0x4",
-          maxPriorityFeePerGas: "0x5",
-          paymasterAndData: "0x9a",
-          signature: "0x",
-        } as const;
-        vi.mocked(buildUserOp).mockResolvedValueOnce(userOp);
+        buildUserOp.mockResolvedValueOnce(userOp);
         const ended: Span[] = [];
         const off = getClient()?.on("spanEnd", (span) => ended.push(span));
 
@@ -6818,7 +6826,8 @@ describe("ramp api", () => {
           asset: "ARS",
           assetAmount: "1706.37",
         };
-        expect(buildUserOp).toHaveBeenCalledExactlyOnceWith("ramp-test", account, paying);
+        expect(prepareUserOp).toHaveBeenCalledExactlyOnceWith("ramp-test", account, expect.any(Promise));
+        expect(buildUserOp).toHaveBeenCalledExactlyOnceWith(paying);
         await expect(response.json()).resolves.toStrictEqual({
           ...paying,
           operations: [{ chainId: chain.id, receiver: settlement, amount: paying.amount, userOp }],
@@ -6830,23 +6839,10 @@ describe("ramp api", () => {
         vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
         vi.spyOn(manteca, "lockPayment").mockResolvedValueOnce(lock);
         vi.spyOn(manteca, "getSettlement").mockResolvedValueOnce(settlement);
-        const userOp = {
-          sender: account,
-          nonce: "0x65786100000000008d0f05d6fb174adc8003de9a0ec9c77a0000000000000000",
-          initCode: "0x",
-          callData: "0xca1d",
-          callGasLimit: "0x1",
-          verificationGasLimit: "0x2",
-          preVerificationGas: "0x3",
-          maxFeePerGas: "0x4",
-          maxPriorityFeePerGas: "0x5",
-          paymasterAndData: "0x9a",
-          signature: "0x",
-        } as const;
         vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 
         try {
-          vi.mocked(buildUserOp).mockReturnValueOnce(
+          buildUserOp.mockReturnValueOnce(
             new Promise((resolve) => {
               setTimeout(() => resolve(userOp), 5000);
             }),
@@ -6873,7 +6869,7 @@ describe("ramp api", () => {
           vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
           vi.spyOn(manteca, "lockPayment").mockResolvedValueOnce(lock);
           vi.spyOn(manteca, "getSettlement").mockResolvedValueOnce(settlement);
-          vi.mocked(buildUserOp).mockRejectedValueOnce(error);
+          buildUserOp.mockRejectedValueOnce(error);
 
           const response = await appClient.pay.$post(
             { json: { pay: "qr3", userOp: true } },
@@ -6905,7 +6901,7 @@ describe("ramp api", () => {
           vi.spyOn(manteca, "lockPayment").mockResolvedValueOnce(lock);
           vi.spyOn(manteca, "getSettlement").mockResolvedValueOnce(settlement);
           const error = new Error(message);
-          vi.mocked(buildUserOp).mockRejectedValueOnce(error);
+          buildUserOp.mockRejectedValueOnce(error);
 
           const response = await appClient.pay.$post(
             { json: { pay: "qr3", userOp: true } },
@@ -6952,7 +6948,61 @@ describe("ramp api", () => {
           asset: "ARS",
           assetAmount: "1706.37",
         });
-        expect(buildUserOp).not.toHaveBeenCalled();
+        expect(prepareUserOp).not.toHaveBeenCalled();
+      });
+
+      it("prepares the user operation before the lock answers", async () => {
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
+        vi.spyOn(manteca, "getSettlements").mockResolvedValue({ WALLET_ARG: [settlement] });
+        vi.spyOn(manteca, "getSettlement").mockResolvedValueOnce(settlement);
+        buildUserOp.mockRejectedValueOnce(new Error("pay userOp insufficient"));
+        vi.spyOn(manteca, "lockPayment").mockImplementationOnce(() => {
+          expect(prepareUserOp).toHaveBeenCalledOnce();
+          expect(buildUserOp).not.toHaveBeenCalled();
+          return Promise.resolve(lock);
+        });
+
+        const response = await appClient.pay.$post(
+          { json: { pay: "qr3", userOp: true } },
+          { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Argentina/Buenos_Aires" } },
+        );
+
+        expect(response.status).toBe(200);
+        await expect(vi.mocked(prepareUserOp).mock.calls[0]?.[2]).resolves.toBe(settlement);
+        expect(buildUserOp).toHaveBeenCalledOnce();
+      });
+
+      it("leaves a missing first settlement to the build", async () => {
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
+        vi.spyOn(manteca, "getSettlements").mockResolvedValue({});
+        vi.spyOn(manteca, "lockPayment").mockResolvedValueOnce(lock);
+        vi.spyOn(manteca, "getSettlement").mockResolvedValueOnce(settlement);
+        buildUserOp.mockResolvedValueOnce(userOp);
+
+        const response = await appClient.pay.$post(
+          { json: { pay: "qr3", userOp: true } },
+          { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Argentina/Buenos_Aires" } },
+        );
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toMatchObject({ receiver: settlement, operations: [{ userOp }] });
+        await expect(vi.mocked(prepareUserOp).mock.calls[0]?.[2]).rejects.toThrow(new Error("missing settlement"));
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("prepares nothing for a payment refused before the lock", async () => {
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined
+        const lockPayment = vi.spyOn(manteca, "lockPayment");
+
+        const response = await appClient.pay.$post(
+          { json: { pay: "qr3", userOp: true } },
+          { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Argentina/Buenos_Aires" } },
+        );
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "no persona account", country: "AR" });
+        expect(prepareUserOp).not.toHaveBeenCalled();
+        expect(lockPayment).not.toHaveBeenCalled();
       });
 
       it("reads the minimum again after a failed read", async () => {
