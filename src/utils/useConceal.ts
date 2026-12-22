@@ -8,7 +8,7 @@ import useWalletMismatch from "./useWalletMismatch";
 
 export default function useConceal(open: boolean, onClose: () => void) {
   const { mismatch } = useWalletMismatch();
-  const signing = useIsFetching({ queryKey: ["auth"] }) > 0;
+  const signing = useIsFetching({ predicate: ({ queryKey }) => queryKey[0] === "auth" }) > 0;
   const conceal = useEffectEvent(() => {
     onClose();
     queryClient.removeQueries({ queryKey: ["card", "secrets"] });
