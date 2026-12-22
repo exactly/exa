@@ -5,11 +5,11 @@ import type { Redis } from "ioredis";
 import type { EventEmitter } from "node:events";
 
 export default async function setup() {
-  const server = new RedisMemoryServer({ instance: { port: 8479 } });
-  await server.start();
+  const servers = [8479, 8480].map((port) => new RedisMemoryServer({ instance: { port } }));
+  await Promise.all(servers.map((server) => server.start()));
 
   return async function teardown() {
-    await server.stop();
+    await Promise.all(servers.map((server) => server.stop()));
   };
 }
 
