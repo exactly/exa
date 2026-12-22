@@ -16,15 +16,22 @@ export const isBaseTheme =
   isBase &&
   (Platform.OS !== "web" || (typeof window !== "undefined" && !Object.hasOwn(tenants, window.location.origin)));
 
+export const isGgmTheme =
+  Platform.OS === "web" && typeof window !== "undefined" && window.location.origin === "https://ggm.exactly.app";
+
 export default function ThemeProvider({ children }: { children: ReactNode }) {
   const theme = useColorScheme();
-  const [base, setBase] = useState(Platform.OS !== "web" && isBaseTheme);
+  const [brand, setBrand] = useState(Platform.OS !== "web" && isBaseTheme ? "light_base" : undefined);
   useLayoutEffect(() => {
-    setBase(isBaseTheme); // eslint-disable-line @eslint-react/set-state-in-effect
+    setBrand(isGgmTheme ? "light_ggm" : isBaseTheme ? "light_base" : undefined); // eslint-disable-line @eslint-react/set-state-in-effect
   }, []);
-  const dark = !base && theme === "dark";
+  const dark = !brand && theme === "dark";
   return (
-    <TamaguiProvider config={tamagui} defaultTheme={dark ? "dark" : base ? "light_base" : "light"}>
+    <TamaguiProvider
+      key={isGgmTheme ? brand : undefined}
+      config={tamagui}
+      defaultTheme={dark ? "dark" : (brand ?? "light")}
+    >
       <NavigationTheme dark={dark}>{children}</NavigationTheme>
       <NotificationToast />
       <StatusBar style={dark ? "light" : "dark"} />
