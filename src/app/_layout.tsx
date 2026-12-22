@@ -26,6 +26,7 @@ import type { Href } from "expo-router";
 import { channel, isEnabled } from "expo-updates";
 
 import { sdk } from "@farcaster/miniapp-sdk";
+import { chromeStackLineParser } from "@sentry/browser";
 import {
   ErrorBoundary,
   extraErrorDataIntegration,
@@ -164,6 +165,7 @@ init({
   enableNativeFramesTracking: !isRunningInExpoGo(),
   enableTombstone: true,
   enableUserInteractionTracing: true,
+  stackParser: Platform.OS === "web" ? undefined : [chromeStackLineParser],
   integrations: [
     routingInstrumentation,
     userFeedback,
