@@ -55,14 +55,14 @@ import {
 import { getUserOperationReceipt, UserOperationReceiptNotFoundError } from "viem/account-abstraction";
 import { base, baseSepolia, optimism, optimismSepolia } from "viem/chains";
 
-import chain, { marketAbi, marketUSDCAddress } from "@exactly/common/generated/chain";
+import chain, { marketAbi } from "@exactly/common/generated/chain";
 import parsePay from "@exactly/common/pay";
 import { Address, type Hash } from "@exactly/common/validation";
 
 import { credentials, transactions } from "../../database/schema";
 import t from "../../i18n";
 import { getAllowedMantecaIds, isMissingOrNull, mantecaCountries } from "../persona";
-import publicClient from "../publicClient";
+import { clients } from "../publicClient";
 import ServiceError from "../ServiceError";
 
 import type * as schema from "../../database/schema";
@@ -2598,6 +2598,7 @@ export async function pay(
     success,
     lock: settled,
     logs,
+    market,
     persona,
     refund,
     settlements,
@@ -2608,6 +2609,7 @@ export async function pay(
     accept: (lock: InferOutput<typeof PaymentLockResponse>) => Promise<unknown>;
     lock: PromiseSettledResult<InferOutput<typeof PaymentLockResponse> | null | undefined> | undefined;
     logs: Log[];
+    market: `0x${string}`;
     nonce: bigint;
     persona: Pick<ReturnType<typeof createPersona>, "getDocument">;
     refund: boolean;
@@ -2629,7 +2631,7 @@ export async function pay(
     outcome("reverted");
     return { code: "invalid payment" };
   }
-  const withdraws = outflows(logs).filter(
+  const withdraws = outflows(logs, market).filter(
     ({ args }) =>
       isAddressEqual(args.owner, sender) &&
       Object.values(settlements)
@@ -2774,7 +2776,7 @@ export function extend(body: object) {
   };
 }
 
-export function outflows(logs: Log[], market: `0x${string}` = marketUSDCAddress) {
+export function outflows(logs: Log[], market: `0x${string}`) {
   return parseEventLogs({ abi: marketAbi, eventName: ["Withdraw", "BorrowAtMaturity"], logs })
     .filter(({ address }) => isAddressEqual(address, market))
     .map((log) => ({
@@ -2787,12 +2789,33 @@ export function outflows(logs: Log[], market: `0x${string}` = marketUSDCAddress)
     }));
 }
 
-export async function findOperation(hash: string | undefined, client: PublicClient = publicClient) {
+export async function findOperation(
+  hash: string | undefined,
+  publicClients: Iterable<readonly [number, PublicClient]> = clients,
+) {
   if (!hash || !isHash(hash)) return;
-  return await getUserOperationReceipt(client, { hash }).catch((error: unknown) => {
-    if (error instanceof UserOperationReceiptNotFoundError || error instanceof InvalidParamsRpcError) return;
-    throw error;
-  });
+  const lookups = [...publicClients].map(([chainId, client]) =>
+    getUserOperationReceipt(client, { hash }).then(
+      (operation) => ({ ...operation, chainId, client }),
+      (error: unknown) => {
+        if (error instanceof UserOperationReceiptNotFoundError || error instanceof InvalidParamsRpcError) return;
+        throw error;
+      },
+    ),
+  );
+  try {
+    return await Promise.any(
+      lookups.map(async (lookup) => {
+        const operation = await lookup;
+        if (!operation) throw new Error("pay operation not found");
+        return operation;
+      }),
+    );
+  } catch {
+    const results = await Promise.allSettled(lookups);
+    const failure = results.find((result) => result.status === "rejected");
+    if (failure) throw failure.reason;
+  }
 }
 
 export function classify<const T extends string, const F extends string>(
