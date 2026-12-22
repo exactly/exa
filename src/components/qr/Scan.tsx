@@ -11,6 +11,7 @@ import { useQuery } from "@tanstack/react-query";
 import Flag from "./Flag";
 import RateSheet, { availabilityOptions, countryName } from "./RateSheet";
 import { ChevronRight } from "../../generated/icons/ChevronRight";
+import { follow } from "../../utils/apps";
 import reportError from "../../utils/reportError";
 import scannedReceiver from "../../utils/scannedReceiver";
 import useBack from "../../utils/useBack";
@@ -53,6 +54,12 @@ export default function Scan() {
           });
         }}
         onScan={(data) => {
+          if (follow(data)) {
+            back(() => {
+              router.replace("/(main)/(home)");
+            });
+            return true;
+          }
           const scanned = scannedReceiver(data);
           if (scanned) {
             router.replace({ pathname: "/send-funds/receiver", params: scanned });

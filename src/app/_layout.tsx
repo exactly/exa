@@ -229,6 +229,7 @@ init({
     },
   ],
   beforeSend: (event, hint) => {
+    if (event.request?.url) event.request.url = filterKey(event.request.url);
     let androidPasskey = false;
     let knownInfo = false;
     let knownWarning = false;
@@ -274,16 +275,18 @@ init({
     }
     return event;
   },
-  beforeSendTransaction: (event) => ({ ...event, breadcrumbs: filterBreadcrumbs(event.breadcrumbs) }),
+  beforeSendTransaction: (event) => {
+    if (event.request?.url) event.request.url = filterKey(event.request.url);
+    event.breadcrumbs = filterBreadcrumbs(event.breadcrumbs);
+    return event;
+  },
   beforeSendSpan: (span) => ({
     ...span,
     description: span.description && filterKey(span.description),
     data: filterData(span.data),
   }),
   beforeBreadcrumb: (breadcrumb) =>
-    typeof breadcrumb.data?.url === "string"
-      ? { ...breadcrumb, data: { ...breadcrumb.data, url: filterKey(breadcrumb.data.url) } }
-      : breadcrumb,
+    breadcrumb.data ? { ...breadcrumb, data: filterData(breadcrumb.data) } : breadcrumb,
   spotlight: (__DEV__ || e2e) && (!local || !!process.env.EXPO_PUBLIC_SENTRY_DSN),
 });
 const useServerFonts = isServer ? useFonts : () => undefined; // eslint-disable-line @eslint-react/no-unnecessary-use-prefix -- ssr conditional
@@ -489,8 +492,9 @@ function Navigator() {
   }, [router]);
   useEffect(() => {
     if (!href) return;
-    track(href);
-    page(href);
+    const visited = href.replace(/^\/wc\?.*/, "/wc");
+    track(visited);
+    page(visited);
   }, [href]);
   const [launched, setLaunched] = useState(false);
   const [entered, setEntered] = useState(false);
@@ -572,7 +576,8 @@ function filterData<T>(data: Record<string, T>) {
 }
 
 function filterKey(value: string, to = rampTo(value)) {
-  return to ? value.replaceAll(/((?:^|[?&])(?:k|%6b)(?:e|%65)(?:y|%79)=)[^&#]*/gi, "$1[Filtered]") : value;
+  const filtered = value.replaceAll(/((?:^|[?&])(?:symKey|uri)=)[^&#]*/gi, "$1[Filtered]");
+  return to ? filtered.replaceAll(/((?:^|[?&])(?:k|%6b)(?:e|%65)(?:y|%79)=)[^&#]*/gi, "$1[Filtered]") : filtered;
 }
 
 function rampTo(value: string) {
