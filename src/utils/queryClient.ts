@@ -1,11 +1,15 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { Platform } from "react-native";
+import { AppState, Platform } from "react-native";
 
 import type { toast } from "@tamagui/toast";
 
 import { sdk } from "@farcaster/miniapp-sdk";
 import { createAsyncStoragePersister } from "@tanstack/query-async-storage-persister";
-import { persistQueryClientRestore, persistQueryClientSubscribe } from "@tanstack/query-persist-client-core";
+import {
+  persistQueryClientRestore,
+  persistQueryClientSave,
+  persistQueryClientSubscribe,
+} from "@tanstack/query-persist-client-core";
 import {
   dehydrate,
   MutationCache,
@@ -88,13 +92,9 @@ const storage = {
   removeItem: (name: string) => base.removeItem(name),
   setItem: (name: string, value: string) => (frozen ? Promise.resolve() : base.setItem(name, value)),
 };
-export const persister = createAsyncStoragePersister({
-  key,
-  serialize: serializeClient,
-  deserialize: versionAwareDeserialize,
-  storage,
-  throttleTime: 0,
-});
+const persisterOptions = { key, serialize: serializeClient, deserialize: versionAwareDeserialize, storage };
+export const persister = createAsyncStoragePersister(persisterOptions);
+const immediatePersister = createAsyncStoragePersister({ ...persisterOptions, throttleTime: 0 });
 const failing = new WeakSet<Query<unknown, unknown>>();
 const queryClient = new (class extends QueryClient {
   override fetchQuery: QueryClient["fetchQuery"] = (options) =>
@@ -194,6 +194,20 @@ let restored = false;
 if (typeof window !== "undefined") {
   const subscribe = () => {
     restored = true;
+    AppState.addEventListener("change", (state) => {
+      if (state !== "active" && !frozen) persist().catch(reportError);
+    });
+    queryClient.getQueryCache().subscribe((event) => {
+      const changed =
+        event.type === "removed" ||
+        (event.type === "updated" &&
+          (event.action.type === "setState" || (event.action.type === "success" && event.action.manual)));
+      const query = event.query as Query;
+      if (!changed || (query.state.status === "success" && !dehydrateOptions.shouldDehydrateQuery(query))) return;
+      persistQueryClientSave({ queryClient, persister: immediatePersister, dehydrateOptions, buster: release }).catch(
+        reportError,
+      );
+    });
     return persistQueryClientSubscribe({ queryClient, persister, dehydrateOptions, buster: release });
   };
   hydrated.then(subscribe, subscribe);
