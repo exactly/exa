@@ -27,9 +27,11 @@ import { env } from "node:process";
 import { v5 } from "uuid";
 import { nonEmpty, parse, pipe, string, ValiError, type InferOutput } from "valibot";
 import {
+  createTestClient,
   createWalletClient,
   encodeAbiParameters,
   encodeFunctionData,
+  encodePacked,
   erc20Abi,
   hexToBigInt,
   hexToBytes,
@@ -38,18 +40,23 @@ import {
   isAddressEqual,
   padHex,
   parseAbi,
+  parseEventLogs,
+  publicActions,
+  walletActions,
   zeroAddress,
   zeroHash,
   type HttpTransport,
   type PrivateKeyAccount,
+  type PublicClient,
 } from "viem";
-import { entryPoint06Abi, entryPoint06Address } from "viem/account-abstraction";
+import { entryPoint06Abi, entryPoint06Address, getUserOperationHash } from "viem/account-abstraction";
 import { generatePrivateKey, privateKeyToAccount, privateKeyToAddress } from "viem/accounts";
 import { anvil } from "viem/chains";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import deriveAddress from "@exactly/common/deriveAddress";
 import chain, {
+  chains,
   exaAccountFactoryAbi,
   exaAccountFactoryAddress,
   exaPluginAbi,
@@ -76,9 +83,9 @@ import createPersona, {
   PANDA_TEMPLATE,
   PAY_TEMPLATE,
 } from "../../utils/persona";
-import publicClient from "../../utils/publicClient";
+import publicClient, { clients } from "../../utils/publicClient";
 import createBridge from "../../utils/ramps/bridge";
-import createManteca, { BalancesResponse, type OfframpSynthetic } from "../../utils/ramps/manteca";
+import createManteca, { BalancesResponse, encodeNonceKey, type OfframpSynthetic } from "../../utils/ramps/manteca";
 import redis from "../../utils/redis";
 import createSardine, { session } from "../../utils/sardine";
 import createSegment from "../../utils/segment";
@@ -9277,6 +9284,33 @@ describe("ramp api", () => {
         expect(captureEvent).not.toHaveBeenCalled();
       });
 
+      it("reads the block time of a payment from its own network", async () => {
+        const operation = await payOnSecondNetwork("ramp-second-network", code);
+        const client = clients.get(operation.network);
+        if (!client) throw new Error("missing client");
+        await mockAge(operation.blockNumber, 60, client);
+        const getBlock = vi.spyOn(publicClient, "getBlock");
+        const getSecondBlock = vi.spyOn(client, "getBlock");
+        const getPaymentLock = vi.spyOn(manteca, "getPaymentLock").mockResolvedValueOnce(null);
+        const getSynthetic = vi.spyOn(manteca, "getSynthetic").mockResolvedValue(null);
+        const getRefund = vi.spyOn(manteca, "getRefund").mockResolvedValueOnce(null);
+
+        const response = await appClient.pay[":userOpHash"].$get(
+          { param: { userOpHash: operation.args.userOpHash } },
+          { headers: { "test-credential-id": "ramp-second-network" } },
+        );
+
+        expect(response.status).toBe(404);
+        await expect(response.json()).resolves.toStrictEqual({ code: "payment not executed" });
+        expect(getSecondBlock).toHaveBeenCalledExactlyOnceWith({ blockNumber: operation.blockNumber });
+        expect(getBlock).not.toHaveBeenCalled();
+        expect(getPaymentLock).toHaveBeenCalledExactlyOnceWith(code);
+        expect(getSynthetic.mock.calls).toStrictEqual([[operation.args.userOpHash], [operation.args.userOpHash]]);
+        expect(getRefund).toHaveBeenCalledExactlyOnceWith(operation.args.userOpHash);
+        expect(captureException).not.toHaveBeenCalled();
+        expect(captureEvent).not.toHaveBeenCalled();
+      });
+
       it("returns expired for an old payment without a refund check", async () => {
         await mockAge(paid.blockNumber, 8 * 24 * 60 * 60);
         vi.spyOn(manteca, "getPaymentLock").mockResolvedValueOnce(null);
@@ -10579,8 +10613,72 @@ const fixture = await publicClient.getContractEvents({
   fromBlock: 0n,
 });
 
-async function mockAge(blockNumber: bigint, seconds: number) {
-  const { timestamp } = await publicClient.getBlock({ blockNumber });
+async function payOnSecondNetwork(credentialId: string, code: string) {
+  const network = [...chains.values()].find(({ id }) => id !== chain.id);
+  if (!network) throw new Error("missing second network");
+  const owner = privateKeyToAccount(generatePrivateKey());
+  const client = createTestClient({ chain: network, mode: "anvil", transport: http(), account: owner })
+    .extend(publicActions)
+    .extend(walletActions);
+  const sender = deriveAddress(exaAccountFactoryAddress, { x: padHex(owner.address), y: zeroHash });
+  await database.insert(credentials).values({
+    id: credentialId,
+    publicKey: new Uint8Array(hexToBytes(owner.address)),
+    account: sender,
+    factory: exaAccountFactoryAddress,
+  });
+  await client.setBalance({ address: owner.address, value: 10n ** 20n });
+  await client.setBalance({ address: sender, value: 10n ** 18n });
+  await client.waitForTransactionReceipt({
+    hash: await client.writeContract({
+      address: exaAccountFactoryAddress,
+      abi: exaAccountFactoryAbi,
+      functionName: "createAccount",
+      args: [0n, [{ x: hexToBigInt(owner.address), y: 0n }]],
+    }),
+  });
+  const userOperation = {
+    sender,
+    nonce: BigInt(encodeNonceKey(code)) << 64n,
+    initCode: "0x",
+    callData: encodeFunctionData({ abi: upgradeableModularAccountAbi, functionName: "executeBatch", args: [[]] }),
+    callGasLimit: 1_000_000n,
+    verificationGasLimit: 1_000_000n,
+    preVerificationGas: 100_000n,
+    maxFeePerGas: 1_000_000_000n,
+    maxPriorityFeePerGas: 1_000_000n,
+    paymasterAndData: "0x",
+    signature: "0x",
+  } as const;
+  const raw = getUserOperationHash({
+    chainId: network.id,
+    entryPointAddress: entryPoint06Address,
+    entryPointVersion: "0.6",
+    userOperation,
+  });
+  const { logs } = await client.waitForTransactionReceipt({
+    hash: await client.writeContract({
+      address: entryPoint06Address,
+      abi: entryPoint06Abi,
+      functionName: "handleOps",
+      args: [
+        [
+          {
+            ...userOperation,
+            signature: encodePacked(["uint8", "bytes"], [0, await owner.signMessage({ message: { raw } })]),
+          },
+        ],
+        owner.address,
+      ],
+    }),
+  });
+  const [operation] = parseEventLogs({ abi: entryPoint06Abi, eventName: "UserOperationEvent", logs });
+  if (!operation) throw new Error("missing user operation");
+  return { ...operation, network: network.id };
+}
+
+async function mockAge(blockNumber: bigint, seconds: number, client: Pick<PublicClient, "getBlock"> = publicClient) {
+  const { timestamp } = await client.getBlock({ blockNumber });
   vi.setSystemTime(Number(timestamp + BigInt(seconds)) * 1000);
   onTestFinished(() => {
     vi.useRealTimers();

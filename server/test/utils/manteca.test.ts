@@ -15,6 +15,7 @@ import createManteca, {
   decodeNonceKey,
   encodeNonceKey,
   entityOf,
+  findOperation,
   isSender,
   licenseDocuments,
   payCountry,
@@ -33,6 +34,7 @@ import ServiceError from "../../utils/ServiceError";
 import type * as viem from "viem";
 
 const chainMock = vi.hoisted(() => ({ id: 10 }));
+const clientsMock = vi.hoisted(() => new Map<number, { request: () => Promise<unknown> }>());
 
 vi.mock("viem", async (importOriginal) => {
   const original = await importOriginal<typeof viem>();
@@ -52,7 +54,7 @@ vi.mock("@exactly/common/generated/chain", () => ({
   isBase: false,
 }));
 
-vi.mock("../../utils/publicClient", () => ({ default: {} }));
+vi.mock("../../utils/publicClient", () => ({ default: {}, clients: clientsMock }));
 
 const persona = createPersona("persona", "https://persona.test");
 const ramp = createManteca("manteca", "https://manteca.test");
@@ -84,6 +86,33 @@ function mockFetchError(status: number, message: string) {
     text: () => Promise.resolve(message),
   } as Response;
 }
+
+describe("find operation", () => {
+  const hash = padHex("0xa", { size: 32 });
+
+  afterEach(() => clientsMock.clear());
+
+  it("finds an operation on one network without waiting for the other", async () => {
+    const client = { request: () => Promise.resolve({ success: true, userOpHash: hash }) };
+    clientsMock.set(optimism.id, client);
+    clientsMock.set(base.id, { request: () => new Promise(() => undefined) });
+
+    await expect(findOperation(hash)).resolves.toStrictEqual({
+      success: true,
+      userOpHash: hash,
+      chainId: optimism.id,
+      client,
+    });
+  });
+
+  it("rejects when no network has the operation and one fails", async () => {
+    const failure = new Error("base down");
+    clientsMock.set(optimism.id, { request: () => Promise.resolve(null) });
+    clientsMock.set(base.id, { request: () => Promise.reject(failure) });
+
+    await expect(findOperation(hash)).rejects.toBe(failure);
+  });
+});
 
 describe("manteca utils", () => {
   beforeEach(() => {
@@ -3864,7 +3893,7 @@ describe("manteca utils", () => {
         .mockResolvedValueOnce(mockFetchResponse(refund))
         .mockResolvedValueOnce(mockFetchResponse(principal("1000")));
 
-      await expect(manteca.refundPayment(userOpHash, address, 2_449_218n, "ARS")).resolves.toStrictEqual({
+      await expect(manteca.refundPayment(userOpHash, address, 2_449_218n, "ARS", chainMock.id)).resolves.toStrictEqual({
         id: refund.id,
         numberId: refund.numberId,
         userExternalId: "Exactly-argentina",
@@ -3912,7 +3941,7 @@ describe("manteca utils", () => {
         .mockResolvedValueOnce(mockFetchResponse(refund))
         .mockResolvedValueOnce(mockFetchResponse(balances));
 
-      await expect(manteca.refundPayment(userOpHash, address, 2_449_218n, "ARS")).resolves.toStrictEqual({
+      await expect(manteca.refundPayment(userOpHash, address, 2_449_218n, "ARS", chainMock.id)).resolves.toStrictEqual({
         id: refund.id,
         numberId: refund.numberId,
         userExternalId: "Exactly-argentina",
@@ -3934,7 +3963,7 @@ describe("manteca utils", () => {
         .mockResolvedValueOnce(mockFetchResponse(refund))
         .mockResolvedValueOnce(mockFetchResponse(principal("500")));
 
-      await expect(manteca.refundPayment(userOpHash, address, 2_449_218n, "ARS")).resolves.toHaveProperty(
+      await expect(manteca.refundPayment(userOpHash, address, 2_449_218n, "ARS", chainMock.id)).resolves.toHaveProperty(
         "id",
         refund.id,
       );
@@ -3949,7 +3978,7 @@ describe("manteca utils", () => {
         .mockResolvedValueOnce(mockFetchResponse(refund))
         .mockResolvedValueOnce(mockFetchResponse(principal("1000")));
 
-      await expect(manteca.refundPayment(userOpHash, address, 2_449_218n, "ARS")).resolves.toStrictEqual({
+      await expect(manteca.refundPayment(userOpHash, address, 2_449_218n, "ARS", chainMock.id)).resolves.toStrictEqual({
         id: refund.id,
         numberId: refund.numberId,
         userExternalId: "Exactly-argentina",
@@ -3978,7 +4007,7 @@ describe("manteca utils", () => {
       chainMock.id = base.id;
       const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchResponse(lock));
 
-      await expect(manteca.refundPayment(userOpHash, address, 2_449_218n, "ARS")).rejects.toThrow(
+      await expect(manteca.refundPayment(userOpHash, address, 2_449_218n, "ARS", chainMock.id)).rejects.toThrow(
         "missing withdraw lock",
       );
       expect(fetchSpy).toHaveBeenCalledOnce();
@@ -3991,7 +4020,7 @@ describe("manteca utils", () => {
         .mockResolvedValueOnce(mockFetchResponse(refund))
         .mockResolvedValueOnce(mockFetchError(500, "internal"));
 
-      await expect(manteca.refundPayment(userOpHash, address, 2_449_218n, "ARS")).resolves.toStrictEqual({
+      await expect(manteca.refundPayment(userOpHash, address, 2_449_218n, "ARS", chainMock.id)).resolves.toStrictEqual({
         id: refund.id,
         numberId: refund.numberId,
         userExternalId: "Exactly-argentina",
@@ -4012,7 +4041,7 @@ describe("manteca utils", () => {
         .mockResolvedValueOnce(mockFetchResponse({ ...refund, amount: "2.318389" }))
         .mockResolvedValueOnce(mockFetchResponse(principal("1000")));
 
-      await expect(manteca.refundPayment(userOpHash, address, 2_449_218n, "ARS")).resolves.toStrictEqual({
+      await expect(manteca.refundPayment(userOpHash, address, 2_449_218n, "ARS", chainMock.id)).resolves.toStrictEqual({
         id: refund.id,
         numberId: refund.numberId,
         userExternalId: "Exactly-argentina",
@@ -4029,7 +4058,7 @@ describe("manteca utils", () => {
     it("throws when manteca locks no gas for the network", async () => {
       const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchResponse({}));
 
-      await expect(manteca.refundPayment(userOpHash, address, 2_449_218n, "ARS")).rejects.toThrow(
+      await expect(manteca.refundPayment(userOpHash, address, 2_449_218n, "ARS", chainMock.id)).rejects.toThrow(
         "missing withdraw lock",
       );
       expect(fetchSpy).toHaveBeenCalledOnce();
@@ -4048,7 +4077,7 @@ describe("manteca utils", () => {
         .mockResolvedValueOnce(mockFetchResponse({ ...refund, status: "EXECUTED" }))
         .mockResolvedValueOnce(mockFetchResponse(principal("1000")));
 
-      await expect(manteca.refundPayment(userOpHash, address, 2_449_218n, "ARS")).resolves.toStrictEqual({
+      await expect(manteca.refundPayment(userOpHash, address, 2_449_218n, "ARS", chainMock.id)).resolves.toStrictEqual({
         id: refund.id,
         numberId: refund.numberId,
         userExternalId: "Exactly-argentina",
@@ -4072,7 +4101,9 @@ describe("manteca utils", () => {
         )
         .mockResolvedValueOnce(mockFetchError(404, JSON.stringify({ internalStatus: "WITHDRAW_NF" })));
 
-      await expect(manteca.refundPayment(userOpHash, address, 2_449_218n, "ARS")).rejects.toThrow(ServiceError);
+      await expect(manteca.refundPayment(userOpHash, address, 2_449_218n, "ARS", chainMock.id)).rejects.toThrow(
+        ServiceError,
+      );
       expect(globalThis.fetch).toHaveBeenCalledTimes(3);
     });
 
@@ -4084,7 +4115,7 @@ describe("manteca utils", () => {
           mockFetchError(400, JSON.stringify({ internalStatus: "NO_FUNDS", message: "Insufficient funds." })),
         );
 
-      await expect(manteca.refundPayment(userOpHash, address, 2_449_218n, "ARS")).rejects.toMatchObject({
+      await expect(manteca.refundPayment(userOpHash, address, 2_449_218n, "ARS", chainMock.id)).rejects.toMatchObject({
         message: "no funds",
         cause: { name: "MantecaNoFunds", message: "Insufficient funds.", status: 400 },
       });
@@ -4100,7 +4131,9 @@ describe("manteca utils", () => {
         .mockResolvedValueOnce(mockFetchResponse(lock))
         .mockResolvedValueOnce(mockFetchError(status, error));
 
-      await expect(manteca.refundPayment(userOpHash, address, 2_449_218n, "ARS")).rejects.toThrow(ServiceError);
+      await expect(manteca.refundPayment(userOpHash, address, 2_449_218n, "ARS", chainMock.id)).rejects.toThrow(
+        ServiceError,
+      );
       expect(captureException).not.toHaveBeenCalled();
     });
 
@@ -4108,15 +4141,36 @@ describe("manteca utils", () => {
       const failure = new TypeError("fetch failed");
       vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchResponse(lock)).mockRejectedValueOnce(failure);
 
-      await expect(manteca.refundPayment(userOpHash, address, 2_449_218n, "ARS")).rejects.toBe(failure);
+      await expect(manteca.refundPayment(userOpHash, address, 2_449_218n, "ARS", chainMock.id)).rejects.toBe(failure);
       expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("refunds on the network of the payment", async () => {
+      const code = "360a2f93-988a-42c6-ba07-6b6ef05c1746";
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchResponse({ BASE: { code, cost: "0.01" } }))
+        .mockResolvedValueOnce(mockFetchResponse(refund))
+        .mockResolvedValueOnce(mockFetchResponse(principal("1000")));
+
+      await expect(manteca.refundPayment(userOpHash, address, 2_449_218n, "ARS", base.id)).resolves.toMatchObject({
+        id: refund.id,
+        created: true,
+      });
+      expect(JSON.parse(fetchSpy.mock.calls[0]?.[1]?.body as string)).toMatchObject({
+        destination: { address, network: "BASE" },
+      });
+      expect(JSON.parse(fetchSpy.mock.calls[1]?.[1]?.body as string)).toMatchObject({
+        withdrawLockCode: code,
+        destination: { address, network: "BASE" },
+      });
     });
 
     it("throws for unsupported chain id", async () => {
       chainMock.id = 1;
       const fetchSpy = vi.spyOn(globalThis, "fetch");
 
-      await expect(manteca.refundPayment(userOpHash, address, 2_449_218n, "ARS")).rejects.toThrow(
+      await expect(manteca.refundPayment(userOpHash, address, 2_449_218n, "ARS", chainMock.id)).rejects.toThrow(
         "not supported chain id",
       );
       expect(fetchSpy).not.toHaveBeenCalled();
@@ -4135,7 +4189,7 @@ describe("manteca utils", () => {
           mockFetchResponse({ ...principal("1000"), balances: { CRYPTO_GLOBAL: { USDC: "499" }, WALLET_ARG: {} } }),
         );
 
-      await expect(manteca.refundPayment(userOpHash, address, 2_449_218n, "BRL")).resolves.toMatchObject({
+      await expect(manteca.refundPayment(userOpHash, address, 2_449_218n, "BRL", chainMock.id)).resolves.toMatchObject({
         id: refund.id,
         userExternalId: "Exactly-brazil",
       });
@@ -4168,7 +4222,9 @@ describe("manteca utils", () => {
           mockFetchResponse({ ...principal("1000"), balances: { CRYPTO_GLOBAL: { USDC: "1000" }, WALLET_ARG: {} } }),
         );
 
-      await expect(manteca.refundPayment(userOpHash, address, 2_449_218n, currency)).resolves.toMatchObject({
+      await expect(
+        manteca.refundPayment(userOpHash, address, 2_449_218n, currency, chainMock.id),
+      ).resolves.toMatchObject({
         userExternalId: principalId,
       });
       expect(JSON.parse(fetchSpy.mock.calls[1]?.[1]?.body as string)).toMatchObject({
@@ -4181,7 +4237,7 @@ describe("manteca utils", () => {
     it("throws for a currency that is not refundable", async () => {
       const fetchSpy = vi.spyOn(globalThis, "fetch");
 
-      await expect(manteca.refundPayment(userOpHash, address, 2_449_218n, "BRL")).rejects.toThrow(
+      await expect(manteca.refundPayment(userOpHash, address, 2_449_218n, "BRL", chainMock.id)).rejects.toThrow(
         "not supported currency",
       );
       expect(fetchSpy).not.toHaveBeenCalled();
@@ -4875,6 +4931,43 @@ describe("manteca utils", () => {
       await expect(settlements.getSettlement("PEN")).resolves.toBe(parse(Address, padHex("0xb1", { size: 20 })));
       expect(fetchSpy).toHaveBeenCalledOnce();
       expect(fetchSpy.mock.calls[0]?.[0]).toBe("https://manteca.test/crypto/v2/company");
+    });
+
+    it("returns the settlement of each requested network from a single company read", async () => {
+      const settlements = createManteca("manteca", "https://manteca.test");
+      const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+        mockFetchResponse({
+          banking: {
+            addresses: [
+              {
+                acceptedNetworks: ["OPTIMISM"],
+                legalEntity: "WALLET_ARG",
+                address: padHex("0xa5", { size: 20 }),
+                type: "SETTLEMENT",
+              },
+              {
+                acceptedNetworks: ["BASE"],
+                legalEntity: "WALLET_ARG",
+                address: padHex("0xba5e", { size: 20 }),
+                type: "SETTLEMENT",
+              },
+            ],
+          },
+        }),
+      );
+
+      await expect(settlements.getSettlement("ARS", base.id)).resolves.toBe(
+        parse(Address, padHex("0xba5e", { size: 20 })),
+      );
+      await expect(settlements.getSettlement("ARS", optimism.id)).resolves.toBe(
+        parse(Address, padHex("0xa5", { size: 20 })),
+      );
+      await expect(settlements.getSettlement("ARS")).resolves.toBe(parse(Address, padHex("0xa5", { size: 20 })));
+      await expect(settlements.getSettlements(base.id)).resolves.toStrictEqual({
+        WALLET_ARG: [parse(Address, padHex("0xba5e", { size: 20 }))],
+      });
+      await expect(settlements.getSettlement("ARS", 1)).rejects.toThrow("missing settlement");
+      expect(fetchSpy).toHaveBeenCalledOnce();
     });
 
     it("skips an entity without evm settlement and retries the company after a failure", async () => {
