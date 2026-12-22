@@ -31,12 +31,16 @@ import type * as timers from "node:timers/promises";
 
 const mocks = vi.hoisted(() => ({ networks: new Map<string, NonNullable<ReturnType<typeof activityChain>>>() }));
 
-vi.mock(import("@exactly/common/generated/chain"), async (importOriginal) => ({
-  ...(await importOriginal()),
-  get activityChains() {
-    return new Map([...mocks.networks.values()].map((current, index) => [index, current]));
-  },
-}));
+vi.mock(import("@exactly/common/generated/chain"), async (importOriginal) => {
+  const original = await importOriginal();
+  const unwatched = { ...original.default, activity: undefined, alchemyNetwork: "ARB_MAINNET" };
+  return {
+    ...original,
+    get chains() {
+      return Object.fromEntries([...mocks.networks.values(), unwatched].map((current, index) => [index, current]));
+    },
+  };
+});
 vi.mock(import("../../utils/alchemy"), async (importOriginal) => ({
   ...(await importOriginal()),
   activityChain: (network: string) => mocks.networks.get(network),
@@ -658,7 +662,9 @@ function address(index: number) {
 }
 
 function networks(...capabilities: string[]) {
-  return new Map(capabilities.map((capability) => [capability, { ...chain, alchemyNetwork: capability }]));
+  return new Map(
+    capabilities.map((capability) => [capability, { ...chain, activity: true as const, alchemyNetwork: capability }]),
+  );
 }
 
 function source(accounts: Address[] | Promise<{ account: Address }[]>) {

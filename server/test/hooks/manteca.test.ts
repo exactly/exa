@@ -41,13 +41,13 @@ import { privateKeyToAddress } from "viem/accounts";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import deriveAddress from "@exactly/common/deriveAddress";
-import chain, { chains, exaAccountFactoryAddress } from "@exactly/common/generated/chain";
+import chain, { exaAccountFactoryAddress } from "@exactly/common/generated/chain";
 
 import database, { cards, credentials, transactions } from "../../database";
 import createMantecaHook from "../../hooks/manteca";
 import t, { f } from "../../i18n";
 import createOnesignal from "../../utils/onesignal";
-import publicClient from "../../utils/publicClient";
+import publicClient, { clients } from "../../utils/publicClient";
 import createManteca from "../../utils/ramps/manteca";
 import redis from "../../utils/redis";
 import createSardine from "../../utils/sardine";
@@ -1864,7 +1864,7 @@ describe("manteca hook", () => {
 
     it.each([
       ["ARS", "Exactly-argentina", chain.id],
-      ["BRL", "Exactly-brazil", [...chains.keys()].find((id) => id !== chain.id) ?? chain.id],
+      ["BRL", "Exactly-brazil", [...clients.keys()].find((id) => id !== chain.id) ?? chain.id],
     ] as const)(
       "refunds the usdc of an offramp in %s canceled after the withdraw from the company, on its network",
       async (currency, principal, chainId) => {
@@ -2255,7 +2255,7 @@ describe("manteca hook", () => {
       ["without a ramp-off", null],
       ["with a canceled ramp-off", "CANCELLED"],
     ] as const)("sends the refund of an offramp that had no funds once its top up goes out, %s", async (_, state) => {
-      const chainId = [...chains.keys()].find((id) => id !== chain.id) ?? chain.id;
+      const chainId = [...clients.keys()].find((id) => id !== chain.id) ?? chain.id;
       const withdraw = {
         id: "6af4aa45204ef0670ed07817",
         numberId: "100069658",

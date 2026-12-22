@@ -11,7 +11,7 @@ import { focusManager, useQueries, useQuery } from "@tanstack/react-query";
 import { safeParse } from "valibot";
 import { formatUnits, zeroAddress } from "viem";
 
-import chain, { alchemyChains } from "@exactly/common/generated/chain";
+import chain, { chains as exaChains } from "@exactly/common/generated/chain";
 import { Address } from "@exactly/common/validation";
 import { withdrawLimit } from "@exactly/lib";
 
@@ -120,7 +120,7 @@ export default function Amount() {
       [
         ...new Set(
           allAssets.flatMap((item) =>
-            item.chainId !== chain.id && alchemyChains.get(item.chainId)?.smartAccount ? [item.chainId] : [],
+            item.chainId !== chain.id && exaChains[item.chainId]?.smartAccount ? [item.chainId] : [],
           ),
         ),
       ].sort((a, b) => a - b),
@@ -290,9 +290,7 @@ export default function Amount() {
   if (!payOverride && typeof toToken !== "string") return <Redirect href="/send-funds/asset" />;
 
   const networkName =
-    chains?.find((item) => item.id === destinationChain)?.name ??
-    alchemyChains.get(destinationChain)?.name ??
-    chain.name;
+    chains?.find((item) => item.id === destinationChain)?.name ?? exaChains[destinationChain]?.name ?? chain.name;
   const color = exceeds ? "uiErrorSecondary" : amount > 0n ? "uiNeutralPrimary" : "uiNeutralPlaceholder";
 
   const pick =

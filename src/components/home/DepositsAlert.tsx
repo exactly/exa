@@ -18,7 +18,7 @@ export default function DepositsAlert({ failed }: { failed: number[] }) {
     <InfoAlert
       variant="error"
       title={t("Couldn't load your deposits on {{networks}}. Your balance may be incomplete.", {
-        networks: failed.map((id) => chains.get(id)?.name).join(", "),
+        networks: failed.map((id) => chains[id]?.name).join(", "),
       })}
       actionText={t("Try again")}
       loading={useIsFetching({ predicate }) > 0}

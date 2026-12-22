@@ -11,7 +11,7 @@ import { object, optional, pipe, regex, safeParse, string, transform } from "val
 import { formatUnits } from "viem";
 import { useReadContract } from "wagmi";
 
-import chain, { alchemyChains } from "@exactly/common/generated/chain";
+import chain, { chains } from "@exactly/common/generated/chain";
 import { Address } from "@exactly/common/validation";
 
 import { ArrowDownToLine } from "../../generated/icons/ArrowDownToLine";
@@ -208,7 +208,7 @@ export default function Asset() {
           ) : (
             <Skeleton width="100%" height={320} />
           )}
-          {(chainId === chain.id || (alchemyChains.get(chainId)?.smartAccount && factory === true)) && (
+          {(chainId === chain.id || (chains[chainId]?.smartAccount && factory === true)) && (
             <XStack gap="s3">
               {[
                 ...(!token || isRestricted(country, allowlists, token)
@@ -393,7 +393,7 @@ export default function Asset() {
         reason="token"
         open={unsupported}
         asset={external}
-        chainName={alchemyChains.get(chainId)?.name ?? chain.name}
+        chainName={chains[chainId]?.name ?? chain.name}
         onClose={() => {
           setUnsupported(false);
         }}

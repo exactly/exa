@@ -5,7 +5,7 @@ import { XStack, YStack } from "tamagui";
 
 import { useQuery } from "@tanstack/react-query";
 
-import chain, { alchemyChains } from "@exactly/common/generated/chain";
+import chain, { chains as exaChains } from "@exactly/common/generated/chain";
 import { withdrawLimit } from "@exactly/lib";
 
 import { Search } from "../../generated/icons/Search";
@@ -46,7 +46,7 @@ export default function PaySheet({
     return ids
       .map((id) => ({
         id,
-        name: chains?.find((item) => item.id === id)?.name ?? alchemyChains.get(id)?.name ?? chain.name,
+        name: chains?.find((item) => item.id === id)?.name ?? exaChains[id]?.name ?? chain.name,
       }))
       .sort((a, b) => {
         if (a.id === chain.id) return -1;
@@ -137,9 +137,7 @@ export default function PaySheet({
               <YStack key={group.id} gap="s5">
                 {groups.length > 1 && (
                   <Text subHeadline color="uiNeutralPlaceholder">
-                    {chains?.find((item) => item.id === group.id)?.name ??
-                      alchemyChains.get(group.id)?.name ??
-                      chain.name}
+                    {chains?.find((item) => item.id === group.id)?.name ?? exaChains[group.id]?.name ?? chain.name}
                   </Text>
                 )}
                 {group.assets.map((asset) => {

@@ -14,7 +14,7 @@ import { digits, number, object, optional, pipe, safeParse, string, transform } 
 import { formatUnits, isHex, stringToHex } from "viem";
 import { getCallsStatus as getTransactions } from "viem/actions";
 
-import { alchemyChains } from "@exactly/common/generated/chain";
+import { chains as exaChains } from "@exactly/common/generated/chain";
 
 import decodeProposal from "./decodeProposal";
 import executionOptions from "./executionOptions";
@@ -268,7 +268,7 @@ function stateOf(
 
 export function useChainName() {
   const { data: chains } = useQuery(lifiChainsOptions);
-  return (id: number) => chains?.find((item) => item.id === id)?.name ?? alchemyChains.get(id)?.name ?? String(id);
+  return (id: number) => chains?.find((item) => item.id === id)?.name ?? exaChains[id]?.name ?? String(id);
 }
 
 export function formatAmount({ amount, toToken }: Pick<Bridge, "amount" | "toToken">, language: string) {

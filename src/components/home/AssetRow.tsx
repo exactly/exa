@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 
 import { Spinner, XStack, YStack } from "tamagui";
 
-import { alchemyChains } from "@exactly/common/generated/chain";
+import { chains } from "@exactly/common/generated/chain";
 
 import { Clock } from "../../generated/icons/Clock";
 import { Info } from "../../generated/icons/Info";
@@ -50,7 +50,7 @@ export default function AssetRow({
       aria-busy={pending}
       onPress={pending ? undefined : onPress}
     >
-      <YStack opacity={opacity} role="img" aria-label={alchemyChains.get(chainId)?.name}>
+      <YStack opacity={opacity} role="img" aria-label={chains[chainId]?.name}>
         <AssetLogo network chainId={chainId} symbol={symbol} uri={uri} width={40} height={40} />
       </YStack>
       <YStack gap="s2" flex={1} opacity={opacity}>

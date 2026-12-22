@@ -1966,13 +1966,6 @@ vi.mock("@exactly/common/generated/chain", async (importOriginal) => {
   const original = await importOriginal<typeof C>();
   return {
     ...original,
-    factoryChains: new Map([
-      ...original.factoryChains,
-      ...[1, 10, 56, 42_161].map(
-        (id) =>
-          [id, original.alchemyChains.get(id) as NonNullable<ReturnType<typeof original.factoryChains.get>>] as const,
-      ),
-    ]),
     get lifiURL() {
       return mocks.lifiURL(original.lifiURL);
     },

@@ -63,7 +63,7 @@ export default function lifi(chains: readonly Chain[]) {
     return found;
   }
   function preview(id: number) {
-    const exaPreviewer = chainContracts.get(id)?.exaPreviewer;
+    const exaPreviewer = chainContracts[id]?.exaPreviewer;
     if (!exaPreviewer) throw new Error(`unknown network ${id}`);
     return client(id).readContract({ address: exaPreviewer, abi: exaPreviewerAbi, functionName: "markets" });
   }

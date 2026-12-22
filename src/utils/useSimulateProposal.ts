@@ -12,7 +12,7 @@ import {
 } from "viem";
 import { ChainNotConfiguredError, useReadContract, useReadContracts, type UseWriteContractReturnType } from "wagmi";
 
-import chain, { alchemyChains, appPreviewerDeployedCode } from "@exactly/common/generated/chain";
+import chain, { appPreviewerDeployedCode, chains } from "@exactly/common/generated/chain";
 import {
   appPreviewerAbi,
   auditorAbi,
@@ -211,7 +211,7 @@ export function useProposalPreview({
   fresh?: boolean;
   poll?: boolean;
 }) {
-  const multicall3Address = alchemyChains.get(chainId)?.contracts?.multicall3?.address;
+  const multicall3Address = chains[chainId]?.contracts?.multicall3?.address;
   const reads = useReadContracts({
     chainId,
     multicallAddress: multicall3Address,
