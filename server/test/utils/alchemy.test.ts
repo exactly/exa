@@ -1,3 +1,5 @@
+import { Hono } from "hono";
+import { createHmac } from "node:crypto";
 import { parse } from "valibot";
 import { padHex } from "viem";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -5,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import chain from "@exactly/common/generated/chain";
 import { Address } from "@exactly/common/validation";
 
-import createAlchemy, { activityChain } from "../../utils/alchemy";
+import createAlchemy, { activityChain, headerValidator } from "../../utils/alchemy";
 import ServiceError from "../../utils/ServiceError";
 
 const account = parse(Address, padHex("0xb0b", { size: 20 }));
@@ -22,6 +24,31 @@ describe("activity chain", () => {
       1281,
       undefined,
     ]);
+  });
+});
+
+describe("header validator", () => {
+  it("checks each network with its own signing keys", async () => {
+    const keys: Record<string, Set<string>> = { "10": new Set(["first", "second"]), "8453": new Set(["third"]) };
+    const app = new Hono().post(
+      "/",
+      headerValidator((c) => keys[c.req.query("chain") ?? ""] ?? new Set()),
+      (c) => c.text("ok"),
+    );
+    const statuses = await Promise.all(
+      ["10", "8453"].flatMap((network) =>
+        ["first", "second", "third"].map(async (key) => {
+          const response = await app.request(`/?chain=${network}`, {
+            method: "POST",
+            headers: { "x-alchemy-signature": createHmac("sha256", key).update("body").digest("hex") },
+            body: "body",
+          });
+          return response.status;
+        }),
+      ),
+    );
+
+    expect(statuses).toStrictEqual([200, 200, 401, 401, 401, 200]);
   });
 });
 
