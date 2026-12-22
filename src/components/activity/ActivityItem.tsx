@@ -18,6 +18,7 @@ import payState from "./payState";
 import { useProcessing } from "../../utils/isProcessing";
 import { offrampAmount, offrampState } from "../../utils/offramp";
 import overcharge from "../../utils/overcharge";
+import usePose from "../../utils/usePose";
 import Text from "../shared/Text";
 
 import type { ActivityItem as Item } from "../../utils/queryClient";
@@ -31,13 +32,16 @@ export default function ActivityItem({
   item,
   height,
   isLast,
+  selected,
   stackProps,
 }: {
   height?: number;
   isLast: boolean;
   item: Item;
+  selected?: boolean;
   stackProps?: React.ComponentProps<typeof XStack>;
 }) {
+  const pose = usePose();
   const { data: country } = useQuery({ queryKey: ["user", "country"] });
   const pay = item.type === "pay" ? payState(item) : undefined;
   const record = item.type === "sent" ? item.offramp : undefined;
@@ -64,15 +68,18 @@ export default function ActivityItem({
       gap="s4"
       alignItems="center"
       paddingHorizontal="s4"
+      {...(selected !== undefined && { paddingHorizontal: "s3_5", marginHorizontal: "s2", borderRadius: "r3" })}
       paddingTop="s3"
       paddingBottom={isLast ? "s4" : "s3"}
       cursor="pointer"
       onPress={() => {
         if (["card", "pay", "received", "sent", "repay", "panda"].includes(item.type)) {
-          router.navigate({ pathname: "/activity-details", params: { id: item.id } });
+          if (pose === "wide" || pose === "tall") router.dismissTo({ pathname: "/activity", params: { id: item.id } });
+          else router.navigate({ pathname: "/activity-details", params: { id: item.id } });
         }
       }}
-      backgroundColor="backgroundMild"
+      aria-selected={selected}
+      backgroundColor={selected ? "interactiveBaseBrandSoftDefault" : pose ? "backgroundSoft" : "backgroundMild"}
       {...stackProps}
     >
       <ActivityIcon item={item} offramp={offramp} pay={pay} processing={processing} refund={refund} variant="row" />

@@ -1,7 +1,7 @@
-import React from "react";
+import React, { useCallback } from "react";
 import { useTranslation } from "react-i18next";
 
-import { Redirect, useLocalSearchParams, useRouter } from "expo-router";
+import { Redirect, useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 
 import { XStack, YStack } from "tamagui";
 
@@ -19,6 +19,7 @@ import { present } from "../../../utils/intercom";
 import queryClient from "../../../utils/queryClient";
 import reportError from "../../../utils/reportError";
 import useBack from "../../../utils/useBack";
+import { useOpen } from "../../../utils/usePose";
 import GradientScrollView from "../../shared/GradientScrollView";
 import IconButton from "../../shared/IconButton";
 import SafeView from "../../shared/SafeView";
@@ -29,8 +30,19 @@ import Text from "../../shared/Text";
 import type { Activity } from "../../../utils/server";
 
 export default function ActivityDetails() {
-  const { t } = useTranslation();
   const { id } = useLocalSearchParams<{ id: string }>();
+  const open = useOpen();
+  const router = useRouter();
+  useFocusEffect(
+    useCallback(() => {
+      if (open) router.dismissTo({ pathname: "/activity", params: { id } });
+    }, [id, open, router]),
+  );
+  return <Details id={id} />;
+}
+
+export function Details({ id, pane = false }: { id: string; pane?: boolean }) {
+  const { t } = useTranslation();
   const {
     data: activity,
     isPending,
@@ -40,14 +52,14 @@ export default function ActivityDetails() {
     refetch,
   } = useQuery<Activity>({
     queryKey: ["activity"],
-    staleTime: 0,
+    ...(!pane && { staleTime: 0 }),
     placeholderData: () => queryClient.getQueryData<Activity>(["activity", "card"]),
   });
   const item = activity?.find((entry) => entry.id === id);
   if (!item && (isPending || isFetching || isPlaceholderData)) {
     return (
       <SafeView fullScreen padded>
-        <Header />
+        <Header pane={pane} />
         <YStack flex={1} justifyContent="center" alignItems="center">
           <ExaSpinner backgroundColor="transparent" />
         </YStack>
@@ -57,7 +69,7 @@ export default function ActivityDetails() {
   if (!item && isError) {
     return (
       <SafeView fullScreen padded>
-        <Header />
+        <Header pane={pane} />
         <YStack flex={1} justifyContent="center" alignItems="center" gap="s4">
           <Text textAlign="center" subHeadline color="uiNeutralSecondary">
             {t("Couldn't load this activity. Please try again.")}
@@ -74,10 +86,10 @@ export default function ActivityDetails() {
       </SafeView>
     );
   }
-  if (!item) return <Redirect href="/(main)/(home)" />;
+  if (!item) return <Redirect href={pane ? { pathname: "/activity", params: { id: undefined } } : "/(main)/(home)"} />;
   return (
-    <GradientScrollView variant="neutral" stickyHeader>
-      <Header />
+    <GradientScrollView variant="neutral" stickyHeader={!pane}>
+      <Header pane={pane} />
       {item.type === "card" && <CardActivity item={item} />}
       {item.type === "pay" && <PayActivity item={item} />}
       {item.type === "received" && <ReceivedActivity item={item} activity={activity} />}
@@ -89,22 +101,25 @@ export default function ActivityDetails() {
   );
 }
 
-function Header() {
+function Header({ pane }: { pane: boolean }) {
   const router = useRouter();
   const back = useBack();
   const { t } = useTranslation();
   return (
-    <XStack justifyContent="space-between" alignItems="center">
+    <XStack alignItems="center">
+      {!pane && (
+        <IconButton
+          icon={ArrowLeft}
+          aria-label={t("Back")}
+          onBack={() => {
+            back(() => {
+              router.dismissTo("/(main)/(home)");
+            });
+          }}
+        />
+      )}
       <IconButton
-        icon={ArrowLeft}
-        aria-label={t("Back")}
-        onBack={() => {
-          back(() => {
-            router.dismissTo("/(main)/(home)");
-          });
-        }}
-      />
-      <IconButton
+        marginLeft="auto"
         icon={Headset}
         aria-label={t("Contact support")}
         onPress={() => {

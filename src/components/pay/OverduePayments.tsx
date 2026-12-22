@@ -8,6 +8,7 @@ import { Separator, XStack, YStack } from "tamagui";
 import chain, { alchemyChains } from "@exactly/common/generated/chain";
 import { WAD } from "@exactly/lib";
 
+import selectedRow from "./selectedRow";
 import { ChevronRight } from "../../generated/icons/ChevronRight";
 import reportError from "../../utils/reportError";
 import useDebts from "../../utils/useDebts";
@@ -18,9 +19,11 @@ import View from "../shared/View";
 export default function OverduePayments({
   exclude,
   onSelect,
+  selected,
 }: {
   exclude?: { chainId: number; maturity: bigint };
   onSelect: (maturity: bigint, chainId: number) => void;
+  selected?: { chainId: number; maturity: bigint };
 }) {
   const {
     t,
@@ -60,6 +63,7 @@ export default function OverduePayments({
                 aria-label={formattedDate}
                 role="button"
                 aria-disabled={processing}
+                {...(selected?.maturity === maturity && selected.chainId === chainId && selectedRow)}
                 cursor="pointer"
                 alignItems="center"
                 gap="s3"
