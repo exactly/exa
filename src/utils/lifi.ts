@@ -90,7 +90,7 @@ export const lifiChainsOptions = queryOptions({
   queryFn: async () => {
     if (!lifiURL) return [];
     ensureConfig();
-    return getChains({ chainTypes });
+    return fetchChains();
   },
 });
 
@@ -303,6 +303,11 @@ export function chainTypeOf(receiver: string) {
   return chainTypes.find((type) => safeParse(receiverSchema(type), receiver).success);
 }
 
+async function fetchChains() {
+  const available = await getChains({ chainTypes });
+  return available.map((item) => ({ ...item, name: exaChains[item.id]?.name ?? item.name }));
+}
+
 let configured = false;
 function ensureConfig() {
   if (configured || !lifiURL) return;
@@ -314,7 +319,7 @@ function ensureConfig() {
     providers: [EVM({ getWalletClient: () => Promise.resolve(publicClient) })],
     rpcUrls: Object.fromEntries(Object.entries(alchemyURLs).map(([id, url]) => [id, [url]])),
   });
-  config.loading = getChains({ chainTypes })
+  config.loading = fetchChains()
     .then((availableChains) => {
       config.setChains(availableChains);
       queryClient.setQueryData(lifiChainsOptions.queryKey, availableChains);

@@ -356,14 +356,19 @@ export default function Amount() {
                 emphasized
                 subHeadline
                 primary
-                numberOfLines={1}
+                flex={1}
+                textAlign="center"
+                numberOfLines={2}
                 onPress={() => {
                   inputRef.current?.blur();
                 }}
               >
                 {destination
-                  ? t("Send {{symbol}} on {{network}}", { symbol: destination.symbol, network: networkName })
-                  : t("Send on {{network}}", { network: networkName })}
+                  ? t("Send {{symbol}} on {{network}}", {
+                      symbol: destination.symbol,
+                      network: networkName.replaceAll(" ", "\u00A0"),
+                    })
+                  : t("Send on {{network}}", { network: networkName.replaceAll(" ", "\u00A0") })}
               </Text>
             ) : (
               <Skeleton width={200} height={21} />
