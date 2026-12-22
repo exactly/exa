@@ -10,7 +10,7 @@ import { ScrollView, Separator, Spinner, Square, XStack, YStack } from "tamagui"
 
 import { startNewTrace } from "@sentry/browser";
 import { startInactiveSpan, startSpan, withActiveSpan, type Span } from "@sentry/react-native";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { CancelledError, useMutation, useQuery } from "@tanstack/react-query";
 import { useBytecode } from "wagmi";
 
 import chain from "@exactly/common/generated/chain";
@@ -216,6 +216,10 @@ export default function Card() {
           return;
         }
       } catch (error) {
+        if (error instanceof CancelledError) {
+          root?.setStatus({ code: 2, message: "cancelled" }).end();
+          return;
+        }
         if (isOffboarded(error)) {
           root?.setAttribute("card.exit", "offboarded").setStatus({ code: 2, message: "failed_precondition" }).end();
           setUnavailableShown(true);
@@ -274,7 +278,10 @@ export default function Card() {
   });
 
   const isRevealBusy = () =>
-    isRevealing || queryClient.isMutating({ mutationKey: ["card", "reveal"] }) || beginKYC.isPending;
+    isRevealing ||
+    queryClient.isMutating({ mutationKey: ["card", "reveal"] }) ||
+    beginKYC.isPending ||
+    queryClient.getQueryData(["card-details-open"]);
 
   useEffect(() => {
     if (activate !== "true" || isCardPending) return;
