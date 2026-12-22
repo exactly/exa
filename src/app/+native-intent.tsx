@@ -16,6 +16,7 @@ const KEY = "update.route";
 const Marker = object({ path: string(), route: string() });
 
 export function redirectSystemPath({ path, initial }: { initial: boolean; path: string }) {
+  if (!initial && path.startsWith("exactly://wallet")) return "";
   let target: string | undefined;
   try {
     const extracted = extractExpoPathFromURL([], path);

@@ -58,6 +58,7 @@ import { handlesBack } from "../components/shared/IconButton";
 import Lock from "../components/shared/Lock";
 import OfflineBanner from "../components/shared/OfflineBanner";
 import Splash from "../components/shared/Splash";
+import WalletSheet from "../components/shared/WalletSheet";
 import WalletSwitchSheet from "../components/shared/WalletSwitchSheet";
 import release from "../generated/release";
 import en from "../i18n/en.json";
@@ -73,6 +74,7 @@ import { isUnavailable, origin } from "../utils/server";
 import { check, launch, privacy, reload, resume, screen, track, unmounted } from "../utils/update";
 import exaConfig from "../utils/wagmi/exa";
 import ownerConfig, { getConnector as getOwnerConnector } from "../utils/wagmi/owner";
+import { restored } from "../utils/wallet";
 
 import type { Credential } from "@exactly/common/validation";
 import type * as Devtools from "@tanstack/react-query-devtools";
@@ -319,7 +321,7 @@ function RootLayout() {
 
   useEffect(() => {
     reconnect(exaConfig).catch(reportError);
-    reconnect(ownerConfig).catch(reportError);
+    reconnect(ownerConfig).then(restored).catch(reportError);
     getOwnerConnector()
       .then(async (connector) => {
         const provider = await connector.getProvider({ chainId: chain.id });
@@ -404,7 +406,8 @@ function unused(query: Query) {
       !["pay-intro-seen", "pay-opened"].includes(query.queryKey[1] as string) ||
       query.queryKey.length < 3) &&
     (query.queryKey[0] !== "offramp" || query.queryKey[1] !== "unsure") &&
-    (query.queryKey[0] !== "auth" || query.state.fetchStatus === "idle")
+    (query.queryKey[0] !== "auth" || query.state.fetchStatus === "idle") &&
+    (query.queryKey[0] !== "wallet" || query.queryKey[1] !== "app")
   );
 }
 
@@ -545,6 +548,7 @@ function Navigator() {
         </OfflineBanner>
       </YStack>
       <WalletSwitchSheet />
+      <WalletSheet />
       {Platform.OS !== "web" && <Splash isReady={entered} />}
       {launched && locked && <Lock key={lock} lock={lock} splash={!entered} />}
     </LaunchContext>

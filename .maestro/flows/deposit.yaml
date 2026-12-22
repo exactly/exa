@@ -20,6 +20,7 @@ env:
 - runScript: { file: ../dist/getBalance.js, env: { asset: USDT, account: "${output.deposit}" } }
 - evalScript: ${output.usdtBefore = output.balance}
 - tapOn: Deposit
+- tapOn: Digital assets
 - tapOn: With connected wallet
 - tapOn: { text: "0", index: 0 }
 - inputText: "1"
@@ -33,6 +34,7 @@ env:
 - assertVisible: USDT on Anvil
 - runFlow: ../subflows/dismissSheet.yaml
 - tapOn: Deposit
+- tapOn: Digital assets
 - tapOn: With connected wallet
 - runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Select token } }
 - runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Filter by network } }

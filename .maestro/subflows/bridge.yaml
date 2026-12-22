@@ -3,6 +3,7 @@ appId: ${APP_ID ?? "app.exactly"}
 - runScript: { file: ../dist/mint.js, env: { asset: USDC, to: "${output.credential}", amount: "50" } }
 - runScript: { file: ../dist/mint.js, env: { asset: USDC, to: "${output.credential}", amount: "10", network: Anvil2 } }
 - tapOn: Deposit
+- tapOn: Digital assets
 - tapOn: With connected wallet
 - runFlow: { file: tapAria.yaml, env: { aria: Select token } }
 - runFlow: { file: tapAria.yaml, env: { aria: Filter by network } }
@@ -39,6 +40,7 @@ appId: ${APP_ID ?? "app.exactly"}
     commands: [{ extendedWaitUntil: { notVisible: { id: ".*USDC.*from Anvil.*" }, timeout: 60000 } }]
 - runFlow: { file: tapAria.yaml, env: { aria: Back } }
 - tapOn: Deposit
+- tapOn: Digital assets
 - tapOn: With connected wallet
 - runFlow: { file: tapAria.yaml, env: { aria: Select token } }
 - runFlow: { file: tapAria.yaml, env: { aria: Filter by network } }

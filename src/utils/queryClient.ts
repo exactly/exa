@@ -180,6 +180,7 @@ const dehydrateOptions = {
     !(queryKey[0] === "offramp" && queryKey[1] !== "unsure") &&
     !(queryKey[0] === "kyc" && queryKey[1] !== "status" && queryKey[1] !== "panda") &&
     !(queryKey[0] === "onesignal" && queryKey[1] === "prompt") &&
+    !(queryKey[0] === "wallet" && (queryKey[1] === "handoff" || queryKey[2])) &&
     !(queryKey[0] === "lifi" && queryKey[1] !== "balances") &&
     !(
       queryKey[0] === "ramp" &&

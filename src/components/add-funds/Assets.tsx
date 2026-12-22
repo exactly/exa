@@ -6,13 +6,18 @@ import { useRouter } from "expo-router";
 import { getTokens, ScrollView, XStack, YStack } from "tamagui";
 
 import { useQuery } from "@tanstack/react-query";
+import { BaseError, CallExecutionError, ContractFunctionRevertedError, isAddress } from "viem";
+import { mainnet } from "viem/chains";
+import { useConnection, useEnsName } from "wagmi";
 
 import chain from "@exactly/common/generated/chain";
+import shortenHex from "@exactly/common/shortenHex";
 
 import AddFundsOption from "./AddFundsOption";
 import { ArrowLeft } from "../../generated/icons/ArrowLeft";
 import { CircleHelp } from "../../generated/icons/CircleHelp";
 import { Search } from "../../generated/icons/Search";
+import { Wallet } from "../../generated/icons/Wallet";
 import { presentArticle } from "../../utils/intercom";
 import { lifiTokensOptions, tokenCorrelation } from "../../utils/lifi";
 import reportError from "../../utils/reportError";
@@ -21,6 +26,8 @@ import useBack from "../../utils/useBack";
 import useInsets from "../../utils/useInsets";
 import useIsBusiness from "../../utils/useIsBusiness";
 import useMarkets from "../../utils/useMarkets";
+import ownerConfig from "../../utils/wagmi/owner";
+import { connectWallet } from "../../utils/wallet";
 import AssetLogo from "../shared/AssetLogo";
 import IconButton from "../shared/IconButton";
 import SafeView from "../shared/SafeView";
@@ -28,6 +35,8 @@ import Skeleton from "../shared/Skeleton";
 import Text from "../shared/Text";
 import View from "../shared/View";
 import TokenSelectModal from "../swaps/SelectorModal";
+
+import type { Credential } from "@exactly/common/validation";
 
 export default function Assets() {
   const business = useIsBusiness();
@@ -38,6 +47,36 @@ export default function Assets() {
   const { markets, supportedAssets, isPending } = useMarkets();
   const allowlists = useAllowlists();
   const { data: tokens } = useQuery(lifiTokensOptions);
+  const { data: credential } = useQuery<Credential>({ queryKey: ["credential"] });
+  const { address: wallet } = useConnection({ config: ownerConfig });
+  const ownerAccount =
+    wallet ?? (credential && isAddress(credential.credentialId) ? credential.credentialId : undefined);
+  const { data: ensName } = useEnsName({
+    config: ownerConfig,
+    chainId: mainnet.id,
+    address: ownerAccount,
+    query: {
+      staleTime: 24 * 60 * 60 * 1000,
+      retry: false,
+      meta: {
+        dropError: (error) => {
+          if (!(error instanceof BaseError)) return false;
+          const revert = error.walk((cause) => cause instanceof ContractFunctionRevertedError);
+          if (
+            revert instanceof ContractFunctionRevertedError &&
+            (revert.raw !== undefined || !revert.reason || revert.reason.startsWith("execution reverted"))
+          ) {
+            return true;
+          }
+          const lookup = error.walk((cause) => cause instanceof BaseError && cause.name === "OffchainLookupError"); // cspell:ignore offchain
+          const callback =
+            lookup instanceof BaseError ? lookup.walk((cause) => cause instanceof CallExecutionError) : null;
+          if (callback) reportError(callback.cause ?? callback);
+          return !!lookup;
+        },
+      },
+    },
+  });
   const [moreShown, setMoreShown] = useState(false);
   const assets = useMemo(() => {
     if (!markets) return [];
@@ -105,6 +144,28 @@ export default function Assets() {
           contentContainerStyle={{ paddingBottom: insets.bottom + getTokens().space.s4.val }}
         >
           <YStack gap="s7">
+            <AddFundsOption
+              icon={<Wallet size={24} color="iconBrandDefault" />}
+              title={ownerAccount ? t("With connected wallet") : t("From your wallet")}
+              subtitle={
+                ownerAccount
+                  ? ensName
+                    ? `${ensName} | ${shortenHex(ownerAccount, 4, 6)}`
+                    : shortenHex(ownerAccount, 4, 6)
+                  : t("MetaMask, Trust Wallet, and more")
+              }
+              onPress={() => {
+                if (wallet) {
+                  router.navigate("/add-funds/bridge");
+                  return;
+                }
+                connectWallet()
+                  .then((connected) => {
+                    if (connected) router.navigate("/add-funds/bridge");
+                  })
+                  .catch(reportError);
+              }}
+            />
             <YStack gap="s4">
               <YStack gap="s2">
                 <Text emphasized primary headline>

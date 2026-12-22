@@ -36,7 +36,7 @@ export default function WalletSwitchSheet() {
             primary
             width="100%"
             onPress={() => {
-              logout()
+              logout({ keep: true })
                 .then(() => signIn({ method: "siwe" }))
                 .catch(reportError);
             }}
