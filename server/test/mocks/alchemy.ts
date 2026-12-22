@@ -16,8 +16,8 @@ const {
   deleteWebhook,
   getWebhookAddresses,
   getWebhooks,
-  headerValidator,
   setWebhookActive,
+  validated,
 } = vi.hoisted(() => ({
   activityChain: vi.fn<typeof alchemy.activityChain>(),
   addWebhookAddresses: vi.fn<ReturnType<typeof alchemy.default>["addWebhookAddresses"]>().mockResolvedValue(),
@@ -29,8 +29,8 @@ const {
     pagination: { cursors: {}, total_count: 0 },
   }),
   getWebhooks: vi.fn<ReturnType<typeof alchemy.default>["getWebhooks"]>().mockResolvedValue([]),
-  headerValidator: vi.fn<(signingKeys: Set<string>) => void>(),
   setWebhookActive: vi.fn<ReturnType<typeof alchemy.default>["setWebhookActive"]>().mockResolvedValue(),
+  validated: vi.fn<(signingKeys: Set<string>) => void>(),
 }));
 
 vi.mock(import("../../utils/alchemy"), async (importOriginal) => {
@@ -96,10 +96,11 @@ vi.mock(import("../../utils/alchemy"), async (importOriginal) => {
     },
     headerValidator: (
       signingKeys: Parameters<typeof original.headerValidator>[0],
-    ): ReturnType<typeof original.headerValidator> => {
-      headerValidator(typeof signingKeys === "function" ? signingKeys() : signingKeys);
-      return vi.fn<ReturnType<typeof original.headerValidator>>(async (_c, next) => next());
-    },
+    ): ReturnType<typeof original.headerValidator> =>
+      vi.fn<ReturnType<typeof original.headerValidator>>(async (c, next) => {
+        validated(typeof signingKeys === "function" ? signingKeys(c) : signingKeys);
+        return next();
+      }),
   };
 });
 
@@ -111,6 +112,6 @@ export {
   deleteWebhook,
   getWebhookAddresses,
   getWebhooks,
-  headerValidator,
   setWebhookActive,
+  validated,
 };

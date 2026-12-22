@@ -4877,6 +4877,43 @@ describe("manteca utils", () => {
       expect(fetchSpy.mock.calls[0]?.[0]).toBe("https://manteca.test/crypto/v2/company");
     });
 
+    it("returns the settlement of each requested network from a single company read", async () => {
+      const settlements = createManteca("manteca", "https://manteca.test");
+      const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+        mockFetchResponse({
+          banking: {
+            addresses: [
+              {
+                acceptedNetworks: ["OPTIMISM"],
+                legalEntity: "WALLET_ARG",
+                address: padHex("0xa5", { size: 20 }),
+                type: "SETTLEMENT",
+              },
+              {
+                acceptedNetworks: ["BASE"],
+                legalEntity: "WALLET_ARG",
+                address: padHex("0xba5e", { size: 20 }),
+                type: "SETTLEMENT",
+              },
+            ],
+          },
+        }),
+      );
+
+      await expect(settlements.getSettlement("ARS", base.id)).resolves.toBe(
+        parse(Address, padHex("0xba5e", { size: 20 })),
+      );
+      await expect(settlements.getSettlement("ARS", optimism.id)).resolves.toBe(
+        parse(Address, padHex("0xa5", { size: 20 })),
+      );
+      await expect(settlements.getSettlement("ARS")).resolves.toBe(parse(Address, padHex("0xa5", { size: 20 })));
+      await expect(settlements.getSettlements(base.id)).resolves.toStrictEqual({
+        WALLET_ARG: [parse(Address, padHex("0xba5e", { size: 20 }))],
+      });
+      await expect(settlements.getSettlement("ARS", 1)).rejects.toThrow("missing settlement");
+      expect(fetchSpy).toHaveBeenCalledOnce();
+    });
+
     it("skips an entity without evm settlement and retries the company after a failure", async () => {
       const settlements = createManteca("manteca", "https://manteca.test");
       const fetchSpy = vi

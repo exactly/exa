@@ -13,6 +13,7 @@ import { DelayedError, UnrecoverableError } from "bullmq";
 import * as v from "valibot";
 import { formatUnits, isAddressEqual, parseUnits } from "viem";
 
+import { marketUSDCAddress } from "@exactly/common/generated/chain";
 import { Address, Hash } from "@exactly/common/validation";
 
 import { attempts, getPayment, inWindow, name, summarize, type Job } from "./job";
@@ -235,7 +236,7 @@ export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: Re
         });
         return "mismatch";
       }
-      const withdraws = outflows(operation.logs)
+      const withdraws = outflows(operation.logs, marketUSDCAddress)
         .filter(({ args: { owner } }) => isAddressEqual(owner, account))
         .map(({ args: { receiver, assets } }) => ({ receiver: v.parse(Address, receiver), assets }));
       const settlements = await manteca.getSettlements();
