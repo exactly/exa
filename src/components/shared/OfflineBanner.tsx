@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import React, { useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { AccessibilityInfo, Platform } from "react-native";
 import {
@@ -13,7 +13,7 @@ import {
 
 import { XStack } from "tamagui";
 
-import { onlineManager, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 
 import AnimatedView from "./AnimatedView";
 import Text from "./Text";
@@ -25,21 +25,17 @@ import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import { request } from "../../utils/update";
 import useInsets from "../../utils/useInsets";
+import useOutage from "../../utils/useOutage";
 
 export default function OfflineBanner({ children }: { children: ReactNode }) {
   const { t } = useTranslation();
   const { top } = useInsets();
-  const online = useSyncExternalStore(
-    subscribe,
-    () => onlineManager.isOnline(),
-    () => true,
-  );
-  const { data: internet = false } = useQuery<boolean>({ queryKey: ["banner", "internet"] });
+  const outage = useOutage();
   const { data: pending = false } = useQuery<boolean>({ queryKey: ["update", "pending"] });
   const { data: held = false } = useQuery<boolean>({ queryKey: ["update", "held"] });
   const [reloading, setReloading] = useState(false);
-  const update = online && pending && !held;
-  const shown = !online || update;
+  const update = !outage && pending && !held;
+  const shown = !!outage || update;
   const banner = update
     ? ({
         text: reloading ? t("Reloading...") : t("New version ready. Tap to reload"),
@@ -50,8 +46,8 @@ export default function OfflineBanner({ children }: { children: ReactNode }) {
         color: "uiInfoPrimary",
       } as const)
     : ({
-        text: internet ? t("Can't reach Exa") : t("No internet connection"),
-        Icon: internet ? CloudOff : WifiOff,
+        text: outage === "exa" ? t("Can't reach Exa") : t("No internet connection"),
+        Icon: outage === "exa" ? CloudOff : WifiOff,
         background: "interactiveBaseWarningSoftDefault",
         border: "borderWarningSoft",
         icon: "uiWarningSecondary",
@@ -132,8 +128,4 @@ export default function OfflineBanner({ children }: { children: ReactNode }) {
       )}
     </View>
   );
-}
-
-function subscribe(listener: (online: boolean) => void) {
-  return onlineManager.subscribe(listener);
 }
