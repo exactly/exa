@@ -24,7 +24,7 @@ export default function Breakdown({
   onClose,
 }: {
   maturity: number;
-  onBack: () => void;
+  onBack?: () => void;
   onClose: () => void;
 }) {
   const {
@@ -135,17 +135,19 @@ export default function Breakdown({
         </YStack>
       )}
 
-      <Text
-        emphasized
-        subHeadline
-        color="interactiveBaseBrandDefault"
-        cursor="pointer"
-        alignSelf="center"
-        paddingVertical="s3"
-        onPress={onBack}
-      >
-        {t("Back")}
-      </Text>
+      {onBack && (
+        <Text
+          emphasized
+          subHeadline
+          color="interactiveBaseBrandDefault"
+          cursor="pointer"
+          alignSelf="center"
+          paddingVertical="s3"
+          onPress={onBack}
+        >
+          {t("Back")}
+        </Text>
+      )}
     </YStack>
   );
 }

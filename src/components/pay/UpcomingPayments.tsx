@@ -10,6 +10,7 @@ import { addDays, isSameDay } from "date-fns";
 import chain, { alchemyChains } from "@exactly/common/generated/chain";
 import { WAD } from "@exactly/lib";
 
+import selectedRow from "./selectedRow";
 import { ChevronRight } from "../../generated/icons/ChevronRight";
 import reportError from "../../utils/reportError";
 import useDebts from "../../utils/useDebts";
@@ -20,10 +21,12 @@ import View from "../shared/View";
 export default function UpcomingPayments({
   exclude,
   onSelect,
+  selected,
   showEmpty,
 }: {
   exclude?: { chainId: number; maturity: bigint };
   onSelect: (maturity: bigint, chainId: number) => void;
+  selected?: { chainId: number; maturity: bigint };
   showEmpty?: boolean;
 }) {
   const {
@@ -86,6 +89,7 @@ export default function UpcomingPayments({
                 aria-label={formattedDate}
                 role="button"
                 aria-disabled={processing}
+                {...(selected?.maturity === maturity && selected.chainId === chainId && selectedRow)}
                 cursor="pointer"
                 alignItems="center"
                 gap="s3"

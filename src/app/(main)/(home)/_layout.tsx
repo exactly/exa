@@ -1,4 +1,4 @@
-import React, { memo, useCallback, useRef, useState, type ComponentRef } from "react";
+import React, { memo, useCallback, useMemo, useRef, useState, type ComponentRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Platform, type View as NativeView } from "react-native";
 import {
@@ -42,9 +42,10 @@ import { QrCode } from "../../../generated/icons/QrCode";
 import queryClient from "../../../utils/queryClient";
 import reportError from "../../../utils/reportError";
 import { reload } from "../../../utils/update";
-import useInsets from "../../../utils/useInsets";
+import { InsetsContext, narrow, useWindowInsets } from "../../../utils/useInsets";
 import useIsBusiness from "../../../utils/useIsBusiness";
 import usePendingOperations from "../../../utils/usePendingOperations";
+import usePose from "../../../utils/usePose";
 import { emitTabPress } from "../../../utils/useTabPress";
 import useTimeZone from "../../../utils/useTimeZone";
 
@@ -98,6 +99,10 @@ export default function HomeLayout() {
   const { NavigationContent, state } = useTabsWithTriggers({
     triggers: tabs.map(({ name, href }) => ({ type: "internal", name, href })),
   });
+  const device = useWindowInsets();
+  const pose = usePose();
+  const insets = useMemo(() => (pose === "closed" ? { ...device, left: 0, right: 0 } : device), [device, pose]);
+  const rail = pose === "wide";
   const [height, setHeight] = useState(0);
   const blurRef = useRef<ComponentRef<typeof NativeView>>(null);
   return (
@@ -114,13 +119,16 @@ export default function HomeLayout() {
       <NavigationContent>
         <View flex={1}>
           <BlurTargetView ref={blurRef} style={{ flex: 1 }}>
-            <TabBarContext value={height}>
-              <TabSlot style={{ flex: 1 }} />
+            <TabBarContext value={rail ? insets.bottom : height}>
+              <InsetsContext value={insets}>
+                <TabSlot style={{ flex: 1 }} />
+              </InsetsContext>
             </TabBarContext>
           </BlurTargetView>
-          {height > 0 && <ProgressiveBlur height={height + 24} color="backgroundMild" target={blurRef} />}
+          {!rail && height > 0 && <ProgressiveBlur height={height + 24} color="backgroundMild" target={blurRef} />}
           <TabBar
             focused={tabs.findIndex(({ name }) => name === state.routes[state.index]?.name)}
+            insets={insets}
             onHeight={setHeight}
           />
         </View>
@@ -129,7 +137,15 @@ export default function HomeLayout() {
   );
 }
 
-const TabBar = memo(function TabBar({ focused, onHeight }: { focused: number; onHeight: (height: number) => void }) {
+const TabBar = memo(function TabBar({
+  focused,
+  insets,
+  onHeight,
+}: {
+  focused: number;
+  insets: ReturnType<typeof useWindowInsets>;
+  onHeight: (height: number) => void;
+}) {
   const { t } = useTranslation();
   const router = useRouter();
   const business = useIsBusiness();
@@ -151,10 +167,18 @@ const TabBar = memo(function TabBar({ focused, onHeight }: { focused: number; on
   const ring = useSharedValue(0);
   const attention = useSharedValue(0);
   const [button, setButton] = useState(0);
-  const insets = useInsets();
-  const [width, setWidth] = useState(0);
+  const pose = usePose();
+  const rail = pose === "wide";
+  const icon = rail ? 32 : 40;
+  const pad = rail ? "s3" : "s3_5";
+  const [track, setTrack] = useState(0);
   const introducing =
-    !business && pay?.available === true && (introSeen === false || intro) && prompting === false && focused === 0;
+    !business &&
+    pay?.available === true &&
+    (introSeen === false || intro) &&
+    prompting === false &&
+    focused === 0 &&
+    !rail;
   useFocusEffect(
     useCallback(() => {
       if (!introducing) return;
@@ -221,7 +245,7 @@ const TabBar = memo(function TabBar({ focused, onHeight }: { focused: number; on
       const progress = interpolate(attention.value * 10_000, [0, 1200], [0, 1], "clamp");
       return {
         opacity: attention.value === 0 ? 0 : interpolate(progress, [0, 0.15, 0.85, 1], [0, 1, 1, 0]),
-        transform: [{ translateY: 40 * Easing.inOut(Easing.ease)(progress) }],
+        transform: [{ translateY: icon * Easing.inOut(Easing.ease)(progress) }],
       };
     },
   );
@@ -339,20 +363,34 @@ const TabBar = memo(function TabBar({ focused, onHeight }: { focused: number; on
     <YStack
       position="absolute"
       bottom="s0"
-      left="s0"
-      right="s0"
       pointerEvents="box-none"
-      paddingLeft={insets.left}
-      paddingRight={insets.right}
-      paddingBottom={Math.max(insets.bottom, getTokens().space.s6.val)}
+      {...(rail
+        ? {
+            [insets.right > 0 ? "right" : "left"]: 0,
+            width: insets.left + insets.right,
+            alignItems: "center",
+            paddingBottom: "s5",
+          }
+        : {
+            left: 0,
+            right: 0,
+            paddingLeft: insets.left,
+            paddingRight: insets.right,
+            paddingBottom: Math.max(insets.bottom, getTokens().space.s6.val),
+          })}
       onLayout={({ nativeEvent }) => {
         if (nativeEvent.layout.height > 0) onHeight(nativeEvent.layout.height);
       }}
     >
-      <XStack marginHorizontal="s4" gap="s3_5" alignItems="center">
+      <XStack
+        flexDirection={rail ? "column" : "row"}
+        marginHorizontal={rail ? "s0" : "s4"}
+        gap="s3_5"
+        alignItems="center"
+        {...(pose === "tall" && { alignSelf: "center", width: narrow })}
+      >
         <XStack
-          flex={1}
-          padding="s3"
+          {...(rail ? { width: 52, height: 208, padding: "s2" } : { flex: 1, padding: "s3" })}
           borderRadius="r_0"
           borderWidth={1}
           borderColor="borderNeutralMild"
@@ -360,14 +398,30 @@ const TabBar = memo(function TabBar({ focused, onHeight }: { focused: number; on
           overflow="hidden"
         >
           <AnimatedView flex={1} style={tabsStyle}>
-            <XStack flex={1} role="tablist" onLayout={({ nativeEvent }) => setWidth(nativeEvent.layout.width)}>
-              {focused !== -1 && width > 0 && (
+            <XStack
+              flex={1}
+              flexDirection={rail ? "column" : "row"}
+              role="tablist"
+              onLayout={({ nativeEvent: { layout } }) => setTrack(rail ? layout.height : layout.width)}
+            >
+              {focused !== -1 && track > 0 && (
                 <View
                   position="absolute"
-                  top={-7}
-                  bottom={-7}
-                  width={width / tabs.length + 12}
-                  x={(focused * width) / tabs.length - 6}
+                  {...(rail
+                    ? {
+                        left: 0,
+                        right: 0,
+                        height: track / tabs.length,
+                        x: 0,
+                        y: (focused * track) / tabs.length,
+                      }
+                    : {
+                        top: -7,
+                        bottom: -7,
+                        width: track / tabs.length + 12,
+                        x: (focused * track) / tabs.length - 6,
+                        y: 0,
+                      })}
                   transition={{ preset: "quick", bounce: 0, duration: 265 }}
                   borderRadius="r_0"
                   backgroundColor="interactiveDisabled"
@@ -382,7 +436,7 @@ const TabBar = memo(function TabBar({ focused, onHeight }: { focused: number; on
                   aria-label={t(title)}
                   aria-selected={index === focused}
                   hitSlop={{ top: 4, bottom: 4 }}
-                  style={{ flex: 1 }}
+                  style={{ flex: 1, justifyContent: "center" }}
                   onPress={() => {
                     selectionAsync().catch(reportError);
                     (index === focused ? reload() : Promise.resolve(false))
@@ -495,7 +549,7 @@ const TabBar = memo(function TabBar({ focused, onHeight }: { focused: number; on
               role="button"
               tabIndex={0}
               aria-label={t("Pay with QR")}
-              padding="s3_5"
+              padding={pad}
               alignItems="center"
               justifyContent="center"
               borderRadius="r_0"
@@ -518,13 +572,13 @@ const TabBar = memo(function TabBar({ focused, onHeight }: { focused: number; on
                 style={ringStyle}
               />
               <AnimatedView style={iconStyle}>
-                <QrCode size={40} strokeWidth={getTokens().iconStroke.lg.val} color="interactiveOnBaseBrandDefault" />
+                <QrCode size={icon} strokeWidth={getTokens().iconStroke.lg.val} color="interactiveOnBaseBrandDefault" />
               </AnimatedView>
               <AnimatedView
                 position="absolute"
-                top={getTokens().space.s3_5.val - 1}
-                left={getTokens().space.s3_5.val - 1}
-                right={getTokens().space.s3_5.val - 1}
+                top={getTokens().space[pad].val - 1}
+                left={getTokens().space[pad].val - 1}
+                right={getTokens().space[pad].val - 1}
                 height={2}
                 borderRadius="r_0"
                 backgroundColor="interactiveOnBaseBrandDefault"

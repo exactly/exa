@@ -1,9 +1,9 @@
 import React, { use, useCallback, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { useFocusEffect, useRouter } from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 
-import { ScrollView, XStack, YStack } from "tamagui";
+import { XStack, YStack, type ScrollView } from "tamagui";
 
 import { useQuery } from "@tanstack/react-query";
 import { formatDistanceStrict } from "date-fns";
@@ -32,15 +32,21 @@ import { presentArticle } from "../../utils/intercom";
 import { refreshNetworks } from "../../utils/networkOptions";
 import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
+import useBlurReset from "../../utils/useBlurReset";
 import useDebts from "../../utils/useDebts";
+import useNetwork from "../../utils/useNetwork";
 import usePendingOperations from "../../utils/usePendingOperations";
+import { useOpen } from "../../utils/usePose";
 import useRolloverCheck from "../../utils/useRolloverCheck";
 import useStatements from "../../utils/useStatements";
 import useTabPress from "../../utils/useTabPress";
 import TabBarContext from "../context/TabBarContext";
 import Amount from "../shared/Amount";
+import Band from "../shared/Band";
 import IconButton from "../shared/IconButton";
 import InfoSheet from "../shared/InfoSheet";
+import InsetScroll from "../shared/InsetScroll";
+import Panes from "../shared/Panes";
 import RefreshControl from "../shared/RefreshControl";
 import SafeView from "../shared/SafeView";
 import Button from "../shared/StyledButton";
@@ -73,7 +79,15 @@ export default function Pay() {
     refresh().catch(reportError);
   });
 
+  const open = useOpen();
+  const parameters = useLocalSearchParams();
+  const requested = useNetwork();
   const hasPayments = debts.length > 0;
+  const split = hasPayments && open;
+  const selected = split
+    ? (debts.find((debt) => String(debt.maturity) === parameters.maturity && debt.chainId === requested) ?? first)
+    : undefined;
+  useBlurReset(cleared, split);
   const statements = useStatements();
   const empty = !hasPayments && statements?.length === 0;
 
@@ -91,219 +105,236 @@ export default function Pay() {
   const onSelect = useCallback(
     (maturity: bigint, chainId: number) => {
       cancelRollover();
-      router.setParams({ maturity: String(maturity), chainId: String(chainId) });
+      const params = { maturity: String(maturity), chainId: String(chainId) };
+      if (split) router.dismissTo({ pathname: "/pay-mode", params });
+      else router.setParams(params);
     },
-    [cancelRollover, router],
+    [cancelRollover, router, split],
   );
 
   return (
-    <SafeView fullScreen tab backgroundColor="backgroundSoft">
-      <View fullScreen backgroundColor={empty ? "backgroundSoft" : "backgroundMild"}>
+    <SafeView fullScreen tab paddingLeft="s0" paddingRight="s0" backgroundColor="backgroundSoft">
+      <View fullScreen backgroundColor={empty || split ? "backgroundSoft" : "backgroundMild"}>
         <View position="absolute" top="s0" left="s0" right="s0" height="50%" backgroundColor="backgroundSoft" />
-        <ScrollView
-          ref={scrollRef}
-          backgroundColor="transparent"
-          contentContainerStyle={{
-            flexGrow: 1,
-            paddingBottom: use(TabBarContext),
-            backgroundColor: empty ? "backgroundSoft" : "backgroundMild",
-          }}
-          showsVerticalScrollIndicator={false}
-          flex={1}
-          refreshControl={<RefreshControl onRefresh={refresh} reloads />}
+        <Panes
+          side={
+            selected && (
+              <PaymentSheet
+                pane={selected}
+                processing={isProcessing(selected.maturity, selected.chainId)}
+                onRolloverIntro={setRolloverIntro}
+              />
+            )
+          }
         >
-          {empty ? (
-            <Empty />
-          ) : (
-            <XStack
-              backgroundColor="backgroundSoft"
-              paddingHorizontal="s4"
-              paddingVertical="s3"
-              justifyContent="space-between"
-              alignItems="center"
-            >
-              <Text emphasized title3>
-                {t("Payments")}
-              </Text>
-              <IconButton
-                icon={hidden ? EyeOff : Eye}
-                color="uiNeutralSecondary"
-                aria-label={hidden ? t("Show sensitive") : t("Hide sensitive")}
-                onPress={() => {
-                  queryClient.setQueryData(["settings", "sensitive"], !hidden);
-                }}
-              />
-            </XStack>
-          )}
-          {hasPayments && (
-            <>
-              <TotalOutstandingCard
-                amount={totalOutstandingUSD}
-                count={debts.length}
-                t={t}
-                onInfoPress={() => setInfoType("total")}
-              />
-              <View padded paddingTop="s5" gap="s5">
-                {first && (
-                  <FirstMaturityCard
-                    chainId={first.chainId}
-                    maturity={first.maturity}
-                    summary={first}
-                    language={language}
-                    processing={isProcessing(first.maturity, first.chainId)}
-                    checkingRollover={checkingRollover}
-                    t={t}
-                    onInfoPress={() => setInfoType(first.overdue ? "fees" : "discount")}
-                    onPay={() =>
-                      router.navigate({
-                        pathname: "/pay",
-                        params: { maturity: String(first.maturity), chainId: String(first.chainId) },
-                      })
-                    }
-                    onViewStatement={viewStatement}
-                    onRollover={() => {
-                      if (rolloverIntroShown) {
-                        checkRollover()
-                          .then((ok) => {
-                            if (ok) {
-                              router.navigate({
-                                pathname: "/roll-debt",
-                                params: { maturity: String(first.maturity), chainId: String(first.chainId) },
-                              });
-                            }
-                          })
-                          .catch(reportError);
-                        return;
+          <InsetScroll
+            ref={scrollRef}
+            backgroundColor="transparent"
+            contentContainerStyle={{
+              flexGrow: 1,
+              paddingBottom: use(TabBarContext),
+              backgroundColor: empty || split ? "backgroundSoft" : "backgroundMild",
+            }}
+            flex={1}
+            refreshControl={<RefreshControl onRefresh={refresh} reloads />}
+          >
+            {empty ? (
+              <Empty />
+            ) : (
+              <Band flexDirection="row" paddingVertical="s3" justifyContent="space-between" alignItems="center">
+                <Text emphasized title3>
+                  {t("Payments")}
+                </Text>
+                <IconButton
+                  icon={hidden ? EyeOff : Eye}
+                  color="uiNeutralSecondary"
+                  aria-label={hidden ? t("Show sensitive") : t("Hide sensitive")}
+                  onPress={() => {
+                    queryClient.setQueryData(["settings", "sensitive"], !hidden);
+                  }}
+                />
+              </Band>
+            )}
+            {hasPayments && (
+              <>
+                <TotalOutstandingCard
+                  amount={totalOutstandingUSD}
+                  count={debts.length}
+                  split={split}
+                  t={t}
+                  onInfoPress={() => setInfoType("total")}
+                />
+                <View padded paddingTop={split ? "s0" : "s5"} paddingHorizontal={split ? "s0" : "s4"} gap="s5">
+                  {first && !split && (
+                    <FirstMaturityCard
+                      chainId={first.chainId}
+                      maturity={first.maturity}
+                      summary={first}
+                      language={language}
+                      processing={isProcessing(first.maturity, first.chainId)}
+                      checkingRollover={checkingRollover}
+                      t={t}
+                      onInfoPress={() => setInfoType(first.overdue ? "fees" : "discount")}
+                      onPay={() =>
+                        router.navigate({
+                          pathname: "/pay",
+                          params: { maturity: String(first.maturity), chainId: String(first.chainId) },
+                        })
                       }
-                      setRolloverIntro({ chainId: first.chainId, maturity: String(first.maturity) });
-                    }}
-                  />
-                )}
-                <OverduePayments exclude={first} onSelect={onSelect} />
-                <UpcomingPayments exclude={first} onSelect={onSelect} />
-              </View>
-              <PaymentSheet onRolloverIntro={setRolloverIntro} />
-              <RolloverIntroSheet payment={rolloverIntro} onClose={() => setRolloverIntro(undefined)} />
-              <InfoSheet open={infoType === "total"} onClose={() => setInfoType(null)} title={t("Total outstanding")}>
-                <Text body color="uiNeutralSecondary">
-                  {t("This total includes all your purchases, loans, interest, and any applicable late fees.")}
-                </Text>
-                <Button primary onPress={() => setInfoType(null)}>
-                  <Button.Text>{t("Got it!")}</Button.Text>
-                  <Button.Icon>
-                    <Check />
-                  </Button.Icon>
-                </Button>
-              </InfoSheet>
-              <InfoSheet
-                open={infoType === "discount"}
-                onClose={() => setInfoType(null)}
-                title={t("Early repayment discount")}
-              >
-                <Text body color="uiNeutralSecondary">
-                  {t(
-                    "You can repay early and save on interest. The final amount updates automatically before you confirm.",
+                      onViewStatement={viewStatement}
+                      onRollover={() => {
+                        if (rolloverIntroShown) {
+                          checkRollover()
+                            .then((ok) => {
+                              if (ok) {
+                                router.navigate({
+                                  pathname: "/roll-debt",
+                                  params: { maturity: String(first.maturity), chainId: String(first.chainId) },
+                                });
+                              }
+                            })
+                            .catch(reportError);
+                          return;
+                        }
+                        setRolloverIntro({ chainId: first.chainId, maturity: String(first.maturity) });
+                      }}
+                    />
                   )}
-                </Text>
-                <Button
-                  primary
-                  onPress={() => {
-                    presentArticle("10245778").catch(reportError);
-                  }}
-                >
-                  <Button.Text>{t("Learn more")}</Button.Text>
-                  <Button.Icon>
-                    <ExternalLink />
-                  </Button.Icon>
-                </Button>
-                <Text
-                  footnote
-                  emphasized
-                  color="interactiveTextBrandDefault"
-                  cursor="pointer"
-                  textAlign="center"
-                  onPress={() => setInfoType(null)}
-                >
-                  {t("Close")}
-                </Text>
-              </InfoSheet>
-              <InfoSheet open={infoType === "fees"} onClose={() => setInfoType(null)} title={t("Late payment fees")}>
-                <Text body color="uiNeutralSecondary">
-                  {t(
-                    "Late fees are charged daily after the due date. The rate applies to your full balance (principal + interest) and keeps adding up until you pay.",
-                  )}
-                </Text>
-                <Text emphasized body color="uiNeutralSecondary">
-                  {t("Example: On a $100 balance, a 0.45% daily fee adds $0.45 per day.")}
-                </Text>
-                <Button
-                  primary
-                  onPress={() => {
-                    presentArticle("10245778").catch(reportError);
-                  }}
-                >
-                  <Button.Text>{t("Learn more")}</Button.Text>
-                  <Button.Icon>
-                    <ExternalLink />
-                  </Button.Icon>
-                </Button>
-                <Text
-                  footnote
-                  emphasized
-                  color="interactiveTextBrandDefault"
-                  cursor="pointer"
-                  textAlign="center"
-                  onPress={() => setInfoType(null)}
-                >
-                  {t("Close")}
-                </Text>
-              </InfoSheet>
-            </>
-          )}
-          {!empty && (
-            <YStack paddingHorizontal="s4" paddingTop={hasPayments ? "s4" : "s6"} paddingBottom="s6" gap="s6">
-              {!hasPayments && complete && (
-                <View
-                  backgroundColor="backgroundSoft"
-                  borderRadius="r3"
-                  paddingHorizontal="s4"
-                  paddingTop="s4"
-                  paddingBottom="s5"
-                  shadowColor="backgroundStrong"
-                  shadowOffset={{ width: 0, height: 6 }}
-                  shadowOpacity={0.6}
-                  shadowRadius={28}
-                >
-                  <EmptyMessage
-                    emoji="🎉"
-                    title={t("No payments pending")}
-                    description={t("Payments from Pay Later purchases will appear here.")}
-                  />
+                  <OverduePayments exclude={split ? undefined : first} selected={selected} onSelect={onSelect} />
+                  <UpcomingPayments exclude={split ? undefined : first} selected={selected} onSelect={onSelect} />
                 </View>
-              )}
-              <PaymentHistory onSelect={setHistoryMaturity} />
-            </YStack>
-          )}
-        </ScrollView>
+                {!split && <PaymentSheet onRolloverIntro={setRolloverIntro} />}
+                <RolloverIntroSheet payment={rolloverIntro} onClose={() => setRolloverIntro(undefined)} />
+                <InfoSheet open={infoType === "total"} onClose={() => setInfoType(null)} title={t("Total outstanding")}>
+                  <Text body color="uiNeutralSecondary">
+                    {t("This total includes all your purchases, loans, interest, and any applicable late fees.")}
+                  </Text>
+                  <Button primary onPress={() => setInfoType(null)}>
+                    <Button.Text>{t("Got it!")}</Button.Text>
+                    <Button.Icon>
+                      <Check />
+                    </Button.Icon>
+                  </Button>
+                </InfoSheet>
+                <InfoSheet
+                  open={infoType === "discount"}
+                  onClose={() => setInfoType(null)}
+                  title={t("Early repayment discount")}
+                >
+                  <Text body color="uiNeutralSecondary">
+                    {t(
+                      "You can repay early and save on interest. The final amount updates automatically before you confirm.",
+                    )}
+                  </Text>
+                  <Button
+                    primary
+                    onPress={() => {
+                      presentArticle("10245778").catch(reportError);
+                    }}
+                  >
+                    <Button.Text>{t("Learn more")}</Button.Text>
+                    <Button.Icon>
+                      <ExternalLink />
+                    </Button.Icon>
+                  </Button>
+                  <Text
+                    footnote
+                    emphasized
+                    color="interactiveTextBrandDefault"
+                    cursor="pointer"
+                    textAlign="center"
+                    onPress={() => setInfoType(null)}
+                  >
+                    {t("Close")}
+                  </Text>
+                </InfoSheet>
+                <InfoSheet open={infoType === "fees"} onClose={() => setInfoType(null)} title={t("Late payment fees")}>
+                  <Text body color="uiNeutralSecondary">
+                    {t(
+                      "Late fees are charged daily after the due date. The rate applies to your full balance (principal + interest) and keeps adding up until you pay.",
+                    )}
+                  </Text>
+                  <Text emphasized body color="uiNeutralSecondary">
+                    {t("Example: On a $100 balance, a 0.45% daily fee adds $0.45 per day.")}
+                  </Text>
+                  <Button
+                    primary
+                    onPress={() => {
+                      presentArticle("10245778").catch(reportError);
+                    }}
+                  >
+                    <Button.Text>{t("Learn more")}</Button.Text>
+                    <Button.Icon>
+                      <ExternalLink />
+                    </Button.Icon>
+                  </Button>
+                  <Text
+                    footnote
+                    emphasized
+                    color="interactiveTextBrandDefault"
+                    cursor="pointer"
+                    textAlign="center"
+                    onPress={() => setInfoType(null)}
+                  >
+                    {t("Close")}
+                  </Text>
+                </InfoSheet>
+              </>
+            )}
+            {!empty && (
+              <YStack
+                paddingHorizontal={split ? "s0" : "s4"}
+                paddingTop={hasPayments ? "s4" : "s6"}
+                paddingBottom="s6"
+                gap="s6"
+              >
+                {!hasPayments && complete && (
+                  <View
+                    backgroundColor="backgroundSoft"
+                    borderRadius="r3"
+                    paddingHorizontal="s4"
+                    paddingTop="s4"
+                    paddingBottom="s5"
+                    shadowColor="backgroundStrong"
+                    shadowOffset={{ width: 0, height: 6 }}
+                    shadowOpacity={0.6}
+                    shadowRadius={28}
+                  >
+                    <EmptyMessage
+                      emoji="🎉"
+                      title={t("No payments pending")}
+                      description={t("Payments from Pay Later purchases will appear here.")}
+                    />
+                  </View>
+                )}
+                <PaymentHistory onSelect={setHistoryMaturity} />
+              </YStack>
+            )}
+          </InsetScroll>
+        </Panes>
       </View>
       <HistorySheet maturity={historyMaturity} onClose={() => setHistoryMaturity(undefined)} />
     </SafeView>
   );
 }
 
+const cleared = { maturity: undefined, chainId: undefined };
+
 function TotalOutstandingCard({
   amount,
   count,
   onInfoPress,
+  split,
   t,
 }: {
   amount: number;
   count: number;
   onInfoPress: () => void;
+  split: boolean;
   t: (key: string, options?: Record<string, unknown>) => string;
 }) {
   return (
-    <View backgroundColor="backgroundSoft" paddingHorizontal="s6" paddingTop="s4" paddingBottom="s5" gap="s4">
+    <Band pad={split ? "s4" : "s6"} paddingTop="s4" paddingBottom="s5" gap="s4">
       <XStack gap="s3" justifyContent="space-between" alignItems="center">
         <XStack gap="s2" alignItems="center">
           <Text emphasized headline>
@@ -318,7 +349,7 @@ function TotalOutstandingCard({
           />
         </XStack>
       </XStack>
-      <XStack justifyContent="space-between" alignItems="center">
+      <XStack justifyContent="space-between" alignItems="center" flexWrap="wrap" gap="s2">
         <Amount amount={amount} />
         {count > 0 && (
           <Text body color="uiNeutralSecondary">
@@ -326,7 +357,7 @@ function TotalOutstandingCard({
           </Text>
         )}
       </XStack>
-    </View>
+    </Band>
   );
 }
 

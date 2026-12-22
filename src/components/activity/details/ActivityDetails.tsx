@@ -1,7 +1,7 @@
-import React from "react";
+import React, { useCallback } from "react";
 import { useTranslation } from "react-i18next";
 
-import { Redirect, useLocalSearchParams, useRouter } from "expo-router";
+import { Redirect, useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 
 import { YStack } from "tamagui";
 
@@ -18,6 +18,7 @@ import { Headset } from "../../../generated/icons/Headset";
 import { present } from "../../../utils/intercom";
 import queryClient from "../../../utils/queryClient";
 import reportError from "../../../utils/reportError";
+import { useOpen } from "../../../utils/usePose";
 import GradientScrollView from "../../shared/GradientScrollView";
 import IconButton from "../../shared/IconButton";
 import SafeView from "../../shared/SafeView";
@@ -28,8 +29,19 @@ import Text from "../../shared/Text";
 import type { Activity } from "../../../utils/server";
 
 export default function ActivityDetails() {
-  const { t } = useTranslation();
   const { id } = useLocalSearchParams<{ id: string }>();
+  const open = useOpen();
+  const router = useRouter();
+  useFocusEffect(
+    useCallback(() => {
+      if (open) router.dismissTo({ pathname: "/activity", params: { id } });
+    }, [id, open, router]),
+  );
+  return <Details id={id} back={<Back />} />;
+}
+
+export function Details({ back, id }: { back?: React.ReactNode; id: string }) {
+  const { t } = useTranslation();
   const {
     data: activity,
     isPending,
@@ -39,14 +51,14 @@ export default function ActivityDetails() {
     refetch,
   } = useQuery<Activity>({
     queryKey: ["activity"],
-    staleTime: 0,
+    ...(back && { staleTime: 0 }),
     placeholderData: () => queryClient.getQueryData<Activity>(["activity", "card"]),
   });
   const item = activity?.find((entry) => entry.id === id);
   if (!item && (isPending || isFetching || isPlaceholderData)) {
     return (
       <SafeView fullScreen padded>
-        <Back />
+        {back}
         <YStack flex={1} justifyContent="center" alignItems="center">
           <ExaSpinner backgroundColor="transparent" />
         </YStack>
@@ -56,7 +68,7 @@ export default function ActivityDetails() {
   if (!item && isError) {
     return (
       <SafeView fullScreen padded>
-        <Back />
+        {back}
         <YStack flex={1} justifyContent="center" alignItems="center" gap="s4">
           <Text textAlign="center" subHeadline color="uiNeutralSecondary">
             {t("Couldn't load this activity. Please try again.")}
@@ -73,10 +85,10 @@ export default function ActivityDetails() {
       </SafeView>
     );
   }
-  if (!item) return <Redirect href="/(main)/(home)" />;
+  if (!item) return <Redirect href={back ? "/(main)/(home)" : { pathname: "/activity", params: { id: undefined } }} />;
   return (
-    <GradientScrollView variant="neutral" stickyHeader>
-      <Back />
+    <GradientScrollView variant="neutral" stickyHeader={!!back}>
+      {back}
       {item.type === "card" && <CardActivity item={item} />}
       {item.type === "pay" && <PayActivity item={item} />}
       {item.type === "received" && <ReceivedActivity item={item} activity={activity} />}

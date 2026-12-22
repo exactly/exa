@@ -6,7 +6,7 @@ import { selectionAsync } from "expo-haptics";
 import { useLocalSearchParams, useRouter } from "expo-router";
 
 import { toast } from "@tamagui/toast";
-import { ScrollView, Separator, Spinner, Square, XStack, YStack } from "tamagui";
+import { Separator, Spinner, Square, XStack, YStack, type ScrollView } from "tamagui";
 
 import { startNewTrace } from "@sentry/browser";
 import { startInactiveSpan, startSpan, withActiveSpan, type Span } from "@sentry/react-native";
@@ -54,15 +54,20 @@ import useBeginKYC from "../../utils/useBeginKYC";
 import useBusiness from "../../utils/useBusiness";
 import useCardLimit from "../../utils/useCardLimit";
 import useExaPlugin from "../../utils/useExaPlugin";
+import useInsets, { useCorner } from "../../utils/useInsets";
 import useIsBusiness from "../../utils/useIsBusiness";
 import useKYC from "../../utils/useKYC";
+import usePose from "../../utils/usePose";
 import useTabPress from "../../utils/useTabPress";
 import Banner from "../business/Banner";
 import TabBarContext from "../context/TabBarContext";
 import AnimatedView from "../shared/AnimatedView";
+import Band from "../shared/Band";
 import IconButton from "../shared/IconButton";
 import InfoAlert from "../shared/InfoAlert";
+import InsetScroll from "../shared/InsetScroll";
 import LatestActivity from "../shared/LatestActivity";
+import Panes from "../shared/Panes";
 import PluginUpgrade from "../shared/PluginUpgrade";
 import RefreshControl from "../shared/RefreshControl";
 import SafeView from "../shared/SafeView";
@@ -126,6 +131,13 @@ export default function Card() {
   const application = locked ? profile : step;
 
   const scrollRef = useRef<ScrollView>(null);
+  const sideRef = useRef<ScrollView>(null);
+  const insets = useInsets();
+  const corner = useCorner();
+  const bottom = use(TabBarContext);
+  const pose = usePose();
+  const wide = pose === "wide";
+  const tall = pose === "tall";
   const traceRef = useRef<Span>(undefined);
   useEffect(
     () => () => {
@@ -146,6 +158,7 @@ export default function Card() {
     ]);
   useTabPress("card", () => {
     scrollRef.current?.scrollTo({ y: 0, animated: true });
+    sideRef.current?.scrollTo({ y: 0, animated: true });
     refresh().catch(reportError);
   });
 
@@ -371,304 +384,337 @@ export default function Card() {
   });
 
   const displayStatus = isSettingCardStatus ? optimisticCardStatus : cardDetails?.status;
+  const feed = (
+    <AnimatedView layout={LinearTransition} gap="s5">
+      <LatestActivity
+        activity={purchases}
+        loading={purchasesPending}
+        title={t("Latest purchases")}
+        emptyComponent={
+          <YStack alignItems="center" justifyContent="center" gap="s4_5" padding="s4" paddingTop="s0">
+            <Text textAlign="center" color="uiNeutralSecondary" emphasized title>
+              💳
+            </Text>
+            <Text textAlign="center" color="uiBrandSecondary" emphasized headline>
+              {t("Make your first purchase today!")}
+            </Text>
+            <Text textAlign="center" color="uiNeutralSecondary" subHeadline>
+              {t("Your transactions will show up here once you start using your card.")}
+            </Text>
+          </YStack>
+        }
+      />
+      <XStack gap="s4" alignItems="flex-start" paddingTop="s3" flexWrap="wrap">
+        <Text caption2 color="interactiveOnDisabled">
+          <Trans
+            i18nKey="The Exa Card is issued by Third National pursuant to a license from Visa. Any credit issued by <protocol>Exactly Protocol</protocol> subject to its separate terms and conditions. Third National is not a party to any agreement with <protocol>Exactly Protocol</protocol> and is not responsible for any funding or credit arrangement between user and <protocol>Exactly Protocol</protocol>."
+            components={{
+              protocol: (
+                <Text
+                  role="link"
+                  cursor="pointer"
+                  caption2
+                  color="interactiveOnDisabled"
+                  textDecorationLine="underline"
+                  onPress={() => {
+                    openBrowser("https://exact.ly/").catch(reportError);
+                  }}
+                />
+              ),
+            }}
+          />
+        </Text>
+      </XStack>
+    </AnimatedView>
+  );
   return (
-    <SafeView fullScreen tab backgroundColor="backgroundSoft">
-      <View fullScreen backgroundColor="backgroundMild">
+    <SafeView fullScreen tab paddingLeft="s0" paddingRight="s0" backgroundColor="backgroundSoft">
+      <View fullScreen backgroundColor={wide ? "backgroundSoft" : "backgroundMild"}>
         <View position="absolute" top="s0" left="s0" right="s0" height="50%" backgroundColor="backgroundSoft" />
-        <ScrollView
-          ref={scrollRef}
-          backgroundColor="transparent"
-          contentContainerStyle={{ backgroundColor: "backgroundMild", paddingBottom: use(TabBarContext) }}
-          showsVerticalScrollIndicator={false}
-          refreshControl={<RefreshControl onRefresh={refresh} reloads />}
+        <Panes
+          side={
+            wide ? (
+              <InsetScroll
+                ref={sideRef}
+                contentContainerStyle={{ paddingBottom: bottom }}
+                refreshControl={<RefreshControl onRefresh={refresh} reloads />}
+              >
+                <View padding="s4" paddingTop={insets.top + 16}>
+                  {feed}
+                </View>
+              </InsetScroll>
+            ) : undefined
+          }
         >
-          <View fullScreen>
-            <View flex={1} gap="s5" paddingBottom="s5">
-              <View alignItems="center" gap="s4" width="100%" backgroundColor="backgroundSoft" padded>
-                <XStack gap="s3_5" justifyContent="space-between" alignItems="center" width="100%">
-                  <Text fontSize={20} emphasized>
-                    {t("My Exa Card")}
-                  </Text>
-                  <View display="flex" flexDirection="row" alignItems="center" gap="s4">
-                    <IconButton
-                      icon={hidden ? EyeOff : Eye}
-                      color="uiNeutralSecondary"
-                      aria-label={hidden ? t("Show sensitive") : t("Hide sensitive")}
-                      onPress={() => {
-                        queryClient.setQueryData(["settings", "sensitive"], !hidden);
-                      }}
-                    />
-                    <IconButton
-                      icon={CircleHelp}
-                      color="uiNeutralSecondary"
-                      aria-label={t("Help")}
-                      onPress={() => {
-                        presentArticle(business ? (cardDetails ? "18925769" : "18925766") : "10022626").catch(
-                          reportError,
-                        );
-                      }}
-                    />
-                  </View>
-                </XStack>
-                {!cardDetails &&
-                  (application === "pending" || application === "review" || application === "action") && (
-                    <AnimatedView entering={FadeIn} exiting={FadeOut} alignSelf="stretch">
-                      <Banner
-                        step={application}
-                        title={t("Get a business Exa Card")}
-                        description={
-                          application === "pending"
-                            ? requirement === "terms"
-                              ? t("Your business is approved. Accept the terms to continue.")
-                              : requirement === "representative"
-                                ? t("Add the details of the person who will use the card.")
-                                : t("Finish your business account set up")
-                            : application === "review"
-                              ? companyApproved
-                                ? t("We’re reviewing the card user. Your card will be issued once approved.")
-                                : t("Review takes 3 to 5 business days.")
-                              : t("We need more information before we can continue.")
-                        }
+          <InsetScroll
+            ref={scrollRef}
+            backgroundColor="transparent"
+            contentContainerStyle={{
+              backgroundColor: wide ? "backgroundSoft" : "backgroundMild",
+              paddingBottom: bottom,
+            }}
+            refreshControl={<RefreshControl onRefresh={refresh} reloads />}
+          >
+            <View fullScreen>
+              <View flex={1} gap="s5" paddingBottom="s5">
+                <Band alignItems="center" gap="s4" width="100%" paddingVertical="s4">
+                  <XStack gap="s3_5" justifyContent="space-between" alignItems="center" width="100%">
+                    <Text fontSize={20} emphasized>
+                      {t("My Exa Card")}
+                    </Text>
+                    <View display="flex" flexDirection="row" alignItems="center" gap="s4">
+                      <IconButton
+                        icon={hidden ? EyeOff : Eye}
+                        color="uiNeutralSecondary"
+                        aria-label={hidden ? t("Show sensitive") : t("Hide sensitive")}
                         onPress={() => {
-                          router.push("/business");
+                          queryClient.setQueryData(["settings", "sensitive"], !hidden);
                         }}
                       />
-                    </AnimatedView>
-                  )}
-                {!business && isKYCInReview && !cardDetails && (
-                  <InfoAlert
-                    variant="warning"
-                    icon={ClockAlert}
-                    title={t("We’re reviewing your documents. Your card will be ready once your identity is verified.")}
-                  />
-                )}
-                {!business &&
-                  isKYCFetched &&
-                  !isKYCInReview &&
-                  !cardDetails &&
-                  ((isBytecodeFetched && !bytecode) || !isKYCApproved) && (
+                      <IconButton
+                        icon={CircleHelp}
+                        color="uiNeutralSecondary"
+                        aria-label={t("Help")}
+                        onPress={() => {
+                          presentArticle(business ? (cardDetails ? "18925769" : "18925766") : "10022626").catch(
+                            reportError,
+                          );
+                        }}
+                      />
+                    </View>
+                  </XStack>
+                  {!cardDetails &&
+                    (application === "pending" || application === "review" || application === "action") && (
+                      <AnimatedView entering={FadeIn} exiting={FadeOut} alignSelf="stretch">
+                        <Banner
+                          step={application}
+                          title={t("Get a business Exa Card")}
+                          description={
+                            application === "pending"
+                              ? requirement === "terms"
+                                ? t("Your business is approved. Accept the terms to continue.")
+                                : requirement === "representative"
+                                  ? t("Add the details of the person who will use the card.")
+                                  : t("Finish your business account set up")
+                              : application === "review"
+                                ? companyApproved
+                                  ? t("We’re reviewing the card user. Your card will be issued once approved.")
+                                  : t("Review takes 3 to 5 business days.")
+                                : t("We need more information before we can continue.")
+                          }
+                          onPress={() => {
+                            router.push("/business");
+                          }}
+                        />
+                      </AnimatedView>
+                    )}
+                  {!business && isKYCInReview && !cardDetails && (
                     <InfoAlert
-                      title={t("Your card is awaiting activation. Follow the steps to enable it.")}
-                      actionText={t("Get started")}
-                      onPress={() => {
-                        router.push("/(main)/getting-started");
+                      variant="warning"
+                      icon={ClockAlert}
+                      title={t(
+                        "We’re reviewing your documents. Your card will be ready once your identity is verified.",
+                      )}
+                    />
+                  )}
+                  {!business &&
+                    isKYCFetched &&
+                    !isKYCInReview &&
+                    !cardDetails &&
+                    ((isBytecodeFetched && !bytecode) || !isKYCApproved) && (
+                      <InfoAlert
+                        title={t("Your card is awaiting activation. Follow the steps to enable it.")}
+                        actionText={t("Get started")}
+                        onPress={() => {
+                          router.push("/(main)/getting-started");
+                        }}
+                      />
+                    )}
+                  <PluginUpgrade />
+                  {cardDetails && !localCurrencyTipDismissed && (
+                    <InfoAlert
+                      title={t(
+                        "When a terminal asks, always pay in local currency. Paying in dollars can cost up to 18% more.",
+                      )}
+                      onDismiss={() => {
+                        queryClient.setQueryData(["settings", "local-currency-tip"], true);
                       }}
                     />
                   )}
-                <PluginUpgrade />
-                {cardDetails && !localCurrencyTipDismissed && (
-                  <InfoAlert
-                    title={t(
-                      "When a terminal asks, always pay in local currency. Paying in dollars can cost up to 18% more.",
-                    )}
-                    onDismiss={() => {
-                      queryClient.setQueryData(["settings", "local-currency-tip"], true);
-                    }}
-                  />
-                )}
-                <AnimatedView layout={LinearTransition} alignItems="center" gap="s4" width="100%">
-                  <ExaCard
-                    revealing={isRevealing || isGeneratingCard || beginKYC.isPending}
-                    frozen={displayStatus === "FROZEN"}
-                    onPress={() => {
-                      if (isRevealBusy()) return;
-                      if (isGeneratingCard) {
-                        refetchCard()
-                          .then(({ data, error }) => {
-                            if (error) reportError(error);
-                            else if (data) queryClient.setQueryData(["card-details-open"], true);
-                            else setSignal((previous) => previous + 1);
-                          })
-                          .catch(reportError);
-                        return;
-                      }
-                      revealCard().catch(reportError);
-                    }}
-                  />
-                  <YStack
-                    borderRadius="r3"
-                    borderWidth={1}
-                    borderColor="borderNeutralSoft"
+                  <AnimatedView
+                    layout={LinearTransition}
+                    alignItems="center"
+                    gap="s4"
                     width="100%"
-                    paddingHorizontal="s4"
+                    {...(tall && { flexDirection: "row" })}
                   >
-                    <XStack
-                      alignItems="center"
-                      paddingVertical="s4"
-                      justifyContent="space-between"
-                      cursor="pointer"
-                      onPress={() => {
-                        if (isRevealBusy()) return;
-                        selectionAsync().catch(reportError);
-                        revealCard().catch(reportError);
-                      }}
+                    <View width={tall ? "50%" : "100%"} flexShrink={tall ? 1 : undefined}>
+                      <ExaCard
+                        revealing={isRevealing || isGeneratingCard || beginKYC.isPending}
+                        frozen={displayStatus === "FROZEN"}
+                        onPress={() => {
+                          if (isRevealBusy()) return;
+                          if (isGeneratingCard) {
+                            refetchCard()
+                              .then(({ data, error }) => {
+                                if (error) reportError(error);
+                                else if (data) queryClient.setQueryData(["card-details-open"], true);
+                                else setSignal((previous) => previous + 1);
+                              })
+                              .catch(reportError);
+                            return;
+                          }
+                          revealCard().catch(reportError);
+                        }}
+                      />
+                    </View>
+                    <YStack
+                      borderRadius="r3"
+                      borderWidth={1}
+                      borderColor="borderNeutralSoft"
+                      {...(tall
+                        ? { width: "50%", flexShrink: 1 }
+                        : { alignSelf: "stretch", marginLeft: -corner.left, marginRight: -corner.right })}
+                      paddingHorizontal="s4"
                     >
-                      <XStack gap="s3" justifyContent="flex-start" alignItems="center">
-                        <CreditCard size={24} color="interactiveBaseBrandDefault" fontWeight="bold" />
-                        <Text subHeadline color="uiNeutralPrimary">
-                          {t("Card details")}
-                        </Text>
-                      </XStack>
-                      <ChevronRight color="uiBrandSecondary" size={24} />
-                    </XStack>
-
-                    <Separator borderColor="borderNeutralSoft" />
-
-                    {cardDetails && (
-                      <>
-                        <XStack
-                          role="switch"
-                          aria-checked={displayStatus === "FROZEN"}
-                          aria-label={t("Freeze card")}
-                          aria-disabled={isFetchingCard || isSettingCardStatus}
-                          justifyContent="space-between"
-                          paddingVertical="s4"
-                          alignItems="center"
-                          cursor="pointer"
-                          onPress={() => {
-                            if (isFetchingCard || queryClient.isMutating({ mutationKey: ["card", "status"] })) return;
-                            selectionAsync().catch(reportError);
-                            if (cardDetails.status === "FROZEN") {
-                              changeCardStatus("ACTIVE");
-                              return;
-                            }
-                            setFreezeConfirmOpen(true);
-                          }}
-                        >
-                          <XStack alignItems="center" gap="s3">
-                            <Square size="s5">
-                              {isSettingCardStatus ? (
-                                <Spinner width="s5" color="interactiveBaseBrandDefault" alignSelf="flex-start" />
-                              ) : (
-                                <Snowflake size={24} color="interactiveBaseBrandDefault" fontWeight="bold" />
-                              )}
-                            </Square>
-                            <Text subHeadline color="uiNeutralPrimary">
-                              {t("Freeze card")}
-                            </Text>
-                          </XStack>
-                          <Switch checked={displayStatus === "FROZEN"}>
-                            <Switch.Thumb />
-                          </Switch>
+                      <XStack
+                        alignItems="center"
+                        paddingVertical="s4"
+                        justifyContent="space-between"
+                        cursor="pointer"
+                        onPress={() => {
+                          if (isRevealBusy()) return;
+                          selectionAsync().catch(reportError);
+                          revealCard().catch(reportError);
+                        }}
+                      >
+                        <XStack gap="s3" justifyContent="flex-start" alignItems="center">
+                          <CreditCard size={24} color="interactiveBaseBrandDefault" fontWeight="bold" />
+                          <Text subHeadline color="uiNeutralPrimary">
+                            {t("Card details")}
+                          </Text>
                         </XStack>
-                        <Separator borderColor="borderNeutralSoft" />
-                      </>
-                    )}
-
-                    {cardDetails && (
-                      <>
-                        <XStack
-                          alignItems="center"
-                          paddingVertical="s4"
-                          justifyContent="space-between"
-                          cursor="pointer"
-                          onPress={() => {
-                            selectionAsync().catch(reportError);
-                            if (isOffboarded(cardError)) {
-                              setUnavailableShown(true);
-                              return;
-                            }
-                            setDisplayPIN(true);
-                          }}
-                        >
-                          <XStack gap="s3" justifyContent="flex-start" alignItems="center">
-                            <Hash size={24} color="backgroundBrand" />
-                            <Text subHeadline color="uiNeutralPrimary">
-                              {t("View PIN number")}
-                            </Text>
-                          </XStack>
-                          <ChevronRight color="uiBrandSecondary" size={24} />
-                        </XStack>
-                        <Separator borderColor="borderNeutralSoft" />
-                      </>
-                    )}
-
-                    <XStack
-                      alignItems="center"
-                      paddingVertical="s4"
-                      justifyContent="space-between"
-                      cursor="pointer"
-                      gap="s3"
-                      onPress={() => {
-                        if (!limit) return;
-                        selectionAsync().catch(reportError);
-                        setSpendingLimitsOpen(true);
-                      }}
-                    >
-                      <XStack gap="s3" justifyContent="flex-start" alignItems="center">
-                        <DollarSign size={24} color="backgroundBrand" />
-                        <Text subHeadline color="uiNeutralPrimary">
-                          {period.limit}
-                        </Text>
+                        <ChevronRight color="uiBrandSecondary" size={24} />
                       </XStack>
-                      <XStack alignItems="center">
-                        {limit ? (
-                          <>
-                            <Text caption emphasized color="uiBrandSecondary">
-                              {`$${(limit - spent).toLocaleString(language, {
-                                style: "decimal",
-                                maximumFractionDigits: 0,
-                              })}`}
-                            </Text>
+
+                      <Separator borderColor="borderNeutralSoft" />
+
+                      {cardDetails && (
+                        <>
+                          <XStack
+                            role="switch"
+                            aria-checked={displayStatus === "FROZEN"}
+                            aria-label={t("Freeze card")}
+                            aria-disabled={isFetchingCard || isSettingCardStatus}
+                            justifyContent="space-between"
+                            paddingVertical="s4"
+                            alignItems="center"
+                            cursor="pointer"
+                            onPress={() => {
+                              if (isFetchingCard || queryClient.isMutating({ mutationKey: ["card", "status"] })) return;
+                              selectionAsync().catch(reportError);
+                              if (cardDetails.status === "FROZEN") {
+                                changeCardStatus("ACTIVE");
+                                return;
+                              }
+                              setFreezeConfirmOpen(true);
+                            }}
+                          >
+                            <XStack alignItems="center" gap="s3">
+                              <Square size="s5">
+                                {isSettingCardStatus ? (
+                                  <Spinner width="s5" color="interactiveBaseBrandDefault" alignSelf="flex-start" />
+                                ) : (
+                                  <Snowflake size={24} color="interactiveBaseBrandDefault" fontWeight="bold" />
+                                )}
+                              </Square>
+                              <Text subHeadline color="uiNeutralPrimary">
+                                {t("Freeze card")}
+                              </Text>
+                            </XStack>
+                            <Switch checked={displayStatus === "FROZEN"}>
+                              <Switch.Thumb />
+                            </Switch>
+                          </XStack>
+                          <Separator borderColor="borderNeutralSoft" />
+                        </>
+                      )}
+
+                      {cardDetails && (
+                        <>
+                          <XStack
+                            alignItems="center"
+                            paddingVertical="s4"
+                            justifyContent="space-between"
+                            cursor="pointer"
+                            onPress={() => {
+                              selectionAsync().catch(reportError);
+                              if (isOffboarded(cardError)) {
+                                setUnavailableShown(true);
+                                return;
+                              }
+                              setDisplayPIN(true);
+                            }}
+                          >
+                            <XStack gap="s3" justifyContent="flex-start" alignItems="center">
+                              <Hash size={24} color="backgroundBrand" />
+                              <Text subHeadline color="uiNeutralPrimary">
+                                {t("View PIN number")}
+                              </Text>
+                            </XStack>
                             <ChevronRight color="uiBrandSecondary" size={24} />
-                          </>
-                        ) : isFetchingCard ? (
-                          <Skeleton width={100} height={16} />
-                        ) : null}
+                          </XStack>
+                          <Separator borderColor="borderNeutralSoft" />
+                        </>
+                      )}
+
+                      <XStack
+                        alignItems="center"
+                        paddingVertical="s4"
+                        justifyContent="space-between"
+                        cursor="pointer"
+                        gap="s3"
+                        onPress={() => {
+                          if (!limit) return;
+                          selectionAsync().catch(reportError);
+                          setSpendingLimitsOpen(true);
+                        }}
+                      >
+                        <XStack flexShrink={1} gap="s3" justifyContent="flex-start" alignItems="center">
+                          <DollarSign size={24} color="backgroundBrand" />
+                          <Text flexShrink={1} subHeadline color="uiNeutralPrimary">
+                            {period.limit}
+                          </Text>
+                        </XStack>
+                        <XStack alignItems="center">
+                          {limit ? (
+                            <>
+                              <Text caption emphasized color="uiBrandSecondary">
+                                {`$${(limit - spent).toLocaleString(language, {
+                                  style: "decimal",
+                                  maximumFractionDigits: 0,
+                                })}`}
+                              </Text>
+                              <ChevronRight color="uiBrandSecondary" size={24} />
+                            </>
+                          ) : isFetchingCard ? (
+                            <Skeleton width={100} height={16} />
+                          ) : null}
+                        </XStack>
                       </XStack>
-                    </XStack>
-                  </YStack>
+                    </YStack>
+                  </AnimatedView>
                   {revealError && (
                     <Text color="uiErrorPrimary" emphasized>
                       {revealError.message}
                     </Text>
                   )}
-                </AnimatedView>
+                </Band>
+                {!wide && <View paddingHorizontal="s4">{feed}</View>}
               </View>
-              <AnimatedView layout={LinearTransition} paddingHorizontal="s4" gap="s5">
-                <LatestActivity
-                  activity={purchases}
-                  loading={purchasesPending}
-                  title={t("Latest purchases")}
-                  emptyComponent={
-                    <YStack alignItems="center" justifyContent="center" gap="s4_5" padding="s4" paddingTop="s0">
-                      <Text textAlign="center" color="uiNeutralSecondary" emphasized title>
-                        💳
-                      </Text>
-                      <Text textAlign="center" color="uiBrandSecondary" emphasized headline>
-                        {t("Make your first purchase today!")}
-                      </Text>
-                      <Text textAlign="center" color="uiNeutralSecondary" subHeadline>
-                        {t("Your transactions will show up here once you start using your card.")}
-                      </Text>
-                    </YStack>
-                  }
-                />
-                <XStack gap="s4" alignItems="flex-start" paddingTop="s3" flexWrap="wrap">
-                  <Text caption2 color="interactiveOnDisabled">
-                    <Trans
-                      i18nKey="The Exa Card is issued by Third National pursuant to a license from Visa. Any credit issued by <protocol>Exactly Protocol</protocol> subject to its separate terms and conditions. Third National is not a party to any agreement with <protocol>Exactly Protocol</protocol> and is not responsible for any funding or credit arrangement between user and <protocol>Exactly Protocol</protocol>."
-                      components={{
-                        protocol: (
-                          <Text
-                            role="link"
-                            cursor="pointer"
-                            caption2
-                            color="interactiveOnDisabled"
-                            textDecorationLine="underline"
-                            onPress={() => {
-                              openBrowser("https://exact.ly/").catch(reportError);
-                            }}
-                          />
-                        ),
-                      }}
-                    />
-                  </Text>
-                </XStack>
-              </AnimatedView>
             </View>
-          </View>
-        </ScrollView>
+          </InsetScroll>
+        </Panes>
         <CardDetails
           open={cardDetailsOpen ?? false}
           onClose={() => {

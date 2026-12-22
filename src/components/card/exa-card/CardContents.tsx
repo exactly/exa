@@ -17,6 +17,7 @@ import { Loader } from "../../../generated/icons/Loader";
 import { LockKeyhole } from "../../../generated/icons/LockKeyhole";
 import { Snowflake } from "../../../generated/icons/Snowflake";
 import useMarkets from "../../../utils/useMarkets";
+import { useOpen } from "../../../utils/usePose";
 import AnimatedView from "../../shared/AnimatedView";
 import Text from "../../shared/Text";
 import View from "../../shared/View";
@@ -48,9 +49,10 @@ export default function CardContents({
       return { transform: [{ rotate: rotationValue }] };
     },
   );
+  const open = useOpen();
   return (
     <XStack
-      height={160}
+      {...(open ? { aspectRatio: 1.586 } : { height: 160 })}
       transition={{ preset: "default", properties: "opacity" }}
       justifyContent="space-between"
       padding="s4"

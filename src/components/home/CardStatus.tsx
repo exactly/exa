@@ -39,6 +39,7 @@ import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import { setCardStatus, type CardDetails } from "../../utils/server";
 import useCardInstallments from "../../utils/useCardInstallments";
+import usePose from "../../utils/usePose";
 import AnimatedView from "../shared/AnimatedView";
 import Animation from "../shared/Animation";
 import Switch from "../shared/Switch";
@@ -87,6 +88,7 @@ export default function CardStatus({
     },
   });
   const frozen = (isSettingCardStatus ? optimisticCardStatus : card?.status) === "FROZEN";
+  const closed = usePose() === "closed";
   const Art = card?.productId === BASE_PRODUCT_ID ? BaseArt : DefaultArt;
   return (
     <AnimatedView
@@ -108,8 +110,13 @@ export default function CardStatus({
           <ChevronRight size={14} color="interactiveBaseBrandDefault" />
         </Pressable>
       </XStack>
-      <YStack paddingHorizontal="s4" paddingTop="s3" gap="s4">
-        <View>
+      <YStack
+        paddingHorizontal="s4"
+        paddingTop="s3"
+        gap="s4"
+        {...(closed && !frozen && { flexDirection: "row", alignItems: "center", paddingTop: "s0", gap: "s3_5" })}
+      >
+        <View {...(closed && !frozen && { width: "37%", flexShrink: 1 })}>
           <Pressable
             role="button"
             aria-label={t("Exa Card")}
@@ -199,7 +206,7 @@ export default function CardStatus({
             role="button"
             {...(Platform.OS === "web" ? { type: "button" as const } : { accessible: true })}
             hitSlop={15}
-            style={styles.details}
+            style={[styles.details, closed && !frozen ? styles.low : undefined]}
             borderRadius="r3"
             borderWidth={0}
             paddingVertical="s2"
@@ -258,7 +265,7 @@ export default function CardStatus({
           </AnimatedView>
         )}
         {!frozen && (
-          <AnimatedView entering={FadeIn} exiting={FadeOut}>
+          <AnimatedView entering={FadeIn} exiting={FadeOut} {...(closed && { width: "63%", flexShrink: 1 })}>
             <PayModeToggle mode={mode} onInstallmentsPress={onInstallmentsPress} onModeChange={onModeChange} />
           </AnimatedView>
         )}
@@ -514,6 +521,7 @@ function LimitPaginator({
 
 const styles = StyleSheet.create({
   details: { position: "absolute", top: 8, right: 8 },
+  low: { top: "auto", bottom: 8 },
   exa: { position: "absolute", top: 12, left: 16 },
   learnMore: { flexDirection: "row", alignItems: "center", gap: 4 },
   pill: { position: "absolute", top: 2, bottom: 2, left: 2, right: 2, borderRadius: 9999 },

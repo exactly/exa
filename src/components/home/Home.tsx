@@ -2,10 +2,10 @@ import React, { use, useCallback, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { FadeIn, FadeOut, LinearTransition } from "react-native-reanimated";
 
-import { useFocusEffect, useRouter } from "expo-router";
+import { useFocusEffect, useNavigation, useRouter, type NativeStackNavigationProp } from "expo-router";
 
 import { toast } from "@tamagui/toast";
-import { ScrollView, YStack } from "tamagui";
+import type { ScrollView } from "tamagui";
 
 import { TimeToFullDisplay } from "@sentry/react-native";
 import { useMutation, useQuery } from "@tanstack/react-query";
@@ -48,11 +48,13 @@ import useCardLimit from "../../utils/useCardLimit";
 import useDebts from "../../utils/useDebts";
 import useDeployments from "../../utils/useDeployments";
 import useDeposits from "../../utils/useDeposits";
+import useInsets, { useCorner } from "../../utils/useInsets";
 import useIsBusiness from "../../utils/useIsBusiness";
 import useKYC from "../../utils/useKYC";
 import useMarkets from "../../utils/useMarkets";
 import usePendingOperations from "../../utils/usePendingOperations";
 import usePortfolio from "../../utils/usePortfolio";
+import usePose from "../../utils/usePose";
 import useTabPress from "../../utils/useTabPress";
 import BenefitsSection from "../benefits/BenefitsSection";
 import Banner from "../business/Banner";
@@ -65,9 +67,12 @@ import PaymentSheet from "../pay/PaymentSheet";
 import RolloverIntroSheet from "../pay/RolloverIntroSheet";
 import UpcomingPayments from "../pay/UpcomingPayments";
 import AnimatedView from "../shared/AnimatedView";
+import Band from "../shared/Band";
 import InfoAlert from "../shared/InfoAlert";
+import InsetScroll from "../shared/InsetScroll";
 import LatestActivity from "../shared/LatestActivity";
 import LiquidationAlert from "../shared/LiquidationAlert";
+import Panes from "../shared/Panes";
 import PluginUpgrade from "../shared/PluginUpgrade";
 import ProfileHeader from "../shared/ProfileHeader";
 import ProposalBanner from "../shared/ProposalBanner";
@@ -84,6 +89,7 @@ const HEALTH_FACTOR_THRESHOLD = (WAD * 11n) / 10n;
 export default function Home() {
   const business = useIsBusiness();
   const router = useRouter();
+  const navigation = useNavigation<NativeStackNavigationProp<Record<string, object>>>();
   const { t } = useTranslation();
   const [creditLimitSheetOpen, setCreditLimitSheetOpen] = useState(false);
   const [installmentsSheetOpen, setInstallmentsSheetOpen] = useState(false);
@@ -203,7 +209,7 @@ export default function Home() {
     setInstallmentsSheetOpen(true);
   }
   function selectPayment(maturity: bigint, chainId: number) {
-    router.setParams({ maturity: String(maturity), chainId: String(chainId) });
+    navigation.setParams({ maturity: String(maturity), chainId: String(chainId) });
   }
   function openStocks() {
     queryClient.setQueryData<Swap>(["swap"], { ...defaultSwap, tokenModalOpen: true });
@@ -215,6 +221,14 @@ export default function Home() {
   );
 
   const scrollRef = useRef<ScrollView>(null);
+  const sideRef = useRef<ScrollView>(null);
+  const insets = useInsets();
+  const corner = useCorner();
+  const bottom = use(TabBarContext);
+  const pose = usePose();
+  const wide = pose === "wide";
+  const tall = pose === "tall";
+  const open = wide || tall;
   const refresh = () =>
     Promise.all([
       queryClient.invalidateQueries({ queryKey: ["activity"], exact: true }),
@@ -231,31 +245,140 @@ export default function Home() {
     ]);
   useTabPress("index", () => {
     scrollRef.current?.scrollTo({ y: 0, animated: true });
+    sideRef.current?.scrollTo({ y: 0, animated: true });
     refresh().catch(reportError);
   });
 
+  const status = (card ?? (!business && isKYCFetched && (!isKYCApproved || !bytecode))) && (
+    <View gap="s5">
+      {card && (
+        <CardStatus
+          collateral={portfolio.collateralUSD}
+          creditLimit={markets ? borrowLimit(markets, marketUSDCAddress) : 0n}
+          mode={card.mode}
+          onCardPress={() => {
+            router.push("/card");
+          }}
+          onCreditLimitInfoPress={() => {
+            setCreditLimitSheetOpen(true);
+          }}
+          onDetailsPress={() => {
+            if (isOffboarded(cardError)) {
+              setUnavailableShown(true);
+              return;
+            }
+            if (card.displayName) {
+              setCardDetailsOpen(true);
+              return;
+            }
+            refetchCard()
+              .then(({ data, error }) => {
+                if (isOffboarded(error)) {
+                  setUnavailableShown(true);
+                  return;
+                }
+                if (data?.displayName) {
+                  setCardDetailsOpen(true);
+                  return;
+                }
+                errorToast(error, t("An error occurred. Please try again later."), { duration: 1000 });
+              })
+              .catch(reportError);
+          }}
+          onInstallmentsPress={() => {
+            setInstallmentsSheetOpen(true);
+          }}
+          onLearnMorePress={() => {
+            setPayModeSheetOpen(true);
+          }}
+          onModeChange={handleModeChange}
+          onSpendingLimitInfoPress={() => {
+            setSpendingLimitSheetOpen(true);
+          }}
+          spendingLimit={markets ? withdrawLimit(markets, marketUSDCAddress) : 0n}
+        />
+      )}
+      {card?.productId === PLATINUM_PRODUCT_ID && (
+        <VisaSignatureBanner
+          onPress={() => {
+            setVisaSignatureModalOpen(true);
+          }}
+        />
+      )}
+      {!business && isKYCFetched && (!isKYCApproved || !bytecode) && (
+        <GettingStarted beginKYC={beginKYC} beginning={beginning} isDeployed={!!bytecode} kyc={kycStatus} />
+      )}
+    </View>
+  );
+  const benefits = isKYCFetched && (
+    <BenefitsSection
+      onExaPress={() => {
+        if (card && card.status !== "FROZEN") openInstallments();
+        else router.push("/card");
+      }}
+      onStocksPress={stocksAvailable ? openStocks : undefined}
+    />
+  );
+  const payments = (
+    <>
+      <OverduePayments onSelect={selectPayment} />
+      <UpcomingPayments showEmpty onSelect={selectPayment} />
+    </>
+  );
+  const latest = (
+    <>
+      <LatestActivity activity={activity} loading={activityPending} />
+      <HomeDisclaimer />
+    </>
+  );
   return (
-    <SafeView fullScreen tab backgroundColor="backgroundSoft">
+    <SafeView fullScreen tab paddingLeft="s0" paddingRight="s0" backgroundColor="backgroundSoft">
       <View fullScreen backgroundColor="backgroundMild">
         <View position="absolute" top="s0" left="s0" right="s0" height="50%" backgroundColor="backgroundSoft" />
-        <ProposalBanner />
-        <ScrollView
-          ref={scrollRef}
-          backgroundColor="transparent"
-          contentContainerStyle={{ backgroundColor: "backgroundMild", paddingBottom: use(TabBarContext) }}
-          showsVerticalScrollIndicator={false}
-          refreshControl={<RefreshControl onRefresh={refresh} reloads />}
+        <Panes
+          side={
+            wide ? (
+              <InsetScroll
+                ref={sideRef}
+                contentContainerStyle={{ paddingBottom: bottom }}
+                refreshControl={<RefreshControl onRefresh={refresh} reloads />}
+              >
+                <AnimatedView layout={LinearTransition} paddingVertical="s4" paddingTop={insets.top + 16} gap="s5">
+                  <View paddingHorizontal="s4" gap="s5">
+                    {payments}
+                  </View>
+                  {benefits}
+                  <View paddingHorizontal="s4" gap="s5">
+                    {latest}
+                  </View>
+                </AnimatedView>
+              </InsetScroll>
+            ) : undefined
+          }
         >
-          <ProfileHeader />
-          <View flex={1} gap="s5" paddingBottom="s5">
-            <YStack backgroundColor="backgroundSoft" padding="s4" gap="s4">
+          <View paddingLeft={insets.left + corner.left} paddingRight={wide ? 0 : insets.right + corner.right}>
+            <ProposalBanner />
+          </View>
+          <InsetScroll
+            ref={scrollRef}
+            backgroundColor="transparent"
+            contentContainerStyle={{
+              backgroundColor: "backgroundMild",
+              paddingBottom: bottom,
+            }}
+            refreshControl={<RefreshControl onRefresh={refresh} reloads />}
+          >
+            <Band pad="s0">
+              <ProfileHeader />
+            </Band>
+            <Band paddingVertical="s4" gap="s4">
               {overdue && (
                 <InfoAlert
                   variant="error"
                   title={t("You have an overdue payment. Pay now to avoid additional interest.")}
                   actionText={t("Pay now")}
                   onPress={() => {
-                    router.setParams({ maturity: String(overdue.maturity), chainId: String(overdue.chainId) });
+                    navigation.setParams({ maturity: String(overdue.maturity), chainId: String(overdue.chainId) });
                   }}
                 />
               )}
@@ -311,166 +434,128 @@ export default function Home() {
                 />
               )}
               {deposits.failed.length > 0 && <DepositsAlert failed={deposits.failed} />}
-              <AnimatedView layout={LinearTransition} gap="s5">
-                <PortfolioSummary
-                  averageRate={averageRate}
-                  assets={allAssets}
-                  pending={isPending || deposits.isPending}
-                  totalBalanceUSD={totalBalanceUSD}
-                />
-                <HomeActions deployed={!!bytecode} funded={funded} />
+              <AnimatedView layout={LinearTransition} gap={tall ? "s6" : "s5"} {...(tall && { flexDirection: "row" })}>
+                <View {...(tall && { width: "100%", flexShrink: 1 })}>
+                  <PortfolioSummary
+                    averageRate={averageRate}
+                    assets={allAssets}
+                    pending={isPending || deposits.isPending}
+                    totalBalanceUSD={totalBalanceUSD}
+                  />
+                </View>
+                <View
+                  justifyContent="flex-end"
+                  marginLeft={-corner.left}
+                  marginRight={-corner.right}
+                  {...(tall && { width: "100%", flexShrink: 1 })}
+                >
+                  <HomeActions deployed={!!bytecode} funded={funded} />
+                </View>
               </AnimatedView>
-            </YStack>
-            {(card ?? (!business && isKYCFetched && (!isKYCApproved || !bytecode))) && (
-              <View paddingHorizontal="s4" gap="s5">
-                {card && (
-                  <CardStatus
-                    collateral={portfolio.collateralUSD}
-                    creditLimit={markets ? borrowLimit(markets, marketUSDCAddress) : 0n}
-                    mode={card.mode}
-                    onCardPress={() => {
-                      router.push("/card");
-                    }}
-                    onCreditLimitInfoPress={() => {
-                      setCreditLimitSheetOpen(true);
-                    }}
-                    onDetailsPress={() => {
-                      if (isOffboarded(cardError)) {
-                        setUnavailableShown(true);
-                        return;
-                      }
-                      if (card.displayName) {
-                        setCardDetailsOpen(true);
-                        return;
-                      }
-                      refetchCard()
-                        .then(({ data, error }) => {
-                          if (isOffboarded(error)) {
-                            setUnavailableShown(true);
-                            return;
-                          }
-                          if (data?.displayName) {
-                            setCardDetailsOpen(true);
-                            return;
-                          }
-                          errorToast(error, t("An error occurred. Please try again later."), { duration: 1000 });
-                        })
-                        .catch(reportError);
-                    }}
-                    onInstallmentsPress={() => {
-                      setInstallmentsSheetOpen(true);
-                    }}
-                    onLearnMorePress={() => {
-                      setPayModeSheetOpen(true);
-                    }}
-                    onModeChange={handleModeChange}
-                    onSpendingLimitInfoPress={() => {
-                      setSpendingLimitSheetOpen(true);
-                    }}
-                    spendingLimit={markets ? withdrawLimit(markets, marketUSDCAddress) : 0n}
-                  />
-                )}
-                {card?.productId === PLATINUM_PRODUCT_ID && (
-                  <VisaSignatureBanner
-                    onPress={() => {
-                      setVisaSignatureModalOpen(true);
-                    }}
-                  />
-                )}
-                {!business && isKYCFetched && (!isKYCApproved || !bytecode) && (
-                  <GettingStarted beginKYC={beginKYC} beginning={beginning} isDeployed={!!bytecode} kyc={kycStatus} />
-                )}
-              </View>
-            )}
-            {isKYCFetched && (
-              <BenefitsSection
-                onExaPress={() => {
-                  if (card && card.status !== "FROZEN") openInstallments();
-                  else router.push("/card");
-                }}
-                onStocksPress={stocksAvailable ? openStocks : undefined}
-              />
-            )}
-            <AnimatedView layout={LinearTransition} paddingHorizontal="s4" gap="s5">
-              <OverduePayments onSelect={selectPayment} />
-              <UpcomingPayments showEmpty onSelect={selectPayment} />
-              <LatestActivity activity={activity} loading={activityPending} />
-              <HomeDisclaimer />
-            </AnimatedView>
-          </View>
-          <CardDetailsSheet
-            open={cardDetailsOpen}
-            onClose={() => {
-              setCardDetailsOpen(false);
-            }}
-            onOffboarded={() => {
-              setCardDetailsOpen(false);
-              setUnavailableShown(true);
-            }}
-          />
-          <Unavailable
-            open={unavailableShown}
-            onClose={() => {
-              setUnavailableShown(false);
-            }}
-          />
-          <PaymentSheet onRolloverIntro={setRolloverIntro} />
-          <RolloverIntroSheet payment={rolloverIntro} onClose={() => setRolloverIntro(undefined)} />
-          <InstallmentsSheet
-            mode={card?.mode ?? 1}
-            open={installmentsSheetOpen}
-            onClose={() => {
-              setInstallmentsSheetOpen(false);
-            }}
-            onModeChange={handleModeChange}
-          />
-          <Announcements
-            abroad={abroad}
-            promoted={!!card && card.status !== "FROZEN"}
-            onPromoPress={openInstallments}
-          />
-          <CreditLimitSheet
-            open={creditLimitSheetOpen}
-            onClose={() => {
-              setCreditLimitSheetOpen(false);
-            }}
-          />
-          <ManualRepaymentSheet
-            open={manualRepaymentSheetOpen}
-            onClose={() => {
+            </Band>
+            <View flex={1} gap="s5" paddingVertical={open ? "s4" : "s5"}>
+              {tall ? (
+                <>
+                  <View flexDirection="row" alignItems="flex-start" gap="s4" paddingHorizontal="s4">
+                    {status && (
+                      <View width="100%" flexShrink={1} gap="s5">
+                        {status}
+                      </View>
+                    )}
+                    <View width="100%" flexShrink={1} gap="s5">
+                      {payments}
+                    </View>
+                  </View>
+                  {benefits}
+                  <View paddingHorizontal="s4" gap="s5">
+                    {latest}
+                  </View>
+                </>
+              ) : (
+                <>
+                  {status && <View paddingHorizontal="s4">{status}</View>}
+                  {!wide && (
+                    <>
+                      {benefits}
+                      <View paddingHorizontal="s4" gap="s5">
+                        {payments}
+                        {latest}
+                      </View>
+                    </>
+                  )}
+                </>
+              )}
+            </View>
+          </InsetScroll>
+        </Panes>
+        <CardDetailsSheet
+          open={cardDetailsOpen}
+          onClose={() => {
+            setCardDetailsOpen(false);
+          }}
+          onOffboarded={() => {
+            setCardDetailsOpen(false);
+            setUnavailableShown(true);
+          }}
+        />
+        <Unavailable
+          open={unavailableShown}
+          onClose={() => {
+            setUnavailableShown(false);
+          }}
+        />
+        <PaymentSheet onRolloverIntro={setRolloverIntro} />
+        <RolloverIntroSheet payment={rolloverIntro} onClose={() => setRolloverIntro(undefined)} />
+        <InstallmentsSheet
+          mode={card?.mode ?? 1}
+          open={installmentsSheetOpen}
+          onClose={() => {
+            setInstallmentsSheetOpen(false);
+          }}
+          onModeChange={handleModeChange}
+        />
+        <Announcements abroad={abroad} promoted={!!card && card.status !== "FROZEN"} onPromoPress={openInstallments} />
+        <CreditLimitSheet
+          open={creditLimitSheetOpen}
+          onClose={() => {
+            setCreditLimitSheetOpen(false);
+          }}
+        />
+        <ManualRepaymentSheet
+          open={manualRepaymentSheetOpen}
+          onClose={() => {
+            pendingSheetOpenRef.current = false;
+            setManualRepaymentSheetOpen(false);
+          }}
+          onActionPress={() => {
+            queryClient.setQueryData(["manual-repayment-acknowledged"], true);
+            if (card?.mode !== Math.min(pendingModeRef.current, maxInstallments)) changeMode(pendingModeRef.current);
+            setManualRepaymentSheetOpen(false);
+            if (pendingSheetOpenRef.current) {
               pendingSheetOpenRef.current = false;
-              setManualRepaymentSheetOpen(false);
-            }}
-            onActionPress={() => {
-              queryClient.setQueryData(["manual-repayment-acknowledged"], true);
-              if (card?.mode !== Math.min(pendingModeRef.current, maxInstallments)) changeMode(pendingModeRef.current);
-              setManualRepaymentSheetOpen(false);
-              if (pendingSheetOpenRef.current) {
-                pendingSheetOpenRef.current = false;
-                setInstallmentsSheetOpen(true);
-              }
-            }}
-            penaltyRate={markets?.find(({ market }) => market === marketUSDCAddress)?.penaltyRate}
-          />
-          <PayModeSheet
-            open={payModeSheetOpen}
-            onClose={() => {
-              setPayModeSheetOpen(false);
-            }}
-          />
-          <SpendingLimitSheet
-            open={spendingLimitSheetOpen}
-            onClose={() => {
-              setSpendingLimitSheetOpen(false);
-            }}
-          />
-          <VisaSignatureModal
-            open={visaSignatureModalOpen}
-            onClose={() => {
-              setVisaSignatureModalOpen(false);
-            }}
-          />
-        </ScrollView>
+              setInstallmentsSheetOpen(true);
+            }
+          }}
+          penaltyRate={markets?.find(({ market }) => market === marketUSDCAddress)?.penaltyRate}
+        />
+        <PayModeSheet
+          open={payModeSheetOpen}
+          onClose={() => {
+            setPayModeSheetOpen(false);
+          }}
+        />
+        <SpendingLimitSheet
+          open={spendingLimitSheetOpen}
+          onClose={() => {
+            setSpendingLimitSheetOpen(false);
+          }}
+        />
+        <VisaSignatureModal
+          open={visaSignatureModalOpen}
+          onClose={() => {
+            setVisaSignatureModalOpen(false);
+          }}
+        />
         <TimeToFullDisplay ready={!!markets && !!activity} />
       </View>
     </SafeView>

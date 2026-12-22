@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import type { ComponentProps } from "react";
-import { StyleSheet } from "react-native";
+import { Platform, StyleSheet } from "react-native";
 import { Easing, LinearTransition, useReducedMotion } from "react-native-reanimated";
 import { Carousel } from "react-native-reanimated-carousel";
 
@@ -33,8 +33,10 @@ import { isPromoActive } from "../../utils/promo";
 import { getRampProviders, origin } from "../../utils/server";
 import useIsBusiness from "../../utils/useIsBusiness";
 import useKYC from "../../utils/useKYC";
+import usePose from "../../utils/usePose";
 import { businessOrigin } from "../auth/SignInDialog";
 import AnimatedView from "../shared/AnimatedView";
+import Bleed from "../shared/Bleed";
 import Image from "../shared/Image";
 import Skeleton from "../shared/Skeleton";
 import ThemedSvg from "../shared/ThemedSvg";
@@ -178,6 +180,7 @@ export default function BenefitsSection({
   onStocksPress?: () => void;
 }) {
   const router = useRouter();
+  const tall = usePose() === "tall";
   const reducedMotion = useReducedMotion();
   const { approved: isKYCApproved } = useKYC();
   const isBusiness = useIsBusiness();
@@ -210,7 +213,7 @@ export default function BenefitsSection({
   const [sheetOpen, setSheetOpen] = useState(false);
 
   const [width, setWidth] = useState(0);
-  const itemWidth = Math.max(width - 40, 250);
+  const itemWidth = tall ? 350 : Math.max(width - 40, 250);
   const scrollable = benefits.length > 1;
 
   if (!isLoading && benefits.length === 0) return null;
@@ -220,10 +223,11 @@ export default function BenefitsSection({
         layout={LinearTransition}
         backgroundColor="backgroundSoft"
         paddingVertical="s4_5"
+        borderColor="borderNeutralSoft"
         borderTopWidth={1}
         borderBottomWidth={1}
-        borderColor="borderNeutralSoft"
       >
+        <Bleed top={-1} bottom={-1} borderTopWidth={1} borderBottomWidth={1} borderColor="borderNeutralSoft" />
         <View
           height={HEIGHT}
           overflow="hidden"
@@ -234,6 +238,7 @@ export default function BenefitsSection({
             <Skeleton width={itemWidth - 8} height={HEIGHT} radius={12} />
           ) : (
             <Carousel
+              key={Platform.OS === "web" ? undefined : itemWidth}
               style={[styles.overflow, { width: itemWidth, height: HEIGHT }]}
               contentContainerStyle={styles.overflow}
               itemSize={itemWidth}

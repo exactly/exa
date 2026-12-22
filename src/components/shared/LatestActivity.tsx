@@ -7,6 +7,7 @@ import { useRouter } from "expo-router";
 import { XStack, YStack } from "tamagui";
 
 import { ChevronRight } from "../../generated/icons/ChevronRight";
+import usePose from "../../utils/usePose";
 import ActivityItemView from "../activity/ActivityItem";
 import LoadingRow from "../activity/LoadingRow";
 import Text from "../shared/Text";
@@ -27,6 +28,7 @@ export default function LatestActivity({
 }) {
   const router = useRouter();
   const { t } = useTranslation();
+  const pose = usePose();
   return (
     <View backgroundColor="backgroundSoft" borderRadius="r3" gap="s4">
       <XStack alignItems="center" justifyContent="space-between" paddingHorizontal="s4" paddingTop="s4">
@@ -66,7 +68,7 @@ export default function LatestActivity({
               </Text>
             </YStack>
           ))}
-        {activity?.slice(0, 4).map((item, index, items) => (
+        {activity?.slice(0, pose === "wide" ? 8 : 4).map((item, index, items) => (
           <ActivityItemView
             key={item.id}
             item={item}
