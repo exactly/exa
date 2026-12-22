@@ -1,6 +1,6 @@
 import React, { memo, useCallback, useRef, useState, type ComponentRef } from "react";
 import { useTranslation } from "react-i18next";
-import { Platform, type View as NativeView } from "react-native";
+import { Animated, Platform, type View as NativeView } from "react-native";
 import {
   cancelAnimation,
   Easing,
@@ -29,6 +29,7 @@ import TabBarContext from "../../../components/context/TabBarContext";
 import { availabilityOptions, flag } from "../../../components/qr/RateSheet";
 import AnimatedView from "../../../components/shared/AnimatedView";
 import Animation from "../../../components/shared/Animation";
+import Lens, { useLens } from "../../../components/shared/Lens";
 import ProgressiveBlur from "../../../components/shared/ProgressiveBlur";
 import StatusIndicator from "../../../components/shared/StatusIndicator";
 import Text from "../../../components/shared/Text";
@@ -59,36 +60,35 @@ function TabItem({
   artboard,
   Icon,
   isFocused,
+  light,
   notifies,
+  scale,
 }: {
   artboard: string;
   Icon: typeof Home;
   isFocused: boolean;
+  light: Animated.Value;
   notifies: boolean;
+  scale: Animated.AnimatedAddition;
 }) {
-  const icon = (
-    <Icon
-      size={getTokens().iconSize.lg.val}
-      strokeWidth={getTokens().iconStroke.lg.val}
-      color={isFocused ? "uiNeutralPrimary" : "uiNeutralPlaceholder"}
-    />
-  );
+  const { lg: size } = getTokens().iconSize;
+  const { lg: strokeWidth } = getTokens().iconStroke;
+  const icon = <Icon size={size.val} strokeWidth={strokeWidth.val} color="uiNeutralPrimary" />;
   return (
     <YStack alignItems="center" paddingVertical="s3">
-      <YStack>
+      <Animated.View style={{ transform: [{ scale }] }}>
         {notifies && <Pending />}
-        {isFocused ? (
-          <Animation
-            name="tabs"
-            artboard={artboard}
-            width={getTokens().iconSize.lg.val}
-            height={getTokens().iconSize.lg.val}
-            fallback={icon}
-          />
-        ) : (
-          icon
-        )}
-      </YStack>
+        <Animated.View style={{ opacity: Animated.subtract(1, light) }}>
+          <Icon size={size.val} strokeWidth={strokeWidth.val} color="uiNeutralPlaceholder" />
+        </Animated.View>
+        <Animated.View style={{ position: "absolute", opacity: light }}>
+          {isFocused ? (
+            <Animation name="tabs" artboard={artboard} width={size.val} height={size.val} fallback={icon} />
+          ) : (
+            icon
+          )}
+        </Animated.View>
+      </Animated.View>
     </YStack>
   );
 }
@@ -152,7 +152,8 @@ const TabBar = memo(function TabBar({ focused, onHeight }: { focused: number; on
   const attention = useSharedValue(0);
   const [button, setButton] = useState(0);
   const insets = useInsets();
-  const [width, setWidth] = useState(0);
+  const [bar, setBar] = useState({ width: 0, height: 0 });
+  const lens = useLens(focused, tabs);
   const introducing =
     !business && pay?.available === true && (introSeen === false || intro) && prompting === false && focused === 0;
   useFocusEffect(
@@ -357,23 +358,13 @@ const TabBar = memo(function TabBar({ focused, onHeight }: { focused: number; on
           borderWidth={1}
           borderColor="borderNeutralMild"
           backgroundColor="backgroundSoft"
-          overflow="hidden"
         >
           <AnimatedView flex={1} style={tabsStyle}>
-            <XStack flex={1} role="tablist" onLayout={({ nativeEvent }) => setWidth(nativeEvent.layout.width)}>
-              {focused !== -1 && width > 0 && (
-                <View
-                  position="absolute"
-                  top={-7}
-                  bottom={-7}
-                  width={width / tabs.length + 12}
-                  x={(focused * width) / tabs.length - 6}
-                  transition={{ preset: "quick", bounce: 0, duration: 265 }}
-                  borderRadius="r_0"
-                  backgroundColor="interactiveDisabled"
-                />
+            <XStack flex={1} role="tablist" onLayout={({ nativeEvent }) => setBar(nativeEvent.layout)}>
+              {focused !== -1 && bar.width > 0 && (
+                <Lens lens={lens} step={bar.width / tabs.length} height={bar.height} />
               )}
-              {tabs.map(({ name, title, href, Icon, artboard }, index) => (
+              {lens.items.map(({ name, title, href, Icon, artboard, light, scale }, index) => (
                 <TabTrigger
                   key={name}
                   name={name}
@@ -383,7 +374,10 @@ const TabBar = memo(function TabBar({ focused, onHeight }: { focused: number; on
                   aria-selected={index === focused}
                   hitSlop={{ top: 4, bottom: 4 }}
                   style={{ flex: 1 }}
+                  onPressIn={() => lens.hold(index)}
+                  onPressOut={() => lens.release()}
                   onPress={() => {
+                    lens.open(index);
                     selectionAsync().catch(reportError);
                     (index === focused ? reload() : Promise.resolve(false))
                       .then((reloaded) => {
@@ -396,25 +390,16 @@ const TabBar = memo(function TabBar({ focused, onHeight }: { focused: number; on
                     artboard={artboard}
                     Icon={Icon}
                     isFocused={index === focused}
+                    light={light}
                     notifies={name === "activity"}
+                    scale={scale}
                   />
                 </TabTrigger>
               ))}
             </XStack>
           </AnimatedView>
           {intro && (
-            <AnimatedView
-              role="button"
-              tabIndex={0}
-              aria-label={t("Pay with QR in {{countries}}", {
-                countries:
-                  names.length > 1
-                    ? t("{{first}} and {{second}}", {
-                        first: names.slice(0, -1).join(", "),
-                        second: names.at(-1),
-                      })
-                    : names.join(""),
-              })}
+            <View
               position="absolute"
               top="s0"
               left="s0"
@@ -422,60 +407,82 @@ const TabBar = memo(function TabBar({ focused, onHeight }: { focused: number; on
               bottom="s0"
               overflow="hidden"
               borderRadius="r_0"
-              backgroundColor="backgroundMild"
-              cursor="pointer"
-              onPress={openPay}
-              style={pillStyle}
+              pointerEvents="box-none"
             >
               <AnimatedView
+                role="button"
+                tabIndex={0}
+                aria-label={t("Pay with QR in {{countries}}", {
+                  countries:
+                    names.length > 1
+                      ? t("{{first}} and {{second}}", {
+                          first: names.slice(0, -1).join(", "),
+                          second: names.at(-1),
+                        })
+                      : names.join(""),
+                })}
                 position="absolute"
                 top="s0"
                 left="s0"
                 right="s0"
                 bottom="s0"
-                backgroundColor="interactiveBaseBrandDefault"
-                style={brandStyle}
-              />
-              <AnimatedView position="absolute" top="s0" bottom="s0" left="s0" width="40%" style={shimmerStyle}>
-                <LinearGradient
-                  start={{ x: 0, y: 0.5 }}
-                  end={{ x: 1, y: 0.5 }}
-                  colors={[
-                    `${theme.uiNeutralSecondary.val}00`,
-                    `${theme.uiNeutralSecondary.val}1A`,
-                    `${theme.uiNeutralSecondary.val}00`,
-                  ]}
-                  style={{ flex: 1 }}
-                />
-              </AnimatedView>
-              <AnimatedView
-                position="absolute"
-                top="s0"
-                left="s0"
-                right="s0"
-                bottom="s0"
-                alignItems="center"
-                justifyContent="center"
-                style={badgeStyle}
+                overflow="hidden"
+                borderRadius="r_0"
+                backgroundColor="backgroundMild"
+                cursor="pointer"
+                onPress={openPay}
+                style={pillStyle}
               >
-                <Text callout fontWeight="600" color="interactiveOnBaseBrandDefault">
-                  {t("NEW")}
-                </Text>
-              </AnimatedView>
-              <XStack flex={1} gap="s3" alignItems="center" justifyContent="center">
-                <AnimatedView style={textStyle}>
-                  <Text footnote emphasized color="uiNeutralPrimary">
-                    {t("Pay with QR in")}
+                <AnimatedView
+                  position="absolute"
+                  top="s0"
+                  left="s0"
+                  right="s0"
+                  bottom="s0"
+                  backgroundColor="interactiveBaseBrandDefault"
+                  style={brandStyle}
+                />
+                <AnimatedView position="absolute" top="s0" bottom="s0" left="s0" width="40%" style={shimmerStyle}>
+                  <LinearGradient
+                    start={{ x: 0, y: 0.5 }}
+                    end={{ x: 1, y: 0.5 }}
+                    colors={[
+                      `${theme.uiNeutralSecondary.val}00`,
+                      `${theme.uiNeutralSecondary.val}1A`,
+                      `${theme.uiNeutralSecondary.val}00`,
+                    ]}
+                    style={{ flex: 1 }}
+                  />
+                </AnimatedView>
+                <AnimatedView
+                  position="absolute"
+                  top="s0"
+                  left="s0"
+                  right="s0"
+                  bottom="s0"
+                  alignItems="center"
+                  justifyContent="center"
+                  style={badgeStyle}
+                >
+                  <Text callout fontWeight="600" color="interactiveOnBaseBrandDefault">
+                    {t("NEW")}
                   </Text>
                 </AnimatedView>
-                <AnimatedView style={flagsStyle}>
-                  <Text footnote>{pay?.currencies.map((currency) => flag(currency)).join("")}</Text>
-                </AnimatedView>
-                <AnimatedView style={arrowStyle}>
-                  <ArrowRight size={20} color="interactiveBaseBrandDefault" />
-                </AnimatedView>
-              </XStack>
-            </AnimatedView>
+                <XStack flex={1} gap="s3" alignItems="center" justifyContent="center">
+                  <AnimatedView style={textStyle}>
+                    <Text footnote emphasized color="uiNeutralPrimary">
+                      {t("Pay with QR in")}
+                    </Text>
+                  </AnimatedView>
+                  <AnimatedView style={flagsStyle}>
+                    <Text footnote>{pay?.currencies.map((currency) => flag(currency)).join("")}</Text>
+                  </AnimatedView>
+                  <AnimatedView style={arrowStyle}>
+                    <ArrowRight size={20} color="interactiveBaseBrandDefault" />
+                  </AnimatedView>
+                </XStack>
+              </AnimatedView>
+            </View>
           )}
         </XStack>
         {!business && (pay?.available === true || pay?.step !== undefined) && (
