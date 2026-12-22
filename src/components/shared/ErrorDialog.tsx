@@ -10,7 +10,7 @@ import { Headset } from "../../generated/icons/Headset";
 import { X } from "../../generated/icons/X";
 import useAspectRatio from "../../utils/useAspectRatio";
 import useCover from "../../utils/useCover";
-import useInsets from "../../utils/useInsets";
+import { narrow, useWindowInsets } from "../../utils/useInsets";
 
 export default function ErrorDialog({
   open,
@@ -31,7 +31,7 @@ export default function ErrorDialog({
 }) {
   const { t } = useTranslation();
   const aspectRatio = useAspectRatio();
-  const { top, bottom } = useInsets();
+  const { top, bottom, left, right } = useWindowInsets();
   useCover(open);
   return (
     <AlertDialog open={open}>
@@ -39,7 +39,12 @@ export default function ErrorDialog({
         aspectRatio={`web:${aspectRatio}`}
         justifySelf="web:center"
         padding="web:s4"
-        {...(Platform.OS !== "web" && { paddingTop: top, paddingBottom: bottom })}
+        {...(Platform.OS !== "web" && {
+          paddingTop: top,
+          paddingBottom: bottom,
+          paddingLeft: left,
+          paddingRight: right,
+        })}
       >
         <AlertDialog.Overlay
           onPress={onClose}
@@ -59,6 +64,7 @@ export default function ErrorDialog({
             shadowRadius: "s5",
             shadowOffset: { width: 0, height: 12 },
             elevation: 24,
+            maxWidth: narrow,
           })}
           padding="s0"
           x="0 enter:0 exit:0"

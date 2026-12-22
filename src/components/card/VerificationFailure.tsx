@@ -7,6 +7,7 @@ import verifyIdentity from "../../assets/images/verify-identity.webp";
 import { Headset } from "../../generated/icons/Headset";
 import { newMessage } from "../../utils/intercom";
 import reportError from "../../utils/reportError";
+import Art from "../shared/Art";
 import Image from "../shared/Image";
 import ModalSheet, { Inset, ScrollView } from "../shared/ModalSheet";
 import SafeView from "../shared/SafeView";
@@ -23,13 +24,15 @@ export default function VerificationFailure({ open, onClose }: { onClose: () => 
           <View fullScreen flex={1}>
             <YStack flex={1} paddingHorizontal="s4" paddingTop="s4">
               <YStack flex={1} justifyContent="center" gap="s4">
-                <Image
-                  source={verifyIdentity}
-                  contentFit="contain"
-                  width="100%"
-                  aspectRatio={1}
-                  paddingHorizontal="s8"
-                />
+                <Art>
+                  <Image
+                    source={verifyIdentity}
+                    contentFit="contain"
+                    width="100%"
+                    height="100%"
+                    paddingHorizontal="s8"
+                  />
+                </Art>
               </YStack>
               <YStack gap="s4_5">
                 <Text emphasized textAlign="center" color="interactiveTextBrandDefault" title>

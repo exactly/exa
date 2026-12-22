@@ -1,10 +1,15 @@
-import type { ComponentPropsWithoutRef, ComponentType } from "react";
-import React, { useCallback, useRef } from "react";
+import type { ComponentPropsWithoutRef, ComponentType, ContextType } from "react";
+import React, { use, useCallback, useLayoutEffect, useRef } from "react";
 import { BackHandler, Platform } from "react-native";
 
-import { useFocusEffect, useRouter } from "expo-router";
+import { useFocusEffect, useIsFocused, useRouter } from "expo-router";
 
 import { styled, View } from "tamagui";
+
+import { ArrowLeft } from "../../generated/icons/ArrowLeft";
+import { CircleHelp } from "../../generated/icons/CircleHelp";
+import SheetContext from "../context/SheetContext";
+import StripContext, { type StripButton } from "../context/StripContext";
 
 import type { ArrowRight } from "../../generated/icons/ArrowRight";
 
@@ -23,6 +28,20 @@ export default function IconButton({
   onClose?: () => void;
   size?: ComponentPropsWithoutRef<typeof ArrowRight>["size"];
 }) {
+  const strip = use(StripContext);
+  const sheet = use(SheetContext);
+  const slot = Icon === ArrowLeft ? "back" : Icon === CircleHelp && size === 24 ? "help" : undefined;
+  if (strip && slot && !sheet) {
+    return (
+      <Strip
+        disabled={properties.disabled}
+        label={properties["aria-label"]}
+        slot={slot}
+        strip={strip}
+        onPress={onBack ?? onClose ?? properties.onPress}
+      />
+    );
+  }
   return (
     <Frame
       role="button"
@@ -40,6 +59,28 @@ export default function IconButton({
       {Platform.OS === "android" && onClose && <HardwareBack onBack={onClose} local />}
     </Frame>
   );
+}
+
+function Strip({
+  disabled,
+  label,
+  onPress,
+  slot,
+  strip,
+}: {
+  disabled?: boolean;
+  label?: string;
+  onPress?: ComponentPropsWithoutRef<typeof Frame>["onPress"];
+  slot: StripButton["slot"];
+  strip: NonNullable<ContextType<typeof StripContext>>;
+}) {
+  const focused = useIsFocused();
+  const pressRef = useRef(onPress);
+  pressRef.current = onPress;
+  useLayoutEffect(() => {
+    if (focused) return strip({ disabled, label, press: (event) => pressRef.current?.(event), slot });
+  }, [disabled, focused, label, slot, strip]);
+  return null;
 }
 
 let handlers = 0;

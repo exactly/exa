@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 
 import View from "./View";
 import useInsets from "../../utils/useInsets";
+import usePose from "../../utils/usePose";
 import SheetContext from "../context/SheetContext";
 
 import type { ViewProperties } from "./View";
@@ -17,6 +18,7 @@ export default function SafeView({
   ...rest
 }: ViewProperties & { keyboard?: boolean }) {
   const insets = useInsets();
+  const pose = usePose();
   const sheet = use(SheetContext);
   const pad = (inset: number, value: ViewProperties["paddingTop"]) =>
     typeof value === "string" && value.split(" ")[0]?.includes(":") ? `${inset}px ${value}` : (value ?? inset);
@@ -30,6 +32,7 @@ export default function SafeView({
       paddingRight={insets.right}
       backgroundColor="backgroundMild"
       {...rest}
+      {...(sheet && pose && { height: "auto", flexGrow: 1 })}
     >
       {keyboard ? <KeyboardAvoiding>{children}</KeyboardAvoiding> : children}
     </View>

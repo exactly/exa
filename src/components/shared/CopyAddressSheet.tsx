@@ -23,6 +23,7 @@ import reportError from "../../utils/reportError";
 import useAccount from "../../utils/useAccount";
 import useAllowlists, { chains as allowedChains } from "../../utils/useAllowlists";
 import useIsBusiness from "../../utils/useIsBusiness";
+import usePose from "../../utils/usePose";
 import useReceiveNetworks, { cardNetworks as cards } from "../../utils/useReceiveNetworks";
 import QR from "../add-funds/QR";
 
@@ -41,9 +42,10 @@ export default function CopyAddressSheet({
 }) {
   const { address: accountAddress } = useAccount();
   const { t } = useTranslation();
+  const pose = usePose();
   const address = overrideAddress ?? accountAddress;
   return (
-    <ModalSheet open={open} onClose={onClose} heightPercent={100} scrollsUnderInset>
+    <ModalSheet open={open} onClose={onClose} heightPercent={pose ? undefined : 100} scrollsUnderInset>
       <Scroll>
         <SafeView backgroundColor="backgroundSoft" paddingHorizontal="s5" paddingTop="s7">
           {asset ? (

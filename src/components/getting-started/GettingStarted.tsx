@@ -13,7 +13,6 @@ import chain from "@exactly/common/generated/chain";
 import Step from "./Step";
 import documents from "../../assets/images/documents.webp";
 import { ArrowDownToLine } from "../../generated/icons/ArrowDownToLine";
-import { ArrowLeft } from "../../generated/icons/ArrowLeft";
 import { ArrowRight } from "../../generated/icons/ArrowRight";
 import { CreditCard } from "../../generated/icons/CreditCard";
 import { IdCard } from "../../generated/icons/IdCard";
@@ -22,12 +21,12 @@ import { newMessage, presentArticle } from "../../utils/intercom";
 import reportError from "../../utils/reportError";
 import { refusal, type CardDetails, type KYCStatus } from "../../utils/server";
 import useAccount from "../../utils/useAccount";
-import useBack from "../../utils/useBack";
 import useBeginKYC from "../../utils/useBeginKYC";
 import useIsBusiness from "../../utils/useIsBusiness";
 import useKYC from "../../utils/useKYC";
 import useOnboardingSteps from "../../utils/useOnboardingSteps";
-import IconButton from "../shared/IconButton";
+import Art from "../shared/Art";
+import Header from "../shared/Header";
 import Image from "../shared/Image";
 import SafeView from "../shared/SafeView";
 import Button from "../shared/StyledButton";
@@ -37,7 +36,6 @@ import View from "../shared/View";
 export default function GettingStarted() {
   const { t } = useTranslation();
   const router = useRouter();
-  const back = useBack();
   const { address: account } = useAccount();
   const { data: bytecode } = useBytecode({ address: account, chainId: chain.id, query: { enabled: !!account } });
   const { status: kyc, error, isFetched } = useKYC();
@@ -61,22 +59,7 @@ export default function GettingStarted() {
     >
       <View gap="s4_5" fullScreen>
         <View gap="s4_5" padded paddingBottom="s0">
-          <View flexDirection="row" gap="s3_5" justifyContent="space-around" alignItems="center">
-            <View position="absolute" left="s0">
-              <IconButton
-                icon={ArrowLeft}
-                aria-label={t("Back")}
-                onBack={() => {
-                  back(() => {
-                    router.dismissTo("/(main)/(home)");
-                  });
-                }}
-              />
-            </View>
-            <Text color="uiNeutralPrimary" emphasized subHeadline>
-              {t("Getting started")}
-            </Text>
-          </View>
+          <Header title={t("Getting started")} />
         </View>
         <ScrollView flex={1} showsVerticalScrollIndicator={false} contentContainerStyle={{ flexGrow: 1 }}>
           {header && (
@@ -104,7 +87,9 @@ export default function GettingStarted() {
             ) : done && card === null && application?.code === "processing" ? (
               <>
                 <YStack flex={1} justifyContent="center" gap="s6">
-                  <Image source={documents} contentFit="contain" width="100%" aspectRatio={1} paddingHorizontal="s7" />
+                  <Art>
+                    <Image source={documents} contentFit="contain" width="100%" height="100%" paddingHorizontal="s7" />
+                  </Art>
                   <YStack gap="s4">
                     <Text emphasized title textAlign="center" color="interactiveTextBrandDefault">
                       {t("Verification in review")}

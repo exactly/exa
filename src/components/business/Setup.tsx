@@ -5,7 +5,7 @@ import { Platform } from "react-native";
 import { useRouter } from "expo-router";
 
 import { toast } from "@tamagui/toast";
-import { ScrollView, XStack, YStack } from "tamagui";
+import { XStack, YStack } from "tamagui";
 
 import { useIsMutating, useMutation } from "@tanstack/react-query";
 
@@ -33,7 +33,9 @@ import { startApplication, startRampOnboarding } from "../../utils/server";
 import useBack from "../../utils/useBack";
 import useBusiness, { kybLink } from "../../utils/useBusiness";
 import RampWebView from "../add-funds/RampWebView";
+import Bleed from "../shared/Bleed";
 import IconButton from "../shared/IconButton";
+import InsetScroll from "../shared/InsetScroll";
 import SafeView from "../shared/SafeView";
 import Text from "../shared/Text";
 
@@ -151,8 +153,8 @@ export default function Setup() {
     );
   }
   return (
-    <SafeView fullScreen backgroundColor="backgroundSoft" paddingBottom="s0">
-      <ScrollView flex={1} showsVerticalScrollIndicator={false} contentContainerStyle={{ flexGrow: 1 }}>
+    <SafeView fullScreen paddingLeft="s0" paddingRight="s0" backgroundColor="backgroundSoft" paddingBottom="s0">
+      <InsetScroll flex={1} contentContainerStyle={{ flexGrow: 1 }}>
         <YStack flexGrow={1} padding="s4" paddingBottom="s6" gap="s6">
           <XStack>
             <IconButton
@@ -300,6 +302,7 @@ export default function Setup() {
           paddingVertical="s5"
           gap="s5"
         >
+          <Bleed top={-1} backgroundColor="backgroundMild" borderTopWidth={1} borderTopColor="borderNeutralSoft" />
           <Text emphasized headline primary>
             {t("Frequently asked questions")}
           </Text>
@@ -344,7 +347,7 @@ export default function Setup() {
           </YStack>
           <Help />
         </YStack>
-      </ScrollView>
+      </InsetScroll>
       <Handoff
         kyb={!approved}
         open={!!handoff}

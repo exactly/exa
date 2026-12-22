@@ -11,6 +11,8 @@ import { X } from "../../generated/icons/X";
 import { presentArticle } from "../../utils/intercom";
 import openBrowser from "../../utils/openBrowser";
 import reportError from "../../utils/reportError";
+import usePose from "../../utils/usePose";
+import Art from "../shared/Art";
 import IconButton from "../shared/IconButton";
 import ModalSheet, { Inset, ScrollView } from "../shared/ModalSheet";
 import SafeView from "../shared/SafeView";
@@ -29,8 +31,15 @@ export default function CardDisclaimer({
   open: boolean;
 }) {
   const { t } = useTranslation();
+  const pose = usePose();
   return (
-    <ModalSheet open={open} onClose={onClose} heightPercent={100} backgroundColor="backgroundMild" scrollsUnderInset>
+    <ModalSheet
+      open={open}
+      onClose={onClose}
+      heightPercent={pose ? undefined : 100}
+      backgroundColor="backgroundMild"
+      scrollsUnderInset
+    >
       <SafeView paddingTop="s0" fullScreen>
         <View position="absolute" top="s5" right="s5" zIndex={100_000}>
           <IconButton icon={X} size={25} color="uiNeutralSecondary" aria-label={t("Close")} onPress={onClose} />
@@ -39,14 +48,14 @@ export default function CardDisclaimer({
           <View fullScreen flex={1}>
             <YStack flex={1} paddingHorizontal="s4" paddingTop="s4" gap="s6">
               <YStack flex={1} justifyContent="center" gap="s4">
-                <View width="100%" aspectRatio={1} justifyContent="center" alignItems="center" position="relative">
+                <Art position="relative">
                   <View width="100%" height="100%">
                     <ThemedSvg xml={exaCardBlob} width="100%" height="100%" />
                   </View>
                   <View width="100%" height="100%" style={StyleSheet.absoluteFill}>
                     <ThemedSvg xml={exaCard} width="100%" height="100%" />
                   </View>
-                </View>
+                </Art>
                 <Text emphasized textAlign="center" color="interactiveTextBrandDefault" title>
                   {t("Activate your new Exa Card")}
                 </Text>

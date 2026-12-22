@@ -10,6 +10,7 @@ import { useQuery } from "@tanstack/react-query";
 
 import domain from "@exactly/common/domain";
 
+import Art from "./Art";
 import Image from "./Image";
 import SafeView from "./SafeView";
 import Button from "./StyledButton";
@@ -36,14 +37,9 @@ export default function NotFound() {
     <SafeView fullScreen gap="s4" padded backgroundColor="backgroundSoft">
       <YStack flex={1} gap="s7">
         <YStack flex={1} justifyContent="center" gap="s3_5">
-          <Image
-            source={errorImage}
-            contentFit="contain"
-            width="100%"
-            aspectRatio={1}
-            flexShrink={1}
-            paddingHorizontal="s8"
-          />
+          <Art flexShrink={1}>
+            <Image source={errorImage} contentFit="contain" width="100%" height="100%" paddingHorizontal="s8" />
+          </Art>
           <YStack gap="s5">
             <Text emphasized textAlign="center" color="interactiveTextBrandDefault" title>
               {t("We couldn’t find that page")}

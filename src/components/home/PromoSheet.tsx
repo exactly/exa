@@ -9,6 +9,7 @@ import { ArrowRight } from "../../generated/icons/ArrowRight";
 import { presentArticle } from "../../utils/intercom";
 import { getPromoMonths } from "../../utils/promo";
 import reportError from "../../utils/reportError";
+import usePose from "../../utils/usePose";
 import ModalSheet from "../shared/ModalSheet";
 import SafeView from "../shared/SafeView";
 import Button from "../shared/StyledButton";
@@ -36,6 +37,7 @@ export default function PromoSheet({
     t,
     i18n: { language },
   } = useTranslation();
+  const pose = usePose();
   const { promoEnd, refund } = getPromoMonths(language);
   return (
     <ModalSheet open={open} onClose={onClose} queued>
@@ -46,7 +48,7 @@ export default function PromoSheet({
             borderWidth={4}
             borderColor="backgroundSoft"
             overflow="hidden"
-            aspectRatio={195 / 112}
+            aspectRatio={pose ? 2.4 : 195 / 112}
           >
             <ExaBanner />
           </View>
