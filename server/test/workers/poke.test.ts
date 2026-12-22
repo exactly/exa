@@ -52,7 +52,7 @@ import t from "../../i18n";
 import decodePublicKey from "../../utils/decodePublicKey";
 import { key } from "../../utils/liquidity";
 import createOnesignal from "../../utils/onesignal";
-import publicClient from "../../utils/publicClient";
+import publicClient, { clients } from "../../utils/publicClient";
 import { bullmq } from "../../utils/redis";
 import createSegment from "../../utils/segment";
 import wallet from "../../utils/wallet";
@@ -95,6 +95,7 @@ const createWallet = vi.mocked(wallet).getMockImplementation();
 if (!createWallet) throw new Error("missing wallet");
 const mocks = vi.hoisted(() => ({
   closeSegment: vi.fn(),
+  isBase: vi.fn<(base: boolean) => boolean>(),
   lifiURL: vi.fn<(url: string | undefined) => string | undefined>(),
   segmentOn: vi.fn<(event: string, listener: (error: Error) => void) => void>(),
   track: vi.fn(),
@@ -104,6 +105,9 @@ vi.mock("@exactly/common/generated/chain", async (importOriginal) => {
   const original = await importOriginal<typeof C>();
   return {
     ...original,
+    get isBase() {
+      return mocks.isBase(original.isBase);
+    },
     get lifiURL() {
       return mocks.lifiURL(original.lifiURL);
     },
@@ -277,6 +281,7 @@ beforeEach(async () => {
   mocks.closeSegment.mockReset().mockImplementation(() => Promise.resolve());
   mocks.segmentOn.mockReset();
   mocks.track.mockReset();
+  mocks.isBase.mockReset().mockImplementation((base) => base);
   mocks.lifiURL.mockReset().mockImplementation((url) => url);
   mockLifi();
   sendPushNotificationMock.mockResolvedValue({});
@@ -873,6 +878,28 @@ describe("poke worker", () => {
     ]);
     expect(await getWETHMarket(account)).toMatchObject({ deposited: parseEther("5"), isCollateral: true });
     expect(pushes()).toStrictEqual([]);
+    expect(captures()).toStrictEqual([[error, { level: "warning", tags: { queue: "poke", job: "poke" } }]]);
+  });
+
+  it("skips credit when another network fails and the rest already reach the floor", async () => {
+    await anvilClient.setBalance({ address: account, value: parseEther("5") });
+    await jobFinished({ ...request, assets: [eth], origin: "activity" });
+    const error = new Error("rpc unavailable");
+    const other = clients.get(moonbeamDev.id);
+    if (!other) throw new Error("missing other client");
+    const readContract = other.readContract;
+    vi.spyOn(other, "readContract").mockImplementation((parameters) =>
+      parameters.functionName === "accountLiquidity" && parameters.args?.[0] === account
+        ? Promise.reject(error)
+        : readContract(parameters as never),
+    );
+    await anvilClient.setBalance({ address: account, value: parseEther("1") });
+    const add = vi.spyOn(Queue.prototype, "add");
+
+    await jobFinished({ ...request, assets: [eth], origin: "activity" });
+
+    expect(credits(add)).toStrictEqual([]);
+    expect(await getWETHMarket(account)).toMatchObject({ deposited: parseEther("6"), isCollateral: true });
     expect(captures()).toStrictEqual([[error, { level: "warning", tags: { queue: "poke", job: "poke" } }]]);
   });
 
@@ -1521,22 +1548,29 @@ describe("poke worker", () => {
     expect(pushes()).toStrictEqual([]);
   });
 
-  it("deploys and pokes other chains without queuing credit", async () => {
+  it.each([false, true])("deploys and pokes the other network and queues credit when base is %s", async (isBase) => {
+    mocks.isBase.mockReturnValue(isBase);
     const deposit = parseEther("5");
     await anvil2Client.setBalance({ address: account, value: deposit });
     await allow(account);
     const readContract = vi.spyOn(publicClient, "readContract");
     const add = vi.spyOn(Queue.prototype, "add");
 
-    await jobFinished({ ...request, chainId: moonbeamDev.id });
+    const job = await jobFinished({ ...request, chainId: moonbeamDev.id });
 
-    expect(reads(readContract)).toStrictEqual([]);
+    expect(reads(readContract).map(([{ functionName }]) => functionName)).toStrictEqual(["accountLiquidity"]);
     await expect(getAnvil2Market(account, marketWETHAddress)).resolves.toStrictEqual({
       floatingDepositAssets: deposit,
       isCollateral: true,
     });
     expect(walletCalls()).toStrictEqual([[poker, anvil2]]);
-    expect(credits(add)).toStrictEqual([]);
+    expect(credits(add)).toStrictEqual([
+      [
+        "credit",
+        { account, sentryBaggage: expect.any(String) as string, sentryTrace: expect.any(String) as string },
+        { jobId: `poke-${job.id}-1` },
+      ],
+    ]);
     expect(pushes()).toHaveLength(1);
     expect(captures()).toStrictEqual([]);
   });
@@ -1562,14 +1596,20 @@ describe("poke worker", () => {
     await anvil2Client.setBalance({ address: account, value: parseEther("5") });
     const add = vi.spyOn(Queue.prototype, "add");
 
-    await jobFinished({ ...request, chainId: moonbeamDev.id, origin: "activity" });
+    const job = await jobFinished({ ...request, chainId: moonbeamDev.id, origin: "activity" });
 
     expect(await anvil2Client.getCode({ address: account })).toBeDefined();
     await expect(getAnvil2Market(account, marketWETHAddress)).resolves.toStrictEqual({
       floatingDepositAssets: 0n,
       isCollateral: false,
     });
-    expect(credits(add)).toStrictEqual([]);
+    expect(credits(add)).toStrictEqual([
+      [
+        "credit",
+        { account, sentryBaggage: expect.any(String) as string, sentryTrace: expect.any(String) as string },
+        { jobId: `poke-${job.id}-1` },
+      ],
+    ]);
     expect(pushes()).toStrictEqual([]);
     expect(captures()).toStrictEqual([]);
     await flush();
@@ -1623,7 +1663,7 @@ describe("poke worker", () => {
     await mint(token, account, deposit, anvil2Client);
     const add = vi.spyOn(Queue.prototype, "add");
 
-    await jobFinished({ ...request, assets: [asset, token], chainId: moonbeamDev.id, origin: "activity" });
+    const job = await jobFinished({ ...request, assets: [asset, token], chainId: moonbeamDev.id, origin: "activity" });
 
     await expect(getAnvil2Market(account, frozen)).resolves.toStrictEqual({
       floatingDepositAssets: 0n,
@@ -1633,7 +1673,13 @@ describe("poke worker", () => {
       floatingDepositAssets: deposit,
       isCollateral: true,
     });
-    expect(credits(add)).toStrictEqual([]);
+    expect(credits(add)).toStrictEqual([
+      [
+        "credit",
+        { account, sentryBaggage: expect.any(String) as string, sentryTrace: expect.any(String) as string },
+        { jobId: `poke-${job.id}-1` },
+      ],
+    ]);
     expect(captures()).toStrictEqual([]);
   });
 

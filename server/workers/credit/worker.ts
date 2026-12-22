@@ -1,23 +1,16 @@
 import { captureException, withScope } from "@sentry/node";
 import { and, eq, inArray } from "drizzle-orm";
 import { v5 } from "uuid";
-import { zeroAddress } from "viem";
+import { erc20Abi, zeroAddress } from "viem";
 
-import chain, {
-  auditorAbi,
-  auditorAddress,
-  chains,
-  isBase,
-  marketUSDCAddress,
-  previewerAbi,
-  previewerAddress,
-} from "@exactly/common/generated/chain";
+import { auditorAbi, chains, previewerAbi } from "@exactly/common/generated/chain";
 
 import { attempts, floor, name, type Job } from "./job";
 import { cards, credentials } from "../../database/schema";
 import t from "../../i18n";
 import { refresh } from "../../utils/liquidity";
-import publicClient from "../../utils/publicClient";
+import { served } from "../../utils/panda";
+import { clients } from "../../utils/publicClient";
 import createWorker from "../worker";
 
 import type * as schema from "../../database/schema";
@@ -49,31 +42,67 @@ export default function worker({
     },
     name,
     async process(job, span) {
-      const read = publicClient.readContract({
-        address: previewerAddress,
-        functionName: "exactly",
-        abi: previewerAbi,
-        args: [job.data.account],
-      });
-      refresh(database, bullmq, job.data.account, [...chains.keys()], { markets: new Map([[chain.id, read]]) });
-      const markets = await read;
-      let auto = false;
-      for (const { floatingDepositAssets, market } of markets) {
-        if (floatingDepositAssets <= 0n) continue;
-        if (market === marketUSDCAddress) {
-          auto = false;
-          break;
-        }
-        auto = true;
-      }
-      const [[collateral, debt], credential] = auto
-        ? await Promise.all([
-            publicClient.readContract({
-              address: auditorAddress,
-              functionName: "accountLiquidity",
-              abi: auditorAbi,
-              args: [job.data.account, zeroAddress, 0n],
+      const positions = new Map(
+        [...chains].flatMap(([chainId, { auditor, previewer }]) => {
+          const client = clients.get(chainId);
+          if (!client) return [];
+          const blockNumber = client.getBlockNumber({ cacheTime: 0 });
+          const markets = blockNumber.then((block) =>
+            client.readContract({
+              address: previewer,
+              functionName: "exactly",
+              abi: previewerAbi,
+              args: [job.data.account],
+              blockNumber: block,
             }),
+          );
+          return [[chainId, { auditor, blockNumber, client, markets }] as const];
+        }),
+      );
+      refresh(database, bullmq, job.data.account, [...chains.keys()], {
+        markets: new Map([...positions].map(([chainId, { markets }]) => [chainId, markets])),
+      });
+      const reads = await Promise.allSettled(
+        [...chains].map(async ([chainId, { marketUSDC }]) => {
+          const read = positions.get(chainId);
+          if (!read) return [];
+          const [blockNumber, markets] = await Promise.all([read.blockNumber, read.markets]);
+          const usdc = markets.find(({ market }) => market === marketUSDC);
+          return [
+            ...markets
+              .filter(({ floatingDepositAssets }) => floatingDepositAssets > 0n)
+              .map(({ market }) => market === marketUSDC),
+            ...(usdc &&
+            (await read.client.readContract({
+              address: usdc.asset,
+              functionName: "balanceOf",
+              abi: erc20Abi,
+              args: [job.data.account],
+              blockNumber,
+            })) > 0n
+              ? [true]
+              : []),
+          ];
+        }),
+      );
+      const funds = reads.flatMap((read) => (read.status === "fulfilled" ? read.value : []));
+      const failure = funds.includes(true) ? undefined : reads.find((read) => read.status === "rejected");
+      if (failure) throw failure.reason;
+      let auto = funds.length > 0 && !funds.includes(true);
+      const [liquidity, credential] = auto
+        ? await Promise.all([
+            Promise.all(
+              [...positions.values()].map(async ({ auditor, blockNumber, client }) => {
+                const [collateral, debt] = await client.readContract({
+                  address: auditor,
+                  functionName: "accountLiquidity",
+                  abi: auditorAbi,
+                  args: [job.data.account, zeroAddress, 0n],
+                  blockNumber: await blockNumber,
+                });
+                return collateral - debt;
+              }),
+            ),
             database.query.credentials.findFirst({
               where: eq(credentials.account, job.data.account),
               columns: {},
@@ -83,14 +112,14 @@ export default function worker({
                   where: and(
                     inArray(cards.status, ["ACTIVE", "FROZEN"]),
                     eq(cards.mode, 0),
-                    eq(cards.tenant, isBase ? "BASE" : "OP"),
+                    inArray(cards.tenant, served()),
                   ),
                 },
               },
             }),
           ])
-        : [[0n, 0n], undefined];
-      auto &&= collateral - debt >= floor;
+        : [[], undefined];
+      auto &&= liquidity.reduce((total, available) => total + available, 0n) >= floor;
       span.setAttribute("exa.autoCredit", auto);
       if (auto) {
         const ids = credential?.cards.map(({ id }) => id) ?? [];
