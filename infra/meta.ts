@@ -134,6 +134,14 @@ const selected = await automation.LocalWorkspace.selectStack(
             { provider: stateProvider },
           ),
       );
+      const billingServices = ["servicenetworking", "sqladmin"].map(
+        (api) =>
+          new projects.Service(
+            `billing-${api}`,
+            { disableOnDestroy: false, service: `${api}.googleapis.com` },
+            { provider: stateProvider },
+          ),
+      );
       const stateBucket = new storage.Bucket(
         "state",
         {
@@ -544,7 +552,7 @@ const selected = await automation.LocalWorkspace.selectStack(
                 new projects.Service(
                   `${stack.name}-${api}`,
                   { disableOnDestroy: false, service: `${api}.googleapis.com` },
-                  { provider },
+                  { dependsOn: billingServices, provider },
                 ),
             );
             const network = `projects/${project}/global/networks/${stack.name}-network`;
