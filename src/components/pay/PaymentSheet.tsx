@@ -216,7 +216,7 @@ function NotAvailableView({ onClose }: { onClose: () => void }) {
   const { t } = useTranslation();
   return (
     <Frame>
-      <YStack flex={1} justifyContent="center" alignItems="center" gap="s4">
+      <YStack justifyContent="center" alignItems="center" gap="s4">
         <Text secondary body textAlign="center">
           {t("This payment is no longer available")}
         </Text>

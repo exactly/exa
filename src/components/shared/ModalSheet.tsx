@@ -1,4 +1,4 @@
-import React, { createContext, use, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import React, { createContext, use, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import { Keyboard, Modal, Platform } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
@@ -16,9 +16,12 @@ import {
   type GetProps,
 } from "tamagui";
 
+import Panel from "./Panel";
 import queryClient from "../../utils/queryClient";
 import useCover from "../../utils/useCover";
 import useInsets from "../../utils/useInsets";
+import useKeyboard from "../../utils/useKeyboard";
+import { useWindowPose } from "../../utils/usePose";
 import SheetContext from "../context/SheetContext";
 
 import type { Query } from "@tanstack/react-query";
@@ -63,8 +66,17 @@ export default function ModalSheet({
   }, [open, queued]);
   const { top } = useInsets();
   const { height } = useWindowDimensions();
-  const full = heightPercent === 100;
+  const pose = useWindowPose();
+  const percent = pose ? undefined : heightPercent;
+  const full = percent === 100;
   const offset = full ? top : 0;
+  const content = (
+    <>
+      <SheetContext value>{children}</SheetContext>
+      {!scrollsUnderInset && <Inset />}
+      {dismissible && <Handle offset={offset} onClose={onClose} />}
+    </>
+  );
   return (
     <RequestCloseContext value={dismissible ? onClose : undefined}>
       <Sheet
@@ -77,11 +89,11 @@ export default function ModalSheet({
         onOpenChange={(isOpen: boolean) => {
           if (!isOpen) onClose();
         }}
-        snapPoints={heightPercent ? [heightPercent] : undefined}
-        snapPointsMode={heightPercent ? "percent" : "fit"}
+        snapPoints={percent ? [percent] : undefined}
+        snapPointsMode={percent ? "percent" : "fit"}
         zIndex={100_000}
         disableDrag={!dismissible}
-        moveOnKeyboardChange={!full}
+        moveOnKeyboardChange={!full && !pose}
         modal
         {...(Platform.OS === "web" ? {} : { containerComponent: SheetWindow, portalProps: { passThrough: true } })}
       >
@@ -93,20 +105,30 @@ export default function ModalSheet({
           accessibilityViewIsModal
           onAccessibilityEscape={dismissible ? onClose : undefined}
         >
-          <Sheet.Background backgroundColor={backgroundColor} borderTopLeftRadius="r6" borderTopRightRadius="r6" />
-          <View
-            flexGrow={heightPercent ? 1 : 0}
-            flexShrink={1}
-            maxHeight={Platform.OS === "web" && !full ? height - top : undefined}
-            paddingTop={offset}
-            borderTopLeftRadius="r6"
-            borderTopRightRadius="r6"
-            overflow="hidden"
-          >
-            <SheetContext value>{children}</SheetContext>
-            {!scrollsUnderInset && <Inset />}
-            {dismissible && <Handle offset={offset} onClose={onClose} />}
-          </View>
+          {pose ? (
+            <Panel
+              backgroundColor={backgroundColor}
+              flexGrow={heightPercent ? 1 : 0}
+              onDismiss={dismissible ? onClose : undefined}
+            >
+              {content}
+            </Panel>
+          ) : (
+            <>
+              <Sheet.Background backgroundColor={backgroundColor} borderTopLeftRadius="r6" borderTopRightRadius="r6" />
+              <View
+                flexGrow={heightPercent ? 1 : 0}
+                flexShrink={1}
+                maxHeight={Platform.OS === "web" && !full ? height - top : undefined}
+                paddingTop={offset}
+                borderTopLeftRadius="r6"
+                borderTopRightRadius="r6"
+                overflow="hidden"
+              >
+                {content}
+              </View>
+            </>
+          )}
         </Sheet.Container>
       </Sheet>
     </RequestCloseContext>
@@ -114,6 +136,8 @@ export default function ModalSheet({
 }
 
 function Dim() {
+  const { width: windowWidth } = useWindowDimensions();
+  const wide = useWindowPose() === "wide";
   const { value, screenSize, minY } = Sheet.useAnimatedPosition();
   const height = screenSize - minY;
   const [range, setRange] = useState(height);
@@ -122,7 +146,7 @@ function Dim() {
     <Animated.View
       pointerEvents="none"
       style={[
-        { flex: 1, backgroundColor: "black" },
+        { flex: 1, backgroundColor: "black", marginLeft: wide ? windowWidth / 2 : 0 },
         useAnimatedNumberStyle(
           value,
           /* istanbul ignore next */ (y: number) => {
@@ -214,19 +238,12 @@ export function Inset({
   offset?: keyof ReturnType<typeof getTokens>["space"];
 }) {
   const { bottom } = useInsets();
-  const [height, setHeight] = useState(() => (Platform.OS === "web" ? 0 : (Keyboard.metrics()?.height ?? 0)));
-  useEffect(() => {
-    const show = Keyboard.addListener("keyboardDidShow", ({ endCoordinates }) => setHeight(endCoordinates.height));
-    const hide = Keyboard.addListener("keyboardDidHide", () => setHeight(0));
-    return () => {
-      show.remove();
-      hide.remove();
-    };
-  }, []);
+  const height = useKeyboard();
+  const pose = useWindowPose();
   const { space } = getTokens();
   const inset =
     Platform.OS === "android" ? bottom + space.s6.val : height ? space.s6.val : Math.max(bottom, space.s6.val);
-  return <View height={(keyboard ? inset + height : inset) - space[offset].val} />;
+  return <View height={(keyboard && !pose ? inset + height : inset) - space[offset].val} />;
 }
 
 export function ScrollArea(properties: GetProps<typeof View>) {

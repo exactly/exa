@@ -10,6 +10,7 @@ import { getTokens, XStack } from "tamagui";
 import { useQuery } from "@tanstack/react-query";
 
 import AssetLogo from "./AssetLogo";
+import Bleed from "./Bleed";
 import BridgeBanner, {
   describe,
   minutesLeft,
@@ -90,6 +91,7 @@ function ProposalBanner() {
         router.push("/pending-proposals");
       }}
     >
+      <Bleed backgroundColor={background} />
       <XStack
         alignItems="center"
         gap="s3"

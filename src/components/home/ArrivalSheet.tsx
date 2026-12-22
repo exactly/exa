@@ -31,7 +31,7 @@ import useKYC from "../../utils/useKYC";
 import useMarkets from "../../utils/useMarkets";
 import usePortfolio from "../../utils/usePortfolio";
 import Conversion from "../shared/Conversion";
-import ModalSheet from "../shared/ModalSheet";
+import ModalSheet, { ScrollView } from "../shared/ModalSheet";
 import SafeView from "../shared/SafeView";
 import Button from "../shared/StyledButton";
 import Text from "../shared/Text";
@@ -135,85 +135,87 @@ export default function ArrivalSheet({ focused }: { focused: boolean }) {
   }
   return (
     <ModalSheet open onClose={close} queued>
-      <SafeView paddingTop="s0" backgroundColor="backgroundSoft">
-        <View borderRadius="r5" borderWidth={4} borderColor="backgroundSoft" overflow="hidden">
-          <Conversion
-            symbol={arrival.symbol}
-            chainId={arrival.chainId}
-            target={correlated}
-            borderRadius="r5"
-            paddingVertical="s7"
-          />
-        </View>
-        <YStack gap="s5" paddingTop="s5" paddingHorizontal="s5">
-          <YStack gap="s5" alignItems="center" paddingBottom="s5">
-            <XStack
-              alignSelf="center"
-              backgroundColor="interactiveBaseSuccessDefault"
-              minHeight="s4_5"
-              borderRadius="r2"
-              alignItems="center"
-              justifyContent="center"
-              paddingHorizontal="s2"
-            >
-              <Text
-                color="interactiveOnBaseSuccessDefault"
-                caption2
-                emphasized
-                textAlign="center"
-                textTransform="uppercase"
+      <ScrollView>
+        <SafeView paddingTop="s0" backgroundColor="backgroundSoft">
+          <View borderRadius="r5" borderWidth={4} borderColor="backgroundSoft" overflow="hidden">
+            <Conversion
+              symbol={arrival.symbol}
+              chainId={arrival.chainId}
+              target={correlated}
+              borderRadius="r5"
+              paddingVertical="s7"
+            />
+          </View>
+          <YStack gap="s5" paddingTop="s5" paddingHorizontal="s5">
+            <YStack gap="s5" alignItems="center" paddingBottom="s5">
+              <XStack
+                alignSelf="center"
+                backgroundColor="interactiveBaseSuccessDefault"
+                minHeight="s4_5"
+                borderRadius="r2"
+                alignItems="center"
+                justifyContent="center"
+                paddingHorizontal="s2"
               >
-                {t("{{symbol}} on {{network}}", { symbol: arrival.symbol, network })}
+                <Text
+                  color="interactiveOnBaseSuccessDefault"
+                  caption2
+                  emphasized
+                  textAlign="center"
+                  textTransform="uppercase"
+                >
+                  {t("{{symbol}} on {{network}}", { symbol: arrival.symbol, network })}
+                </Text>
+              </XStack>
+              <Text emphasized title color="interactiveTextBrandDefault" textAlign="center">
+                {t("Earn yield and increase your credit limit")}
               </Text>
-            </XStack>
-            <Text emphasized title color="interactiveTextBrandDefault" textAlign="center">
-              {t("Earn yield and increase your credit limit")}
-            </Text>
-            <Text footnote secondary textAlign="center">
-              {copy.description}
-            </Text>
+              <Text footnote secondary textAlign="center">
+                {copy.description}
+              </Text>
+            </YStack>
+            <YStack gap="s5">
+              <Button
+                primary
+                onPress={() => {
+                  close();
+                  const source = tokens.find(
+                    (token) =>
+                      (token.chainId as number) === arrival.chainId &&
+                      token.address.toLowerCase() === arrival.address.toLowerCase(),
+                  );
+                  const target = tokens.find(
+                    (token) => (token.chainId as number) === chain.id && token.symbol === (correlated ?? "USDC"),
+                  );
+                  queryClient.setQueryData<Swap>(["swap"], {
+                    ...defaultSwap,
+                    fromToken: source && { external: isExternal(source.chainId, source.address), token: source },
+                    toToken: target && { external: isExternal(target.chainId, target.address), token: target },
+                  });
+                  router.push("/swaps");
+                }}
+              >
+                <Button.Text>{copy.action}</Button.Text>
+                <Button.Icon>
+                  <ArrowRight />
+                </Button.Icon>
+              </Button>
+              <Text
+                cursor="pointer"
+                onPress={() => {
+                  presentArticle("8950805").catch(reportError);
+                }}
+                emphasized
+                footnote
+                color="interactiveBaseBrandDefault"
+                textAlign="center"
+              >
+                {t("Learn more")}
+              </Text>
+            </YStack>
           </YStack>
-          <YStack gap="s5">
-            <Button
-              primary
-              onPress={() => {
-                close();
-                const source = tokens.find(
-                  (token) =>
-                    (token.chainId as number) === arrival.chainId &&
-                    token.address.toLowerCase() === arrival.address.toLowerCase(),
-                );
-                const target = tokens.find(
-                  (token) => (token.chainId as number) === chain.id && token.symbol === (correlated ?? "USDC"),
-                );
-                queryClient.setQueryData<Swap>(["swap"], {
-                  ...defaultSwap,
-                  fromToken: source && { external: isExternal(source.chainId, source.address), token: source },
-                  toToken: target && { external: isExternal(target.chainId, target.address), token: target },
-                });
-                router.push("/swaps");
-              }}
-            >
-              <Button.Text>{copy.action}</Button.Text>
-              <Button.Icon>
-                <ArrowRight />
-              </Button.Icon>
-            </Button>
-            <Text
-              cursor="pointer"
-              onPress={() => {
-                presentArticle("8950805").catch(reportError);
-              }}
-              emphasized
-              footnote
-              color="interactiveBaseBrandDefault"
-              textAlign="center"
-            >
-              {t("Learn more")}
-            </Text>
-          </YStack>
-        </YStack>
-      </SafeView>
+        </SafeView>
+      </ScrollView>
     </ModalSheet>
   );
 }

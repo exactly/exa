@@ -3,11 +3,9 @@ import { useTranslation } from "react-i18next";
 import { Alert, Pressable } from "react-native";
 
 import { setStringAsync } from "expo-clipboard";
-import { useRouter } from "expo-router";
 
 import { ScrollView, Separator, XStack } from "tamagui";
 
-import { ArrowLeft } from "../../generated/icons/ArrowLeft";
 import { Check } from "../../generated/icons/Check";
 import { Headset } from "../../generated/icons/Headset";
 import { LogOut } from "../../generated/icons/LogOut";
@@ -19,36 +17,18 @@ import logout from "../../utils/logout";
 import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import { reload, settle } from "../../utils/update";
-import IconButton from "../shared/IconButton";
+import Header from "../shared/Header";
 import SafeView from "../shared/SafeView";
 import Text from "../shared/Text";
 import View from "../shared/View";
 
 export default function Settings() {
-  const router = useRouter();
   const { t } = useTranslation();
   const { mutate: submitCoverage, isSuccess: coverageSuccess, isError: coverageError } = useSubmitCoverage();
   return (
     <SafeView fullScreen tab>
       <View fullScreen padded gap="s5">
-        <View flexDirection="row" gap="s3" justifyContent="space-around" alignItems="center">
-          <View position="absolute" left="s0">
-            <IconButton
-              icon={ArrowLeft}
-              aria-label={t("Back")}
-              onBack={() => {
-                if (router.canGoBack()) {
-                  router.back();
-                } else {
-                  router.dismissTo("/(main)/(home)");
-                }
-              }}
-            />
-          </View>
-          <Text emphasized subHeadline color="uiNeutralPrimary">
-            {t("Settings")}
-          </Text>
-        </View>
+        <Header title={t("Settings")} />
         <ScrollView flex={1}>
           <View gap="s4_5">
             <View borderRadius="r3" borderWidth={1} borderColor="borderNeutralSoft">

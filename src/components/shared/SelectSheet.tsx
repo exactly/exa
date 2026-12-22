@@ -85,6 +85,7 @@ function OptionList({
     <YStack
       gap="s3"
       flex={heightPercent ? 1 : undefined}
+      flexShrink={1}
       backgroundColor="backgroundSoft"
       paddingTop="s5"
       paddingHorizontal="s4"
@@ -129,7 +130,7 @@ function OptionList({
           />
         </ScrollArea>
       ) : (
-        <ScrollView flex={1} {...scrollProperties} keyboardDismissMode={searchable ? "on-drag" : "none"}>
+        <ScrollView {...scrollProperties} keyboardDismissMode={searchable ? "on-drag" : "none"}>
           <YStack gap="s2">
             {filtered.map((option) => (
               <Fragment key={option.value}>{renderOption(option)}</Fragment>

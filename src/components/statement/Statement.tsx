@@ -21,6 +21,7 @@ import statement from "../../utils/statement";
 import useInsets from "../../utils/useInsets";
 import useStatement from "../../utils/useStatement";
 import Animation from "../shared/Animation";
+import Bleed from "../shared/Bleed";
 import IconButton from "../shared/IconButton";
 import InfoAlert from "../shared/InfoAlert";
 import SafeView from "../shared/SafeView";
@@ -259,6 +260,7 @@ export default function Statement() {
       </ScrollView>
 
       <View backgroundColor={ready ? "backgroundStrong" : "backgroundSoft"} paddingBottom={insets.bottom}>
+        <Bleed backgroundColor={ready ? "backgroundStrong" : "backgroundSoft"} />
         {ready && (
           <XStack paddingHorizontal="s5" paddingVertical="s4" gap="s3" alignItems="center">
             <FileText size={20} color="uiNeutralPrimary" />

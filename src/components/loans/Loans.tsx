@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 
 import { useRouter } from "expo-router";
 
-import { ScrollView, XStack, YStack } from "tamagui";
+import { XStack, YStack, type ScrollView } from "tamagui";
 
 import CreditLine from "./CreditLine";
 import { ArrowLeft } from "../../generated/icons/ArrowLeft";
@@ -15,7 +15,9 @@ import reportError from "../../utils/reportError";
 import PaymentSheet from "../pay/PaymentSheet";
 import RolloverIntroSheet from "../pay/RolloverIntroSheet";
 import UpcomingPayments from "../pay/UpcomingPayments";
+import Bleed from "../shared/Bleed";
 import IconButton from "../shared/IconButton";
+import InsetScroll from "../shared/InsetScroll";
 import RefreshControl from "../shared/RefreshControl";
 import SafeView from "../shared/SafeView";
 import Text from "../shared/Text";
@@ -26,14 +28,13 @@ export default function Loans() {
   const router = useRouter();
   const [rolloverIntro, setRolloverIntro] = useState<{ chainId: number; maturity: string }>();
   return (
-    <SafeView fullScreen tab backgroundColor="backgroundSoft">
+    <SafeView fullScreen tab paddingLeft="s0" paddingRight="s0" backgroundColor="backgroundSoft">
       <View fullScreen backgroundColor="backgroundMild">
         <View position="absolute" top="s0" left="s0" right="s0" height="50%" backgroundColor="backgroundSoft" />
-        <ScrollView
+        <InsetScroll
           ref={loansScrollReference}
           backgroundColor="transparent"
           contentContainerStyle={{ flexGrow: 1, backgroundColor: "backgroundMild" }}
-          showsVerticalScrollIndicator={false}
           flex={1}
           refreshControl={
             <RefreshControl
@@ -45,6 +46,7 @@ export default function Loans() {
         >
           <>
             <View backgroundColor="backgroundSoft" padded>
+              <Bleed />
               <YStack paddingBottom="s3" gap="s4_5">
                 <XStack alignItems="center" justifyContent="space-between">
                   <IconButton
@@ -95,7 +97,7 @@ export default function Loans() {
             <PaymentSheet onRolloverIntro={setRolloverIntro} />
             <RolloverIntroSheet payment={rolloverIntro} onClose={() => setRolloverIntro(undefined)} />
           </>
-        </ScrollView>
+        </InsetScroll>
       </View>
     </SafeView>
   );

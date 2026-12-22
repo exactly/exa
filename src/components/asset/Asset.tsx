@@ -44,6 +44,7 @@ import usePortfolio from "../../utils/usePortfolio";
 import exaConfig from "../../utils/wagmi/exa";
 import Amount from "../shared/Amount";
 import AssetLogo from "../shared/AssetLogo";
+import Bleed from "../shared/Bleed";
 import IconButton from "../shared/IconButton";
 import InfoSheet from "../shared/InfoSheet";
 import MarketClosedBanner from "../shared/MarketClosedBanner";
@@ -181,11 +182,14 @@ export default function Asset() {
       </View>
       <ScrollView
         flex={1}
+        marginLeft={-insets.left}
+        marginRight={-insets.right}
         backgroundColor="backgroundMild"
         showsVerticalScrollIndicator={false}
-        contentContainerStyle={{ paddingBottom: insets.bottom }}
+        contentContainerStyle={{ paddingBottom: insets.bottom, paddingLeft: insets.left, paddingRight: insets.right }}
       >
         <View padded gap="s4_5" backgroundColor="backgroundSoft" paddingBottom="s5">
+          <Bleed />
           <MarketClosedBanner open={stock && !open} />
           {priced ? (
             <PriceChart

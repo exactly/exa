@@ -69,7 +69,7 @@ export default function Portfolio() {
 
   return (
     <SafeView fullScreen backgroundColor="backgroundSoft" paddingBottom="s0">
-      <View padded flexDirection="row" gap="s3_5" paddingBottom="s4" alignItems="center">
+      <View padded flexDirection="row" gap="s3_5" paddingBottom="s4" justifyContent="space-between" alignItems="center">
         <IconButton
           icon={ArrowLeft}
           aria-label={t("Back")}
@@ -81,7 +81,7 @@ export default function Portfolio() {
             }
           }}
         />
-        <Text flex={1} emphasized subHeadline textAlign="center" color="uiNeutralPrimary">
+        <Text emphasized subHeadline color="uiNeutralPrimary">
           {t("Portfolio")}
         </Text>
         <IconButton

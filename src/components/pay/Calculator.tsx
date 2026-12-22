@@ -4,7 +4,7 @@ import { Platform, Pressable } from "react-native";
 
 import { useRouter } from "expo-router";
 
-import { ScrollView, XStack, YStack } from "tamagui";
+import { XStack, YStack } from "tamagui";
 
 import { formatUnits } from "viem";
 
@@ -16,6 +16,8 @@ import reportError from "../../utils/reportError";
 import useDraft from "../../utils/useDraft";
 import useInstallmentRates from "../../utils/useInstallmentRates";
 import AmountInput from "../shared/AmountInput";
+import Bleed from "../shared/Bleed";
+import InsetScroll from "../shared/InsetScroll";
 import SafeView from "../shared/SafeView";
 import Skeleton from "../shared/Skeleton";
 import Text from "../shared/Text";
@@ -58,13 +60,19 @@ export default function Calculator() {
   );
 
   return (
-    <SafeView fullScreen backgroundColor="backgroundSoft" paddingBottom="s0" keyboard>
+    <SafeView
+      fullScreen
+      paddingLeft="s0"
+      paddingRight="s0"
+      backgroundColor="backgroundSoft"
+      paddingBottom="s0"
+      keyboard
+    >
       <View fullScreen backgroundColor="backgroundMild">
         <View position="absolute" top="s0" left="s0" right="s0" height="50%" backgroundColor="backgroundSoft" />
-        <ScrollView
+        <InsetScroll
           backgroundColor="transparent"
           contentContainerStyle={{ backgroundColor: "backgroundMild" }}
-          showsVerticalScrollIndicator={false}
           flex={1}
         >
           <View
@@ -76,6 +84,7 @@ export default function Calculator() {
             justifyContent="space-between"
             alignItems="center"
           >
+            <Bleed />
             <Pressable
               accessibilityLabel={t("Go back")}
               accessibilityRole="button"
@@ -103,6 +112,7 @@ export default function Calculator() {
             </Pressable>
           </View>
           <View backgroundColor="backgroundSoft" paddingHorizontal="s4" paddingBottom="s4" paddingTop="s3">
+            <Bleed />
             <XStack gap="s4" alignItems="center">
               <YStack flexShrink={1}>
                 <Text emphasized subHeadline>
@@ -229,7 +239,7 @@ export default function Calculator() {
               </Text>
             )}
           </YStack>
-        </ScrollView>
+        </InsetScroll>
       </View>
     </SafeView>
   );

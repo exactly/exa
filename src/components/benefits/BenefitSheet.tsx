@@ -6,6 +6,7 @@ import { XStack, YStack } from "tamagui";
 import { ExternalLink } from "../../generated/icons/ExternalLink";
 import openBrowser from "../../utils/openBrowser";
 import reportError from "../../utils/reportError";
+import usePose from "../../utils/usePose";
 import Image from "../shared/Image";
 import ModalSheet, { Scroll } from "../shared/ModalSheet";
 import SafeView from "../shared/SafeView";
@@ -26,6 +27,7 @@ export default function BenefitSheet({ benefit, open, onClose }: BenefitSheetPro
     i18n: { language },
   } = useTranslation();
 
+  const pose = usePose();
   if (!benefit) return null;
 
   const LogoComponent = benefit.logo;
@@ -42,7 +44,7 @@ export default function BenefitSheet({ benefit, open, onClose }: BenefitSheetPro
                   contentFit="contain"
                   width="100%"
                   aspectRatio={1}
-                  maxHeight="s14"
+                  maxHeight={pose === "closed" || pose === "wide" ? "s12" : "s14"}
                   alignSelf="center"
                   role="img"
                   aria-label={t(benefit.partner)}

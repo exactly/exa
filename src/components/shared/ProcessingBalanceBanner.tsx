@@ -5,6 +5,7 @@ import { FadeIn, FadeOut } from "react-native-reanimated";
 import { useQuery } from "@tanstack/react-query";
 
 import AnimatedView from "./AnimatedView";
+import Bleed from "./Bleed";
 import Text from "./Text";
 import { useProcessingBalance } from "../../utils/isProcessing";
 
@@ -27,6 +28,7 @@ export default function ProcessingBalanceBanner() {
       paddingVertical="s3"
       paddingHorizontal="s4"
     >
+      <Bleed backgroundColor="interactiveBaseWarningSoftDefault" />
       <Text emphasized footnote color="interactiveOnBaseWarningSoft">
         {t("Processing balance → {{amount}}", {
           amount: `$${processingBalance.toLocaleString(language, { style: "decimal", minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,

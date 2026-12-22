@@ -1,7 +1,7 @@
 import React from "react";
 
 import AssetSelector from "../shared/AssetSelector";
-import ModalSheet from "../shared/ModalSheet";
+import ModalSheet, { ScrollView } from "../shared/ModalSheet";
 import SafeView from "../shared/SafeView";
 import View from "../shared/View";
 
@@ -21,16 +21,18 @@ export default function AssetSelectionSheet({
   return (
     <ModalSheet open={open} onClose={onClose} backgroundColor="backgroundMild">
       <SafeView paddingTop="s0" fullScreen>
-        <View padded paddingTop="s6" paddingBottom="s0" fullScreen flex={1}>
-          <AssetSelector
-            chainId={chainId}
-            sortBy="usdcFirst"
-            onSubmit={(market, isExternalAsset) => {
-              onAssetSelected(market, isExternalAsset);
-              onClose();
-            }}
-          />
-        </View>
+        <ScrollView>
+          <View padded paddingTop="s6" paddingBottom="s0">
+            <AssetSelector
+              chainId={chainId}
+              sortBy="usdcFirst"
+              onSubmit={(market, isExternalAsset) => {
+                onAssetSelected(market, isExternalAsset);
+                onClose();
+              }}
+            />
+          </View>
+        </ScrollView>
       </SafeView>
     </ModalSheet>
   );

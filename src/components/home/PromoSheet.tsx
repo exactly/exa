@@ -9,7 +9,8 @@ import { ArrowRight } from "../../generated/icons/ArrowRight";
 import { presentArticle } from "../../utils/intercom";
 import { getPromoMonths } from "../../utils/promo";
 import reportError from "../../utils/reportError";
-import ModalSheet from "../shared/ModalSheet";
+import usePose from "../../utils/usePose";
+import ModalSheet, { ScrollView } from "../shared/ModalSheet";
 import SafeView from "../shared/SafeView";
 import Button from "../shared/StyledButton";
 import Text from "../shared/Text";
@@ -36,84 +37,87 @@ export default function PromoSheet({
     t,
     i18n: { language },
   } = useTranslation();
+  const pose = usePose();
   const { promoEnd, refund } = getPromoMonths(language);
   return (
     <ModalSheet open={open} onClose={onClose} queued>
-      <SafeView paddingTop="s0" backgroundColor="backgroundSoft">
-        <YStack>
-          <View
-            borderRadius="r5"
-            borderWidth={4}
-            borderColor="backgroundSoft"
-            overflow="hidden"
-            aspectRatio={195 / 112}
-          >
-            <ExaBanner />
-          </View>
-        </YStack>
-        <YStack gap="s5" paddingTop="s5" paddingHorizontal="s5">
-          <YStack gap="s5" alignItems="center" paddingHorizontal="s6" paddingBottom="s5">
-            <XStack
-              alignSelf="center"
-              backgroundColor="interactiveBaseSuccessDefault"
-              minHeight="s4_5"
-              borderRadius="r2"
-              alignItems="center"
-              justifyContent="center"
-              paddingHorizontal="s2"
+      <ScrollView>
+        <SafeView paddingTop="s0" backgroundColor="backgroundSoft">
+          <YStack>
+            <View
+              borderRadius="r5"
+              borderWidth={4}
+              borderColor="backgroundSoft"
+              overflow="hidden"
+              aspectRatio={pose ? 2.4 : 195 / 112}
             >
+              <ExaBanner />
+            </View>
+          </YStack>
+          <YStack gap="s5" paddingTop="s5" paddingHorizontal="s5">
+            <YStack gap="s5" alignItems="center" paddingHorizontal="s6" paddingBottom="s5">
+              <XStack
+                alignSelf="center"
+                backgroundColor="interactiveBaseSuccessDefault"
+                minHeight="s4_5"
+                borderRadius="r2"
+                alignItems="center"
+                justifyContent="center"
+                paddingHorizontal="s2"
+              >
+                <Text
+                  color="interactiveOnBaseSuccessDefault"
+                  caption2
+                  textTransform="uppercase"
+                  emphasized
+                  textAlign="center"
+                >
+                  {t("Limited-time offer")}
+                </Text>
+              </XStack>
+              <Text emphasized title color="interactiveTextBrandDefault" textAlign="center">
+                {t("Pay Later at 0% interest")}
+              </Text>
+              <Text footnote secondary textAlign="center">
+                {t(
+                  "Pay in 1, 2, or 3 installments at 0% interest on Exa Card purchases up to {{limit}}, through {{promoEnd}}. Interest is reimbursed in early {{refund}}.",
+                  {
+                    limit: `$${(5000).toLocaleString(language, { maximumFractionDigits: 0 })}`,
+                    promoEnd,
+                    refund,
+                  },
+                )}
+              </Text>
+            </YStack>
+            <YStack gap="s5">
+              <Button
+                onPress={() => {
+                  onClose();
+                  onActionPress();
+                }}
+                primary
+              >
+                <Button.Text>{t("Choose 0% installments")}</Button.Text>
+                <Button.Icon>
+                  <ArrowRight />
+                </Button.Icon>
+              </Button>
               <Text
-                color="interactiveOnBaseSuccessDefault"
-                caption2
-                textTransform="uppercase"
+                cursor="pointer"
+                onPress={() => {
+                  presentArticle("14424639").catch(reportError);
+                }}
                 emphasized
+                footnote
+                color="interactiveBaseBrandDefault"
                 textAlign="center"
               >
-                {t("Limited-time offer")}
+                {t("Learn more about the promo")}
               </Text>
-            </XStack>
-            <Text emphasized title color="interactiveTextBrandDefault" textAlign="center">
-              {t("Pay Later at 0% interest")}
-            </Text>
-            <Text footnote secondary textAlign="center">
-              {t(
-                "Pay in 1, 2, or 3 installments at 0% interest on Exa Card purchases up to {{limit}}, through {{promoEnd}}. Interest is reimbursed in early {{refund}}.",
-                {
-                  limit: `$${(5000).toLocaleString(language, { maximumFractionDigits: 0 })}`,
-                  promoEnd,
-                  refund,
-                },
-              )}
-            </Text>
+            </YStack>
           </YStack>
-          <YStack gap="s5">
-            <Button
-              onPress={() => {
-                onClose();
-                onActionPress();
-              }}
-              primary
-            >
-              <Button.Text>{t("Choose 0% installments")}</Button.Text>
-              <Button.Icon>
-                <ArrowRight />
-              </Button.Icon>
-            </Button>
-            <Text
-              cursor="pointer"
-              onPress={() => {
-                presentArticle("14424639").catch(reportError);
-              }}
-              emphasized
-              footnote
-              color="interactiveBaseBrandDefault"
-              textAlign="center"
-            >
-              {t("Learn more about the promo")}
-            </Text>
-          </YStack>
-        </YStack>
-      </SafeView>
+        </SafeView>
+      </ScrollView>
     </ModalSheet>
   );
 }

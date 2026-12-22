@@ -26,7 +26,6 @@ import SafeView from "../../components/shared/SafeView";
 import Button from "../../components/shared/StyledButton";
 import Text from "../../components/shared/Text";
 import View from "../../components/shared/View";
-import { ArrowLeft } from "../../generated/icons/ArrowLeft";
 import { ChevronRight } from "../../generated/icons/ChevronRight";
 import { Coins } from "../../generated/icons/Coins";
 import { RefreshCw } from "../../generated/icons/RefreshCw";
@@ -53,8 +52,9 @@ import exa from "../../utils/wagmi/exa";
 import waitForCalls from "../../utils/waitForCalls";
 import AnimatedView from "../shared/AnimatedView";
 import AssetLogo from "../shared/AssetLogo";
+import Bleed from "../shared/Bleed";
 import Failure from "../shared/Failure";
-import IconButton from "../shared/IconButton";
+import Header from "../shared/Header";
 import Pending from "../shared/Pending";
 import Skeleton from "../shared/Skeleton";
 import Success from "../shared/Success";
@@ -775,23 +775,8 @@ export default function Repay() {
       <AnimatedView flex={1} exiting={FadeOut.duration(250)}>
         <SafeView fullScreen backgroundColor="backgroundMild" paddingBottom="s0">
           <View fullScreen gap="s5" paddingTop="s4_5">
-            <View flexDirection="row" gap="s3_5" justifyContent="space-around" alignItems="center">
-              <View padded position="absolute" left="s0">
-                <IconButton
-                  icon={ArrowLeft}
-                  aria-label={t("Back")}
-                  onBack={() => {
-                    if (router.canGoBack()) {
-                      router.back();
-                    } else {
-                      router.dismissTo("/(main)/(home)");
-                    }
-                  }}
-                />
-              </View>
-              <Text color="uiNeutralPrimary" emphasized subHeadline textAlign="center">
-                {t("Pay due {{date}}", { date: dueDateFormatted })}
-              </Text>
+            <View paddingHorizontal="s4">
+              <Header title={t("Pay due {{date}}", { date: dueDateFormatted })} />
             </View>
             <ScrollView
               showsVerticalScrollIndicator={false}
@@ -985,6 +970,7 @@ export default function Repay() {
               borderBottomLeftRadius="r0"
               borderBottomRightRadius="r0"
             >
+              <Bleed borderTopLeftRadius="r4" borderTopRightRadius="r4" />
               <YStack gap="s4" paddingBottom={insets.bottom}>
                 <XStack
                   justifyContent="space-between"

@@ -16,6 +16,7 @@ import Loan from "../../utils/Loan";
 import reportError from "../../utils/reportError";
 import useAsset from "../../utils/useAsset";
 import useInsets from "../../utils/useInsets";
+import Bleed from "../shared/Bleed";
 import IconButton from "../shared/IconButton";
 import InstallmentSelector from "../shared/InstallmentSelector";
 import SafeView from "../shared/SafeView";
@@ -85,6 +86,7 @@ export default function Installments() {
         paddingBottom={insets.bottom + getTokens().space.s4.val}
         backgroundColor="backgroundSoft"
       >
+        <Bleed />
         {installments ? <LoanSummary market={market} amount={amount} installments={installments} /> : null}
         <Button
           onPress={() => {

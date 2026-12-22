@@ -11,7 +11,6 @@ import chain from "@exactly/common/generated/chain";
 
 import Step from "./Step";
 import { ArrowDownToLine } from "../../generated/icons/ArrowDownToLine";
-import { ArrowLeft } from "../../generated/icons/ArrowLeft";
 import { CreditCard } from "../../generated/icons/CreditCard";
 import { IdCard } from "../../generated/icons/IdCard";
 import errorToast from "../../utils/errorToast";
@@ -21,7 +20,7 @@ import useAccount from "../../utils/useAccount";
 import useBeginKYC from "../../utils/useBeginKYC";
 import useKYC from "../../utils/useKYC";
 import useOnboardingSteps from "../../utils/useOnboardingSteps";
-import IconButton from "../shared/IconButton";
+import Header from "../shared/Header";
 import SafeView from "../shared/SafeView";
 import Button from "../shared/StyledButton";
 import Text from "../shared/Text";
@@ -46,24 +45,7 @@ export default function GettingStarted() {
     >
       <View gap="s4_5" fullScreen>
         <View gap="s4_5" padded paddingBottom="s0">
-          <View flexDirection="row" gap="s3_5" justifyContent="space-around" alignItems="center">
-            <View position="absolute" left="s0">
-              <IconButton
-                icon={ArrowLeft}
-                aria-label={t("Back")}
-                onBack={() => {
-                  if (router.canGoBack()) {
-                    router.back();
-                  } else {
-                    router.dismissTo("/(main)/(home)");
-                  }
-                }}
-              />
-            </View>
-            <Text color="uiNeutralPrimary" emphasized subHeadline>
-              {t("Getting started")}
-            </Text>
-          </View>
+          <Header title={t("Getting started")} />
         </View>
         <ScrollView flex={1} showsVerticalScrollIndicator={false} contentContainerStyle={{ flexGrow: 1 }}>
           {header && (

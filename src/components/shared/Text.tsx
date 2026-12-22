@@ -5,6 +5,8 @@ import { styled, Text as TamaguiText } from "tamagui";
 
 import { useQuery } from "@tanstack/react-query";
 
+import { useWindowPose } from "../../utils/usePose";
+
 export const tabular: FontVariant[] =
   Platform.OS === "web" ? ["tabular-nums"] : ["stylistic-one", "stylistic-two", "stylistic-three", "tabular-nums"];
 
@@ -53,7 +55,12 @@ type TextProperties = ComponentPropsWithoutRef<typeof StyledText> & {
 
 const TextComponent = ({ sensitive, style, ...rest }: TextProperties) => {
   const composed = Platform.OS === "android" ? [{ includeFontPadding: false }, style] : style;
-  return sensitive ? <SensitiveText style={composed} {...rest} /> : <StyledText style={composed} {...rest} />;
+  const pose = useWindowPose(); // HACK react/react-native#60855
+  return sensitive ? (
+    <SensitiveText key={pose} style={composed} {...rest} />
+  ) : (
+    <StyledText key={pose} style={composed} {...rest} />
+  );
 };
 
 TextComponent.displayName = "Text";
