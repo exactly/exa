@@ -1,11 +1,12 @@
 import { captureException } from "@sentry/core";
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
+import { createAuthMiddleware } from "better-auth/api";
 import { organization, siwe } from "better-auth/plugins";
 import { createAccessControl } from "better-auth/plugins/access";
 import { adminAc, defaultStatements, memberAc, ownerAc } from "better-auth/plugins/organization/access";
 import { randomBytes } from "node:crypto";
-import { safeParse } from "valibot";
+import { array, object, safeParse, string, union } from "valibot";
 import { parseSiweMessage } from "viem/siwe";
 
 import domain from "@exactly/common/domain";
@@ -41,6 +42,14 @@ export default function auth(database: NodePgDatabase<typeof schema>, secret: st
     baseURL: appOrigin,
     trustedOrigins: [appOrigin],
     secret,
+    hooks: {
+      before: createAuthMiddleware(({ path, body }) => {
+        const invitation = safeParse(object({ role: union([string(), array(string())]) }), body);
+        if (path !== "/organization/invite-member" || !invitation.success) return Promise.resolve({ context: {} });
+        const roles = [invitation.output.role].flat().join(",").split(",");
+        return Promise.resolve({ context: { body: { role: roles.map((role) => role.trim()).join(",") } } });
+      }),
+    },
     plugins: [
       siwe({
         domain: new URL(appOrigin).host,

@@ -5,7 +5,7 @@ import assert from "node:assert";
 import { padHex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { createSiweMessage } from "viem/siwe";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import domain from "@exactly/common/domain";
 import chain from "@exactly/common/generated/chain";
@@ -17,6 +17,7 @@ import authSecret from "../../utils/authSecret";
 import publicClient from "../../utils/publicClient";
 
 import type { SIWEPluginOptions } from "better-auth/plugins/siwe";
+import type { PrivateKeyAccount } from "viem";
 
 vi.mock("@sentry/core", { spy: true });
 
@@ -204,5 +205,121 @@ describe("siwe getNonce", () => {
       ).toContain(`Nonce: ${value}`);
     }
     expect(new Set(nonces).size).toBe(nonces.length);
+  });
+});
+
+describe("organization invitations", () => {
+  const organizer = { headers: new Headers(), email: "" };
+  const admin = { headers: new Headers(), email: "" };
+  let organizationId = "";
+
+  async function signIn(wallet: PrivateKeyAccount) {
+    const { nonce: siweNonce } = await auth.api.getSiweNonce({
+      body: { walletAddress: wallet.address, chainId: chain.id },
+    });
+    const message = createSiweMessage({
+      address: wallet.address,
+      chainId: chain.id,
+      domain,
+      nonce: siweNonce,
+      uri: appOrigin,
+      version: "1",
+    });
+    const response = await auth.api.verifySiweMessage({
+      body: {
+        message,
+        signature: await wallet.signMessage({ message }),
+        walletAddress: wallet.address,
+        chainId: chain.id,
+      },
+      request: new Request(appOrigin),
+      asResponse: true,
+    });
+    const headers = new Headers({ cookie: String(response.headers.get("set-cookie")) });
+    const session = await auth.api.getSession({ headers });
+    assert.ok(session);
+    return { headers, email: session.user.email };
+  }
+
+  function invite(headers: Headers, email: string, role: string | string[]) {
+    return auth.handler(
+      new Request(`${appOrigin}/api/auth/organization/invite-member`, {
+        method: "POST",
+        headers: { cookie: String(headers.get("cookie")), "content-type": "application/json", origin: appOrigin },
+        body: JSON.stringify({ email, role, organizationId }),
+      }),
+    );
+  }
+
+  beforeAll(async () => {
+    Object.assign(organizer, await signIn(privateKeyToAccount(padHex("0x0a91"))));
+    Object.assign(admin, await signIn(privateKeyToAccount(padHex("0x0a92"))));
+    const created = await auth.api.createOrganization({
+      headers: organizer.headers,
+      body: { name: "Invitations", slug: "invitations" },
+    });
+    organizationId = created.id;
+    const invitation = await auth.api.createInvitation({
+      headers: organizer.headers,
+      body: { email: admin.email, role: "admin", organizationId },
+    });
+    await auth.api.acceptInvitation({ headers: admin.headers, body: { invitationId: invitation.id } });
+  });
+
+  it.each([
+    ["owner"],
+    [" owner"],
+    ["owner "],
+    ["\towner\n"],
+    ["\u00A0owner"],
+    ["admin, owner"],
+    ["admin ,owner , member"],
+    [["admin", " owner"]],
+    [["admin, owner"]],
+  ])("rejects an owner invitation from an admin with role %j", async (role) => {
+    const response = await invite(admin.headers, "rejected@external.com", role);
+
+    expect(response.status).toBe(403);
+    await expect(response.json()).resolves.toStrictEqual({
+      code: "YOU_ARE_NOT_ALLOWED_TO_INVITE_USER_WITH_THIS_ROLE",
+      message: "You are not allowed to invite a user with this role",
+    });
+    const invitations = await auth.api.listInvitations({ headers: admin.headers, query: { organizationId } });
+    expect(invitations.filter(({ email }) => email === "rejected@external.com")).toStrictEqual([]);
+  });
+
+  it("rejects an unknown role", async () => {
+    const response = await invite(admin.headers, "unknown@external.com", "admin, superuser");
+
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toStrictEqual({ message: "ROLE_NOT_FOUND: superuser" });
+  });
+
+  it("rejects a role that is not text", async () => {
+    const response = await invite(admin.headers, "number@external.com", 1 as never);
+
+    expect(response.status).toBe(400);
+  });
+
+  it("lets an admin invite a member", async () => {
+    const response = await invite(admin.headers, "member@external.com", "member");
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toMatchObject({ email: "member@external.com", role: "member" });
+  });
+
+  it("lets an owner invite another owner with a spaced role list", async () => {
+    const guest = await signIn(privateKeyToAccount(padHex("0x0a93")));
+    const response = await invite(organizer.headers, guest.email, "admin, owner");
+    expect(response.status).toBe(200);
+    const invitation = (await response.json()) as { id: string; role: string };
+    expect(invitation.role).toBe("admin,owner");
+
+    const accepted = await auth.api.acceptInvitation({
+      headers: guest.headers,
+      body: { invitationId: invitation.id },
+    });
+
+    expect(accepted.member.role).toBe("admin,owner");
   });
 });
