@@ -12,7 +12,7 @@ appId: ${APP_ID ?? "app.exactly"}
       - runFlow:
           when: { true: "${maestro.platform != 'web' || !!output.backup}" }
           commands:
-            - copyTextFrom: Stay updated|This passkey can’t be backed up
+            - copyTextFrom: Stay updated|Good (morning|afternoon|evening)!|This passkey can’t be backed up
             - assertTrue: ${!output.backup || maestro.copiedText.startsWith('This passkey')}
             - runFlow:
                 when: { true: "${maestro.copiedText.startsWith('This passkey')}" }

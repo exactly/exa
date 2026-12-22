@@ -363,6 +363,7 @@ function unused(query: Query) {
   return (
     query.getObserversCount() === 0 &&
     (query.queryKey[0] !== "contacts" || query.queryKey.length < 3) &&
+    (query.queryKey[0] !== "onesignal" || query.queryKey[1] !== "dismiss") &&
     (query.queryKey[0] !== "auth" || query.state.fetchStatus === "idle")
   );
 }
