@@ -4,12 +4,10 @@ import { flatten } from "valibot";
 import type createDebug from "debug";
 import type { Context } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
-import type { BaseIssue, BaseSchema, SafeParseResult } from "valibot";
+import type { GenericSchema, SafeParseResult } from "valibot";
 
 export default function validatorHook<
-  TInput = unknown,
-  TOutput = unknown,
-  TIssue extends BaseIssue<unknown> = BaseIssue<unknown>,
+  Result extends SafeParseResult<GenericSchema> = SafeParseResult<GenericSchema>,
   const Code extends string = "bad request",
   const Status extends ContentfulStatusCode = 400,
 >({
@@ -20,10 +18,10 @@ export default function validatorHook<
 }: {
   code?: Code;
   debug?: ReturnType<typeof createDebug>;
-  filter?: (result: TOutput) => boolean | undefined;
+  filter?: (output: Extract<Result, { success: true }>["output"]) => boolean | undefined;
   status?: Status;
 } = {}) {
-  return (result: SafeParseResult<BaseSchema<TInput, TOutput, TIssue>>, c: Context) => {
+  return (result: Result, c: Context) => {
     if (debug?.enabled && (!result.success || !filter || filter(result.output))) {
       c.req
         .text()

@@ -1,7 +1,7 @@
 import "../mocks/sentry";
 
 import { captureException } from "@sentry/node";
-import { flatten, number, object, optional, safeParse, string, type InferOutput } from "valibot";
+import { flatten, number, object, optional, safeParse, string, type SafeParseResult } from "valibot";
 import { describe, expect, it, vi } from "vitest";
 
 import validatorHook from "../../utils/validatorHook";
@@ -90,7 +90,7 @@ describe("validation error hook", () => {
     });
 
     it("should not debug payload when filter is provided", async () => {
-      const hook = validatorHook({ filter: (output: InferOutput<typeof TestSchema>) => output.name === "test" });
+      const hook = validatorHook<SafeParseResult<typeof TestSchema>>({ filter: ({ name }) => name === "test" });
 
       const result = safeParse(TestSchema, { name: "test", optional: "data" });
       if (!result.issues) throw new Error("validation should fail");
