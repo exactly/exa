@@ -1,0 +1,23 @@
+appId: ${APP_ID ?? "app.exactly"}
+---
+- runFlow:
+    when: { platform: android }
+    commands:
+      - runFlow: { file: tapAria.yaml, env: { aria: Settings } }
+      - tapOn: Logout
+      - runFlow: { file: signIn.yaml, env: { method: walletconnect } }
+      - runFlow: dismissNotifications.yaml
+      - evalScript: ${output.account = output.sendSpotlight = output.advanced = output.swapSheet = undefined}
+      - runFlow: getAccount.yaml
+      - assertTrue: ${output.account !== output.first}
+      - runFlow: { file: mint.yaml, env: { asset: USDC, to: "${output.account}", amount: "10" } }
+      - runScript: { file: ../dist/awaitDeployment.js, env: { account: "${output.account}" } }
+      - runFlow:
+          file: send.yaml
+          env:
+            method: walletconnect
+            asset: USDC
+            pay: USDC
+            network: Anvil
+            to: "0x000000000000000000000000000000000000dEaD"
+            amount: "1"
