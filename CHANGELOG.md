@@ -1,5 +1,25 @@
 # @exactly/mobile
 
+## 1.2.97
+
+### Patch Changes
+
+- [#2753](https://github.com/exactly/exa/pull/2753) [`fe7aa6b`](https://github.com/exactly/exa/commit/fe7aa6b1814afc72072dbabe52e1f87b562988ae) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ⚡️ estimate transaction gas instead of simulating
+
+- [#2807](https://github.com/exactly/exa/pull/2807) [`3c26ede`](https://github.com/exactly/exa/commit/3c26edef97b35ee56d48450e365dda216dedda07) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🧵 fix crash on request timing race
+
+- [#2785](https://github.com/exactly/exa/pull/2785) [`acdba1c`](https://github.com/exactly/exa/commit/acdba1ce1c038a234710ae44881f30b567939dc1) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ♻️ replace custom error classes
+
+- [#2809](https://github.com/exactly/exa/pull/2809) [`cc876c7`](https://github.com/exactly/exa/commit/cc876c7ed18f41f4eb65698bf6419e8018fcbd07) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🐛 ignore repeated card details taps
+
+- [#2798](https://github.com/exactly/exa/pull/2798) [`c3b3917`](https://github.com/exactly/exa/commit/c3b39171087aac6074bd4368be646d6ba5ea1d53) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🚸 show swap form while loading
+
+- [#2753](https://github.com/exactly/exa/pull/2753) [`a190601`](https://github.com/exactly/exa/commit/a190601ea590793e788da10750ea7bb318c9c274) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🛂 route rpc through multicall3
+
+- Updated dependencies [[`bac1699`](https://github.com/exactly/exa/commit/bac1699458c3299599c1546cab8accac13048c39), [`0b4b695`](https://github.com/exactly/exa/commit/0b4b695a190f5bfaecabcd9a3ec1b4f2c988ff29), [`e427dbb`](https://github.com/exactly/exa/commit/e427dbba712bd2ee61d91bdeb49568780a26de6a), [`d506e83`](https://github.com/exactly/exa/commit/d506e83d156dd8da9d7d7021876a9a7204cad4b0), [`4108784`](https://github.com/exactly/exa/commit/41087842e9f96c582df321bb1f1c4f6d28b4f06b), [`b262ecd`](https://github.com/exactly/exa/commit/b262ecd2237a1642200347be37d19bf81b8dafa3)]:
+  - @exactly/server@0.30.0
+  - @exactly/common@0.1.4
+
 ## 1.2.96
 
 ### Patch Changes

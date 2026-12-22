@@ -1,5 +1,11 @@
 # @exactly/common
 
+## 0.1.4
+
+### Patch Changes
+
+- [#2753](https://github.com/exactly/exa/pull/2753) [`d506e83`](https://github.com/exactly/exa/commit/d506e83d156dd8da9d7d7021876a9a7204cad4b0) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🛂 add multicall3 transport
+
 ## 0.1.3
 
 ### Patch Changes

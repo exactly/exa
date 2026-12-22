@@ -1,5 +1,11 @@
 # @exactly/docs
 
+## 0.1.9
+
+### Patch Changes
+
+- [#2768](https://github.com/exactly/exa/pull/2768) [`4108784`](https://github.com/exactly/exa/commit/41087842e9f96c582df321bb1f1c4f6d28b4f06b) Thanks [@nfmelendez](https://github.com/nfmelendez)! - 📝 document locked card status in webhooks
+
 ## 0.1.8
 
 ### Patch Changes

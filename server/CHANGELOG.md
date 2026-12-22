@@ -1,5 +1,21 @@
 # @exactly/server
 
+## 0.30.0
+
+### Minor Changes
+
+- [#2768](https://github.com/exactly/exa/pull/2768) [`4108784`](https://github.com/exactly/exa/commit/41087842e9f96c582df321bb1f1c4f6d28b4f06b) Thanks [@nfmelendez](https://github.com/nfmelendez)! - 🐛 stop reporting locked cards as frozen
+
+### Patch Changes
+
+- [#2753](https://github.com/exactly/exa/pull/2753) [`bac1699`](https://github.com/exactly/exa/commit/bac1699458c3299599c1546cab8accac13048c39) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🛂 route rpc through multicall3
+
+- [#2753](https://github.com/exactly/exa/pull/2753) [`0b4b695`](https://github.com/exactly/exa/commit/0b4b695a190f5bfaecabcd9a3ec1b4f2c988ff29) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ⚡️ estimate keeper gas instead of simulating
+
+- [#2785](https://github.com/exactly/exa/pull/2785) [`e427dbb`](https://github.com/exactly/exa/commit/e427dbba712bd2ee61d91bdeb49568780a26de6a) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ♻️ replace custom error classes
+
+- [#2792](https://github.com/exactly/exa/pull/2792) [`b262ecd`](https://github.com/exactly/exa/commit/b262ecd2237a1642200347be37d19bf81b8dafa3) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ⚡️ prepare pay user operations before lock
+
 ## 0.29.1
 
 ### Patch Changes
