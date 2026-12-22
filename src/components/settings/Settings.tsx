@@ -19,6 +19,7 @@ import { Check } from "../../generated/icons/Check";
 import { Headset } from "../../generated/icons/Headset";
 import { Lock } from "../../generated/icons/Lock";
 import { LogOut } from "../../generated/icons/LogOut";
+import { PlugZap } from "../../generated/icons/PlugZap";
 import { SendHorizontal } from "../../generated/icons/SendHorizontal";
 import { Wallet } from "../../generated/icons/Wallet";
 import release from "../../generated/release";
@@ -35,10 +36,13 @@ import Switch from "../shared/Switch";
 import Text from "../shared/Text";
 import View from "../shared/View";
 
+import type { Session } from "../../utils/apps";
+
 export default function Settings() {
   const router = useRouter();
   const { t } = useTranslation();
   const { address: wallet } = useConnection({ config: ownerConfig });
+  const { data: sessions } = useQuery<Session[]>({ queryKey: ["apps", "sessions"] });
   const { data: method } = useQuery<AuthMethod>({ queryKey: ["method"] });
   const { mutate: submitCoverage, isSuccess: coverageSuccess, isError: coverageError } = useSubmitCoverage();
   const { data: setting = !e2e } = useQuery<boolean>({ queryKey: ["settings", "lock"] });
@@ -126,6 +130,26 @@ export default function Settings() {
                       {t("Support")}
                     </Text>
                   </XStack>
+                </XStack>
+              </Pressable>
+              <Separator borderColor="borderNeutralSoft" />
+              <Pressable
+                onPress={() => {
+                  router.push("/settings/apps");
+                }}
+              >
+                <XStack justifyContent="space-between" alignItems="center" padding="s4">
+                  <XStack gap="s3" justifyContent="flex-start" alignItems="center">
+                    <PlugZap color="backgroundBrand" />
+                    <Text subHeadline color="uiNeutralPrimary">
+                      {t("Connected apps")}
+                    </Text>
+                  </XStack>
+                  {!!sessions?.length && (
+                    <Text footnote color="uiNeutralSecondary">
+                      {sessions.length}
+                    </Text>
+                  )}
                 </XStack>
               </Pressable>
               <Separator borderColor="borderNeutralSoft" />

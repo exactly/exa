@@ -47,6 +47,7 @@ import {
   sendCalls,
   sendTransaction,
   signMessage,
+  signTypedData,
   switchChain,
   waitForTransactionReceipt,
 } from "@wagmi/core/actions";
@@ -64,6 +65,7 @@ import {
   FeeCapTooLowError,
   getAddress,
   hashMessage,
+  hashTypedData,
   hexToBigInt,
   hexToBytes,
   hexToNumber,
@@ -81,8 +83,10 @@ import {
   NonceMaxValueError,
   NonceTooHighError,
   numberToHex,
+  pad,
   parseTransaction,
   RpcRequestError,
+  serializeErc6492Signature,
   serializeTransaction,
   size,
   sliceHex,
@@ -103,6 +107,7 @@ import {
   type ExtractCapabilities,
   type Hex,
   type Transport,
+  type TypedDataDefinition,
 } from "viem";
 import { AccountNotDeployedError } from "viem/account-abstraction";
 import {
@@ -123,7 +128,11 @@ import alchemyGasPolicyId from "@exactly/common/alchemyGasPolicyId";
 import { dataSuffix } from "@exactly/common/attribution";
 import deriveAddress from "@exactly/common/deriveAddress";
 import domain from "@exactly/common/domain";
-import chain, { alchemyChains, upgradeableModularAccountAbi } from "@exactly/common/generated/chain";
+import chain, {
+  alchemyChains,
+  exaAccountFactoryAbi,
+  upgradeableModularAccountAbi,
+} from "@exactly/common/generated/chain";
 import multicall3 from "@exactly/common/multicall3";
 import {
   LONGEST_ORIGIN,
@@ -157,7 +166,7 @@ import { connectWallet } from "./wallet";
 
 import type { Credential } from "@exactly/common/validation";
 import type { Token } from "@lifi/sdk";
-import type { Config, SendCallsParameters } from "@wagmi/core";
+import type { Config, Connector, SendCallsParameters } from "@wagmi/core";
 
 export default async function createAccountClient({ credentialId, factory, x, y, salt, rpId = domain }: Credential) {
   const accountAddress = deriveAddress(factory, { x, y, salt });
@@ -175,31 +184,31 @@ export default async function createAccountClient({ credentialId, factory, x, y,
     }
     return connection;
   }
-  async function signUserOperationHash(uoHash: Hex, chainId = chain.id) {
-    if (isSiwe()) {
-      const { chainId: current, connector } = await ownerConnection();
-      const switched =
-        current !== undefined &&
-        current !== chainId &&
-        (await isContractOwner(chainId)) &&
-        (await switchChain(ownerConfig, { chainId, connector }).then(
-          () => true,
-          (error: unknown) => {
-            if (classifyError(error).walletRejected) throw error;
-            return false;
-          },
-        ));
-      try {
-        return wrapSignature(0, await signMessage(ownerConfig, { connector, message: { raw: uoHash } }));
-      } finally {
-        if (switched && getConnection(ownerConfig).chainId === chainId) {
-          await switchChain(ownerConfig, { chainId: current, connector }).catch(() => undefined);
-        }
+  async function signWithOwner(chainId: number, bound: boolean, prompt: (connector?: Connector) => Promise<Hex>) {
+    const { chainId: current, connector } = await ownerConnection();
+    const switched =
+      current !== undefined &&
+      current !== chainId &&
+      (bound || (await isContractOwner(chainId))) &&
+      (await switchChain(ownerConfig, { chainId, connector }).then(
+        () => true,
+        (error: unknown) => {
+          if (classifyError(error).walletRejected) throw error;
+          return false;
+        },
+      ));
+    try {
+      return wrapSignature(0, await prompt(connector));
+    } finally {
+      if (switched && getConnection(ownerConfig).chainId === chainId) {
+        await switchChain(ownerConfig, { chainId: current, connector }).catch(() => undefined);
       }
     }
+  }
+  async function signWithPasskey(challenge: Hex) {
     const credential = await get({
       rpId,
-      challenge: bufferToBase64URLString(hexToBytes(hashMessage({ raw: uoHash }), { size: 32 }).buffer as ArrayBuffer),
+      challenge: bufferToBase64URLString(hexToBytes(challenge, { size: 32 }).buffer as ArrayBuffer),
       allowCredentials: [{ id: credentialId, type: "public-key" }],
       userVerification: "preferred",
     }).finally(visit());
@@ -214,6 +223,37 @@ export default async function createAccountClient({ credentialId, factory, x, y,
     let s = bytesToBigInt(new Uint8Array(signature.s));
     s += (P256_N - 2n * s) * BigInt(s > P256_N / 2n); // pass malleability guard
     return webauthnSignature({ authenticatorData, clientDataJSON, challengeIndex, typeIndex, r, s });
+  }
+  function signUserOperationHash(uoHash: Hex, chainId = chain.id) {
+    return isSiwe()
+      ? signWithOwner(chainId, false, (connector) => signMessage(ownerConfig, { connector, message: { raw: uoHash } }))
+      : signWithPasskey(hashMessage({ raw: uoHash }));
+  }
+  async function signDigest(digest: Hex, chainId: number) {
+    const { account: signer, rpc } =
+      chainId === chain.id ? { account, rpc: publicClient } : await getCrossChainAccount(smartAccountChain(chainId));
+    const [deployed, plugin] = await Promise.all([
+      signer.isAccountDeployed(),
+      readContract(rpc, { address: factory, abi: exaAccountFactoryAbi, functionName: "WEBAUTHN_OWNER_PLUGIN" }),
+    ]);
+    const data = {
+      domain: {
+        name: "Webauthn Owner Plugin",
+        version: "1.0.0",
+        chainId,
+        verifyingContract: accountAddress,
+        salt: pad(plugin, { dir: "right" }),
+      },
+      types: { AlchemyModularAccountMessage: [{ name: "message", type: "bytes" }] },
+      primaryType: "AlchemyModularAccountMessage",
+      message: { message: digest },
+    } as const;
+    const signature = isSiwe()
+      ? await signWithOwner(chainId, true, (connector) => signTypedData(ownerConfig, { ...data, connector }))
+      : await signWithPasskey(hashTypedData(data));
+    return deployed
+      ? signature
+      : serializeErc6492Signature({ address: factory, data: accountInit({ x, y, salt }), signature });
   }
   const accountOptions = {
     accountAddress,
@@ -732,6 +772,17 @@ export default async function createAccountClient({ credentialId, factory, x, y,
             const { cost, shortfall } = await prepare(targetChain, calls, capabilities?.spend);
             return { chainId: numberToHex(targetChainId), cost, shortfall, type: "user-operation-v060" };
           }
+          case "wallet_sign": {
+            if (!Array.isArray(params) || params.length !== 1) throw new Error("bad params");
+            const { chainId, request } = params[0] as {
+              chainId: Hex;
+              request: { data: TypedDataDefinition; type: "0x01" } | { data: { message: Hex }; type: "0x45" };
+            };
+            return signDigest(
+              request.type === "0x45" ? hashMessage({ raw: request.data.message }) : hashTypedData(request.data),
+              hexToNumber(chainId),
+            );
+          }
           case "wallet_getCallsStatus": {
             if (!Array.isArray(params) || params.length !== 1 || typeof params[0] !== "string") throw new Error("bad");
             if (params[0].endsWith(UO_MAGIC_ID.slice(2)) && isHex(params[0]) && params[0].length === 194) {
@@ -850,6 +901,18 @@ function isSiwe() {
 const DELEGATION_PREFIX = "0xef0100";
 const DUMMY_SIGNATURE = dummySignature();
 
+export async function sign(
+  config: Config,
+  chainId: number,
+  request: { data: TypedDataDefinition; type: "0x01" } | { data: { message: Hex }; type: "0x45" },
+) {
+  const client = await getConnectorClient(config);
+  return client.request<{ ReturnType: Hex }>({
+    method: "wallet_sign",
+    params: [{ address: client.account.address, chainId: numberToHex(chainId), request }],
+  });
+}
+
 export async function prepareCalls(config: Config, chainId: number, calls: readonly Call[], nonceKey: Hex) {
   const client = await getConnectorClient(config);
   return client
@@ -965,6 +1028,36 @@ function delegable(error: unknown): error is BaseError {
 
 function rejected(error: unknown) {
   return error instanceof BaseError && !!error.walk((cause) => cause instanceof RpcRequestError);
+}
+
+export function unconfirmed(error: unknown) {
+  if (classifyError(error).authKnown || !(error instanceof BaseError)) return false;
+  return !!error.walk((cause) =>
+    cause instanceof HttpRequestError
+      ? sending.test(cause.message) && (!cause.status || cause.status === 408 || cause.status >= 500)
+      : cause instanceof TimeoutError
+        ? sending.test(cause.message)
+        : isSiwe() &&
+          !rejected(error) &&
+          !refused(error) &&
+          (cause instanceof UnknownRpcError || cause instanceof InternalRpcError),
+  );
+}
+
+const sending = /eth_send(?:RawTransaction|Transaction|UserOperation)/;
+
+function refused(error: BaseError) {
+  return [
+    FeeCapTooHighError,
+    FeeCapTooLowError,
+    InsufficientFundsError,
+    IntrinsicGasTooHighError,
+    IntrinsicGasTooLowError,
+    NonceMaxValueError,
+    NonceTooHighError,
+    TipAboveFeeCapError,
+    TransactionTypeNotSupportedError,
+  ].some(({ nodeMessage }) => nodeMessage.test(error.message.toLowerCase()));
 }
 
 function denied(error: unknown) {
@@ -1110,17 +1203,7 @@ export async function sendOwnerCalls({ chainId = chain.id, experimental_fallback
                 cause instanceof MethodNotSupportedRpcError ||
                 cause instanceof UnsupportedProviderMethodError,
             ) ||
-              [
-                FeeCapTooHighError,
-                FeeCapTooLowError,
-                InsufficientFundsError,
-                IntrinsicGasTooHighError,
-                IntrinsicGasTooLowError,
-                NonceMaxValueError,
-                NonceTooHighError,
-                TipAboveFeeCapError,
-                TransactionTypeNotSupportedError,
-              ].some(({ nodeMessage }) => nodeMessage.test(error.message.toLowerCase())))
+              refused(error))
           ) {
             throw error;
           }

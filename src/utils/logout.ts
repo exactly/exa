@@ -2,6 +2,7 @@ import { deleteDonationsAsync } from "expo-app-intents";
 
 import { disconnect, getConnection } from "@wagmi/core";
 
+import { endAll } from "./apps";
 import { clear as clearClipboard } from "./clipboard";
 import { logout as logoutIntercom } from "./intercom";
 import { logout as logoutOnesignal } from "./onesignal";
@@ -36,5 +37,6 @@ export default async function logout({ keep = false } = {}) {
     if (connector?.id === "walletConnect") await disconnect(ownerConfig, { connector }).catch(reportError);
     want(false);
   }
+  await endAll().catch(reportError);
   await disconnect(exaConfig);
 }

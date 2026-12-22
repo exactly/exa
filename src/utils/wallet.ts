@@ -227,7 +227,7 @@ function update(changes: Handoff) {
   return handoff;
 }
 
-function scheme(link?: null | string) {
+export function scheme(link?: null | string) {
   if (!link) return;
   const base = link.includes("://") ? link : `${link.replace(/[:/]+$/, "")}://`;
   if (!/^(?!(?:about|blob|content|data|file|intent|javascript|vbscript):)[a-z][\w+.-]*:\/\//i.test(base)) return;

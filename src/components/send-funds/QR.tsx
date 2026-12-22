@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { useRouter } from "expo-router";
 
 import Scanner, { ScanError } from "./Scanner";
+import { follow } from "../../utils/apps";
 import scannedReceiver from "../../utils/scannedReceiver";
 import View from "../shared/View";
 
@@ -26,6 +27,10 @@ export default function QR() {
           else router.replace("/send-funds");
         }}
         onScan={(data) => {
+          if (follow(data)) {
+            router.dismissTo("/(main)/(home)");
+            return true;
+          }
           const scanned = scannedReceiver(data);
           if (!scanned) {
             setInvalid(true);
