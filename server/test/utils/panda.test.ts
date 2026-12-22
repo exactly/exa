@@ -379,16 +379,33 @@ describe("business application", () => {
     });
   });
 
-  it("rejects semantic company-field validation failures", async () => {
+  it.each([
+    [
+      "website",
+      { ...company, entity: { ...company.entity, website: "not a url" } },
+      { "entity.website": ['Invalid URL: Received "not a url"'] },
+    ],
+    [
+      "email",
+      {
+        ...company,
+        ultimateBeneficialOwners: [owner, { ...owner, email: "jane" }, { ...owner, email: "1 Main St, New York" }],
+      },
+      {
+        "ultimateBeneficialOwners.1.email": ['Invalid email: Received "jane"'],
+        "ultimateBeneficialOwners.2.email": ['Invalid email: Received "1 Main St, New York"'],
+      },
+    ],
+  ])("rejects a company with an invalid %s", async (field, invalid, nested) => {
     const fetchSpy = vi.spyOn(globalThis, "fetch");
 
-    await expect(
-      panda.createCompanyApplication("reference-id", {
-        ...company,
-        entity: { ...company.entity, website: "not a url" },
-      }),
-    ).rejects.toThrow(ValiError);
+    await expect(panda.createCompanyApplication("reference-id", invalid)).resolves.toBeUndefined();
     expect(fetchSpy).not.toHaveBeenCalled();
+    expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("bad request"), {
+      level: "error",
+      contexts: { validation: { flatten: { nested } } },
+      fingerprint: ["{{ default }}", field],
+    });
   });
 
   it("creates a company user", async () => {

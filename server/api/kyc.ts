@@ -627,6 +627,7 @@ The \`business\` and \`panda-business\` scopes need a business account, and answ
                 representatives: [owner],
                 ultimateBeneficialOwners: owners,
               });
+              if (!application) return c.json({ code: "bad request" }, 400);
               segment.track({
                 userId: account,
                 event: "CompanyApplicationSubmitted",

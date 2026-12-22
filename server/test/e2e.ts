@@ -815,7 +815,7 @@ type Inquiry = {
 
 const inquiries = vi.hoisted(() => new Map<string, Inquiry>());
 
-type Company = Awaited<ReturnType<ReturnType<typeof panda.default>["createCompanyApplication"]>>;
+type Company = NonNullable<Awaited<ReturnType<ReturnType<typeof panda.default>["createCompanyApplication"]>>>;
 
 const companies = vi.hoisted(() => new Map<string, Company>());
 

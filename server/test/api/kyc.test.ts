@@ -3384,6 +3384,36 @@ describe("authenticated", () => {
         await expect(response.json()).resolves.toStrictEqual({ code });
       });
 
+      it("returns bad request for an owner email panda doesn't accept", async () => {
+        vi.spyOn(panda, "getCompanyApplication").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
+        mockInquiry();
+        mockAccount({ fields: { ...businessFields, ubo_email_1: "1 Main St, New York" } });
+        const fetchSpy = vi.spyOn(globalThis, "fetch");
+
+        const response = await submit("panda-business", { "do-connecting-ip": "127.0.0.1" });
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "bad request" });
+        expect(fetchSpy).not.toHaveBeenCalled();
+        const email = ['Invalid email: Received "1 Main St, New York"'];
+        expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("bad request"), {
+          level: "error",
+          contexts: {
+            validation: {
+              flatten: {
+                nested: {
+                  "initialUser.email": email,
+                  "representatives.0.email": email,
+                  "ultimateBeneficialOwners.0.email": email,
+                },
+              },
+            },
+          },
+          fingerprint: ["{{ default }}", "email"],
+        });
+        expect(segment.track).not.toHaveBeenCalled();
+      });
+
       it("returns bad request when panda rejects the company application", async () => {
         mockProfile();
         vi.spyOn(panda, "getCompanyApplication").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined

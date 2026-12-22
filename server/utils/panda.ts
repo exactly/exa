@@ -7,6 +7,7 @@ import {
   digits,
   email,
   fallback,
+  flatten,
   ip,
   ipv4,
   ipv6,
@@ -29,6 +30,7 @@ import {
   picklist,
   pipe,
   regex,
+  safeParse,
   string,
   transform,
   trim,
@@ -160,11 +162,20 @@ export default function panda({ key, url }: { key: string; url: string }) {
       ultimateBeneficialOwners: Owner[];
     },
   ) {
+    const application = safeParse(CreateCompanyApplicationRequest, { ...company, sourceKey: "EXA", externalId });
+    if (!application.success) {
+      captureException(new Error("bad request"), {
+        level: "error",
+        contexts: { validation: { flatten: flatten(application.issues) } },
+        fingerprint: ["{{ default }}", ...new Set(application.issues.map(({ path }) => String(path?.at(-1)?.key)))],
+      });
+      return;
+    }
     return request(
       CompanyApplicationResponse,
       "/issuing/applications/company",
       { "Idempotency-Key": `business-application:${externalId}` },
-      parse(CreateCompanyApplicationRequest, { ...company, sourceKey: "EXA", externalId }),
+      application.output,
       "POST",
       10_000,
     );
