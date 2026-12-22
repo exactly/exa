@@ -1,0 +1,15 @@
+appId: com.gemwallet.android
+---
+- launchApp
+- tapOn: Import an Existing Wallet
+- tapOn: I understand that I am solely.*
+- tapOn: I understand that Gem is not a bank.*
+- tapOn: I understand that if I ever lose.*
+- tapOn: Agree and Continue
+- tapOn: Multi-Coin
+- tapOn: Secret Phrase.*
+- inputText: ${"abandon ".repeat(11) + "about"}
+- hideKeyboard
+- tapOn: Import
+- tapOn: Skip
+- assertVisible: "Wallet #1"

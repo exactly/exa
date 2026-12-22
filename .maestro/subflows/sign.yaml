@@ -7,6 +7,11 @@ appId: ${APP_ID ?? "app.exactly"}
     when: { true: "${method === 'brave'}" }
     commands: [{ tapOn: "Confirm|Sign( in)?" }]
 - runFlow:
+    when: { true: "${method === 'walletconnect'}" }
+    commands:
+      - assertVisible: Sign In with .*|Review Request
+      - tapOn: { text: Confirm, enabled: true }
+- runFlow:
     when: { true: "${maestro.platform != 'web' && method === 'webauthn'}" }
     commands:
       - runFlow: { when: { platform: ios }, commands: [{ tapOn: Use Passkey }, matchBiometrics] }
