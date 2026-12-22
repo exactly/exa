@@ -5,7 +5,6 @@ import { XStack, YStack } from "tamagui";
 
 import { skipToken, useQuery } from "@tanstack/react-query";
 import { encodeEventTopics, formatLog, isAddressEqual, numberToHex, pad, parseEventLogs, zeroAddress } from "viem";
-import { anvil } from "viem/chains";
 import { toCoinType } from "viem/ens";
 
 import chain from "@exactly/common/generated/chain";
@@ -127,14 +126,12 @@ export default function ReceivedActivity({
   const { data: name } = useQuery({
     queryKey: ["ens", "primary", sender, chain.id],
     queryFn: sender
-      ? chain.id === anvil.id
-        ? () => null
-        : async () => {
-            const primary =
-              (await client.getEnsName({ address: sender, coinType: toCoinType(chain.id) })) ??
-              (await client.getEnsName({ address: sender }));
-            return primary && ensName(primary) === primary ? primary : null;
-          }
+      ? async () => {
+          const primary =
+            (await client.getEnsName({ address: sender, coinType: toCoinType(chain.id) })) ??
+            (await client.getEnsName({ address: sender }));
+          return primary && ensName(primary) === primary ? primary : null;
+        }
       : skipToken,
     meta: { warnError: () => true },
     retry: false,

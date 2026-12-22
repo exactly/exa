@@ -1,24 +1,22 @@
 import { queryOptions, skipToken } from "@tanstack/react-query";
 import { createPublicClient, fallback, getAddress, http } from "viem";
-import { anvil, mainnet } from "viem/chains";
+import { mainnet } from "viem/chains";
 import { normalize, toCoinType } from "viem/ens";
 
 import alchemyAPIKey from "@exactly/common/alchemyAPIKey";
-import chain, { alchemyChains } from "@exactly/common/generated/chain";
+import { alchemyChains } from "@exactly/common/generated/chain";
 import multicall3 from "@exactly/common/multicall3";
 
 export default function ensOptions(name: string | undefined, chainId: number) {
   return queryOptions({
     queryKey: ["ens", name, chainId],
     queryFn: name
-      ? chain.id === anvil.id
-        ? () => null
-        : async () => {
-            const address =
-              (await client.getEnsAddress({ name, coinType: toCoinType(chainId) })) ??
-              (await client.getEnsAddress({ name }));
-            return address && getAddress(address);
-          }
+      ? async () => {
+          const address =
+            (await client.getEnsAddress({ name, coinType: toCoinType(chainId) })) ??
+            (await client.getEnsAddress({ name }));
+          return address && getAddress(address);
+        }
       : skipToken,
     meta: { warnError: () => true },
     retry: false,
