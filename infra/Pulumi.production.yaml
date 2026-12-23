@@ -11,6 +11,7 @@ config:
   exa:disabled: [business, chat, pax]
   exa:domain: web.exactly.app
   exa:mantecaMinimum: 1
+  exa:pandaMinimum: 1
   exa:personaMinimum: 1
   exa:pokeMinimum: 1
   exa:valkey: { nodeType: CUSTOM_PICO } # cspell:ignore pico
