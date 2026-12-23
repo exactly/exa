@@ -575,7 +575,7 @@ const pools = workers.map(({ dependencies, name, template, timeout }) => {
     name,
     target: new cloudrunv2.WorkerPool(
       name,
-      { location, name: `${stack}-${name}`, scaling: { manualInstanceCount: 0 }, template },
+      { deletionProtection: false, location, name: `${stack}-${name}`, scaling: { manualInstanceCount: 0 }, template },
       { dependsOn: [run, ...dependencies, check], ignoreChanges: ["scaling.manualInstanceCount"] },
     ),
   };
