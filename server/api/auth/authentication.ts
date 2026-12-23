@@ -7,7 +7,7 @@ import {
 } from "@simplewebauthn/server";
 import { and, DrizzleQueryError, eq, inArray, or } from "drizzle-orm";
 import { Hono } from "hono";
-import { setCookie, setSignedCookie } from "hono/cookie";
+import { deleteCookie, setCookie, setSignedCookie } from "hono/cookie";
 import { describeRoute, resolver } from "hono-openapi";
 import { randomBytes, randomUUID } from "node:crypto";
 import {
@@ -52,6 +52,7 @@ import { credentials } from "../../database/schema";
 import androidOrigins from "../../utils/android/origins";
 import { origin, origins } from "../../utils/appOrigin";
 import clientIP from "../../utils/clientIP";
+import { cookie } from "../../utils/createCredential";
 import decodePublicKey from "../../utils/decodePublicKey";
 import publicClient from "../../utils/publicClient";
 import { passkey, session, SESSION_TTL, signals } from "../../utils/sardine";
@@ -158,6 +159,8 @@ export const LegacyAuthentication = object({
     description("This field is deprecated in favor of `auth` and will be removed in the next major version."),
   ),
 });
+
+const LogoutResponse = object({ code: literal("ok") });
 
 export default function route({
   authSecret,
@@ -624,10 +627,7 @@ Submit the signed SIWE message to prove ownership of an Ethereum address. The se
           intercom(parse(Address, credential.account), expires, parse(Address, credential.salt)),
           setSignedCookie(c, "credential_id", `${credential.id}.${expires.getTime()}`, authSecret, {
             expires,
-            httpOnly: true,
-            ...(domain === "localhost"
-              ? { sameSite: "lax", secure: false }
-              : { sameSite: "none", secure: true, partitioned: true }),
+            ...cookie,
           }),
         ]);
 
@@ -645,6 +645,25 @@ Submit the signed SIWE message to prove ownership of an Ethereum address. The se
           } satisfies InferOutput<typeof LegacyAuthentication>,
           200,
         );
+      },
+    )
+    .delete(
+      "/",
+      describeRoute({
+        summary: "Log out",
+        description:
+          "Ends the session on this client by removing its `credential_id` cookie. Succeeds without a session too.",
+        responses: {
+          200: {
+            description: "Logged out",
+            content: { "application/json": { schema: resolver(LogoutResponse) } },
+          },
+        },
+        tags: ["Credential"],
+      }),
+      (c) => {
+        deleteCookie(c, "credential_id", cookie);
+        return c.json({ code: "ok" } satisfies InferOutput<typeof LogoutResponse>, 200);
       },
     );
 }
