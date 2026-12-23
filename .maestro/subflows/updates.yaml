@@ -15,6 +15,7 @@ appId: ${APP_ID ?? "app.exactly"}
 - assertVisible: ${output.update.marker}
 - runFlow: publishUpdate.yaml
 - runFlow: { file: tapAria.yaml, env: { aria: Back } }
+- assertVisible: Portfolio
 - assertTrue: '${http.get("http://localhost:3000/e2e/updates/downloaded?n=" + output.update.n).ok}'
 - runFlow: storeCoverage.yaml
 - tapOn: New version ready. Tap to reload
@@ -22,6 +23,7 @@ appId: ${APP_ID ?? "app.exactly"}
 - assertVisible: ${output.update.marker}
 - runFlow: publishUpdate.yaml
 - runFlow: { file: tapAria.yaml, env: { aria: Back } }
+- assertVisible: Portfolio
 - assertTrue: '${http.get("http://localhost:3000/e2e/updates/downloaded?n=" + output.update.n).ok}'
 - swipe: { start: "50%,30%", end: "50%,70%" }
 - assertTrue: '${http.get("http://localhost:3000/e2e/updates/launched?n=" + output.update.n).ok}'
@@ -29,6 +31,7 @@ appId: ${APP_ID ?? "app.exactly"}
 - assertVisible: ${output.update.marker}
 - runFlow: publishUpdate.yaml
 - runFlow: { file: tapAria.yaml, env: { aria: Back } }
+- assertVisible: Portfolio
 - assertTrue: '${http.get("http://localhost:3000/e2e/updates/downloaded?n=" + output.update.n).ok}'
 - runFlow: storeCoverage.yaml
 - runFlow: { file: tapAria.yaml, env: { aria: Back } }
@@ -47,6 +50,7 @@ appId: ${APP_ID ?? "app.exactly"}
 - assertVisible: ${output.update.marker}
 - runFlow: publishUpdate.yaml
 - runFlow: { file: tapAria.yaml, env: { aria: Back } }
+- assertVisible: Portfolio
 - assertTrue: '${http.get("http://localhost:3000/e2e/updates/downloaded?n=" + output.update.n).ok}'
 - runFlow: storeCoverage.yaml
 - runFlow: { file: tapAria.yaml, env: { aria: Back } }
@@ -70,6 +74,7 @@ appId: ${APP_ID ?? "app.exactly"}
 - assertVisible: ${output.update.marker}
 - runFlow: publishUpdate.yaml
 - runFlow: { file: tapAria.yaml, env: { aria: Back } }
+- assertVisible: Portfolio
 - assertTrue: '${http.get("http://localhost:3000/e2e/updates/downloaded?n=" + output.update.n).ok}'
 - runFlow: storeCoverage.yaml
 - tapOn: Logout
