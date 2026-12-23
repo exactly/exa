@@ -12,5 +12,8 @@ appId: ${APP_ID ?? "app.exactly"}
 - runFlow: { file: tapAria.yaml, env: { aria: Back } }
 - runFlow: { file: tapAria.yaml, env: { aria: Home } }
 - tapOn: Swap
-- assertVisible: Swap USDC for .+
+- tapOn: { text: "0", index: 0 }
+- inputText: "1"
+- pressKey: enter
+- assertVisible: { text: Swap USDC for .+, enabled: true }
 - runFlow: { file: tapAria.yaml, env: { aria: Back } }
