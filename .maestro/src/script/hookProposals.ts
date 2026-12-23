@@ -28,6 +28,7 @@ import { activity, block } from "../server";
 
 declare const account: string | undefined;
 declare const amount: string | undefined;
+declare const assetOut: string | undefined;
 declare const beneficiary: string | undefined;
 declare const count: string | undefined;
 declare const market: string | undefined;
@@ -95,6 +96,12 @@ if (max) {
 }
 const transfer = toEventSelector(getAbiItem({ abi: erc20Abi, name: "Transfer" }));
 const logs = anvil("eth_getLogs", [{ fromBlock, toBlock, topics: [transfer, null, pad(account)] }]);
+if (
+  assetOut !== undefined &&
+  !logs.some(({ address }) => readContract({ address, functionName: "symbol", abi: erc20Abi }) === assetOut)
+) {
+  throw new Error(`expected ${assetOut} transfer to ${account}`);
+}
 for (const log of logs) {
   const decimals = readContract({ address: log.address, functionName: "decimals", abi: erc20Abi });
   activity(log.address, account, Number(BigInt(log.data)) / 10 ** decimals);

@@ -52,6 +52,20 @@ env:
 - runFlow:
     file: ../subflows/borrow.yaml
     env: { amount: "100", installments: "1", receiver: "0x000000000000000000000000000000000000dEaD" }
+- tapOn: Swap
+- copyTextFrom: "[\\d,.]+ USDC"
+- tapOn: { text: "0", index: 0 }
+- inputText: ${Math.floor(Number(maestro.copiedText.replace(/[^\d.]/g, "")) - (100 * 1.03) / 0.9 ** 2)}
+- hideKeyboard
+- assertVisible: Swapping this much of your collateral could instantly trigger liquidation.
+- assertVisible: { text: Swap USDC for EXA, enabled: false }
+- tapOn: I acknowledge the risks of swapping this much of my collateral assets.
+- tapOn: { text: Swap USDC for EXA, enabled: true }
+- runFlow: ../subflows/sign.yaml
+- runScript:
+    file: ../dist/hookProposals.js
+    env: { account: "${output.account}", assetOut: EXA }
+- tapOn: Close
 - runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Payments } }
 - runFlow: { file: ../subflows/repay.yaml, env: { external: USDT } }
 - runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Home } }
