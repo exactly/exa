@@ -9,7 +9,7 @@ config:
   exa:databases:
     database: { connections: 200, tier: db-custom-1-3840 }
     indexer: { connections: 80, tier: db-g1-small }
-  exa:disabled: [bridge, business, chat, maturity, pax, pay]
+  exa:disabled: [bridge, business, chat, pax]
   exa:environment: sandbox
   exa:mockfiMinimum: 1
   exa:valkey: { nodeType: SHARED_CORE_NANO }
