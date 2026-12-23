@@ -1,14 +1,26 @@
 import { SignClient } from "@walletconnect/sign-client";
 import { Hono } from "hono";
+import { html } from "hono/html";
 import { glob, readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import path from "node:path";
-import { createWalletClient, hexToBigInt, http, type Address, type Hex } from "viem";
+import {
+  createWalletClient,
+  encodeFunctionData,
+  erc20Abi,
+  hexToBigInt,
+  http,
+  numberToHex,
+  parseUnits,
+  type Address,
+  type Hex,
+} from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { prepareZXingModule, readBarcodes } from "zxing-wasm/reader"; // cspell:ignore barcodes
 
-import chain from "@exactly/common/generated/chain";
+import domain from "@exactly/common/domain";
+import chain, { usdcAddress } from "@exactly/common/generated/chain";
 
 export default function walletConnect() {
   const wallet = lazy(async () => {
@@ -49,6 +61,9 @@ export default function walletConnect() {
     });
     return { address: account.address, client };
   });
+  const dapp = lazy(() => connect("app"));
+  let session: Promise<{ topic: string }> | undefined;
+  let sent: Promise<{ id: string }> | undefined;
   return new Hono()
     .get("/wallet", async (c) => {
       const { address } = await wallet();
@@ -65,6 +80,63 @@ export default function walletConnect() {
       if (!code) return c.json({ code: "no code" }, 400);
       await client.pair({ uri: code.text });
       return c.json({ code: "ok" });
+    })
+    .get("/app", async (c) => {
+      const client = await dapp();
+      const { approval, uri } = await client.connect({
+        optionalNamespaces: {
+          eip155: {
+            chains: [`eip155:${chain.id}`],
+            events: [],
+            methods: ["wallet_sendCalls", "wallet_getCallsStatus"],
+          },
+        },
+      });
+      session = approval();
+      session.catch(() => null);
+      return c.html(html`<a href="https://${domain}/wc?uri=${encodeURIComponent(uri ?? "")}">Open in Exa</a>`);
+    })
+    .post("/app", async (c) => {
+      if (!session) return c.json({ code: "no session" }, 409);
+      const [client, { topic }] = await Promise.all([dapp(), session]);
+      const { amount, receiver } = await c.req.json<{ amount: string; receiver: Address }>();
+      sent = client.request<{ id: string }>({
+        topic,
+        chainId: `eip155:${chain.id}`,
+        request: {
+          method: "wallet_sendCalls",
+          params: [
+            {
+              version: "2.0.0",
+              chainId: numberToHex(chain.id),
+              atomicRequired: true,
+              calls: [
+                {
+                  to: usdcAddress,
+                  data: encodeFunctionData({
+                    abi: erc20Abi,
+                    functionName: "transfer",
+                    args: [receiver, parseUnits(amount, 6)],
+                  }),
+                },
+              ],
+            },
+          ],
+        },
+      });
+      sent.catch(() => null);
+      return c.json({ code: "ok" });
+    })
+    .get("/app/status", async (c) => {
+      if (!session || !sent) return c.json({ code: "nothing sent" }, 409);
+      const [client, { topic }, { id }] = await Promise.all([dapp(), session, sent]);
+      return c.json(
+        await client.request<{ status: number }>({
+          topic,
+          chainId: `eip155:${chain.id}`,
+          request: { method: "wallet_getCallsStatus", params: [id] },
+        }),
+      );
     });
 }
 
