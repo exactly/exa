@@ -9,7 +9,7 @@ config:
   exa:databases:
     database: { connections: 200, tier: db-custom-2-7680 }
     indexer: { connections: 100, tier: db-custom-1-3840 }
-  exa:disabled: [chat, maturity, mockfi, pax, pay]
+  exa:disabled: [chat, mockfi, pax]
   exa:domain: web.exactly.app
   exa:mantecaMinimum: 1
   exa:personaMinimum: 1
