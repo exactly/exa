@@ -74,3 +74,5 @@ env:
 - scrollUntilVisible: { element: "Good (morning|afternoon|evening)!", direction: UP }
 - runFlow: ../subflows/connectWallet.yaml
 - runFlow: ../subflows/storeCoverage.yaml
+- runFlow: ../subflows/connectApp.yaml
+- runFlow: ../subflows/storeCoverage.yaml

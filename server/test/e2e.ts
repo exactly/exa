@@ -382,6 +382,7 @@ describe("e2e", () => {
           return c.json({ status: "completed" });
         });
       const hosts: Record<string, Hono> = {
+        "app.localhost": new Hono().get("/", () => app.request("/e2e/walletconnect/app")),
         "bridge.withpersona.com": kyb,
         "inquiry.withpersona.com": hostedFlow,
       };
