@@ -1,0 +1,193 @@
+From c50669aff3b9fae64c85c15f95f90c7abbf378ea Mon Sep 17 00:00:00 2001
+From: guillermo dieguez <dev@guillermodieguez.com>
+Date: Wed, 23 Dec 2026 13:43:21 +0000
+Subject: [PATCH] feat: let matchBiometrics fail on web
+
+matchBiometrics could only succeed, so a flow could not check what an app does when a user cancels a passkey prompt on web, where the prompt has no ui to tap. `success: false` turns user verification off on the virtual authenticator, so Chrome rejects every passkey request with NotAllowedError, the error a cancelled prompt gives, until the next matchBiometrics turns it back on. On ios and android the system prompt can be cancelled by tapping it, so the option fails there with a message that says so.
+---
+ maestro-client/src/main/java/maestro/Driver.kt             | 2 +-
+ maestro-client/src/main/java/maestro/Maestro.kt            | 4 ++--
+ .../src/main/java/maestro/drivers/AndroidDriver.kt         | 3 ++-
+ .../src/main/java/maestro/drivers/CdpWebDriver.kt          | 7 +++++--
+ maestro-client/src/main/java/maestro/drivers/IOSDriver.kt  | 3 ++-
+ maestro-client/src/main/java/maestro/drivers/WebDriver.kt  | 4 ++--
+ .../src/main/java/maestro/orchestra/Commands.kt            | 3 ++-
+ .../src/main/java/maestro/orchestra/Orchestra.kt           | 6 +++---
+ .../main/java/maestro/orchestra/yaml/YamlFluentCommand.kt  | 1 +
+ .../java/maestro/orchestra/yaml/YamlMatchBiometrics.kt     | 1 +
+ .../src/main/kotlin/maestro/test/drivers/FakeDriver.kt     | 2 +-
+ 11 files changed, 22 insertions(+), 14 deletions(-)
+
+diff --git a/maestro-client/src/main/java/maestro/Driver.kt b/maestro-client/src/main/java/maestro/Driver.kt
+index c40478d..af4da35 100644
+--- a/maestro-client/src/main/java/maestro/Driver.kt
++++ b/maestro-client/src/main/java/maestro/Driver.kt
+@@ -123,7 +123,7 @@ interface Driver {
+ 
+     fun enrollBiometrics(backupEligibility: Boolean)
+ 
+-    fun matchBiometrics()
++    fun matchBiometrics(success: Boolean)
+ 
+     fun setAndroidChromeDevToolsEnabled(enabled: Boolean) = Unit
+ 
+diff --git a/maestro-client/src/main/java/maestro/Maestro.kt b/maestro-client/src/main/java/maestro/Maestro.kt
+index 398ffd1..9c9bf48 100644
+--- a/maestro-client/src/main/java/maestro/Maestro.kt
++++ b/maestro-client/src/main/java/maestro/Maestro.kt
+@@ -821,10 +821,10 @@ class Maestro(
+         driver.enrollBiometrics(backupEligibility)
+     }
+ 
+-    suspend fun matchBiometrics() = runInterruptible(Dispatchers.IO) {
++    suspend fun matchBiometrics(success: Boolean) = runInterruptible(Dispatchers.IO) {
+         LOGGER.info("Matching biometrics")
+ 
+-        driver.matchBiometrics()
++        driver.matchBiometrics(success)
+     }
+ 
+     suspend fun setAndroidChromeDevToolsEnabled(enabled: Boolean) = runInterruptible(Dispatchers.IO) {
+diff --git a/maestro-client/src/main/java/maestro/drivers/AndroidDriver.kt b/maestro-client/src/main/java/maestro/drivers/AndroidDriver.kt
+index 5dd7f4d..844d418 100644
+--- a/maestro-client/src/main/java/maestro/drivers/AndroidDriver.kt
++++ b/maestro-client/src/main/java/maestro/drivers/AndroidDriver.kt
+@@ -836,7 +836,8 @@ class AndroidDriver(
+         LOGGER.warn("Enrolling biometrics is not available on Android, enroll a fingerprint in the emulator's settings instead")
+     }
+ 
+-    override fun matchBiometrics() {
++    override fun matchBiometrics(success: Boolean) {
++        if (!success) throw UnsupportedOperationException("Failing biometrics is not available on Android, cancel the system prompt instead")
+         metrics.measured("operation", mapOf("command" to "matchBiometrics")) {
+             val latest = MaestroTimer.withTimeout(BIOMETRICS_TIMEOUT_MS) {
+                 val events = fingerprintEvents()
+diff --git a/maestro-client/src/main/java/maestro/drivers/CdpWebDriver.kt b/maestro-client/src/main/java/maestro/drivers/CdpWebDriver.kt
+index b68ccc0..4794491 100644
+--- a/maestro-client/src/main/java/maestro/drivers/CdpWebDriver.kt
++++ b/maestro-client/src/main/java/maestro/drivers/CdpWebDriver.kt
+@@ -897,8 +897,11 @@ class CdpWebDriver(
+         )["authenticatorId"] as String
+     }
+ 
+-    override fun matchBiometrics() {
+-        // Do nothing
++    override fun matchBiometrics(success: Boolean) {
++        val driver = ensureOpen() as HasCdp
++
++        val id = authenticatorId ?: if (success) return else throw IllegalStateException("Biometrics are not enrolled on the browser")
++        driver.executeCdpCommand("WebAuthn.setUserVerified", mapOf("authenticatorId" to id, "isUserVerified" to success))
+     }
+ 
+     override fun queryOnDeviceElements(query: OnDeviceElementQuery): List<TreeNode> {
+diff --git a/maestro-client/src/main/java/maestro/drivers/IOSDriver.kt b/maestro-client/src/main/java/maestro/drivers/IOSDriver.kt
+index 4988d98..1dd4f6c 100644
+--- a/maestro-client/src/main/java/maestro/drivers/IOSDriver.kt
++++ b/maestro-client/src/main/java/maestro/drivers/IOSDriver.kt
+@@ -561,7 +561,8 @@ class IOSDriver(
+         }
+     }
+ 
+-    override fun matchBiometrics() {
++    override fun matchBiometrics(success: Boolean) {
++        if (!success) throw UnsupportedOperationException("Failing biometrics is not available on iOS, cancel the system prompt instead")
+         metrics.measured("operation", mapOf("command" to "matchBiometrics")) {
+             iosDevice.matchBiometrics()
+             untouched = false
+diff --git a/maestro-client/src/main/java/maestro/drivers/WebDriver.kt b/maestro-client/src/main/java/maestro/drivers/WebDriver.kt
+index 007b0e5..c275eee 100644
+--- a/maestro-client/src/main/java/maestro/drivers/WebDriver.kt
++++ b/maestro-client/src/main/java/maestro/drivers/WebDriver.kt
+@@ -650,8 +650,8 @@ class WebDriver(
+         // Do nothing
+     }
+ 
+-    override fun matchBiometrics() {
+-        // Do nothing
++    override fun matchBiometrics(success: Boolean) {
++        if (!success) throw UnsupportedOperationException("Failing biometrics is not available on this web driver")
+     }
+ 
+     override fun queryOnDeviceElements(query: OnDeviceElementQuery): List<TreeNode> {
+diff --git a/maestro-orchestra-models/src/main/java/maestro/orchestra/Commands.kt b/maestro-orchestra-models/src/main/java/maestro/orchestra/Commands.kt
+index f27c0c3..ef43ac8 100644
+--- a/maestro-orchestra-models/src/main/java/maestro/orchestra/Commands.kt
++++ b/maestro-orchestra-models/src/main/java/maestro/orchestra/Commands.kt
+@@ -1238,11 +1238,12 @@ data class EnrollBiometricsCommand(
+ }
+ 
+ data class MatchBiometricsCommand(
++    val success: Boolean = true,
+     override val label: String? = null,
+     override val optional: Boolean = false,
+ ) : Command {
+     override val originalDescription: String
+-        get() = "Match biometrics"
++        get() = if (success) "Match biometrics" else "Fail biometrics"
+ 
+     override fun evaluateScripts(jsEngine: JsEngine): Command {
+         return this
+diff --git a/maestro-orchestra/src/main/java/maestro/orchestra/Orchestra.kt b/maestro-orchestra/src/main/java/maestro/orchestra/Orchestra.kt
+index 3163d14..51f1732 100644
+--- a/maestro-orchestra/src/main/java/maestro/orchestra/Orchestra.kt
++++ b/maestro-orchestra/src/main/java/maestro/orchestra/Orchestra.kt
+@@ -491,7 +491,7 @@ class Orchestra(
+             is AssertDarkModeCommand -> assertDarkMode(expected = true)
+             is AssertLightModeCommand -> assertDarkMode(expected = false)
+             is EnrollBiometricsCommand -> enrollBiometricsCommand(command)
+-            is MatchBiometricsCommand -> matchBiometricsCommand()
++            is MatchBiometricsCommand -> matchBiometricsCommand(command)
+             is RetryCommand -> retryCommand(command, config)
+             else -> true
+         }.also { mutating ->
+@@ -522,8 +522,8 @@ class Orchestra(
+         return false
+     }
+ 
+-    private suspend fun matchBiometricsCommand(): Boolean {
+-        maestro.matchBiometrics()
++    private suspend fun matchBiometricsCommand(command: MatchBiometricsCommand): Boolean {
++        maestro.matchBiometrics(command.success)
+         return true
+     }
+ 
+diff --git a/maestro-orchestra/src/main/java/maestro/orchestra/yaml/YamlFluentCommand.kt b/maestro-orchestra/src/main/java/maestro/orchestra/yaml/YamlFluentCommand.kt
+index 8e06992..48c9adb 100644
+--- a/maestro-orchestra/src/main/java/maestro/orchestra/yaml/YamlFluentCommand.kt
++++ b/maestro-orchestra/src/main/java/maestro/orchestra/yaml/YamlFluentCommand.kt
+@@ -548,6 +548,7 @@ data class YamlFluentCommand(
+             matchBiometrics != null -> listOf(
+                 MaestroCommand(
+                     MatchBiometricsCommand(
++                        matchBiometrics.success,
+                         matchBiometrics.label,
+                         matchBiometrics.optional
+                     )
+diff --git a/maestro-orchestra/src/main/java/maestro/orchestra/yaml/YamlMatchBiometrics.kt b/maestro-orchestra/src/main/java/maestro/orchestra/yaml/YamlMatchBiometrics.kt
+index 4f556dd..78a2511 100644
+--- a/maestro-orchestra/src/main/java/maestro/orchestra/yaml/YamlMatchBiometrics.kt
++++ b/maestro-orchestra/src/main/java/maestro/orchestra/yaml/YamlMatchBiometrics.kt
+@@ -1,6 +1,7 @@
+ package maestro.orchestra.yaml
+ 
+ data class YamlMatchBiometrics(
++    val success: Boolean = true,
+     val label: String? = null,
+     val optional: Boolean = false,
+ )
+diff --git a/maestro-test/src/main/kotlin/maestro/test/drivers/FakeDriver.kt b/maestro-test/src/main/kotlin/maestro/test/drivers/FakeDriver.kt
+index 07a5c06..5ae18b4 100644
+--- a/maestro-test/src/main/kotlin/maestro/test/drivers/FakeDriver.kt
++++ b/maestro-test/src/main/kotlin/maestro/test/drivers/FakeDriver.kt
+@@ -442,7 +442,7 @@ open class FakeDriver : Driver {
+         events.add(Event.EnrollBiometrics)
+     }
+ 
+-    override fun matchBiometrics() {
++    override fun matchBiometrics(success: Boolean) {
+         ensureOpen()
+ 
+         events.add(Event.MatchBiometrics)
+-- 
+2.43.0
+
