@@ -26,6 +26,9 @@ import { BaseScript } from "../../script/Base.s.sol";
 import { IFlashLoaner } from "../../src/ExaPlugin.sol";
 import { ProposalManager } from "../../src/ProposalManager.sol";
 import { MockPriceFeed } from "./MockPriceFeed.sol";
+import { MockStock } from "./MockStock.sol";
+import { MockSwapper } from "./MockSwapper.sol";
+import { MockVelodromeFactory, MockVelodromePool } from "./MockVelodromeFactory.sol";
 
 contract DeployProtocol is BaseScript {
   using FixedPointMathLib for uint256;
@@ -195,10 +198,23 @@ contract DeployProtocol is BaseScript {
       markets[i].deposit(amount, acct("deployer"));
     }
     frozen.setFrozen(true);
-    ProposalManager(broadcast("ProposalManager")).allowTarget(address(asset), true);
+    ProposalManager proposalManager = ProposalManager(broadcast("ProposalManager"));
+    proposalManager.allowTarget(address(asset), true);
     firewall.allow(broadcast("ExaPlugin"), true);
 
     asset.mint(acct("swapper"), 1_000_000e6);
+
+    MockStock stock = MockStock(0xB20000000000000000000000000000000000Acae);
+    etch(address(stock), type(MockStock).runtimeCode);
+    MockERC20[2] memory quotes = [MockERC20(protocol("USDC")), asset];
+    for (uint256 i = 0; i < quotes.length; ++i) {
+      MockVelodromePool pool = MockVelodromeFactory(address(MockSwapper(acct("swapper")).VELODROME_FACTORY()))
+        .createPool(address(stock), address(quotes[i]), false);
+      stock.mint(address(pool), 4000e8);
+      quotes[i].mint(address(pool), 1_000_000e6);
+      pool.poke();
+    }
+    proposalManager.allowTarget(address(stock), true);
 
     vm.stopBroadcast();
   }

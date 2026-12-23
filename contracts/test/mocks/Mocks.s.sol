@@ -16,9 +16,7 @@ import { MockVelodromeFactory, MockVelodromePool } from "./MockVelodromeFactory.
 
 contract DeployMocks is BaseScript {
   using FixedPointMathLib for uint256;
-  using LibString for address;
   using LibString for string;
-  using LibString for bytes;
 
   MockVelodromeFactory public velodromeFactory;
   MockSwapper public swapper;
@@ -72,12 +70,5 @@ contract DeployMocks is BaseScript {
       etch(acct("swapper"), address(swapper).code);
       etch(0xeEeEEEeE14D718C2B47D9923Deab1335E144EeEe, type(MockUniversalResolver).runtimeCode);
     }
-  }
-
-  function etch(address target, bytes memory code) internal {
-    vm.etch(target, code);
-    try vm.activeFork() {
-      vm.rpc("anvil_setCode", string.concat('["', target.toHexString(), '","', code.toHexString(), '"]')); // solhint-disable-line quotes
-    } catch { } // solhint-disable-line no-empty-blocks
   }
 }

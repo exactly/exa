@@ -83,6 +83,13 @@ abstract contract ForkTest is Test {
     vm.store(address(this), keccak256(abi.encode(name)), 0);
   }
 
+  function etch(address target, bytes memory code) internal {
+    vm.etch(target, code);
+    try vm.activeFork() {
+      vm.rpc("anvil_setCode", string.concat('["', target.toHexString(), '","', code.toHexString(), '"]')); // solhint-disable-line quotes
+    } catch { } // solhint-disable-line no-empty-blocks
+  }
+
   function acct(string memory name) internal returns (address addr) {
     addr = address(uint160(uint256(vm.load(msg.sender, keccak256(abi.encode(name))))));
     if (addr == address(0)) addr = vm.envOr(string.concat(name.upper(), "_ADDRESS"), address(0));
