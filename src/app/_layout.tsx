@@ -244,6 +244,16 @@ init({
       if (classification.androidPasskey) androidPasskey = true;
       event.fingerprint ??= classification.fingerprint;
     }
+    Object.assign(
+      event,
+      JSON.parse(JSON.stringify({ contexts: event.contexts, exception: event.exception }), (_, value: unknown) =>
+        typeof value === "string"
+          ? value.replaceAll(/^(.{1000}).+$/gm, "$1…")
+          : Array.isArray(value)
+            ? value.slice(0, 100)
+            : value,
+      ),
+    );
     if (knownWarning) event.level = "warning";
     else if (knownInfo) event.level = "info";
     if (revert && event.fingerprint) {
@@ -277,17 +287,19 @@ init({
     ),
   }),
   beforeBreadcrumb: (breadcrumb) =>
-    breadcrumb.data
-      ? {
-          ...breadcrumb,
-          data: Object.fromEntries(
-            Object.entries(breadcrumb.data).map(([key, value]: [string, unknown]) => [
-              key,
-              typeof value === "string" ? filterDestination(value) : value,
-            ]),
-          ),
-        }
-      : breadcrumb,
+    breadcrumb.category === "console"
+      ? { ...breadcrumb, data: undefined }
+      : breadcrumb.data
+        ? {
+            ...breadcrumb,
+            data: Object.fromEntries(
+              Object.entries(breadcrumb.data).map(([key, value]: [string, unknown]) => [
+                key,
+                typeof value === "string" ? filterDestination(value) : value,
+              ]),
+            ),
+          }
+        : breadcrumb,
   spotlight: (__DEV__ || e2e) && (!local || !!process.env.EXPO_PUBLIC_SENTRY_DSN),
 });
 const useServerFonts = isServer ? useFonts : () => undefined; // eslint-disable-line @eslint-react/no-unnecessary-use-prefix -- ssr conditional
