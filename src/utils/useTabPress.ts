@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import type { NativeScrollEvent, NativeSyntheticEvent } from "react-native";
 
 import reportError from "./reportError";
 
@@ -22,6 +23,33 @@ export default function useTabPress(name: TabName, onPress: () => void) {
       subscribers.get(name)?.delete(handler);
     };
   }, [name]);
+}
+
+export function useTabScroll(name: TabName, scrollToTop: () => void, refresh: () => Promise<unknown>) {
+  const offsetRef = useRef(0);
+  const pendingRef = useRef(false);
+  useTabPress(name, () => {
+    if (offsetRef.current <= 0) {
+      refresh().catch(reportError);
+      return;
+    }
+    pendingRef.current = true;
+    scrollToTop();
+  });
+  function settle({ nativeEvent }: NativeSyntheticEvent<NativeScrollEvent>) {
+    offsetRef.current = nativeEvent.contentOffset.y;
+    if (!pendingRef.current) return;
+    pendingRef.current = false;
+    refresh().catch(reportError);
+  }
+  return {
+    scrollEventThrottle: 100,
+    onScroll: ({ nativeEvent }: NativeSyntheticEvent<NativeScrollEvent>) => {
+      offsetRef.current = nativeEvent.contentOffset.y;
+    },
+    onScrollEndDrag: settle,
+    onMomentumScrollEnd: settle,
+  };
 }
 
 export function emitTabPress(name: TabName) {

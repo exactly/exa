@@ -52,7 +52,7 @@ import useKYC from "../../utils/useKYC";
 import useMarkets from "../../utils/useMarkets";
 import usePendingOperations from "../../utils/usePendingOperations";
 import usePortfolio from "../../utils/usePortfolio";
-import useTabPress from "../../utils/useTabPress";
+import { useTabScroll } from "../../utils/useTabPress";
 import BenefitsSection from "../benefits/BenefitsSection";
 import Banner from "../business/Banner";
 import CardDetailsSheet from "../card/CardDetails";
@@ -239,10 +239,7 @@ export default function Home() {
       account ? refetchBytecode() : undefined,
       account && bytecode ? refetchPendingProposals() : undefined,
     ]);
-  useTabPress("index", () => {
-    scrollRef.current?.scrollTo({ y: 0, animated: true });
-    refresh().catch(reportError);
-  });
+  const scroll = useTabScroll("index", () => scrollRef.current?.scrollTo({ y: 0, animated: true }), refresh);
 
   return (
     <SafeView fullScreen tab backgroundColor="backgroundSoft">
@@ -251,6 +248,7 @@ export default function Home() {
         <ProposalBanner />
         <ScrollView
           ref={scrollRef}
+          {...scroll}
           backgroundColor="transparent"
           contentContainerStyle={{ backgroundColor: "backgroundMild", paddingBottom: use(TabBarContext) }}
           showsVerticalScrollIndicator={false}

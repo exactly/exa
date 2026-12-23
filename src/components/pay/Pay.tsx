@@ -36,7 +36,7 @@ import useDebts from "../../utils/useDebts";
 import usePendingOperations from "../../utils/usePendingOperations";
 import useRolloverCheck from "../../utils/useRolloverCheck";
 import useStatements from "../../utils/useStatements";
-import useTabPress from "../../utils/useTabPress";
+import { useTabScroll } from "../../utils/useTabPress";
 import TabBarContext from "../context/TabBarContext";
 import Amount from "../shared/Amount";
 import IconButton from "../shared/IconButton";
@@ -68,10 +68,7 @@ export default function Pay() {
   const [historyMaturity, setHistoryMaturity] = useState<number>();
   const [infoType, setInfoType] = useState<"discount" | "fees" | "total" | null>(null);
   const scrollRef = useRef<ScrollView>(null);
-  useTabPress("pay-mode", () => {
-    scrollRef.current?.scrollTo({ y: 0, animated: true });
-    refresh().catch(reportError);
-  });
+  const scroll = useTabScroll("pay-mode", () => scrollRef.current?.scrollTo({ y: 0, animated: true }), refresh);
 
   const hasPayments = debts.length > 0;
   const statements = useStatements();
@@ -102,6 +99,7 @@ export default function Pay() {
         <View position="absolute" top="s0" left="s0" right="s0" height="50%" backgroundColor="backgroundSoft" />
         <ScrollView
           ref={scrollRef}
+          {...scroll}
           backgroundColor="transparent"
           contentContainerStyle={{
             flexGrow: 1,

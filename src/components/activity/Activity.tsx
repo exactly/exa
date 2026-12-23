@@ -16,7 +16,7 @@ import Loading from "./Loading";
 import { refreshNetworks } from "../../utils/networkOptions";
 import queryClient, { type ActivityItem as ActivityEvent } from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
-import useTabPress from "../../utils/useTabPress";
+import { useTabScroll } from "../../utils/useTabPress";
 import TabBarContext from "../context/TabBarContext";
 import ProcessingBalanceBanner from "../shared/ProcessingBalanceBanner";
 import ProposalBanner from "../shared/ProposalBanner";
@@ -60,12 +60,11 @@ export default function Activity() {
       queryClient.invalidateQueries({ queryKey: ["activity"], exact: true }).catch(reportError);
     }, []),
   );
-  useTabPress("activity", () => {
-    listRef.current?.scrollToOffset({ offset: 0, animated: true });
-    refresh()
-      .then(() => setLimit(page))
-      .catch(reportError);
-  });
+  const scroll = useTabScroll(
+    "activity",
+    () => listRef.current?.scrollToOffset({ offset: 0, animated: true }),
+    () => refresh().then(() => setLimit(page)),
+  );
 
   return (
     <SafeView fullScreen tab backgroundColor="backgroundSoft">
@@ -73,6 +72,7 @@ export default function Activity() {
         <View position="absolute" top="s0" left="s0" right="s0" height="50%" backgroundColor="backgroundSoft" />
         <FlashList<ActivityItemType>
           ref={listRef}
+          {...scroll}
           maintainVisibleContentPosition={{ disabled: true }}
           contentContainerStyle={{
             flexGrow: 1,

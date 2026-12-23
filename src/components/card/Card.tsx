@@ -56,7 +56,7 @@ import useCardLimit from "../../utils/useCardLimit";
 import useExaPlugin from "../../utils/useExaPlugin";
 import useIsBusiness from "../../utils/useIsBusiness";
 import useKYC from "../../utils/useKYC";
-import useTabPress from "../../utils/useTabPress";
+import { useTabScroll } from "../../utils/useTabPress";
 import Banner from "../business/Banner";
 import TabBarContext from "../context/TabBarContext";
 import AnimatedView from "../shared/AnimatedView";
@@ -144,10 +144,7 @@ export default function Card() {
       address && credential ? refetchPlugin() : undefined,
       refreshNetworks(),
     ]);
-  useTabPress("card", () => {
-    scrollRef.current?.scrollTo({ y: 0, animated: true });
-    refresh().catch(reportError);
-  });
+  const scroll = useTabScroll("card", () => scrollRef.current?.scrollTo({ y: 0, animated: true }), refresh);
 
   const beginKYC = useBeginKYC();
 
@@ -377,6 +374,7 @@ export default function Card() {
         <View position="absolute" top="s0" left="s0" right="s0" height="50%" backgroundColor="backgroundSoft" />
         <ScrollView
           ref={scrollRef}
+          {...scroll}
           backgroundColor="transparent"
           contentContainerStyle={{ backgroundColor: "backgroundMild", paddingBottom: use(TabBarContext) }}
           showsVerticalScrollIndicator={false}
