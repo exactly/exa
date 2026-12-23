@@ -12,6 +12,7 @@ config:
   exa:disabled: [chat, maturity, mockfi, pax, pay]
   exa:domain: web.exactly.app
   exa:mantecaMinimum: 1
+  exa:pandaMinimum: 1
   exa:personaMinimum: 1
   exa:pokeMinimum: 1
   exa:sponsorMinimum: 1
