@@ -30,6 +30,7 @@ import { startBusinessKYC } from "../../utils/persona";
 import queryClient, { APIError } from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import { startApplication, startRampOnboarding } from "../../utils/server";
+import useBack from "../../utils/useBack";
 import useBusiness, { kybLink } from "../../utils/useBusiness";
 import RampWebView from "../add-funds/RampWebView";
 import IconButton from "../shared/IconButton";
@@ -41,6 +42,7 @@ import type { Step } from "../../utils/useBusiness";
 export default function Setup() {
   const { t } = useTranslation();
   const router = useRouter();
+  const back = useBack();
   const [terms, setTerms] = useState<string>();
   const [handoff, setHandoff] = useState<string>();
   const {
@@ -157,8 +159,9 @@ export default function Setup() {
               icon={ArrowLeft}
               aria-label={t("Back")}
               onBack={() => {
-                if (router.canGoBack()) router.back();
-                else router.replace("/(main)/(home)");
+                back(() => {
+                  router.replace("/(main)/(home)");
+                });
               }}
             />
           </XStack>

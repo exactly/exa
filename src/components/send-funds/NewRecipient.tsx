@@ -48,6 +48,7 @@ import { isPixKey, parseBRCode, pixAccount, taxDocument } from "../../utils/pix"
 import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import { APIError, createExternalAccount, type ErrorCode } from "../../utils/server";
+import useBack from "../../utils/useBack";
 import useDraft from "../../utils/useDraft";
 import useIsBusiness from "../../utils/useIsBusiness";
 import IconButton from "../shared/IconButton";
@@ -61,6 +62,7 @@ export default function NewRecipient() {
   const business = useIsBusiness();
   const { t } = useTranslation();
   const router = useRouter();
+  const back = useBack();
   const { currency, provider, scan, step: position } = useLocalSearchParams();
 
   const step = Number(position) || 1;
@@ -188,8 +190,9 @@ export default function NewRecipient() {
     return (
       <Scanner
         onClose={() => {
-          if (router.canGoBack()) router.back();
-          else router.setParams({ scan: undefined });
+          back(() => {
+            router.setParams({ scan: undefined });
+          });
         }}
         onScan={(data) => {
           const code = parseBRCode(data);
@@ -232,8 +235,9 @@ export default function NewRecipient() {
                 router.setParams({ step: step > 2 ? String(step - 1) : undefined });
                 return;
               }
-              if (router.canGoBack()) router.back();
-              else router.replace("/send-funds");
+              back(() => {
+                router.replace("/send-funds");
+              });
             }}
           />
           <Text emphasized subHeadline primary>

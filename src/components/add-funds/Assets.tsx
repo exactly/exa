@@ -17,6 +17,7 @@ import { presentArticle } from "../../utils/intercom";
 import { lifiTokensOptions, tokenCorrelation } from "../../utils/lifi";
 import reportError from "../../utils/reportError";
 import useAllowlists from "../../utils/useAllowlists";
+import useBack from "../../utils/useBack";
 import useInsets from "../../utils/useInsets";
 import useIsBusiness from "../../utils/useIsBusiness";
 import useMarkets from "../../utils/useMarkets";
@@ -31,6 +32,7 @@ import TokenSelectModal from "../swaps/SelectorModal";
 export default function Assets() {
   const business = useIsBusiness();
   const router = useRouter();
+  const back = useBack();
   const insets = useInsets();
   const { t } = useTranslation();
   const { markets, supportedAssets, isPending } = useMarkets();
@@ -81,11 +83,9 @@ export default function Assets() {
             icon={ArrowLeft}
             aria-label={t("Back")}
             onBack={() => {
-              if (router.canGoBack()) {
-                router.back();
-              } else {
+              back(() => {
                 router.replace("/add-funds");
-              }
+              });
             }}
           />
           <Text emphasized subHeadline primary>

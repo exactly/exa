@@ -10,6 +10,7 @@ import PaymentList from "./PaymentList";
 import { ArrowLeft } from "../../generated/icons/ArrowLeft";
 import { refreshNetworks } from "../../utils/networkOptions";
 import queryClient from "../../utils/queryClient";
+import useBack from "../../utils/useBack";
 import useStatements from "../../utils/useStatements";
 import IconButton from "../shared/IconButton";
 import RefreshControl from "../shared/RefreshControl";
@@ -20,6 +21,7 @@ import View from "../shared/View";
 export default function History() {
   const { t } = useTranslation();
   const router = useRouter();
+  const back = useBack();
   const past = useStatements();
   const [selected, setSelected] = useState<number>();
 
@@ -37,11 +39,9 @@ export default function History() {
           icon={ArrowLeft}
           aria-label={t("Back")}
           onBack={() => {
-            if (router.canGoBack()) {
-              router.back();
-            } else {
+            back(() => {
               router.dismissTo("/pay-mode");
-            }
+            });
           }}
         />
       </View>

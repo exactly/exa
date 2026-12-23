@@ -11,6 +11,7 @@ import { ArrowRight } from "../../generated/icons/ArrowRight";
 import { bridgeMethods, isValidCurrency } from "../../utils/currencies";
 import { presentArticle } from "../../utils/intercom";
 import reportError from "../../utils/reportError";
+import useBack from "../../utils/useBack";
 import IconButton from "../shared/IconButton";
 import SafeView from "../shared/SafeView";
 import Button from "../shared/StyledButton";
@@ -20,6 +21,7 @@ import View from "../shared/View";
 export default function RampOnboard({ direction }: { direction: "offramp" | "onramp" }) {
   const { t } = useTranslation();
   const router = useRouter();
+  const back = useBack();
   const offramp = direction === "offramp";
 
   const {
@@ -50,8 +52,9 @@ export default function RampOnboard({ direction }: { direction: "offramp" | "onr
               icon={ArrowLeft}
               aria-label={t("Back")}
               onBack={() => {
-                if (router.canGoBack()) router.back();
-                else router.dismissTo(offramp ? "/send-funds" : "/(main)/(home)");
+                back(() => {
+                  router.dismissTo(offramp ? "/send-funds" : "/(main)/(home)");
+                });
               }}
             />
           </View>

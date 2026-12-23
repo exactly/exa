@@ -29,6 +29,7 @@ import parseAmount from "../../utils/parseAmount";
 import reportError from "../../utils/reportError";
 import { APIError, getRampQuote } from "../../utils/server";
 import useAsset from "../../utils/useAsset";
+import useBack from "../../utils/useBack";
 import useDraft from "../../utils/useDraft";
 import useIsBusiness from "../../utils/useIsBusiness";
 import AmountInput from "../shared/AmountInput";
@@ -55,6 +56,7 @@ export default function SendAmount() {
     i18n: { language },
   } = useTranslation();
   const router = useRouter();
+  const back = useBack();
   const { currency, provider, contactId, amount: scannedAmount } = useLocalSearchParams();
   const currencyString = typeof currency === "string" ? currency : "";
   const contactString = typeof contactId === "string" ? contactId : "";
@@ -115,8 +117,9 @@ export default function SendAmount() {
             icon={ArrowLeft}
             aria-label={t("Back")}
             onBack={() => {
-              if (router.canGoBack()) router.back();
-              else router.replace("/send-funds");
+              back(() => {
+                router.replace("/send-funds");
+              });
             }}
           />
           <IconButton

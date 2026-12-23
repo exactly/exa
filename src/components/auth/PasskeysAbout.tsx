@@ -6,6 +6,7 @@ import { useRouter } from "expo-router";
 import { ScrollView, YStack } from "tamagui";
 
 import { X } from "../../generated/icons/X";
+import useBack from "../../utils/useBack";
 import SafeView from "../shared/SafeView";
 import Button from "../shared/StyledButton";
 import Text from "../shared/Text";
@@ -14,6 +15,7 @@ import View from "../shared/View";
 export default function PasskeysAbout() {
   const { t } = useTranslation();
   const router = useRouter();
+  const back = useBack();
   return (
     <SafeView fullScreen paddingTop="s0" backgroundColor="backgroundSoft">
       <View
@@ -66,11 +68,9 @@ export default function PasskeysAbout() {
             <Button
               secondary
               onPress={() => {
-                if (router.canGoBack()) {
-                  router.back();
-                } else {
+                back(() => {
                   router.replace("/passkeys");
-                }
+                });
               }}
             >
               <Button.Text>{t("Close")}</Button.Text>

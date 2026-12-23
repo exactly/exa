@@ -12,6 +12,7 @@ import { presentArticle } from "../../utils/intercom";
 import { refreshNetworks } from "../../utils/networkOptions";
 import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
+import useBack from "../../utils/useBack";
 import PaymentSheet from "../pay/PaymentSheet";
 import RolloverIntroSheet from "../pay/RolloverIntroSheet";
 import UpcomingPayments from "../pay/UpcomingPayments";
@@ -24,6 +25,7 @@ import View from "../shared/View";
 export default function Loans() {
   const { t } = useTranslation();
   const router = useRouter();
+  const back = useBack();
   const [rolloverIntro, setRolloverIntro] = useState<{ chainId: number; maturity: string }>();
   return (
     <SafeView fullScreen tab backgroundColor="backgroundSoft">
@@ -51,11 +53,9 @@ export default function Loans() {
                     icon={ArrowLeft}
                     aria-label={t("Back")}
                     onBack={() => {
-                      if (router.canGoBack()) {
-                        router.back();
-                      } else {
+                      back(() => {
                         router.dismissTo("/defi");
-                      }
+                      });
                     }}
                   />
                   <Text emphasized subHeadline textAlign="center">

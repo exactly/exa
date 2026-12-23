@@ -27,6 +27,7 @@ import { presentArticle } from "../../utils/intercom";
 import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import { APIError, updateExternalAccount, type ErrorCode } from "../../utils/server";
+import useBack from "../../utils/useBack";
 import useDraft from "../../utils/useDraft";
 import useIsBusiness from "../../utils/useIsBusiness";
 import IconButton from "../shared/IconButton";
@@ -40,6 +41,7 @@ export default function EditRecipient() {
   const business = useIsBusiness();
   const { t } = useTranslation();
   const router = useRouter();
+  const back = useBack();
   const { id, currency, provider } = useLocalSearchParams();
 
   const [openSelect, setOpenSelect] = useState<string | undefined>();
@@ -150,8 +152,9 @@ export default function EditRecipient() {
             icon={ArrowLeft}
             aria-label={t("Back")}
             onBack={() => {
-              if (router.canGoBack()) router.back();
-              else router.replace("/send-funds");
+              back(() => {
+                router.replace("/send-funds");
+              });
             }}
           />
           <Text emphasized subHeadline primary>

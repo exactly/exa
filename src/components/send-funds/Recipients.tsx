@@ -21,6 +21,7 @@ import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import sameName from "../../utils/sameName";
 import { APIError, deleteExternalAccount, listExternalAccounts } from "../../utils/server";
+import useBack from "../../utils/useBack";
 import useInsets from "../../utils/useInsets";
 import useIsBusiness from "../../utils/useIsBusiness";
 import AddFundsOption from "../add-funds/AddFundsOption";
@@ -37,6 +38,7 @@ export default function Recipients() {
   const business = useIsBusiness();
   const { t } = useTranslation();
   const router = useRouter();
+  const back = useBack();
   const insets = useInsets();
   const { currency, provider } = useLocalSearchParams();
 
@@ -84,8 +86,9 @@ export default function Recipients() {
             icon={ArrowLeft}
             aria-label={t("Back")}
             onBack={() => {
-              if (router.canGoBack()) router.back();
-              else router.replace("/send-funds");
+              back(() => {
+                router.replace("/send-funds");
+              });
             }}
           />
           <Text emphasized subHeadline primary>

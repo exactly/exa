@@ -18,6 +18,7 @@ import { Headset } from "../../../generated/icons/Headset";
 import { present } from "../../../utils/intercom";
 import queryClient from "../../../utils/queryClient";
 import reportError from "../../../utils/reportError";
+import useBack from "../../../utils/useBack";
 import GradientScrollView from "../../shared/GradientScrollView";
 import IconButton from "../../shared/IconButton";
 import SafeView from "../../shared/SafeView";
@@ -105,6 +106,7 @@ export default function ActivityDetails() {
 
 function Back() {
   const router = useRouter();
+  const back = useBack();
   const { t } = useTranslation();
   return (
     <IconButton
@@ -112,11 +114,9 @@ function Back() {
       icon={ArrowLeft}
       aria-label={t("Back")}
       onBack={() => {
-        if (router.canGoBack()) {
-          router.back();
-        } else {
+        back(() => {
           router.dismissTo("/(main)/(home)");
-        }
+        });
       }}
     />
   );
