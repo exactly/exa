@@ -1329,6 +1329,9 @@ importers:
       '@wagmi/core':
         specifier: ^3.6.6
         version: 3.6.6(@tanstack/query-core@5.95.2)(@types/react@19.3.4)(react@19.3.0)(typescript@6.0.3)(use-sync-external-store@1.6.0(react@19.3.0))(viem@2.58.8(patch_hash=9b02073199dfaf420804d3ff630e173792f1a115425902ec12cacda7b9e7f8c4)(bufferutil@4.1.0)(typescript@6.0.3)(utf-8-validate@5.0.10)(zod@4.6.7))
+      '@walletconnect/sign-client':
+        specifier: 2.21.8
+        version: 2.21.8(@react-native-async-storage/async-storage@2.2.1(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10)))(bufferutil@4.1.0)(ioredis@5.11.1)(typescript@6.0.3)(utf-8-validate@5.0.10)(zod@4.6.7)
       any-ascii:
         specifier: ^0.3.3
         version: 0.3.3
@@ -1392,6 +1395,9 @@ importers:
       webauthn-owner-plugin:
         specifier: exactly/webauthn-owner-plugin#9c0c38b
         version: https://codeload.github.com/exactly/webauthn-owner-plugin/tar.gz/9c0c38bd63c2aa70b60c03c815e9de108e264cda
+      zxing-wasm:
+        specifier: ^3.0.1
+        version: 3.0.1
 
 packages:
 
