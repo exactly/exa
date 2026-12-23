@@ -244,6 +244,12 @@ export default function Home() {
   useTabPress("index", () => {
     scrollRef.current?.scrollTo({ y: 0, animated: true });
     refresh().catch(reportError);
+    if ((globalThis as { stallHome?: boolean }).stallHome) {
+      setTimeout(() => {
+        const end = performance.now() + 1500;
+        while (performance.now() < end);
+      }, 150);
+    }
   });
 
   return (
