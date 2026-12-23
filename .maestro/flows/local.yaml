@@ -10,6 +10,7 @@ tags: [critical]
 - runFlow: ../subflows/passkeys.yaml
 - runFlow: ../subflows/swap.yaml
 - runFlow: ../subflows/eth.yaml
+- runFlow: ../subflows/crossSwap.yaml
 - runFlow: ../subflows/portfolio.yaml
 - runFlow: ../subflows/credit.yaml
 - runFlow: ../subflows/assertOnboarding.yaml

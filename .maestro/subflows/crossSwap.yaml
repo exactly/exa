@@ -1,0 +1,21 @@
+appId: ${APP_ID ?? "app.exactly"}
+---
+- runScript:
+    file: ../dist/getBalance.js
+    env: { asset: USDC.e, account: "${output.account}", network: Anvil2 }
+- tapOn: Swap
+- runFlow: { file: tapAria.yaml, env: { aria: Select token, index: "0" } }
+- tapOn: "(.*, )?USDC\\.e(, .*)?"
+- runFlow: { file: tapAria.yaml, env: { aria: Select token, index: "1" } }
+- tapOn: { text: "(.*, )?USDC(, .*)?", index: 0 }
+- tapOn: MAX
+- assertVisible: { text: "${output.balance}", above: You receive }
+- tapOn: { text: Swap USDC.e for USDC, enabled: true }
+- runFlow: sign.yaml
+- runScript:
+    file: ../dist/bridge.js
+    env: { network: Anvil2, to: "${output.account}", amount: "${output.balance}" }
+- assertVisible: (Swap )?completed
+- runFlow: { file: tapAria.yaml, env: { aria: Close } }
+- runFlow: { file: waitAriaGone.yaml, env: { aria: Pending operations } }
+- extendedWaitUntil: { notVisible: ".+ arrived on Anvil", timeout: 15000 }
