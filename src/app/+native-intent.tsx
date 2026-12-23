@@ -27,7 +27,9 @@ export function redirectSystemPath({ path, initial }: { initial: boolean; path: 
       !url.host &&
       !url.searchParams.has("ref") &&
       !segments.includes("..") &&
-      (segments[0] === undefined || linkable.has(segments[0]))
+      (segments[0] === undefined ||
+        linkable.has(segments[0]) ||
+        (path.startsWith("exactly:") && shortcuts.has(segments.join("/"))))
     ) {
       const query = String(new URLSearchParams([...url.searchParams].filter(([key]) => parameters.has(key))));
       target = `/${segments.map((segment) => encodeURIComponent(segment)).join("/")}${query ? `?${query}` : ""}`;
@@ -87,4 +89,5 @@ function browse(path: string) {
 const returns = new Set(["/add-funds", "/business", "/send-funds"]);
 
 const linkable = new Set<string>(links);
+const shortcuts = new Set(["add-funds", "qr/setup", "send-funds"]);
 const parameters = new Set(["maturity", "support", "tab"]);

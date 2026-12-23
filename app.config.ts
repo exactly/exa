@@ -1,6 +1,7 @@
 import buildProperties from "expo-build-properties/plugin";
 import type { FontProps } from "expo-font/plugin/build/withFonts";
 import splashScreen from "expo-splash-screen/plugin";
+import widgets from "expo-widgets/plugin";
 
 import {
   AndroidConfig,
@@ -105,7 +106,7 @@ export default {
         ios: { fonts: ["src/assets/fonts/SplineSans.ttf"] },
       } satisfies FontProps,
     ],
-    "expo-asset",
+    ["expo-asset", { assets: ["src/assets/widgets"] }],
     [
       "expo-localization",
       { supportedLocales: ["en", "es", "es-AR", "es-CR", "es-GT", "es-HN", "es-NI", "es-PY", "es-SV", "es-UY", "pt"] },
@@ -297,6 +298,45 @@ androidComponents {
         },
       )) satisfies ConfigPlugin,
     "expo-app-intents",
+    widgets({
+      enableAndroid: true,
+      widgets: [
+        {
+          name: "QuickActions",
+          displayName: "Quick actions",
+          description: "Deposit, send, pay with QR and open your card.",
+          ios: {
+            supportedFamilies: ["systemMedium", "accessoryCircular"],
+            initialLayout: "src/components/home/widgets.ios.tsx",
+          },
+          android: {
+            minWidth: 250,
+            minHeight: 40,
+            targetCellWidth: 4,
+            targetCellHeight: 1,
+            resizeMode: "horizontal",
+            initialLayout: "src/components/home/widgets.android.tsx",
+          },
+        },
+        {
+          name: "PayMode",
+          displayName: "Pay mode",
+          description: "See how your next purchase is paid.",
+          ios: {
+            supportedFamilies: ["systemSmall", "accessoryCircular", "accessoryRectangular", "accessoryInline"],
+            initialLayout: "src/components/home/widgets.ios.tsx",
+          },
+          android: {
+            minWidth: 110,
+            minHeight: 110,
+            targetCellWidth: 2,
+            targetCellHeight: 2,
+            resizeMode: "both",
+            initialLayout: "src/components/home/widgets.android.tsx",
+          },
+        },
+      ],
+    }),
   ],
   experiments: { reactCompiler: true, typedRoutes: true, inlineModules: { watchedDirectories: ["app-intents"] } },
   extra: { eas: { projectId: "06bc0158-d23b-430b-a7e8-802df03c450b" } },

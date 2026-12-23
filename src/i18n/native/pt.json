@@ -1,4 +1,10 @@
 {
+  "android": {
+    "pay_mode_description": "Veja como sua próxima compra é paga.",
+    "pay_mode_display_name": "Modo de pagamento",
+    "quick_actions_description": "Deposite, envie, pague com QR e abra seu cartão.",
+    "quick_actions_display_name": "Ações rápidas"
+  },
   "ios": {
     "NSCameraUsageDescription": "Exa usa a câmera para escanear códigos QR e verificar sua identidade.",
     "NSFaceIDUsageDescription": "Exa usa o Face ID para desbloquear o app.",
