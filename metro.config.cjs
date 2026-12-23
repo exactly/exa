@@ -11,6 +11,26 @@ if (routerVersion !== "55.0.8")
   throw new Error(`patches/expo-router is a copy of expo-router 55.0.8, not ${routerVersion}`);
 const rawTransformer = getExpoTransformer() ?? getReactNativeTransformer();
 const themeable = /\b(fill|stroke)="#([0-9a-f]{6})"/g;
+const scrollView = "react-native/Libraries/Components/ScrollView/ScrollView.js";
+/** @type {[string, string, number][]} */
+const scrollViewTimes = [
+  [
+    "_lastMomentumScrollBeginTime = global.performance.now();",
+    "_lastMomentumScrollBeginTime = e.nativeEvent.timestamp;",
+    1,
+  ],
+  [
+    "_lastMomentumScrollEndTime = global.performance.now();",
+    "_lastMomentumScrollEndTime = e.nativeEvent.timestamp;",
+    1,
+  ],
+  [
+    "_isAnimating: () => boolean = () => {\n    const now = global.performance.now();",
+    "_isAnimating: (now: number) => boolean = (now: number) => {",
+    1,
+  ],
+  ["this._isAnimating()", "this._isAnimating(e.nativeEvent.timestamp)", 3],
+];
 
 module.exports = function config() {
   const { getSentryExpoConfig } = require("@sentry/react-native/metro");
@@ -90,6 +110,15 @@ module.exports.transform = function transform(args) {
       return rawTransformer.transform({ ...args, src: `module.exports = ${JSON.stringify(themed)};` });
     }
     return reactNativeSvgTransformer.transform(args);
+  }
+  if (args.filename.replaceAll("\\", "/").endsWith(scrollView)) {
+    let source = args.src;
+    for (const [from, to, count] of scrollViewTimes) {
+      if (source.split(from).length - 1 !== count)
+        throw new Error(`${scrollView} changed, review its native time patch`);
+      source = source.replaceAll(from, to);
+    }
+    return require("@sentry/react-native/dist/js/tools/sentryBabelTransformer").transform({ ...args, src: source });
   }
   return require("@sentry/react-native/dist/js/tools/sentryBabelTransformer").transform(args);
 };
