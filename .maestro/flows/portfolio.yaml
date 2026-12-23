@@ -28,4 +28,41 @@ env:
 - runFlow: { file: ../subflows/scrollTo.yaml, env: { element: Continue } }
 - tapOn: Continue
 - runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Close } }
+- runFlow:
+    file: ../subflows/mint.yaml
+    env: { asset: USDC, to: "${output.account}", amount: "30", network: Anvil2 }
+- runScript: { file: ../dist/awaitDeployment.js, env: { account: "${output.account}", network: Anvil2 } }
+- runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Swap } }
+- tapOn: Stocks
+- tapOn: ACMEc
+- runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Select token } }
+- tapOn: Anvil2
+- tapOn: { text: USDC, index: 0 }
+- tapOn: { text: "0", index: 0 }
+- inputText: "20"
+- hideKeyboard
+- tapOn: { text: Swap USDC for ACMEc, enabled: true }
+- runFlow: ../subflows/sign.yaml
+- assertVisible: (Swap )?completed
+- runScript: { file: ../dist/getBalance.js, env: { asset: USDC, account: "${output.account}", network: Anvil2 } }
+- assertTrue: ${output.balance === 10}
+- runScript: { file: ../dist/getBalance.js, env: { asset: ACMEc, account: "${output.account}", network: Anvil2 } }
+- assertTrue: ${output.balance > 0.079 && output.balance < 0.08}
+- evalScript: ${output.shares = Math.round(output.balance * 15000) / 10000 + " shares"}
+- tapOn: Close
+- tapOn: Manage portfolio
+- tapOn: Stocks
+- tapOn: ${output.shares}
+- runFlow: { file: ../subflows/scrollTo.yaml, env: { element: "${output.shares}" } }
+- runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Sell } }
+- tapOn: MAX
+- tapOn: { text: Swap ACMEc for USDC, enabled: true }
+- runFlow: ../subflows/sign.yaml
+- runScript: { file: ../dist/bridge.js, env: { network: Anvil2, to: "${output.account}", amount: "20" } }
+- assertVisible: (Swap )?completed
+- runScript: { file: ../dist/getBalance.js, env: { asset: ACMEc, account: "${output.account}", network: Anvil2 } }
+- assertTrue: ${output.balance === 0}
+- tapOn: Close
+- runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Back } }
+- runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Back } }
 - runFlow: ../subflows/storeCoverage.yaml
