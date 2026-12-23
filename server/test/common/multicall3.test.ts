@@ -28,7 +28,7 @@ describe("multicall3 transport", () => {
     sent.length = 0;
   });
 
-  it("reads code through multicall3", async () => {
+  it("reads code without a target", async () => {
     const account = padHex("0xacc1", { size: 20 });
     const owner = padHex("0x7702", { size: 20 });
     await anvilClient.setCode({ address: account, bytecode: "0x3360005260206000f3" });
@@ -37,7 +37,20 @@ describe("multicall3 transport", () => {
     await expect(client.getCode({ address: account })).resolves.toBe("0x3360005260206000f3");
     await expect(client.getCode({ address: owner })).resolves.toBe(`0xef0100${"44".repeat(20)}`);
     await expect(client.getCode({ address: padHex("0xe0a", { size: 20 }) })).resolves.toBeUndefined();
-    expect(sent).toStrictEqual(Array.from({ length: 3 }, () => ({ method: "eth_call", to: multicall3Address })));
+    await expect(client.getCode({ address: padHex("0xacc", { size: 19 }) })).rejects.toThrow("bad address");
+    await expect(client.getCode({ address: padHex("0xacc", { size: 21 }) })).rejects.toThrow("bad address");
+    expect(sent).toStrictEqual(Array.from({ length: 3 }, () => ({ method: "eth_call" })));
+  });
+
+  it("fails when the code reader does not run", async () => {
+    const silent = createPublicClient({
+      chain,
+      transport: multicall3(custom({ request: () => Promise.resolve("0x") })),
+    });
+
+    await expect(silent.getCode({ address: padHex("0xacc1", { size: 20 }) })).rejects.toThrow(
+      "code reader not executed",
+    );
   });
 
   it("calls without a sender through multicall3", async () => {

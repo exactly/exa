@@ -1,8 +1,8 @@
 import { literal, number, object, optional, parse, string, tuple, variant } from "valibot";
 import {
+  concat,
   decodeAbiParameters,
   decodeFunctionResult,
-  encodeAbiParameters,
   encodeFunctionData,
   multicall3Abi,
   RpcRequestError,
@@ -11,7 +11,7 @@ import {
   type Hex as ViemHex,
 } from "viem";
 
-import { Hex, type Address } from "./validation";
+import { Address, Hex } from "./validation";
 
 export default function multicall3<T extends Transport>(transport: T): T {
   return Object.assign(
@@ -88,19 +88,16 @@ export default function multicall3<T extends Transport>(transport: T): T {
               });
             }
             case "eth_getCode": {
-              const [address, block = "latest"] = params as [Address, unknown?];
+              const [address, block = "latest"] = params as [string, unknown?];
               if (listed(address)) break;
               return request(
-                {
-                  method: "eth_call",
-                  params: [
-                    { to: multicall3Address, data: encodeAbiParameters([{ type: "address" }], [address]) },
-                    block,
-                    { [multicall3Address]: { code: reader } },
-                  ],
-                },
+                { method: "eth_call", params: [{ data: concat(["0x73", parse(Address, address), reader]) }, block] },
                 options,
-              );
+              ).then((result) => {
+                const code = parse(Hex, result);
+                if (code === "0x") throw new Error("code reader not executed");
+                return code === "0x00" ? "0x" : slice(code, 1);
+              });
             }
             case "eth_getLogs": {
               const [filter] = params as [{ address?: Address | Address[] | null }];
@@ -169,4 +166,4 @@ const Simulation = tuple([
 ]);
 
 const defaultMulticall3 = "0xcA11bde05977b3631167028862bE2a173976CA11";
-const reader = "0x600035803b8060006000843c6000f3";
+const reader = "0x803b8060006001843c6001016000f3";

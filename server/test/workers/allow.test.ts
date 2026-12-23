@@ -695,7 +695,9 @@ describe("allow backfill at scale", () => {
         }),
       ),
     ).toBe(1000);
-    expect(calls.map(({ to }) => to)).not.toContain(undefined);
+    expect(
+      calls.filter(({ data, to }) => !to && !/^0x73[\da-f]{40}803b8060006001843c6001016000f3$/i.test(data ?? "")),
+    ).toStrictEqual([]);
     expect(
       backfilled(addBulk).flatMap(({ data }) => data.accounts.map(({ account: current }) => current)),
     ).toStrictEqual(expect.arrayContaining(accounts));
