@@ -265,7 +265,10 @@ export default defineConfig([
                 source: `defineChain(${JSON.stringify({ ...moonbeamDev, name: "Anvil2", blockTime: optimism.blockTime, smartAccount: true, contracts: { multicall3: { address: optimism.contracts.multicall3.address } }, rpcUrls: { ...moonbeamDev.rpcUrls, alchemy: { http: [`${moonbeamDev.rpcUrls.default.http[0]}/alchemy`] } }, alchemyNetwork: "ANVIL2", ...chainFields(moonbeamDev.id) })})`,
               },
             );
-            allowlists[moonbeamDev.id] = { "0x345108DA76464B8115ABcDBf0E8C969c470aE02c": "USDC.e" };
+            allowlists[moonbeamDev.id] = {
+              "0x345108DA76464B8115ABcDBf0E8C969c470aE02c": "USDC.e",
+              "0xB20000000000000000000000000000000000Acae": "ACMEc",
+            };
           }
           const activityChains = alchemyChains.flatMap(({ id }) =>
             (
