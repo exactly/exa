@@ -25,6 +25,7 @@ env:
 - assertVisible: { text: Pay, enabled: false }
 - eraseText
 - inputText: "14000"
+- runFlow: { file: cancelSign.yaml, env: { button: Pay } }
 - tapOn: { text: Pay, enabled: true }
 - runFlow: sign.yaml
 - assertVisible: Paid to.*

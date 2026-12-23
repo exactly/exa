@@ -13,6 +13,7 @@ env:
 - tapOn: Learn more about passkeys
 - tapOn: Close
 - runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Close } }
+- runFlow: { file: ../subflows/cancelSign.yaml, env: { button: I already have an account } }
 - tapOn: I already have an account
 - assertVisible: Good (morning|afternoon|evening)!
 - assertTrue: '${http.post("http://localhost:3000/e2e/hold", { body: output.credential }).ok}'

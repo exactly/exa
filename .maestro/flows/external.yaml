@@ -10,6 +10,7 @@ env:
 - inputText: "20000"
 - hideKeyboard
 - assertVisible: "High price impact: you receive 2\\.2% less value than you pay\\."
+- runFlow: { file: ../subflows/cancelSign.yaml, env: { button: Swap USDT for USDC } }
 - tapOn: Swap USDT for USDC
 - runFlow: ../subflows/sign.yaml
 - assertVisible: (Swap )?completed
@@ -31,6 +32,7 @@ env:
 - runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Amount } }
 - inputText: "100"
 - tapOn: Review
+- runFlow: { file: ../subflows/cancelSign.yaml, env: { button: Send USDT } }
 - runFlow: { file: ../subflows/confirmSend.yaml, env: { asset: USDT } }
 - assertVisible: Sent to .*
 - runScript:

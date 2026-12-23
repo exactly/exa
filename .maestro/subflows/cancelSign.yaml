@@ -1,0 +1,9 @@
+appId: ${APP_ID ?? "app.exactly"}
+---
+- runFlow:
+    when: { platform: web, true: "${method === 'webauthn'}" }
+    commands:
+      - matchBiometrics: { success: false }
+      - tapOn: { text: "${button}", enabled: true }
+      - assertVisible: { text: "${button}", enabled: true }
+      - matchBiometrics
