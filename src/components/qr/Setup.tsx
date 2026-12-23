@@ -1,10 +1,10 @@
 import React, { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { AppState } from "react-native";
+import { AppState, useWindowDimensions } from "react-native";
 
 import { Redirect, useLocalSearchParams, useRouter } from "expo-router";
 
-import { ScrollView, YStack } from "tamagui";
+import { YStack } from "tamagui";
 
 import { useMutation, useQuery } from "@tanstack/react-query";
 
@@ -23,6 +23,7 @@ import reportError from "../../utils/reportError";
 import { addPayTaxId, startPayDocument } from "../../utils/server";
 import useDraft from "../../utils/useDraft";
 import useTimeZone from "../../utils/useTimeZone";
+import Hero from "../shared/Hero";
 import IconButton from "../shared/IconButton";
 import NumberInput from "../shared/NumberInput";
 import SafeView from "../shared/SafeView";
@@ -36,6 +37,7 @@ export default function Setup() {
   const { t } = useTranslation();
   const timeZone = useTimeZone();
   const { data: pay, refetch, isError, isFetching } = useQuery(availabilityOptions(timeZone));
+  const narrow = useWindowDimensions().width < 360;
   const { resume } = useLocalSearchParams();
   const resuming = resume === "1" && router.canGoBack();
   const restored = useDraft("qr/setup/tin", (): string => tin);
@@ -153,41 +155,40 @@ export default function Setup() {
     <SafeView fullScreen keyboard>
       <View gap="s4_5" fullScreen padded>
         <IconButton alignSelf="flex-start" icon={ArrowLeft} aria-label={t("Back")} onPress={close} />
-        <ScrollView flex={1}>
-          <YStack flex={1} padding="s4" gap="s6" justifyContent="center">
-            <View width="100%" aspectRatio={1} justifyContent="center" alignItems="center">
-              <ThemedSvg xml={faceId} width="100%" height="100%" />
-            </View>
-            <YStack gap="s4">
-              <Text title emphasized textAlign="center" color="interactiveTextBrandDefault">
-                {tax ? t("Add your CUIT or CUIL to pay with QR") : t("Add your ID or passport to pay with QR")}
-              </Text>
-              <Text color="uiNeutralPlaceholder" footnote textAlign="center">
-                {tax
-                  ? t("Merchants need your tax ID to accept the payment.")
-                  : t("Merchants need a national ID or passport to accept the payment.")}
-              </Text>
-            </YStack>
-            {tax && (
-              <YStack gap="s2">
-                <NumberInput
-                  aria-label={t("CUIT or CUIL")}
-                  placeholder="00-00000000-0"
-                  value={tin}
-                  onChangeText={(value) => {
-                    setTin(value);
-                    setInvalid(false);
-                  }}
-                />
-                {invalid && (
-                  <Text caption color="uiErrorSecondary">
-                    {t("This CUIT or CUIL isn’t valid. Check the number and try again.")}
-                  </Text>
-                )}
+        <YStack flex={1} gap={narrow ? "s4" : "s6"} padding={narrow ? "s0" : "s4"}>
+          <YStack flexShrink={1}>
+            <Hero picture={<ThemedSvg xml={faceId} width="100%" height="100%" />}>
+              <YStack gap={narrow ? "s3" : "s4"} paddingTop={narrow ? "s3" : "s6"}>
+                <Text title={!narrow} title2={narrow} emphasized textAlign="center" color="interactiveTextBrandDefault">
+                  {tax ? t("Add your CUIT or CUIL to pay with QR") : t("Add your ID or passport to pay with QR")}
+                </Text>
+                <Text color="uiNeutralPlaceholder" footnote textAlign="center">
+                  {tax
+                    ? t("Merchants need your tax ID to accept the payment.")
+                    : t("Merchants need a national ID or passport to accept the payment.")}
+                </Text>
               </YStack>
-            )}
+            </Hero>
           </YStack>
-        </ScrollView>
+          {tax && (
+            <YStack gap="s2">
+              <NumberInput
+                aria-label={t("CUIT or CUIL")}
+                placeholder="00-00000000-0"
+                value={tin}
+                onChangeText={(value) => {
+                  setTin(value);
+                  setInvalid(false);
+                }}
+              />
+              {invalid && (
+                <Text caption color="uiErrorSecondary">
+                  {t("This CUIT or CUIL isn’t valid. Check the number and try again.")}
+                </Text>
+              )}
+            </YStack>
+          )}
+        </YStack>
         {support && (
           <YStack gap="s3">
             <Text caption color="uiErrorSecondary" textAlign="center">

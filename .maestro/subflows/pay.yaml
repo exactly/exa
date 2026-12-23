@@ -9,7 +9,6 @@ env:
 - assertVisible: Add CUIT or CUIL
 - runFlow: { file: tapAria.yaml, env: { aria: Close } }
 - runFlow: { file: tapAria.yaml, env: { aria: Pay with QR } }
-- scrollUntilVisible: { element: { id: CUIT or CUIL } }
 - runFlow: { file: tapAria.yaml, env: { aria: CUIT or CUIL } }
 - inputText: "20-12345678-9"
 - tapOn: { text: Continue, enabled: true }
