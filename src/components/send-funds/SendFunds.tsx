@@ -1,12 +1,14 @@
 import React from "react";
 import { useTranslation } from "react-i18next";
 
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { Redirect, useLocalSearchParams, useRouter } from "expo-router";
 
 import { getTokens, ScrollView, XStack, YStack } from "tamagui";
 
 import { useQuery } from "@tanstack/react-query";
+import { parseAbi } from "viem";
 import { base } from "viem/chains";
+import { useReadContract } from "wagmi";
 
 import chain from "@exactly/common/generated/chain";
 
@@ -18,10 +20,13 @@ import { presentArticle } from "../../utils/intercom";
 import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import { getKYCStatus, getRampProviders, origin } from "../../utils/server";
+import useAccount from "../../utils/useAccount";
 import useBusiness from "../../utils/useBusiness";
+import useExaPlugin from "../../utils/useExaPlugin";
 import useInsets from "../../utils/useInsets";
 import useIsBusiness from "../../utils/useIsBusiness";
 import useKYC from "../../utils/useKYC";
+import useProposalManager from "../../utils/useProposalManager";
 import AddFundsOption from "../add-funds/AddFundsOption";
 import Transfers from "../business/Transfers";
 import RampButton from "../ramp/RampButton";
@@ -37,6 +42,20 @@ export default function SendFunds() {
   const router = useRouter();
   const insets = useInsets();
   const { t } = useTranslation();
+
+  const { address: account } = useAccount();
+  const { plugin } = useExaPlugin(chain.id);
+  const proposalManager = useProposalManager(chain.id);
+  const { data: proposals } = useReadContract({
+    chainId: chain.id,
+    functionName: "proposals",
+    abi: parseAbi([
+      "function proposals(address account) view returns (uint256 amount, address market, address receiver, uint256 timestamp)",
+    ]),
+    address: plugin,
+    args: account ? [account] : undefined,
+    query: { enabled: !!account && !!plugin && proposalManager === null },
+  });
 
   const { approved: isKYCApproved } = useKYC();
 
@@ -132,6 +151,7 @@ export default function SendFunds() {
     );
   }
 
+  if (proposals && proposals[0] > 0n) return <Redirect href="/pending-proposals" />;
   return (
     <SafeView fullScreen backgroundColor="backgroundMild" paddingBottom="s0">
       <View gap="s6" fullScreen padded paddingBottom="s0">
