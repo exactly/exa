@@ -76,6 +76,7 @@ import {
   MANTECA_TEMPLATE_WITH_ID_CLASS,
   PANDA_BUSINESS_CHECKBOX_TEMPLATE,
   PANDA_TEMPLATE,
+  PAY_TEMPLATE,
 } from "../utils/persona";
 import publicClient from "../utils/publicClient";
 import createSardine from "../utils/sardine";
@@ -147,12 +148,17 @@ describe("e2e", () => {
                   attributes: {
                     status,
                     referenceId: inquiry.referenceId,
-                    fields: Object.fromEntries(
-                      Object.entries(inquiry.fields).map(([key, value]) => [
-                        key,
-                        { value: /^\d+$/.test(value) ? Number(value) : value },
-                      ]),
-                    ),
+                    fields: {
+                      ...Object.fromEntries(
+                        Object.entries(inquiry.fields).map(([key, value]) => [
+                          key,
+                          { value: /^\d+$/.test(value) ? Number(value) : value },
+                        ]),
+                      ),
+                      ...(inquiry.templateId === PAY_TEMPLATE && {
+                        currentGovernmentId1: { value: { id: "doc_e2e" } },
+                      }),
+                    },
                   },
                   relationships: { inquiryTemplate: { data: { id: inquiry.templateId } } },
                 },
@@ -510,6 +516,11 @@ describe("e2e", () => {
             argentina.add(id.toLowerCase());
             return c.json({ code: "ok" });
           });
+          app.post("/e2e/document", async (c) => {
+            const id = await c.req.text();
+            identities.set(id, { ...identities.get(id), document: c.req.query("class") });
+            return c.json({ code: "ok" });
+          });
           app.post("/e2e/hold", async (c) => {
             const id = await c.req.text();
             holds.set(id.toLowerCase(), { held: false, released: Promise.withResolvers() });
@@ -829,6 +840,8 @@ type Customer = { status: "active" | "not_started" | "offboarded" | "under_revie
 
 const customers = vi.hoisted(() => new Map<string, Customer>());
 
+const identities = vi.hoisted(() => new Map<string, { document?: string; tin?: string }>());
+
 const BRIDGE_KYB_TEMPLATE = "itmpl_bridge_kyb";
 
 const sandbox = env.PERSONA_API_KEY !== "persona";
@@ -1114,7 +1127,7 @@ vi.mock("../utils/persona", async (importOriginal: () => Promise<typeof persona>
             });
           }),
           getLatestInquiry: vi.fn().mockImplementation((referenceId: string, templateId: string) => {
-            if (templateId !== original.MANTECA_TEMPLATE_WITH_ID_CLASS) {
+            if (templateId !== original.MANTECA_TEMPLATE_WITH_ID_CLASS && templateId !== original.PAY_TEMPLATE) {
               return client.getLatestInquiry(referenceId, templateId);
             }
             const inquiry = inquiries.get(`${referenceId}:${templateId}`);
@@ -1146,7 +1159,18 @@ vi.mock("../utils/persona", async (importOriginal: () => Promise<typeof persona>
           id: "doc_mock",
           attributes: { "back-photo": null, "front-photo": null, "selfie-photo": null, "id-class": "dl" },
         }),
-        addDocument: vi.fn().mockResolvedValue({ data: { id: "acc_mock" } }),
+        addDocument: vi
+          .fn()
+          .mockImplementation((referenceId: string, { id_class }: InferOutput<typeof persona.IdentityDocument>) => {
+            const identity = identities.get(referenceId);
+            if (identity) identity.document = id_class.value;
+            return Promise.resolve({ data: { id: "acc_mock" } });
+          }),
+        updateTaxId: vi.fn().mockImplementation((accountId: string, tin: string) => {
+          const referenceId = accountId.slice("act_".length);
+          identities.set(referenceId, { ...identities.get(referenceId), tin });
+          return Promise.resolve({ id: accountId, attributes: { fields: { tin: { value: tin } } } });
+        }),
         getCardLimitStatus: vi.fn().mockResolvedValue({ status: "noTemplate" as const }),
         getAccount: vi.fn().mockImplementation(async (referenceId: string, scope: persona.AccountScope) => {
           if (scope === "manteca") {
@@ -1831,7 +1855,7 @@ async function mockAccount(referenceId: string) {
               value: [
                 {
                   value: {
-                    id_class: { value: "id" },
+                    id_class: { value: identities.get(referenceId)?.document ?? "id" },
                     id_number: { value: "12345678" },
                     id_issuing_country: { value: "AR" },
                     id_document_id: { value: "doc_e2e" },
@@ -1839,6 +1863,7 @@ async function mockAccount(referenceId: string) {
                 },
               ],
             },
+            tin: { value: identities.get(referenceId)?.tin },
           },
         },
       }
@@ -1943,6 +1968,13 @@ function widget(templateId: string) {
         ])}
         ${field("Tax identification number", "tax_identification_number")}
         <button>Submit</button>`,
+    ],
+    [PAY_TEMPLATE]: [
+      html`<h1>Add your ID</h1>
+        <input name="selectedCountryCode" type="hidden" value="AR" />
+        <input name="selectedIdClass1" type="hidden" value="id" />
+        ${field("ID number", "identificationNumber")}
+        <button>Continue</button>`,
     ],
     [BUSINESS_PANDA_REPRESENTATIVE_TEMPLATE]: [
       html`<h1>Just the basics</h1>

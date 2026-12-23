@@ -4,7 +4,20 @@ env:
 ---
 - runScript: { file: ../dist/getBalance.js, env: { asset: USDC, account: "${settlement}" } }
 - evalScript: ${output.settled = output.balance}
+- assertTrue: '${http.post("http://localhost:3000/e2e/document?class=dl", { body: output.credential }).ok}'
 - runFlow: { file: tapAria.yaml, env: { aria: Pay with QR } }
+- assertVisible: Add CUIT or CUIL
+- runFlow: { file: tapAria.yaml, env: { aria: Close } }
+- runFlow: { file: tapAria.yaml, env: { aria: Pay with QR } }
+- scrollUntilVisible: { element: { id: CUIT or CUIL } }
+- runFlow: { file: tapAria.yaml, env: { aria: CUIT or CUIL } }
+- inputText: "20-12345678-9"
+- tapOn: { text: Continue, enabled: true }
+- assertVisible: This CUIT or CUIL isn’t valid. Check the number and try again.
+- runFlow: { file: tapAria.yaml, env: { aria: CUIT or CUIL } }
+- eraseText: 1
+- inputText: "6"
+- tapOn: { text: Continue, enabled: true }
 - assertVisible: Pay Exa Coffee
 - runFlow: { file: tapAria.yaml, env: { aria: Amount } }
 - inputText: "1000"
@@ -21,7 +34,17 @@ env:
 - tapOn: Close
 - runScript: { file: ../dist/getBalance.js, env: { asset: USDC, account: "${output.account}" } }
 - evalScript: ${output.held = output.balance}
+- assertTrue: '${http.post("http://localhost:3000/e2e/document?class=pp", { body: output.credential }).ok}'
 - runFlow: { file: tapAria.yaml, env: { aria: Pay with QR } }
+- tapOn: Add document
+- runFlow: { file: scrollTo.yaml, env: { element: Merchants need a national ID or passport to accept the payment. } }
+- tapOn: { text: Add document, enabled: true }
+- tapOn: ID number
+- inputText: "12.345.678"
+- pressKey: Enter
+- tapOn: { text: Done, below: Congratulations.* }
+- assertVisible: We’re verifying your document
+- assertTrue: '${http.post("http://localhost:3000/e2e/review", { body: "persona" }).ok}'
 - runFlow: { file: tapAria.yaml, env: { aria: Amount } }
 - inputText: "6660"
 - tapOn: { text: Pay, enabled: true }
