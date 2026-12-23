@@ -191,7 +191,14 @@ function handleError(
     const cancelled = bundleCancelled || passkeyCancelled || passkeyNotAllowed || walletRejected;
     if (!cancelled && !auth) reportError(error);
     queryClient.setQueryData(["method"], undefined);
-    toast.error(t("Authentication cancelled"), { duration: 1000 });
+    toast.error(
+      error instanceof Error && "abandoned" in error
+        ? auth
+          ? t("Sign-in timed out. Please try again.")
+          : t("Something went wrong. Please try again.")
+        : t("Authentication cancelled"),
+      { duration: 1000 },
+    );
     return;
   }
   if (error instanceof APIError && error.text === "backup eligibility required") {

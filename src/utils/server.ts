@@ -209,8 +209,7 @@ function settled<T>(request: Promise<T>, code: string, timeout = 10 * 60_000) {
     let grace: ReturnType<typeof setTimeout> | undefined;
     const ceiling = setTimeout(() => {
       end();
-      reportError(new Error("passkey request timed out"), { level: "warning", fingerprint: [code, "ceiling"] });
-      reject(Object.assign(new Error("UserCancelled"), { code }));
+      reject(new Error("TimeoutError"));
     }, timeout);
     const subscription = AppState.addEventListener("change", (state) => {
       clearTimeout(grace);
@@ -227,6 +226,10 @@ function settled<T>(request: Promise<T>, code: string, timeout = 10 * 60_000) {
       subscription.remove();
     }
     request.then(resolve, reject).finally(end);
+  }).catch((error: unknown) => {
+    if (!(error instanceof Error && /\bTimeoutError\b/.test(error.message))) throw error;
+    reportError(new Error("passkey request expired"), { level: "warning", fingerprint: [code, "ceiling"] });
+    throw Object.assign(new Error("UserCancelled"), { code, abandoned: true });
   });
 }
 
@@ -275,7 +278,12 @@ export function isOffboarded(error: unknown) {
 }
 
 function retryUnlessOffboarded(failureCount: number, error: unknown) {
-  return !isOffboarded(error) && failureCount < 3 && onlineManager.isOnline();
+  return (
+    !isOffboarded(error) &&
+    !(error instanceof Error && error.message === "UserCancelled") &&
+    failureCount < 3 &&
+    onlineManager.isOnline()
+  );
 }
 
 async function getCard(sessionid?: string) {

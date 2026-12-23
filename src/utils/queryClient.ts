@@ -135,7 +135,9 @@ const queryClient = new (class extends QueryClient {
       refetchOnReconnect: true,
       retry: (failureCount, error) => {
         if (classifyError(error).network !== undefined && !(error instanceof NetworkError)) ping().catch(reportError);
-        return failureCount < 3 && onlineManager.isOnline();
+        return (
+          failureCount < 3 && onlineManager.isOnline() && !(error instanceof Error && error.message === "UserCancelled")
+        );
       },
       queryKeyHashFn: hashFn,
       structuralSharing,
@@ -446,7 +448,11 @@ queryClient.setQueryDefaults(["settings", "swap-needed-shown"], {
   queryFn: () => queryClient.getQueryData(["settings", "swap-needed-shown"]),
 });
 queryClient.setQueryDefaults(["ramp", "quote"], {
-  retry: (count, error) => !(error instanceof APIError && error.code === 400) && count < 3 && onlineManager.isOnline(),
+  retry: (count, error) =>
+    !(error instanceof APIError && error.code === 400) &&
+    !(error instanceof Error && error.message === "UserCancelled") &&
+    count < 3 &&
+    onlineManager.isOnline(),
 });
 queryClient.setQueryDefaults(["manual-repayment-acknowledged"], {
   initialData: false,
