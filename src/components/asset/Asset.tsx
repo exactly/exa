@@ -37,6 +37,7 @@ import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import useAccount from "../../utils/useAccount";
 import useAllowlists from "../../utils/useAllowlists";
+import useBack from "../../utils/useBack";
 import useDeposits, { useNetworkMarkets } from "../../utils/useDeposits";
 import useInsets from "../../utils/useInsets";
 import useMarketOpen from "../../utils/useMarketOpen";
@@ -66,6 +67,7 @@ export default function Asset() {
     i18n: { language },
   } = useTranslation();
   const router = useRouter();
+  const back = useBack();
   const insets = useInsets();
   const navigation = useNavigation();
   const params = safeParse(Search, useLocalSearchParams());
@@ -164,11 +166,9 @@ export default function Asset() {
           icon={ArrowLeft}
           aria-label={t("Back")}
           onBack={() => {
-            if (router.canGoBack()) {
-              router.back();
-            } else {
+            back(() => {
               router.dismissTo("/(main)/(home)");
-            }
+            });
           }}
         />
         <IconButton

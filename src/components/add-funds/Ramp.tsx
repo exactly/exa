@@ -33,6 +33,7 @@ import parseAmount from "../../utils/parseAmount";
 import queryClient, { APIError } from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import { getBridgeLink, getRampProviders, getRampQuote, origin } from "../../utils/server";
+import useBack from "../../utils/useBack";
 import useInsets from "../../utils/useInsets";
 import useIsBusiness from "../../utils/useIsBusiness";
 import AnimatedView from "../shared/AnimatedView";
@@ -52,6 +53,7 @@ export default function Ramp() {
     i18n: { language },
   } = useTranslation();
   const router = useRouter();
+  const back = useBack();
   const insets = useInsets();
   const [requirementURI, setRequirementURI] = useState<string>();
   const [mounted] = useState(Date.now);
@@ -256,11 +258,9 @@ export default function Ramp() {
           icon={ArrowLeft}
           aria-label={t("Back")}
           onBack={() => {
-            if (router.canGoBack()) {
-              router.back();
-            } else {
+            back(() => {
               router.replace("/(main)/add-funds");
-            }
+            });
           }}
         />
         <Text emphasized subHeadline>

@@ -25,6 +25,7 @@ import { newMessage, presentArticle } from "../../utils/intercom";
 import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import { getKYCStatus, getRampProviders, origin } from "../../utils/server";
+import useBack from "../../utils/useBack";
 import useBusiness from "../../utils/useBusiness";
 import useIsBusiness from "../../utils/useIsBusiness";
 import useKYC from "../../utils/useKYC";
@@ -45,6 +46,7 @@ export default function AddFunds() {
   const business = useIsBusiness();
   const { type } = useLocalSearchParams();
   const router = useRouter();
+  const back = useBack();
   const { t } = useTranslation();
   const { data: credential } = useQuery<Credential>({ queryKey: ["credential"] });
   const { address: wallet } = useConnection({ config: ownerConfig });
@@ -119,13 +121,10 @@ export default function AddFunds() {
               icon={ArrowLeft}
               aria-label={t("Back")}
               onBack={() => {
-                if (router.canGoBack()) {
-                  router.back();
-                } else if (type === "fiat") {
-                  router.replace("/add-funds");
-                } else {
-                  router.dismissTo(fundingExit("/(main)/(home)"));
-                }
+                back(() => {
+                  if (type === "fiat") router.replace("/add-funds");
+                  else router.dismissTo(fundingExit("/(main)/(home)"));
+                });
               }}
             />
             <Text emphasized subHeadline primary>

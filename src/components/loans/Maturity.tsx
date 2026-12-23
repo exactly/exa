@@ -18,6 +18,7 @@ import { presentArticle } from "../../utils/intercom";
 import Loan from "../../utils/Loan";
 import reportError from "../../utils/reportError";
 import useAsset from "../../utils/useAsset";
+import useBack from "../../utils/useBack";
 import useInsets from "../../utils/useInsets";
 import IconButton from "../shared/IconButton";
 import SafeView from "../shared/SafeView";
@@ -27,6 +28,7 @@ import View from "../shared/View";
 
 export default function Maturity() {
   const router = useRouter();
+  const back = useBack();
   const insets = useInsets();
   const {
     t,
@@ -45,13 +47,11 @@ export default function Maturity() {
           icon={ArrowLeft}
           aria-label={t("Back")}
           onBack={() => {
-            if (router.canGoBack()) {
-              router.back();
-              return;
-            }
-            router.replace({
-              pathname: "/loan/installments",
-              params: { market, amount: String(amount), installments: String(installments) },
+            back(() => {
+              router.replace({
+                pathname: "/loan/installments",
+                params: { market, amount: String(amount), installments: String(installments) },
+              });
             });
           }}
         />

@@ -56,6 +56,7 @@ import queryClient from "../../utils/queryClient";
 import reportError, { classifyError } from "../../utils/reportError";
 import { APIError, getPayment, lockPayment } from "../../utils/server";
 import useAccount from "../../utils/useAccount";
+import useBack from "../../utils/useBack";
 import useBeginKYC from "../../utils/useBeginKYC";
 import useCover from "../../utils/useCover";
 import useDraft from "../../utils/useDraft";
@@ -83,6 +84,7 @@ export default function Pay() {
     i18n: { language },
   } = useTranslation();
   const router = useRouter();
+  const back = useBack();
   const accessoryId = useId();
   const { qr } = useLocalSearchParams();
   const code = typeof qr === "string" ? qr : "";
@@ -1012,8 +1014,9 @@ export default function Pay() {
               icon={ArrowLeft}
               aria-label={t("Back")}
               onPress={() => {
-                if (router.canGoBack()) router.back();
-                else router.replace("/qr");
+                back(() => {
+                  router.replace("/qr");
+                });
               }}
             />
             <IconButton icon={CircleHelp} aria-label={t("QR payments exchange rate")} onPress={showRates} />

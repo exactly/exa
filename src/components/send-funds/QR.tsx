@@ -6,10 +6,12 @@ import { useRouter } from "expo-router";
 import Scanner, { ScanError } from "./Scanner";
 import { follow } from "../../utils/apps";
 import scannedReceiver from "../../utils/scannedReceiver";
+import useBack from "../../utils/useBack";
 import View from "../shared/View";
 
 export default function QR() {
   const router = useRouter();
+  const back = useBack();
   const [invalid, setInvalid] = useState(false);
   const { t } = useTranslation();
 
@@ -23,8 +25,9 @@ export default function QR() {
     <View fullScreen position="relative" backgroundColor="backgroundSoft">
       <Scanner
         onClose={() => {
-          if (router.canGoBack()) router.back();
-          else router.replace("/send-funds");
+          back(() => {
+            router.replace("/send-funds");
+          });
         }}
         onScan={(data) => {
           if (follow(data)) {

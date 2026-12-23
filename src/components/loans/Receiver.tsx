@@ -28,6 +28,7 @@ import Loan from "../../utils/Loan";
 import reportError from "../../utils/reportError";
 import useAccount from "../../utils/useAccount";
 import useAsset from "../../utils/useAsset";
+import useBack from "../../utils/useBack";
 import useDraft from "../../utils/useDraft";
 import useInsets from "../../utils/useInsets";
 import ownerConfig from "../../utils/wagmi/owner";
@@ -42,6 +43,7 @@ import View from "../shared/View";
 
 export default function Receiver() {
   const router = useRouter();
+  const back = useBack();
   const insets = useInsets();
   const { t } = useTranslation();
   const { address, isConnecting, isReconnecting } = useAccount();
@@ -94,18 +96,16 @@ export default function Receiver() {
           icon={ArrowLeft}
           aria-label={t("Back")}
           onBack={() => {
-            if (router.canGoBack()) {
-              router.back();
-              return;
-            }
-            router.replace({
-              pathname: "/loan/maturity",
-              params: {
-                market,
-                amount: String(amount),
-                installments: String(installments),
-                maturity: String(maturity),
-              },
+            back(() => {
+              router.replace({
+                pathname: "/loan/maturity",
+                params: {
+                  market,
+                  amount: String(amount),
+                  installments: String(installments),
+                  maturity: String(maturity),
+                },
+              });
             });
           }}
         />

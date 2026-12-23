@@ -47,6 +47,7 @@ import reportError from "../../utils/reportError";
 import { APIError, startOfframp } from "../../utils/server";
 import useAccount from "../../utils/useAccount";
 import useAsset from "../../utils/useAsset";
+import useBack from "../../utils/useBack";
 import useCover from "../../utils/useCover";
 import useDraft from "../../utils/useDraft";
 import useSend from "../../utils/useSend";
@@ -66,6 +67,7 @@ export default function CashOutReview() {
     i18n: { language },
   } = useTranslation();
   const router = useRouter();
+  const back = useBack();
   const { currency: currencyParameter, amount: amountParameter } = useLocalSearchParams();
   const currency = offrampCurrency(currencyParameter);
   const amountString = typeof amountParameter === "string" ? amountParameter : "0";
@@ -251,8 +253,9 @@ export default function CashOutReview() {
   if (!ready || (refused && !order && !held && !submitted)) return <Redirect href="/send-funds" />;
 
   function changeAmount() {
-    if (router.canGoBack()) router.back();
-    else router.replace({ pathname: "/send-funds/cash-out-amount", params: { currency, amount: amountString } });
+    back(() => {
+      router.replace({ pathname: "/send-funds/cash-out-amount", params: { currency, amount: amountString } });
+    });
   }
 
   const code: string | undefined = start.error instanceof APIError ? start.error.text : undefined;
@@ -368,8 +371,9 @@ export default function CashOutReview() {
             icon={ArrowLeft}
             aria-label={t("Back")}
             onBack={() => {
-              if (router.canGoBack()) router.back();
-              else router.replace({ pathname: "/send-funds/destination", params: { currency } });
+              back(() => {
+                router.replace({ pathname: "/send-funds/destination", params: { currency } });
+              });
             }}
           />
           <Text emphasized subHeadline primary>

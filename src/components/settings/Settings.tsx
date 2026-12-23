@@ -29,6 +29,7 @@ import logout from "../../utils/logout";
 import queryClient, { type AuthMethod } from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import { reload, settle, visit } from "../../utils/update";
+import useBack from "../../utils/useBack";
 import ownerConfig from "../../utils/wagmi/owner";
 import IconButton from "../shared/IconButton";
 import SafeView from "../shared/SafeView";
@@ -40,6 +41,7 @@ import type { Session } from "../../utils/apps";
 
 export default function Settings() {
   const router = useRouter();
+  const back = useBack();
   const { t } = useTranslation();
   const { address: wallet } = useConnection({ config: ownerConfig });
   const { data: sessions } = useQuery<Session[]>({ queryKey: ["apps", "sessions"] });
@@ -72,11 +74,9 @@ export default function Settings() {
               icon={ArrowLeft}
               aria-label={t("Back")}
               onBack={() => {
-                if (router.canGoBack()) {
-                  router.back();
-                } else {
+                back(() => {
                   router.dismissTo("/(main)/(home)");
-                }
+                });
               }}
             />
           </View>

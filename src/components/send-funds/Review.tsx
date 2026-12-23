@@ -31,6 +31,7 @@ import reportError from "../../utils/reportError";
 import sameName from "../../utils/sameName";
 import { APIError, getRampQuote, listExternalAccounts } from "../../utils/server";
 import useAccount from "../../utils/useAccount";
+import useBack from "../../utils/useBack";
 import useCover from "../../utils/useCover";
 import useIsBusiness from "../../utils/useIsBusiness";
 import useSend from "../../utils/useSend";
@@ -59,6 +60,7 @@ export default function Review() {
   } = useTranslation();
   const theme = useTheme();
   const router = useRouter();
+  const back = useBack();
   const { currency, provider, contactId, amount: amountParameter } = useLocalSearchParams();
   const [openReference, setOpenReference] = useState(false);
   const currencyString = typeof currency === "string" ? currency : "";
@@ -289,8 +291,7 @@ export default function Review() {
             icon={ArrowLeft}
             aria-label={t("Back")}
             onBack={() => {
-              if (router.canGoBack()) router.back();
-              else {
+              back(() => {
                 router.replace({
                   pathname: "/send-funds/send-amount",
                   params: {
@@ -300,7 +301,7 @@ export default function Review() {
                     amount: String(amountParameter),
                   },
                 });
-              }
+              });
             }}
           />
           <Text emphasized subHeadline primary>

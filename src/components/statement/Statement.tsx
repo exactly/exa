@@ -18,6 +18,7 @@ import { Upload } from "../../generated/icons/Upload";
 import { presentArticle } from "../../utils/intercom";
 import reportError from "../../utils/reportError";
 import statement from "../../utils/statement";
+import useBack from "../../utils/useBack";
 import useInsets from "../../utils/useInsets";
 import useStatement from "../../utils/useStatement";
 import Animation from "../shared/Animation";
@@ -34,6 +35,7 @@ export default function Statement() {
     i18n: { language },
   } = useTranslation();
   const router = useRouter();
+  const back = useBack();
   const insets = useInsets();
   const parameter = useLocalSearchParams().maturity;
   const raw = Array.isArray(parameter) ? parameter[0] : parameter;
@@ -77,11 +79,9 @@ export default function Statement() {
           icon={ArrowLeft}
           aria-label={t("Back")}
           onBack={() => {
-            if (router.canGoBack()) {
-              router.back();
-            } else {
+            back(() => {
               router.dismissTo("/pay-mode");
-            }
+            });
           }}
         />
         <IconButton

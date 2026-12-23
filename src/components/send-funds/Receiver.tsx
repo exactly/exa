@@ -37,6 +37,7 @@ import { chainTypeOf, lifiChainsOptions, receiverSchema } from "../../utils/lifi
 import queryClient, { migrateContacts } from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import useAccount from "../../utils/useAccount";
+import useBack from "../../utils/useBack";
 import useDraft from "../../utils/useDraft";
 import useInsets from "../../utils/useInsets";
 import ownerConfig from "../../utils/wagmi/owner";
@@ -53,6 +54,7 @@ import View from "../shared/View";
 
 export default function ReceiverSelection() {
   const router = useRouter();
+  const back = useBack();
   const insets = useInsets();
   const {
     t,
@@ -135,8 +137,9 @@ export default function ReceiverSelection() {
             icon={ArrowLeft}
             aria-label={t("Back")}
             onBack={() => {
-              if (router.canGoBack()) router.back();
-              else router.replace("/send-funds");
+              back(() => {
+                router.replace("/send-funds");
+              });
             }}
           />
           <Text emphasized subHeadline primary>

@@ -34,6 +34,7 @@ import {
 import parseAmount from "../../utils/parseAmount";
 import reportError from "../../utils/reportError";
 import useAsset from "../../utils/useAsset";
+import useBack from "../../utils/useBack";
 import useDraft from "../../utils/useDraft";
 import MantecaDisclaimer from "../add-funds/MantecaDisclaimer";
 import AmountInput from "../shared/AmountInput";
@@ -51,6 +52,7 @@ export default function CashOutAmount() {
     i18n: { language },
   } = useTranslation();
   const router = useRouter();
+  const back = useBack();
   const { currency: currencyParameter, amount: amountParameter } = useLocalSearchParams();
   const currency = offrampCurrency(currencyParameter);
   const restored = useDraft(
@@ -100,8 +102,9 @@ export default function CashOutAmount() {
             icon={ArrowLeft}
             aria-label={t("Back")}
             onBack={() => {
-              if (router.canGoBack()) router.back();
-              else router.replace({ pathname: "/send-funds/destination", params: { currency } });
+              back(() => {
+                router.replace({ pathname: "/send-funds/destination", params: { currency } });
+              });
             }}
           />
           <Text subHeadline color="uiNeutralSecondary" flexShrink={1} numberOfLines={1} textAlign="center">

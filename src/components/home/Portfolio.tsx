@@ -25,6 +25,7 @@ import openBrowser from "../../utils/openBrowser";
 import reportError from "../../utils/reportError";
 import useAccount from "../../utils/useAccount";
 import useAllowlists from "../../utils/useAllowlists";
+import useBack from "../../utils/useBack";
 import useDeposits from "../../utils/useDeposits";
 import useInsets from "../../utils/useInsets";
 import usePortfolio from "../../utils/usePortfolio";
@@ -49,6 +50,7 @@ export default function Portfolio() {
   });
   const allowlists = useAllowlists();
   const router = useRouter();
+  const back = useBack();
   const insets = useInsets();
   const { t } = useTranslation();
   const { tab: selected } = useLocalSearchParams();
@@ -74,11 +76,9 @@ export default function Portfolio() {
           icon={ArrowLeft}
           aria-label={t("Back")}
           onBack={() => {
-            if (router.canGoBack()) {
-              router.back();
-            } else {
+            back(() => {
               router.dismissTo("/(main)/(home)");
-            }
+            });
           }}
         />
         <Text flex={1} emphasized subHeadline textAlign="center" color="uiNeutralPrimary">

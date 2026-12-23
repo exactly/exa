@@ -75,6 +75,7 @@ import queryClient, { type AuthMethod } from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import useAccount from "../../utils/useAccount";
 import useAllowlists from "../../utils/useAllowlists";
+import useBack from "../../utils/useBack";
 import { fail, track } from "../../utils/useBridges";
 import useCover from "../../utils/useCover";
 import useDeployments from "../../utils/useDeployments";
@@ -108,6 +109,7 @@ import type { Chain, Token } from "@lifi/sdk";
 
 export default function Bridge() {
   const router = useRouter();
+  const back = useBack();
   const rawParameters = useLocalSearchParams();
   const params = {
     sender: Array.isArray(rawParameters.sender) ? rawParameters.sender[0] : rawParameters.sender,
@@ -1147,11 +1149,9 @@ export default function Bridge() {
               icon={ArrowLeft}
               aria-label={t("Back")}
               onBack={() => {
-                if (router.canGoBack()) {
-                  router.back();
-                } else {
+                back(() => {
                   router.dismissTo("/(main)/(home)");
-                }
+                });
               }}
             />
             <Text primary emphasized subHeadline>

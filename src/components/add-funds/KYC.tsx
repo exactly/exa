@@ -19,6 +19,7 @@ import { isValidCurrency } from "../../utils/currencies";
 import { startAddressKYC, startMantecaKYC } from "../../utils/persona";
 import queryClient, { APIError } from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
+import useBack from "../../utils/useBack";
 import Animation from "../shared/Animation";
 import IconButton from "../shared/IconButton";
 import SafeView from "../shared/SafeView";
@@ -30,6 +31,7 @@ import View from "../shared/View";
 export default function KYC() {
   const { t } = useTranslation();
   const router = useRouter();
+  const back = useBack();
   const { currency, network, provider, kycCode, direction } = useLocalSearchParams();
   const validCurrency = isValidCurrency(currency);
   const isCrypto = !!network;
@@ -174,11 +176,9 @@ export default function KYC() {
               onBack={() => {
                 queryClient.removeQueries({ queryKey: ["ramp", "kyc-tokens", provider, directionKey] });
                 queryClient.removeQueries({ queryKey: intentKey });
-                if (router.canGoBack()) {
-                  router.back();
-                } else {
+                back(() => {
                   router.dismissTo("/(main)/(home)");
-                }
+                });
               }}
             />
           </View>

@@ -18,6 +18,7 @@ import { presentArticle } from "../../utils/intercom";
 import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import { getKYCStatus, getRampProviders, origin } from "../../utils/server";
+import useBack from "../../utils/useBack";
 import useBusiness from "../../utils/useBusiness";
 import useInsets from "../../utils/useInsets";
 import useIsBusiness from "../../utils/useIsBusiness";
@@ -35,6 +36,7 @@ export default function SendFunds() {
   const business = useIsBusiness();
   const { type } = useLocalSearchParams();
   const router = useRouter();
+  const back = useBack();
   const insets = useInsets();
   const { t } = useTranslation();
 
@@ -141,9 +143,10 @@ export default function SendFunds() {
               icon={ArrowLeft}
               aria-label={t("Back")}
               onBack={() => {
-                if (router.canGoBack()) router.back();
-                else if (type === "fiat") router.replace("/send-funds");
-                else router.dismissTo("/(main)/(home)");
+                back(() => {
+                  if (type === "fiat") router.replace("/send-funds");
+                  else router.dismissTo("/(main)/(home)");
+                });
               }}
             />
             <Text emphasized subHeadline primary>

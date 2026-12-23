@@ -31,6 +31,7 @@ import Loan from "../../utils/Loan";
 import reportError from "../../utils/reportError";
 import useAccount from "../../utils/useAccount";
 import useAsset from "../../utils/useAsset";
+import useBack from "../../utils/useBack";
 import useCover from "../../utils/useCover";
 import useInsets from "../../utils/useInsets";
 import useInstallments from "../../utils/useInstallments";
@@ -56,6 +57,7 @@ import View from "../shared/View";
 export default function Review() {
   const cascade = useCascade();
   const router = useRouter();
+  const back = useBack();
   const insets = useInsets();
   const {
     t,
@@ -239,19 +241,17 @@ export default function Review() {
               icon={ArrowLeft}
               aria-label={t("Back")}
               onBack={() => {
-                if (router.canGoBack()) {
-                  router.back();
-                  return;
-                }
-                router.replace({
-                  pathname: "/loan/receiver",
-                  params: {
-                    market,
-                    amount: String(amount),
-                    installments: String(count),
-                    maturity: String(maturity),
-                    receiver,
-                  },
+                back(() => {
+                  router.replace({
+                    pathname: "/loan/receiver",
+                    params: {
+                      market,
+                      amount: String(amount),
+                      installments: String(count),
+                      maturity: String(maturity),
+                      receiver,
+                    },
+                  });
                 });
               }}
             />
@@ -440,11 +440,13 @@ export default function Review() {
                 icon={X}
                 aria-label={t("Close")}
                 onPress={() => {
-                  if (error && router.canGoBack()) {
-                    router.back();
-                    return;
+                  if (error) {
+                    back(() => {
+                      router.dismissTo("/activity");
+                    });
+                  } else {
+                    router.dismissTo("/activity");
                   }
-                  router.dismissTo("/activity");
                 }}
               />
               <XStack {...cascade(0)} justifyContent="center" alignItems="center">
@@ -521,11 +523,13 @@ export default function Review() {
                 footnote
                 color="uiBrandSecondary"
                 onPress={() => {
-                  if (error && router.canGoBack()) {
-                    router.back();
-                    return;
+                  if (error) {
+                    back(() => {
+                      router.dismissTo("/activity");
+                    });
+                  } else {
+                    router.dismissTo("/activity");
                   }
-                  router.dismissTo("/activity");
                 }}
               >
                 {error ? t("Go back") : t("Close")}

@@ -41,6 +41,7 @@ import parseAmount from "../../utils/parseAmount";
 import reportError from "../../utils/reportError";
 import useAccount from "../../utils/useAccount";
 import useAllowlists from "../../utils/useAllowlists";
+import useBack from "../../utils/useBack";
 import { useWithdrawableDeposits } from "../../utils/useDeposits";
 import useDraft from "../../utils/useDraft";
 import useIsBusiness from "../../utils/useIsBusiness";
@@ -58,6 +59,7 @@ import View from "../shared/View";
 export default function Amount() {
   const business = useIsBusiness();
   const router = useRouter();
+  const back = useBack();
   const {
     t,
     i18n: { language },
@@ -340,8 +342,9 @@ export default function Amount() {
             icon={ArrowLeft}
             aria-label={t("Back")}
             onBack={() => {
-              if (router.canGoBack()) router.back();
-              else router.replace({ pathname: "/send-funds/asset", params: { receiver, ens, chainType, network } });
+              back(() => {
+                router.replace({ pathname: "/send-funds/asset", params: { receiver, ens, chainType, network } });
+              });
             }}
           />
           {destination || unavailable ? (

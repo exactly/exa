@@ -17,6 +17,7 @@ import { QrCode } from "../../generated/icons/QrCode";
 import { end, follow, type Session } from "../../utils/apps";
 import errorToast from "../../utils/errorToast";
 import reportError from "../../utils/reportError";
+import useBack from "../../utils/useBack";
 import IconButton from "../shared/IconButton";
 import SafeView from "../shared/SafeView";
 import Button from "../shared/StyledButton";
@@ -25,6 +26,7 @@ import View from "../shared/View";
 
 export default function Apps() {
   const router = useRouter();
+  const back = useBack();
   const { t } = useTranslation();
   const { data: sessions = [] } = useQuery<Session[]>({ queryKey: ["apps", "sessions"] });
   return (
@@ -36,8 +38,9 @@ export default function Apps() {
               icon={ArrowLeft}
               aria-label={t("Back")}
               onBack={() => {
-                if (router.canGoBack()) router.back();
-                else router.dismissTo("/settings");
+                back(() => {
+                  router.dismissTo("/settings");
+                });
               }}
             />
           </View>

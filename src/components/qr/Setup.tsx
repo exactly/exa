@@ -21,6 +21,7 @@ import { startMantecaKYC } from "../../utils/persona";
 import queryClient, { APIError } from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import { addPayTaxId, startPayDocument } from "../../utils/server";
+import useBack from "../../utils/useBack";
 import useDraft from "../../utils/useDraft";
 import useTimeZone from "../../utils/useTimeZone";
 import Animation from "../shared/Animation";
@@ -34,6 +35,7 @@ import View from "../shared/View";
 
 export default function Setup() {
   const router = useRouter();
+  const back = useBack();
   const { t } = useTranslation();
   const timeZone = useTimeZone();
   const { data: pay, refetch, isError, isFetching } = useQuery(availabilityOptions(timeZone));
@@ -60,8 +62,9 @@ export default function Setup() {
   }, [pay?.available, resuming, router]);
 
   function close() {
-    if (router.canGoBack()) router.back();
-    else router.replace("/(main)/(home)");
+    back(() => {
+      router.replace("/(main)/(home)");
+    });
   }
 
   const { mutate: addTaxId, isPending: adding } = useMutation({

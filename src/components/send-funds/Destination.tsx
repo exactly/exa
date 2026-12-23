@@ -25,6 +25,7 @@ import {
 import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import { APIError, getRecipient } from "../../utils/server";
+import useBack from "../../utils/useBack";
 import useDraft from "../../utils/useDraft";
 import IconButton from "../shared/IconButton";
 import ModalSheet from "../shared/ModalSheet";
@@ -36,6 +37,7 @@ import View from "../shared/View";
 export default function Destination() {
   const { t } = useTranslation();
   const router = useRouter();
+  const back = useBack();
   const { currency: currencyParameter } = useLocalSearchParams();
   const currency = offrampCurrency(currencyParameter);
   const copy = {
@@ -105,8 +107,9 @@ export default function Destination() {
             icon={ArrowLeft}
             aria-label={t("Back")}
             onBack={() => {
-              if (router.canGoBack()) router.back();
-              else router.replace({ pathname: "/send-funds", params: { type: "fiat" } });
+              back(() => {
+                router.replace({ pathname: "/send-funds", params: { type: "fiat" } });
+              });
             }}
           />
           <Text subHeadline color="uiNeutralSecondary">

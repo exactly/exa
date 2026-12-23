@@ -4,11 +4,13 @@ import { useTranslation } from "react-i18next";
 import { useRouter } from "expo-router";
 
 import { follow } from "../../utils/apps";
+import useBack from "../../utils/useBack";
 import Scanner, { ScanError } from "../send-funds/Scanner";
 import View from "../shared/View";
 
 export default function Scan() {
   const router = useRouter();
+  const back = useBack();
   const { t } = useTranslation();
   const [invalid, setInvalid] = useState(false);
 
@@ -19,8 +21,9 @@ export default function Scan() {
   }, [invalid]);
 
   function leave() {
-    if (router.canGoBack()) router.back();
-    else router.replace("/settings/apps");
+    back(() => {
+      router.replace("/settings/apps");
+    });
   }
   return (
     <View fullScreen position="relative" backgroundColor="backgroundSoft">

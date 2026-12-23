@@ -29,6 +29,7 @@ import openBrowser from "../../utils/openBrowser";
 import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import { getBridgeLink, getRampProviders, origin, startRampOnboarding, type RampProviders } from "../../utils/server";
+import useBack from "../../utils/useBack";
 import Animation from "../shared/Animation";
 import IconButton from "../shared/IconButton";
 import Image from "../shared/Image";
@@ -43,6 +44,7 @@ export default function Status() {
   const cascade = useCascade();
   const { t } = useTranslation();
   const router = useRouter();
+  const back = useBack();
 
   const { currency, network, status, pending, poll, provider, direction, liveness } = useLocalSearchParams<{
     currency?: string;
@@ -370,8 +372,9 @@ export default function Status() {
               aria-label={t("Back")}
               onBack={() => {
                 queryClient.removeQueries({ queryKey: intentKey });
-                if (router.canGoBack()) router.back();
-                else router.dismissTo("/(main)/(home)");
+                back(() => {
+                  router.dismissTo("/(main)/(home)");
+                });
               }}
             />
           </View>

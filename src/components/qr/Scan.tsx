@@ -13,6 +13,7 @@ import { ChevronRight } from "../../generated/icons/ChevronRight";
 import { follow } from "../../utils/apps";
 import reportError from "../../utils/reportError";
 import scannedReceiver from "../../utils/scannedReceiver";
+import useBack from "../../utils/useBack";
 import useTimeZone from "../../utils/useTimeZone";
 import Scanner, { ScanError } from "../send-funds/Scanner";
 import Text from "../shared/Text";
@@ -20,6 +21,7 @@ import View from "../shared/View";
 
 export default function Scan() {
   const router = useRouter();
+  const back = useBack();
   const { t } = useTranslation();
   const [invalid, setInvalid] = useState(false);
   const [rates, setRates] = useState(false);
@@ -42,13 +44,15 @@ export default function Scan() {
       <Scanner
         paused={rates}
         onClose={() => {
-          if (router.canGoBack()) router.back();
-          else router.replace("/(main)/(home)");
+          back(() => {
+            router.replace("/(main)/(home)");
+          });
         }}
         onScan={(data) => {
           if (follow(data)) {
-            if (router.canGoBack()) router.back();
-            else router.replace("/(main)/(home)");
+            back(() => {
+              router.replace("/(main)/(home)");
+            });
             return true;
           }
           const scanned = scannedReceiver(data);

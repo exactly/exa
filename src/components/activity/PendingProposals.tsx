@@ -34,6 +34,7 @@ import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import useAccount from "../../utils/useAccount";
 import useAsset from "../../utils/useAsset";
+import useBack from "../../utils/useBack";
 import useBridges, { dismiss, formatAmount, useChainName } from "../../utils/useBridges";
 import usePendingOperations from "../../utils/usePendingOperations";
 import Animation from "../shared/Animation";
@@ -147,6 +148,7 @@ function getProposal(proposal: Proposal, t: TFunction): ProposalWithMetadata {
 export default function PendingProposals() {
   const { t } = useTranslation();
   const router = useRouter();
+  const back = useBack();
   const {
     count,
     mutations,
@@ -161,11 +163,9 @@ export default function PendingProposals() {
             icon={ArrowLeft}
             aria-label={t("Back")}
             onBack={() => {
-              if (router.canGoBack()) {
-                router.back();
-              } else {
+              back(() => {
                 router.dismissTo("/(main)/(home)");
-              }
+              });
             }}
           />
           <View flexDirection="row" alignItems="center">

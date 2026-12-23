@@ -79,6 +79,7 @@ import queryClient, { APIError } from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import useAccount from "../../utils/useAccount";
 import useAllowlists, { chains as allowedChains } from "../../utils/useAllowlists";
+import useBack from "../../utils/useBack";
 import useBeginKYC from "../../utils/useBeginKYC";
 import { bundleId, fail, track } from "../../utils/useBridges";
 import useCover from "../../utils/useCover";
@@ -143,6 +144,7 @@ const liquidationRisk = (WAD * 105n) / 100n;
 const liquidationCaution = (WAD * 115n) / 100n;
 
 export default function Swaps() {
+  const back = useBack();
   const {
     t,
     i18n: { language },
@@ -1242,11 +1244,9 @@ export default function Swaps() {
               icon={ArrowLeft}
               aria-label={t("Back")}
               onBack={() => {
-                if (router.canGoBack()) {
-                  router.back();
-                } else {
+                back(() => {
                   router.dismissTo("/(main)/(home)/defi");
-                }
+                });
               }}
             />
             <Text primary emphasized subHeadline>
@@ -1757,6 +1757,11 @@ export default function Swaps() {
       toAmount: resultToAmount,
       toToken: received,
     };
+    function onClose() {
+      back(() => {
+        router.dismissTo("/(main)/(home)");
+      });
+    }
     return (
       <View flex={1}>
         {takeover.hold(
@@ -1766,9 +1771,7 @@ export default function Swaps() {
               {...properties}
               network={crossChain ? networkName : undefined}
               duration={resultRef.current.duration}
-              onClose={() => {
-                onClose();
-              }}
+              onClose={onClose}
             />
           ) : phase === "success" ? (
             <Success
@@ -1786,31 +1789,15 @@ export default function Swaps() {
                       : undefined
               }
               hash={executionHash ?? receipt?.transactionHash}
-              onClose={() => {
-                onClose();
-              }}
+              onClose={onClose}
             />
           ) : (
-            <Failure
-              {...properties}
-              target={takeover.to}
-              onClose={() => {
-                onClose();
-              }}
-            />
+            <Failure {...properties} target={takeover.to} onClose={onClose} />
           ),
         )}
         {takeover.overlay}
       </View>
     );
-  }
-}
-
-function onClose() {
-  if (router.canGoBack()) {
-    router.back();
-  } else {
-    router.dismissTo("/(main)/(home)");
   }
 }
 
