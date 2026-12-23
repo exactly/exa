@@ -141,6 +141,7 @@ jobs:
       - uses: eas/repack
         id: repack
         with: { platform: android, source_app_path: "${{ steps.download.outputs.artifact_path }}" }
+        env: { NODE_OPTIONS: --max-old-space-size=8192 }
       - name: prepare device # cspell:ignore logcat
         run: |
           until [ -s passkeys.status ]; do sleep 1; done
