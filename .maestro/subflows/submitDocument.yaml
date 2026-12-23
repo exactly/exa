@@ -1,0 +1,6 @@
+appId: ${APP_ID ?? "app.exactly"}
+---
+- tapOn: ID number
+- inputText: "12.345.678"
+- pressKey: Enter
+- tapOn: { text: Done, below: Congratulations.* }

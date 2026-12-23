@@ -135,6 +135,7 @@ describe("e2e", () => {
       ];
       async function deliver(inquiry: Inquiry, status: Inquiry["status"]) {
         inquiry.status = status;
+        if (status === "approved") inquiry.decisionedAt = new Date().toISOString();
         const body = JSON.stringify({
           data: {
             type: "event",
@@ -155,7 +156,8 @@ describe("e2e", () => {
                           { value: /^\d+$/.test(value) ? Number(value) : value },
                         ]),
                       ),
-                      ...(inquiry.templateId === PAY_TEMPLATE && {
+                      ...((inquiry.templateId === MANTECA_TEMPLATE_WITH_ID_CLASS ||
+                        inquiry.templateId === PAY_TEMPLATE) && {
                         currentGovernmentId1: { value: { id: "doc_e2e" } },
                       }),
                     },
@@ -1087,7 +1089,12 @@ vi.mock("../utils/persona", async (importOriginal: () => Promise<typeof persona>
         getPendingInquiryTemplate: vi
           .fn()
           .mockImplementation(async (referenceId: string, scope: persona.AccountScope) => {
-            if (scope !== "business") return (await approved(referenceId)) ? undefined : original.PANDA_TEMPLATE;
+            if (scope !== "business") {
+              if (!(await approved(referenceId))) return original.PANDA_TEMPLATE;
+              return scope === "manteca" && identities.get(referenceId)?.document === "dl"
+                ? original.MANTECA_TEMPLATE_WITH_ID_CLASS
+                : undefined;
+            }
             if (sandbox) return client.getPendingInquiryTemplate(referenceId, scope);
             return inquiries.get(`${referenceId}:${original.BUSINESS_TEMPLATE}`)?.status === "approved"
               ? undefined
@@ -1139,7 +1146,7 @@ vi.mock("../utils/persona", async (importOriginal: () => Promise<typeof persona>
                 status: inquiry.status,
                 "reference-id": inquiry.referenceId,
                 "decisioned-at": inquiry.decisionedAt,
-                fields: inquiry.fields,
+                fields: { "selected-id-class-1": inquiry.fields.selectedIdClass1 },
               },
             });
           }),
@@ -1823,11 +1830,14 @@ vi.mock("../utils/ramps/manteca", async (importOriginal: () => Promise<typeof ma
           return synthetic;
         }),
       onboarding: vi.fn().mockImplementation((account: string, credentialId: string) => {
+        if (identities.get(credentialId)?.document === "dl") {
+          return Promise.reject(new Error("no document", { cause: { country: "AR", idClasses: ["dl"] } }));
+        }
         const key = `${credentialId}:${MANTECA_TEMPLATE_WITH_ID_CLASS}`;
         if (!sandbox && !inquiries.has(key)) {
           inquiries.set(key, {
             decisionedAt: new Date().toISOString(),
-            fields: { "selected-id-class-1": "id" },
+            fields: { selectedIdClass1: "id" },
             id: `inq_${Math.random().toString(36).slice(2)}`,
             referenceId: credentialId,
             status: "approved",
@@ -1874,6 +1884,11 @@ function widget(templateId: string) {
   const link = (text: string, href: string) => html`<a href="${href}">${text}</a>`;
   const ubo = html`<h2>We need information about the company's UBOs (Ultimate beneficial owners)</h2>
     <p>UBOs are individuals that own 25% or more of the company</p>`;
+  const nationalId = html`<h1>Add your ID</h1>
+    <input name="selectedCountryCode" type="hidden" value="AR" />
+    <input name="selectedIdClass1" type="hidden" value="id" />
+    ${field("ID number", "identificationNumber")}
+    <button>Continue</button>`;
   const country = [
     ["Select a country", ""],
     ["Brazil", "BR"],
@@ -1969,13 +1984,8 @@ function widget(templateId: string) {
         ${field("Tax identification number", "tax_identification_number")}
         <button>Submit</button>`,
     ],
-    [PAY_TEMPLATE]: [
-      html`<h1>Add your ID</h1>
-        <input name="selectedCountryCode" type="hidden" value="AR" />
-        <input name="selectedIdClass1" type="hidden" value="id" />
-        ${field("ID number", "identificationNumber")}
-        <button>Continue</button>`,
-    ],
+    [MANTECA_TEMPLATE_WITH_ID_CLASS]: [nationalId],
+    [PAY_TEMPLATE]: [nationalId],
     [BUSINESS_PANDA_REPRESENTATIVE_TEMPLATE]: [
       html`<h1>Just the basics</h1>
         <p>We just need some information about the card holder to issue the Card</p>

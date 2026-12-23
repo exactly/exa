@@ -39,10 +39,7 @@ env:
 - tapOn: Add document
 - runFlow: { file: scrollTo.yaml, env: { element: Merchants need a national ID or passport to accept the payment. } }
 - tapOn: { text: Add document, enabled: true }
-- tapOn: ID number
-- inputText: "12.345.678"
-- pressKey: Enter
-- tapOn: { text: Done, below: Congratulations.* }
+- runFlow: submitDocument.yaml
 - assertVisible: We’re verifying your document
 - assertTrue: '${http.post("http://localhost:3000/e2e/review", { body: "persona" }).ok}'
 - runFlow: { file: tapAria.yaml, env: { aria: Amount } }

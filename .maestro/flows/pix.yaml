@@ -7,7 +7,8 @@ env:
     file: ../subflows/mint.yaml
     env: { asset: USDC, to: "${output.account}", amount: "420" }
 - runFlow: ../subflows/verifyIdentity.yaml
-- runFlow: ../subflows/accounts.yaml
+- assertTrue: '${http.post("http://localhost:3000/e2e/document?class=dl", { body: output.credential }).ok}'
+- runFlow: { file: ../subflows/accounts.yaml, env: { document: true } }
 - tapOn: View accounts
 - tapOn: Euros via SEPA
 - assertVisible: DE89370400440532013000
