@@ -127,7 +127,6 @@ export default function RepayAmountSelector({
               color="uiNeutralPrimary"
               cursor="pointer"
               flex={1}
-              height="auto"
               decimals={6}
               onBlur={() => {
                 setFocused(false);

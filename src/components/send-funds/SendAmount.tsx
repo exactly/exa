@@ -182,6 +182,7 @@ export default function SendAmount() {
                         textAlign="center"
                         color={hasError ? "interactiveBaseErrorDefault" : "uiNeutralPrimary"}
                         minWidth="s12"
+                        paddingVertical="s1"
                       />
                     </XStack>
                     <Separator

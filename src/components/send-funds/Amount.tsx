@@ -3,7 +3,6 @@ import { useTranslation } from "react-i18next";
 import { KeyboardAvoidingView, Platform } from "react-native";
 
 import { selectionAsync } from "expo-haptics";
-import { useLocales } from "expo-localization";
 import { Redirect, useLocalSearchParams, useRouter } from "expo-router";
 
 import { ScrollView, XStack, YStack, type TamaguiElement } from "tamagui";
@@ -46,7 +45,7 @@ import { useWithdrawableDeposits } from "../../utils/useDeposits";
 import useDraft from "../../utils/useDraft";
 import useIsBusiness from "../../utils/useIsBusiness";
 import usePortfolio, { type PortfolioAsset } from "../../utils/usePortfolio";
-import AmountInput from "../shared/AmountInput";
+import AmountField from "../shared/AmountField";
 import AssetLogo from "../shared/AssetLogo";
 import IconButton from "../shared/IconButton";
 import SafeView from "../shared/SafeView";
@@ -62,7 +61,6 @@ export default function Amount() {
     t,
     i18n: { language },
   } = useTranslation();
-  const separator = useLocales()[0].decimalSeparator ?? ".";
   const {
     asset: assetParameter,
     fromChain,
@@ -83,9 +81,6 @@ export default function Amount() {
   const restored = useDraft("send-funds/amount", (): Entry => entry);
   const [entry, setEntry] = useState(restored ?? empty);
   const mode = display === "usd" ? "usd" : "token";
-  const [room, setRoom] = useState(0);
-  const [digits, setDigits] = useState(0);
-  const [unit, setUnit] = useState(0);
   const [payOpen, setPayOpen] = useState(false);
   const [swapOpen, setSwapOpen] = useState(false);
   const [priceErrors] = useState<PriceErrors>(() => new WeakMap());
@@ -298,7 +293,6 @@ export default function Amount() {
     alchemyChains.get(destinationChain)?.name ??
     chain.name;
   const color = exceeds ? "uiErrorSecondary" : amount > 0n ? "uiNeutralPrimary" : "uiNeutralPlaceholder";
-  const size = room && digits ? Math.min(56, Math.max(20, Math.floor((probe * room * 0.9) / (digits + unit)))) : 56;
 
   const pick =
     entry.pick ??
@@ -385,75 +379,19 @@ export default function Amount() {
             showsVerticalScrollIndicator={false}
             keyboardShouldPersistTaps="handled"
             contentContainerStyle={{ flexGrow: 1 }}
-            onLayout={({ nativeEvent }) => {
-              setRoom(nativeEvent.layout.width);
-            }}
           >
             <YStack flex={1} gap="s6" alignItems="center" justifyContent="center">
-              <Text
-                aria-hidden
-                position="absolute"
-                opacity={0}
-                fontSize={probe}
-                numberOfLines={1}
-                onLayout={({ nativeEvent }) => {
-                  setDigits(nativeEvent.layout.width);
-                }}
-              >
-                {value.replace(".", separator) || "0"}
-              </Text>
-              <Text
-                aria-hidden
-                position="absolute"
-                opacity={0}
-                fontSize={probe}
-                numberOfLines={1}
-                onLayout={({ nativeEvent }) => {
-                  setUnit(nativeEvent.layout.width);
-                }}
-              >
-                {mode === "usd" ? "$" : (destination?.symbol ?? "")}
-              </Text>
-              <XStack
-                gap="s2"
-                alignItems="center"
-                justifyContent="center"
-                maxWidth="100%"
-                hitSlop={12}
-                onPress={() => {
-                  inputRef.current?.focus();
-                }}
-              >
-                {mode === "usd" && (
-                  <Text fontSize={size} lineHeight="64px" color={color}>
-                    $
-                  </Text>
-                )}
-                <AmountInput
-                  ref={inputRef}
-                  aria-label={t("Amount")}
-                  value={value}
-                  decimals={mode === "usd" ? 2 : destinationDecimals}
-                  selection={max && !entry.typed ? { start: 0, end: value.length } : undefined}
-                  onChangeText={change}
-                  placeholder="0"
-                  fontSize={size}
-                  width={(digits * size) / probe}
-                  height="s9"
-                  padding="s0"
-                  borderWidth={0}
-                  backgroundColor="transparent"
-                  textAlign="center"
-                  maxWidth="100%"
-                  color={color}
-                  placeholderTextColor="uiNeutralPlaceholder"
-                />
-                {mode === "token" && !!destination && (
-                  <Text fontSize={size} lineHeight="64px" color={color}>
-                    {destination.symbol}
-                  </Text>
-                )}
-              </XStack>
+              <AmountField
+                ref={inputRef}
+                aria-label={t("Amount")}
+                symbol={mode === "usd" ? "$" : destination?.symbol}
+                suffix={mode === "token"}
+                value={value}
+                decimals={mode === "usd" ? 2 : destinationDecimals}
+                selection={max && !entry.typed ? { start: 0, end: value.length } : undefined}
+                onChangeText={change}
+                color={color}
+              />
               <XStack
                 gap="s3"
                 alignItems="center"
@@ -745,8 +683,6 @@ export default function Amount() {
     </SafeView>
   );
 }
-
-const probe = 12;
 
 function deliveredToken(item: PortfolioAsset) {
   if (item.type === "external") return item.address;
