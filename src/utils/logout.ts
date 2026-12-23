@@ -7,12 +7,14 @@ import { cancelKYC } from "./persona";
 import queryClient, { migrateContacts } from "./queryClient";
 import reportError from "./reportError";
 import { reset as resetSegment } from "./segment";
+import { signOut } from "./server";
 import exaConfig from "./wagmi/exa";
 
 export default async function logout() {
   cancelKYC();
   migrateContacts(getConnection(exaConfig).address);
   await Promise.all([queryClient.cancelQueries(), logoutIntercom()]);
+  signOut();
   clearClipboard().catch(reportError);
   logoutOnesignal();
   resetSegment();
