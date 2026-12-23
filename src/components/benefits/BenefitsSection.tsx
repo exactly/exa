@@ -287,6 +287,7 @@ export default function BenefitsSection({
         onStocksPress?.();
         return;
     }
+    if (benefit.id === "visa") (globalThis as { stallHome?: boolean }).stallHome = true;
     setSelectedBenefit(benefit);
     setSheetOpen(true);
   }
