@@ -12,6 +12,7 @@ import { X } from "../../generated/icons/X";
 import openBrowser from "../../utils/openBrowser";
 import reportError from "../../utils/reportError";
 import useAuth from "../../utils/useAuth";
+import useBack from "../../utils/useBack";
 import IconButton from "../shared/IconButton";
 import Image from "../shared/Image";
 import SafeView from "../shared/SafeView";
@@ -21,6 +22,7 @@ import View from "../shared/View";
 
 export default function Passkeys() {
   const router = useRouter();
+  const back = useBack();
   const { t } = useTranslation();
 
   const { signIn, dialog, isPending: loading } = useAuth();
@@ -35,11 +37,9 @@ export default function Passkeys() {
             color="uiNeutralSecondary"
             aria-label={t("Close")}
             onPress={() => {
-              if (router.canGoBack()) {
-                router.back();
-              } else {
+              back(() => {
                 router.replace("/(auth)");
-              }
+              });
             }}
           />
         </View>

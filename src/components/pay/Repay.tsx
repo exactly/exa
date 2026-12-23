@@ -40,6 +40,7 @@ import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import useAccount from "../../utils/useAccount";
 import useAsset from "../../utils/useAsset";
+import useBack from "../../utils/useBack";
 import useCover from "../../utils/useCover";
 import useDraft from "../../utils/useDraft";
 import useInsets from "../../utils/useInsets";
@@ -65,6 +66,7 @@ export default function Repay() {
   } = useTranslation();
   const { address: account } = useAccount();
   const router = useRouter();
+  const back = useBack();
   const chainId = useNetwork();
   const { balancerVault, integrationPreviewer, marketUSDC, swapper } = network(chainId);
   const { assets } = usePortfolio({ chainId, sortBy: "usdcFirst" });
@@ -770,11 +772,9 @@ export default function Repay() {
                 icon={ArrowLeft}
                 aria-label={t("Back")}
                 onBack={() => {
-                  if (router.canGoBack()) {
-                    router.back();
-                  } else {
+                  back(() => {
                     router.dismissTo("/(main)/(home)");
-                  }
+                  });
                 }}
               />
             </View>
@@ -1084,11 +1084,9 @@ export default function Repay() {
         currency={displayValues.currency}
         selectedAsset={displayValues.asset}
         onClose={() => {
-          if (router.canGoBack()) {
-            router.back();
-          } else {
+          back(() => {
             router.dismissTo("/(main)/(home)");
-          }
+          });
         }}
       />
     );
@@ -1127,11 +1125,9 @@ export default function Repay() {
         currency={displayValues.currency}
         selectedAsset={displayValues.asset}
         onClose={() => {
-          if (router.canGoBack()) {
-            router.back();
-          } else {
+          back(() => {
             router.dismissTo("/(main)/(home)");
-          }
+          });
         }}
       />
     );

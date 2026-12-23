@@ -13,6 +13,7 @@ import { CircleHelp } from "../../generated/icons/CircleHelp";
 import { presentArticle } from "../../utils/intercom";
 import parseAmount from "../../utils/parseAmount";
 import reportError from "../../utils/reportError";
+import useBack from "../../utils/useBack";
 import useDraft from "../../utils/useDraft";
 import useInstallmentRates from "../../utils/useInstallmentRates";
 import AmountInput from "../shared/AmountInput";
@@ -23,6 +24,7 @@ import View from "../shared/View";
 
 export default function Calculator() {
   const router = useRouter();
+  const back = useBack();
   const {
     t,
     i18n: { language },
@@ -80,11 +82,9 @@ export default function Calculator() {
               accessibilityLabel={t("Go back")}
               accessibilityRole="button"
               onPress={() => {
-                if (router.canGoBack()) {
-                  router.back();
-                } else {
+                back(() => {
                   router.dismissTo("/(main)/(home)");
-                }
+                });
               }}
             >
               <ArrowLeft size={24} color="uiNeutralPrimary" />

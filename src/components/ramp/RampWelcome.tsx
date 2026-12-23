@@ -18,6 +18,7 @@ import { ArrowRight } from "../../generated/icons/ArrowRight";
 import errorToast from "../../utils/errorToast";
 import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
+import useBack from "../../utils/useBack";
 import useBeginKYC from "../../utils/useBeginKYC";
 import IconButton from "../shared/IconButton";
 import SafeView from "../shared/SafeView";
@@ -29,6 +30,7 @@ import View from "../shared/View";
 export default function RampWelcome({ direction }: { direction: "offramp" | "onramp" }) {
   const { t } = useTranslation();
   const router = useRouter();
+  const back = useBack();
   const beginKYC = useBeginKYC();
   return (
     <SafeView fullScreen>
@@ -38,8 +40,9 @@ export default function RampWelcome({ direction }: { direction: "offramp" | "onr
             icon={ArrowLeft}
             aria-label={t("Back")}
             onBack={() => {
-              if (router.canGoBack()) router.back();
-              else router.dismissTo("/(main)/(home)");
+              back(() => {
+                router.dismissTo("/(main)/(home)");
+              });
             }}
           />
         </View>

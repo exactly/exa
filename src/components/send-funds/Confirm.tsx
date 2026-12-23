@@ -79,6 +79,7 @@ import { format } from "../../utils/precision";
 import queryClient, { migrateContacts } from "../../utils/queryClient";
 import reportError, { classifyError } from "../../utils/reportError";
 import useAccount from "../../utils/useAccount";
+import useBack from "../../utils/useBack";
 import { bundleId, fail, track } from "../../utils/useBridges";
 import useCover from "../../utils/useCover";
 import useDestinations from "../../utils/useDestinations";
@@ -107,6 +108,7 @@ import type { Hex, Log } from "viem";
 export default function Confirm() {
   const business = useIsBusiness();
   const router = useRouter();
+  const back = useBack();
   const { address } = useAccount();
   const {
     t,
@@ -1056,8 +1058,9 @@ export default function Confirm() {
             dangerSecondary
             alignSelf="center"
             onPress={() => {
-              if (router.canGoBack()) router.back();
-              else router.replace("/send-funds/asset");
+              back(() => {
+                router.replace("/send-funds/asset");
+              });
             }}
           >
             <Button.Text>{t("Go back")}</Button.Text>
@@ -1079,32 +1082,36 @@ export default function Confirm() {
               icon={ArrowLeft}
               aria-label={t("Back")}
               onBack={() => {
-                if (router.canGoBack()) {
-                  router.back();
-                  return;
-                }
-                const [kind, units, places = String(destination?.decimals ?? 18)] =
-                  typeof entry === "string" ? entry.split(":") : [];
-                if (kind === "max") queryClient.setQueryData(["draft", "send-funds/amount"], { mode: "max", text: "" });
-                else if ((kind === "usd" || kind === "token") && units && /^\d+$/.test(units) && /^\d+$/.test(places)) {
-                  queryClient.setQueryData(["draft", "send-funds/amount"], {
-                    mode: kind,
-                    text: formatUnits(BigInt(units), kind === "usd" ? 18 : Number(places)),
+                back(() => {
+                  const [kind, units, places = String(destination?.decimals ?? 18)] =
+                    typeof entry === "string" ? entry.split(":") : [];
+                  if (kind === "max")
+                    queryClient.setQueryData(["draft", "send-funds/amount"], { mode: "max", text: "" });
+                  else if (
+                    (kind === "usd" || kind === "token") &&
+                    units &&
+                    /^\d+$/.test(units) &&
+                    /^\d+$/.test(places)
+                  ) {
+                    queryClient.setQueryData(["draft", "send-funds/amount"], {
+                      mode: kind,
+                      text: formatUnits(BigInt(units), kind === "usd" ? 18 : Number(places)),
+                    });
+                  }
+                  router.replace({
+                    pathname: "/send-funds/amount",
+                    params: {
+                      receiver: receiverParameter,
+                      ens: ensParameter,
+                      chainType,
+                      network,
+                      asset: assetParameter,
+                      fromChain,
+                      toChain,
+                      toToken,
+                      ...((display === undefined ? kind === "usd" : display === "usd") && { mode: "usd" }),
+                    },
                   });
-                }
-                router.replace({
-                  pathname: "/send-funds/amount",
-                  params: {
-                    receiver: receiverParameter,
-                    ens: ensParameter,
-                    chainType,
-                    network,
-                    asset: assetParameter,
-                    fromChain,
-                    toChain,
-                    toToken,
-                    ...((display === undefined ? kind === "usd" : display === "usd") && { mode: "usd" }),
-                  },
                 });
               }}
             />

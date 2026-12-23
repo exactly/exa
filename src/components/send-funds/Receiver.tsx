@@ -34,6 +34,7 @@ import ensOptions, { ensName } from "../../utils/ensOptions";
 import { chainTypeOf, lifiChainsOptions, receiverSchema } from "../../utils/lifi";
 import queryClient, { migrateContacts } from "../../utils/queryClient";
 import useAccount from "../../utils/useAccount";
+import useBack from "../../utils/useBack";
 import useDraft from "../../utils/useDraft";
 import useInsets from "../../utils/useInsets";
 import Blocky from "../shared/Blocky";
@@ -48,6 +49,7 @@ import View from "../shared/View";
 
 export default function ReceiverSelection() {
   const router = useRouter();
+  const back = useBack();
   const insets = useInsets();
   const {
     t,
@@ -129,8 +131,9 @@ export default function ReceiverSelection() {
             icon={ArrowLeft}
             aria-label={t("Back")}
             onBack={() => {
-              if (router.canGoBack()) router.back();
-              else router.replace("/send-funds");
+              back(() => {
+                router.replace("/send-funds");
+              });
             }}
           />
           <Text emphasized subHeadline primary>
