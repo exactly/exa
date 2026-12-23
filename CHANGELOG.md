@@ -1,5 +1,17 @@
 # @exactly/mobile
 
+## 1.2.98
+
+### Patch Changes
+
+- [#2811](https://github.com/exactly/exa/pull/2811) [`6ce25f0`](https://github.com/exactly/exa/commit/6ce25f07a73d3fc8ca6d33a2b491a6b72046b7c0) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🐛 restore rootstock as send destination
+
+- [#2803](https://github.com/exactly/exa/pull/2803) [`16e1c82`](https://github.com/exactly/exa/commit/16e1c8243c5580b57c7989b148867d6ad0da6da1) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 💄 redesign home banners
+
+- Updated dependencies [[`6ce25f0`](https://github.com/exactly/exa/commit/6ce25f07a73d3fc8ca6d33a2b491a6b72046b7c0), [`78aa7cd`](https://github.com/exactly/exa/commit/78aa7cd812078303ff1010fea2f664f958f71bd4)]:
+  - @exactly/common@0.1.5
+  - @exactly/server@0.30.1
+
 ## 1.2.97
 
 ### Patch Changes

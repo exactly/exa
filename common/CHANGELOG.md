@@ -1,5 +1,11 @@
 # @exactly/common
 
+## 0.1.5
+
+### Patch Changes
+
+- [#2811](https://github.com/exactly/exa/pull/2811) [`6ce25f0`](https://github.com/exactly/exa/commit/6ce25f07a73d3fc8ca6d33a2b491a6b72046b7c0) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🐛 read contract code without state overrides
+
 ## 0.1.4
 
 ### Patch Changes

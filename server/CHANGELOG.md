@@ -1,5 +1,11 @@
 # @exactly/server
 
+## 0.30.1
+
+### Patch Changes
+
+- [`78aa7cd`](https://github.com/exactly/exa/commit/78aa7cd812078303ff1010fea2f664f958f71bd4) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🚀 deploy new app version
+
 ## 0.30.0
 
 ### Minor Changes
