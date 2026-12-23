@@ -51,7 +51,7 @@ export default function VisaSignatureSheet({ open, onClose }: { onClose: () => v
   const onSuccess = useCallback(() => {
     reset();
     onClose();
-    router.push("/card");
+    router.navigate("/card");
   }, [reset, onClose, router]);
 
   const close = useCallback(() => {

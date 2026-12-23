@@ -152,7 +152,7 @@ export default function Asset() {
         : { ...defaultSwap, [side]: { external: wallet, token: selected } },
     );
     if (navigation.getState()?.routes.some(({ name }) => name === "swaps/index")) router.dismissTo("/swaps");
-    else router.push("/swaps");
+    else router.navigate("/swaps");
   }
   const priced =
     protocol && symbol ? { address, chainId, symbol, priceUSD: formatUnits(protocol.usdPrice, 18) } : entry;
@@ -254,7 +254,7 @@ export default function Asset() {
                       setSetup(true);
                       return;
                     }
-                    router.push({
+                    router.navigate({
                       pathname: "/send-funds/receiver",
                       params: { asset: protocol?.market ?? address, fromChain: String(chainId) },
                     });

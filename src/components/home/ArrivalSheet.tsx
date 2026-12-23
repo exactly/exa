@@ -191,7 +191,7 @@ export default function ArrivalSheet({ focused }: { focused: boolean }) {
                   fromToken: source && { external: isExternal(source.chainId, source.address), token: source },
                   toToken: target && { external: isExternal(target.chainId, target.address), token: target },
                 });
-                router.push("/swaps");
+                router.navigate("/swaps");
               }}
             >
               <Button.Text>{copy.action}</Button.Text>

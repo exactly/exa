@@ -45,7 +45,7 @@ export default function Scan() {
             return true;
           }
           if (data.trim()) {
-            router.push({ pathname: "/qr/pay", params: { qr: data } });
+            router.navigate({ pathname: "/qr/pay", params: { qr: data } });
             return true;
           }
           setInvalid(true);

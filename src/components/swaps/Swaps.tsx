@@ -1298,7 +1298,7 @@ export default function Swaps() {
                 beginKYC.mutate(undefined, {
                   onSuccess(result) {
                     if (result.status === "complete") router.dismissTo("/(main)/(home)");
-                    else if (result.status === "blocked") router.push("/(main)/getting-started");
+                    else if (result.status === "blocked") router.navigate("/(main)/getting-started");
                   },
                   onError(error) {
                     if (error instanceof APIError && error.text === "failed") {
@@ -1485,7 +1485,7 @@ export default function Swaps() {
                         token={priced.token}
                         onPress={() => {
                           Keyboard.dismiss();
-                          router.push({
+                          router.navigate({
                             pathname: "/asset",
                             params: {
                               chainId: String(priced.token.chainId),
