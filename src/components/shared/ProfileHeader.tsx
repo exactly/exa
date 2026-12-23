@@ -109,7 +109,7 @@ export default function ProfileHeader() {
               aria-label={t("Pending operations")}
               disabled={pendingProposalsFetching && pending + settled === count}
               onPress={() => {
-                router.push("/pending-proposals");
+                router.navigate("/pending-proposals");
               }}
               hitSlop={15}
             >
@@ -122,7 +122,7 @@ export default function ProfileHeader() {
             color="uiNeutralSecondary"
             aria-label={t("Settings")}
             onPress={() => {
-              router.push("/settings");
+              router.navigate("/settings");
             }}
           />
         </View>

@@ -41,7 +41,7 @@ export default function GettingStarted({
     if (beginning) return;
     switch (step?.status === "pending" ? step.id : undefined) {
       case "add-funds":
-        router.push("/add-funds");
+        router.navigate("/add-funds");
         break;
       case "verify-identity":
         beginKYC(undefined, {
@@ -52,7 +52,7 @@ export default function GettingStarted({
         });
         break;
       default:
-        router.push("/getting-started");
+        router.navigate("/getting-started");
     }
   }
 
@@ -75,7 +75,7 @@ export default function GettingStarted({
             <Pressable
               hitSlop={15}
               onPress={() => {
-                router.push("/getting-started");
+                router.navigate("/getting-started");
               }}
             >
               <Text emphasized footnote color="interactiveBaseBrandDefault">

@@ -42,7 +42,7 @@ export default function MarketRow({
       value={value}
       onPress={() => {
         selectionAsync().catch(reportError);
-        router.push({ pathname: "/asset", params: { chainId: String(chainId), address: asset, market } });
+        router.navigate({ pathname: "/asset", params: { chainId: String(chainId), address: asset, market } });
       }}
     >
       {children}

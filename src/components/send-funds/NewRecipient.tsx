@@ -106,7 +106,7 @@ export default function NewRecipient() {
         return;
       }
       toast.success(t("Contact saved successfully"), { duration: 2000 });
-      router.push({
+      router.navigate({
         pathname: "/send-funds/send-amount",
         params: { currency, provider, contactId: newAccount.id, ...(amount && { amount }) },
       });

@@ -89,7 +89,7 @@ export default function SendAmount() {
   const form = useForm({
     defaultValues: { amount: restored ?? (typeof scannedAmount === "string" ? scannedAmount : "") },
     onSubmit: ({ value }) => {
-      router.push({
+      router.navigate({
         pathname: "/send-funds/review",
         params: { currency, provider, contactId, amount: value.amount },
       });

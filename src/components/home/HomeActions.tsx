@@ -72,7 +72,7 @@ export default function HomeActions({ deployed, funded }: { deployed: boolean; f
       }
     }
     if (manager) {
-      router.push("/send-funds");
+      router.navigate("/send-funds");
     } else {
       if (proposalManager === null && isPending) return;
       const found = plugin ?? (await refetchPlugin());
@@ -92,7 +92,7 @@ export default function HomeActions({ deployed, funded }: { deployed: boolean; f
         toast.error(t("An error occurred. Please try again later."), { duration: 1000 });
         return;
       }
-      router.push(proposals[0] > 0n ? "/pending-proposals" : "/send-funds");
+      router.navigate(proposals[0] > 0n ? "/pending-proposals" : "/send-funds");
     }
   };
   return (
@@ -126,16 +126,16 @@ export default function HomeActions({ deployed, funded }: { deployed: boolean; f
           : () => {
               switch (key) {
                 case "deposit":
-                  router.push("/add-funds");
+                  router.navigate("/add-funds");
                   break;
                 case "send":
                   handleSend().catch(reportError);
                   break;
                 case "swap":
-                  router.push("/swaps");
+                  router.navigate("/swaps");
                   break;
                 case "borrow":
-                  router.push("/loan");
+                  router.navigate("/loan");
                   break;
               }
             };

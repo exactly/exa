@@ -205,7 +205,7 @@ export default function Home() {
   }
   function openStocks() {
     queryClient.setQueryData<Swap>(["swap"], { ...defaultSwap, tokenModalOpen: true });
-    router.push({ pathname: "/swaps", params: { filter: "stocks" } });
+    router.navigate({ pathname: "/swaps", params: { filter: "stocks" } });
   }
 
   const overdue = useDebts().debts.find(
@@ -294,7 +294,7 @@ export default function Home() {
                             : t("We need more information before we can continue.")
                     }
                     onPress={() => {
-                      router.push("/business");
+                      router.navigate("/business");
                     }}
                   />
                 </AnimatedView>
@@ -304,7 +304,7 @@ export default function Home() {
                   title={t("Your Exa Card is ready. Activate it to make your first purchase.")}
                   actionText={t("Activate Exa Card")}
                   onPress={() => {
-                    router.push({ pathname: "/card", params: { activate: "true" } });
+                    router.navigate({ pathname: "/card", params: { activate: "true" } });
                   }}
                 />
               )}
@@ -327,7 +327,7 @@ export default function Home() {
                     creditLimit={markets ? borrowLimit(markets, marketUSDCAddress) : 0n}
                     mode={card.mode}
                     onCardPress={() => {
-                      router.push("/card");
+                      router.navigate("/card");
                     }}
                     onCreditLimitInfoPress={() => {
                       setCreditLimitSheetOpen(true);
@@ -384,7 +384,7 @@ export default function Home() {
               <BenefitsSection
                 onExaPress={() => {
                   if (card && card.status !== "FROZEN") openInstallments();
-                  else router.push("/card");
+                  else router.navigate("/card");
                 }}
                 onStocksPress={stocksAvailable ? openStocks : undefined}
               />

@@ -86,7 +86,7 @@ export default function RampWelcome({ direction }: { direction: "offramp" | "onr
               onSuccess(result) {
                 if (result.status === "cancel") return;
                 if (result.status === "blocked") {
-                  router.push("/(main)/getting-started");
+                  router.navigate("/(main)/getting-started");
                   return;
                 }
                 if ("code" in result.kyc && (result.kyc.code === "ok" || result.kyc.code === "legacy kyc")) {

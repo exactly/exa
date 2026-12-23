@@ -37,7 +37,7 @@ export default function LatestActivity({
           <Pressable
             hitSlop={15}
             onPress={() => {
-              router.push("/activity");
+              router.navigate("/activity");
             }}
           >
             <XStack gap="s1" alignItems="center">

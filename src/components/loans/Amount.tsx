@@ -156,7 +156,7 @@ export default function Amount() {
             )}
             <Button
               onPress={() => {
-                router.push({
+                router.navigate({
                   pathname: "/loan/installments",
                   params: { market, amount: String(amount) },
                 });

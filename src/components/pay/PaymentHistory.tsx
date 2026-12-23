@@ -37,7 +37,7 @@ export default function PaymentHistory({ onSelect }: { onSelect: (maturity: numb
             role="button"
             aria-label={t("See all")}
             onPress={() => {
-              router.push("/payment-history");
+              router.navigate("/payment-history");
             }}
           >
             <Text emphasized footnote color="interactiveBaseBrandDefault">

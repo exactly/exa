@@ -39,28 +39,28 @@ export default function RampButton({
 
   function handlePress() {
     if (business && status !== "ACTIVE") {
-      router.push("/business");
+      router.navigate("/business");
       return;
     }
     const params = { currency, provider, ...(network && { network }) };
     switch (status) {
       case "NOT_STARTED":
-        router.push({ pathname: offramp ? "/send-funds/onboard" : "/add-funds/onboard", params });
+        router.navigate({ pathname: offramp ? "/send-funds/onboard" : "/add-funds/onboard", params });
         break;
       case "ONBOARDING":
-        router.push({
+        router.navigate({
           pathname: offramp ? "/send-funds/status" : "/add-funds/status",
           params: { ...params, status: "ONBOARDING", direction },
         });
         break;
       case "CONTACT_SUPPORT":
-        router.push({
+        router.navigate({
           pathname: offramp ? "/send-funds/status" : "/add-funds/status",
           params: { ...params, status: "CONTACT_SUPPORT", direction },
         });
         break;
       case "ACTIVE":
-        router.push({
+        router.navigate({
           pathname: offramp ? "/send-funds/recipients" : isCrypto ? "/add-funds/add-crypto" : "/add-funds/ramp",
           params,
         });

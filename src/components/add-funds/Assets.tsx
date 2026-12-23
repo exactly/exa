@@ -127,7 +127,7 @@ export default function Assets() {
                         title={symbol}
                         subtitle={name}
                         onPress={() => {
-                          router.push({ pathname: "/add-funds/network", params: { asset: symbol } });
+                          router.navigate({ pathname: "/add-funds/network", params: { asset: symbol } });
                         }}
                       />
                     ))}
@@ -153,7 +153,7 @@ export default function Assets() {
                       title={token.symbol}
                       subtitle={token.name}
                       onPress={() => {
-                        router.push({ pathname: "/add-funds/network", params: { asset: token.symbol } });
+                        router.navigate({ pathname: "/add-funds/network", params: { asset: token.symbol } });
                       }}
                     />
                   ))}
@@ -175,7 +175,7 @@ export default function Assets() {
           title={t("Select asset")}
           onSelect={(token) => {
             setMoreShown(false);
-            router.push({ pathname: "/add-funds/network", params: { asset: token.symbol } });
+            router.navigate({ pathname: "/add-funds/network", params: { asset: token.symbol } });
           }}
           onClose={() => setMoreShown(false)}
         />

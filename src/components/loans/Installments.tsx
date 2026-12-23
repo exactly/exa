@@ -88,7 +88,7 @@ export default function Installments() {
         {installments ? <LoanSummary market={market} amount={amount} installments={installments} /> : null}
         <Button
           onPress={() => {
-            router.push({
+            router.navigate({
               pathname: "/loan/maturity",
               params: { market, amount: String(amount), installments: String(installments) },
             });

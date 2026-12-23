@@ -56,7 +56,7 @@ export default function Receiver() {
         toast.error(t("Invalid address"), { duration: 1000 });
         return;
       }
-      router.push({
+      router.navigate({
         pathname: "/loan/review",
         params: {
           market,

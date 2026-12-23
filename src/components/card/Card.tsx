@@ -177,7 +177,7 @@ export default function Card() {
           .end();
         if (isOffboarded(error)) setUnavailableShown(true);
         else if (data) queryClient.setQueryData(["card-details-open"], true);
-        else if (isSuccess) router.push("/business");
+        else if (isSuccess) router.navigate("/business");
         else errorToast(error, t("An error occurred. Please try again later."), { duration: 1000 });
         return;
       }
@@ -193,7 +193,7 @@ export default function Card() {
             .setStatus({ code: 2, message: isSuccess ? "failed_precondition" : "internal_error" })
             .end();
           if (isSuccess) {
-            router.push("/(main)/getting-started");
+            router.navigate("/(main)/getting-started");
           } else {
             errorToast(error, t("An error occurred. Please try again later."), { duration: 1000 });
           }
@@ -249,7 +249,7 @@ export default function Card() {
       if (code !== "not started" && code !== "no kyc") {
         root?.setAttribute("card.exit", "kyc").setStatus({ code: 2, message: "failed_precondition" }).end();
         if (code === "bad kyc") setVerificationFailureShown(true);
-        else router.push("/(main)/getting-started");
+        else router.navigate("/(main)/getting-started");
         return;
       }
       beginKYC.mutate(root, {
@@ -263,7 +263,7 @@ export default function Card() {
           if (result.status === "blocked") {
             root?.setAttribute("card.exit", "kyc").setStatus({ code: 2, message: "failed_precondition" }).end();
             if (after === "bad kyc") setVerificationFailureShown(true);
-            else router.push("/(main)/getting-started");
+            else router.navigate("/(main)/getting-started");
             return;
           }
           if (after === "ok" || after === "legacy kyc") setDisclaimerShown(true);
@@ -430,7 +430,7 @@ export default function Card() {
                               : t("We need more information before we can continue.")
                         }
                         onPress={() => {
-                          router.push("/business");
+                          router.navigate("/business");
                         }}
                       />
                     </AnimatedView>
@@ -451,7 +451,7 @@ export default function Card() {
                       title={t("Your card is awaiting activation. Follow the steps to enable it.")}
                       actionText={t("Get started")}
                       onPress={() => {
-                        router.push("/(main)/getting-started");
+                        router.navigate("/(main)/getting-started");
                       }}
                     />
                   )}

@@ -75,7 +75,7 @@ export default function CreditLine() {
           <Button
             aria-label={t("Explore funding options")}
             onPress={() => {
-              router.push({ pathname: "/loan/amount", params: { market: marketUSDCAddress } });
+              router.navigate({ pathname: "/loan/amount", params: { market: marketUSDCAddress } });
             }}
             primary
           >

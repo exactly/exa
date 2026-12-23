@@ -57,7 +57,7 @@ export default function PortfolioSummary({
       group="portfolio"
       onPress={() => {
         selectionAsync().catch(reportError);
-        router.push("/portfolio");
+        router.navigate("/portfolio");
       }}
     >
       <XStack justifyContent="space-between" alignItems="center" width="100%">
@@ -83,7 +83,7 @@ export default function PortfolioSummary({
               cursor="pointer"
               hitSlop={20}
               onPress={() => {
-                router.push("/activity");
+                router.navigate("/activity");
               }}
               gap="s2"
               alignItems="center"

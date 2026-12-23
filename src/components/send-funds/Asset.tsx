@@ -563,7 +563,7 @@ export default function AssetSelection() {
                           setUnsupported({ asset, chainName: chain.name });
                           return;
                         }
-                        router.push({
+                        router.navigate({
                           pathname: "/send-funds/amount",
                           params: {
                             receiver,
@@ -651,7 +651,7 @@ export default function AssetSelection() {
                       subtitle={token.name}
                       label={t("{{symbol}} on {{network}}", { symbol: token.symbol, network: chainName })}
                       onPress={() => {
-                        router.push({
+                        router.navigate({
                           pathname: "/send-funds/amount",
                           params: {
                             receiver,
