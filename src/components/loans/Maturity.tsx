@@ -146,7 +146,7 @@ export default function Maturity() {
         <LoanSummary market={market} amount={amount} installments={installments} maturity={maturity} />
         <Button
           onPress={() => {
-            router.push({
+            router.navigate({
               pathname: "/loan/receiver",
               params: {
                 market,

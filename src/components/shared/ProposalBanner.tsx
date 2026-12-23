@@ -87,7 +87,7 @@ function ProposalBanner() {
       backgroundColor={background}
       cursor="pointer"
       onPress={() => {
-        router.push("/pending-proposals");
+        router.navigate("/pending-proposals");
       }}
     >
       <XStack

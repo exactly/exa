@@ -79,7 +79,7 @@ export default function Apps() {
           <Button
             primary
             onPress={() => {
-              router.push("/settings/apps/scan");
+              router.navigate("/settings/apps/scan");
             }}
           >
             <Button.Text>{t("Scan code")}</Button.Text>

@@ -63,7 +63,7 @@ export default function ActivityItem({
       cursor="pointer"
       onPress={() => {
         if (["card", "pay", "received", "sent", "repay", "panda"].includes(item.type)) {
-          router.push({ pathname: "/activity-details", params: { id: item.id } });
+          router.navigate({ pathname: "/activity-details", params: { id: item.id } });
         }
       }}
       backgroundColor="backgroundMild"

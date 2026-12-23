@@ -237,7 +237,7 @@ export default function CashOutAmount() {
           primary
           disabled={!name || !shownRate || !entered || hasError || (!order && !!quoteError)}
           onPress={() => {
-            router.push({ pathname: "/send-funds/cash-out-review", params: { currency, amount } });
+            router.navigate({ pathname: "/send-funds/cash-out-review", params: { currency, amount } });
           }}
         >
           <Button.Text>{entered ? t("Continue") : t("Enter amount")}</Button.Text>

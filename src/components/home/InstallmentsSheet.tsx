@@ -207,7 +207,7 @@ export default function InstallmentsSheet({
             hitSlop={15}
             onPress={() => {
               onClose();
-              router.push("/calculator");
+              router.navigate("/calculator");
             }}
           >
             <Text footnote emphasized brand textAlign="center" paddingHorizontal="s4">

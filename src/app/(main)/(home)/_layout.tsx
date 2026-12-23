@@ -333,7 +333,7 @@ const TabBar = memo(function TabBar({ focused, onHeight }: { focused: number; on
     setIntro(false);
     queryClient.setQueryData(["settings", "pay-intro-seen"], true);
     queryClient.setQueryData(["settings", "pay-opened"], true);
-    router.push(pay?.available ? "/qr" : "/qr/setup");
+    router.navigate(pay?.available ? "/qr" : "/qr/setup");
   }
   return (
     <YStack

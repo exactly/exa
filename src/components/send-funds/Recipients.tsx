@@ -107,7 +107,7 @@ export default function Recipients() {
                 title={t("Transfer to a new beneficiary")}
                 subtitle={method ? t("Via {{method}}", { method: t(method) }) : t("Add new beneficiary")}
                 onPress={() => {
-                  router.push({ pathname: "/send-funds/new-recipient", params: { currency, provider } });
+                  router.navigate({ pathname: "/send-funds/new-recipient", params: { currency, provider } });
                 }}
               />
               {currency === "BRL" && (
@@ -119,7 +119,10 @@ export default function Recipients() {
                     icon={<QrCode size={24} color="iconBrandDefault" />}
                     title={t("Scan QR code")}
                     onPress={() => {
-                      router.push({ pathname: "/send-funds/new-recipient", params: { currency, provider, scan: "1" } });
+                      router.navigate({
+                        pathname: "/send-funds/new-recipient",
+                        params: { currency, provider, scan: "1" },
+                      });
                     }}
                   />
                 </>
@@ -165,13 +168,13 @@ export default function Recipients() {
                           toast.warning(t("This contact needs review before you can send."), { duration: 3000 });
                           return;
                         }
-                        router.push({
+                        router.navigate({
                           pathname: "/send-funds/send-amount",
                           params: { currency, provider, contactId: recipient.id },
                         });
                       }}
                       onEdit={() => {
-                        router.push({
+                        router.navigate({
                           pathname: "/send-funds/edit-recipient",
                           params: { id: recipient.id, currency, provider },
                         });

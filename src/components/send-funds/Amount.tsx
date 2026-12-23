@@ -311,7 +311,7 @@ export default function Amount() {
 
   function proceed() {
     if (!pay || !destination || expired.length > 0) return;
-    router.push({
+    router.navigate({
       pathname: "/send-funds/confirm",
       params: {
         receiver,

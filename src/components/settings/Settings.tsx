@@ -135,7 +135,7 @@ export default function Settings() {
               <Separator borderColor="borderNeutralSoft" />
               <Pressable
                 onPress={() => {
-                  router.push("/settings/apps");
+                  router.navigate("/settings/apps");
                 }}
               >
                 <XStack justifyContent="space-between" alignItems="center" padding="s4">

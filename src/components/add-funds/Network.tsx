@@ -105,7 +105,7 @@ export default function Network() {
   const settled = !isPending && [...cards].every((id) => id === chain.id || !loading.has(id));
   function navigate(chainId: number, symbol: string, variant?: "bridge" | "bridgeSwap" | "swap") {
     const target = variant === "bridge" ? { target: names } : {};
-    router.push({
+    router.navigate({
       pathname: "/add-funds/add-crypto",
       params:
         chainId === chain.id ? { asset, symbol, ...target } : { asset, chainId: String(chainId), symbol, ...target },

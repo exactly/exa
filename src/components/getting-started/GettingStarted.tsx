@@ -226,7 +226,7 @@ function CurrentStep({
           disabled={beginning}
           onPress={() => {
             if (addFunds) {
-              router.push("/add-funds");
+              router.navigate("/add-funds");
               return;
             }
             beginKYC(undefined, {

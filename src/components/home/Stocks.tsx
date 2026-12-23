@@ -100,7 +100,7 @@ export default function Stocks({
             value={usdValue}
             onPress={() => {
               selectionAsync().catch(reportError);
-              router.push({
+              router.navigate({
                 pathname: "/asset",
                 params: market ? { chainId: String(chainId), address, market } : { chainId: String(chainId), address },
               });

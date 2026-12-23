@@ -108,7 +108,7 @@ export default function RampOnboard({ direction }: { direction: "offramp" | "onr
         <YStack gap="s4_5">
           <Button
             onPress={() => {
-              router.push({
+              router.navigate({
                 pathname: offramp ? "/send-funds/fees" : "/add-funds/fees",
                 params: { currency, provider, ...(network && { network }) },
               });

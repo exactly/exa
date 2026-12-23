@@ -169,14 +169,14 @@ export default function SendFunds() {
                   title={t("Digital assets")}
                   subtitle={t("USDC, ETH, stocks, and more")}
                   onPress={() => {
-                    router.push("/send-funds/receiver");
+                    router.navigate("/send-funds/receiver");
                   }}
                 />
                 {business && transfers !== "completed" && (
                   <Transfers
                     step={transfers}
                     onPress={() => {
-                      router.push("/business");
+                      router.navigate("/business");
                     }}
                   />
                 )}
@@ -190,6 +190,7 @@ export default function SendFunds() {
                       onPress={() => {
                         router.push(
                           isKYCApproved ? { pathname: "/send-funds", params: { type: "fiat" } } : "/send-funds/welcome",
+                          { dangerouslySingular: (_, params) => String(params.type) },
                         );
                       }}
                     />

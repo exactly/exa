@@ -118,7 +118,7 @@ export default function Passkeys() {
               <Text
                 cursor="pointer"
                 onPress={() => {
-                  router.push("/(auth)/(passkeys)/about");
+                  router.navigate("/(auth)/(passkeys)/about");
                 }}
                 textAlign="center"
                 fontSize={13}

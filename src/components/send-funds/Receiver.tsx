@@ -110,7 +110,7 @@ export default function ReceiverSelection() {
     selectionRef.current += 1;
     const preset = safeParse(Address, asset);
     const locked = scannedRef.current?.receiver === to ? scannedRef.current.network : undefined;
-    router.push(
+    router.navigate(
       preset.success && type === ChainType.EVM && (!locked || locked === fromChain)
         ? {
             pathname: "/send-funds/amount",
@@ -217,7 +217,7 @@ export default function ReceiverSelection() {
                             role="button"
                             aria-label={t("Scan QR code")}
                             onPress={() => {
-                              router.push("/send-funds/qr");
+                              router.navigate("/send-funds/qr");
                             }}
                           >
                             <QrCode size={24} color="iconBrandDefault" />

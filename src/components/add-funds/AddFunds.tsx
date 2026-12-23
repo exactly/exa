@@ -156,12 +156,12 @@ export default function AddFunds() {
                   }
                   onPress={() => {
                     if (wallet) {
-                      router.push("/add-funds/bridge");
+                      router.navigate("/add-funds/bridge");
                       return;
                     }
                     connectWallet()
                       .then((connected) => {
-                        if (connected) router.push("/add-funds/bridge");
+                        if (connected) router.navigate("/add-funds/bridge");
                       })
                       .catch(reportError);
                   }}
@@ -171,14 +171,14 @@ export default function AddFunds() {
                   title={t("Digital assets")}
                   subtitle={t("USDC, ETH, stocks, and more")}
                   onPress={() => {
-                    router.push("/add-funds/assets");
+                    router.navigate("/add-funds/assets");
                   }}
                 />
                 {business && transfers !== "completed" && (
                   <Transfers
                     step={transfers}
                     onPress={() => {
-                      router.push("/business");
+                      router.navigate("/business");
                     }}
                   />
                 )}
@@ -192,6 +192,7 @@ export default function AddFunds() {
                       onPress={() => {
                         router.push(
                           isKYCApproved ? { pathname: "/add-funds", params: { type: "fiat" } } : "/add-funds/welcome",
+                          { dangerouslySingular: (_, params) => String(params.type) },
                         );
                       }}
                     />
