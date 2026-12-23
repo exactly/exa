@@ -15,7 +15,7 @@ export default function reportError(error: unknown, hint?: Parameters<typeof cap
 function report(error: unknown, hint?: Parameters<typeof captureException>[1]) {
   const parsed = parseError(error);
   const classification = classify(parsed);
-  if (!classification.knownWarning) console.error(error); // eslint-disable-line no-console
+  if (__DEV__ && !classification.knownWarning) console.error(error); // eslint-disable-line no-console
   try {
     const value = classification.fingerprint;
     const level =
