@@ -1,4 +1,6 @@
 import { Appearance, AppState, Platform } from "react-native";
+import { makeMutable } from "react-native-reanimated";
+import { scheduleOnUI } from "react-native-worklets";
 
 import Constants from "expo-constants";
 import {
@@ -45,6 +47,7 @@ let quieted: (() => void) | undefined;
 const covers = new Set<symbol>();
 const drafts = new Map<string, () => unknown>();
 const uncovered = new Set<() => void>();
+const halted = makeMutable(false);
 
 export function check() {
   if (__DEV__ || pending || latestContext.isStartupProcedureRunning) return checking ?? Promise.resolve();
@@ -248,6 +251,22 @@ async function restart(route: string | undefined, fixed: boolean, boot: boolean,
         await new Promise((resolve) => setTimeout(resolve, boot && !background ? 0 : 600)); // HACK react/react-native#56573
       }
       if (!busy() && (hidden || away())) {
+        if (Platform.OS === "android") {
+          scheduleOnUI(
+            /* istanbul ignore next */ () => {
+              "worklet";
+              const frame = globalThis.requestAnimationFrame;
+              const parked: FrameRequestCallback[] = [];
+              globalThis.requestAnimationFrame = (callback) => parked.push(callback); // HACK software-mansion/react-native-reanimated#10858
+              halted.value = true;
+              halted.addListener(0, () => {
+                halted.removeListener(0);
+                globalThis.requestAnimationFrame = frame;
+                for (const callback of parked) frame(callback);
+              });
+            },
+          );
+        }
         await reloadAsync({
           reloadScreenOptions: {
             backgroundColor: screen().backgroundColor,
@@ -258,6 +277,7 @@ async function restart(route: string | undefined, fixed: boolean, boot: boolean,
       }
     }
   } catch (error: unknown) {
+    halted.value = false;
     reportError(error);
   }
   if (hidden && route) resuming = route;
