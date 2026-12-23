@@ -6,8 +6,9 @@ config:
   exa:apiMinimum: 1
   exa:appOrigins: https://business.sandbox.exactly.app
   exa:databases: sandbox
-  exa:disabled: [chat, manteca, maturity, mockfi, panda, pax, pay]
+  exa:disabled: [chat, manteca, maturity, mockfi, pax, pay]
   exa:environment: sandbox
+  exa:pandaMinimum: 1
   exa:stopped: [block]
   exa:valkey: sandbox
   exa:valkeyStandby: true

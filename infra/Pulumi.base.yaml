@@ -7,6 +7,7 @@ config:
   exa:appOrigins: https://business.exactly.app
   exa:databases: production
   exa:disabled: [bridge, chat, manteca, maturity, mockfi, pax, pay]
+  exa:pandaMinimum: 1
   exa:personaMinimum: 1
   exa:pokeMinimum: 1
   exa:stopped: [block]
