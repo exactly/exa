@@ -3,6 +3,7 @@ import { Trans, useTranslation } from "react-i18next";
 import { InputAccessoryView, Keyboard, Platform } from "react-native";
 
 import { notificationAsync, NotificationFeedbackType } from "expo-haptics";
+import { useLocales } from "expo-localization";
 import { Redirect, useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 
 import { getTokens, XStack, YStack, type TamaguiElement } from "tamagui";
@@ -78,6 +79,7 @@ export default function Pay() {
     t,
     i18n: { language },
   } = useTranslation();
+  const separator = useLocales()[0].decimalSeparator ?? ".";
   const router = useRouter();
   const accessoryId = useId();
   const { qr } = useLocalSearchParams();
@@ -1027,7 +1029,7 @@ export default function Pay() {
                     setDigits(nativeEvent.layout.width);
                   }}
                 >
-                  {amount || "0"}
+                  {amount.replace(".", separator) || "0"}
                 </Text>
                 <Text
                   aria-hidden

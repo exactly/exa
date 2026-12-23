@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { KeyboardAvoidingView, Platform } from "react-native";
 
 import { selectionAsync } from "expo-haptics";
+import { useLocales } from "expo-localization";
 import { Redirect, useLocalSearchParams, useRouter } from "expo-router";
 
 import { ScrollView, XStack, YStack, type TamaguiElement } from "tamagui";
@@ -61,6 +62,7 @@ export default function Amount() {
     t,
     i18n: { language },
   } = useTranslation();
+  const separator = useLocales()[0].decimalSeparator ?? ".";
   const {
     asset: assetParameter,
     fromChain,
@@ -398,7 +400,7 @@ export default function Amount() {
                   setDigits(nativeEvent.layout.width);
                 }}
               >
-                {value || "0"}
+                {value.replace(".", separator) || "0"}
               </Text>
               <Text
                 aria-hidden
