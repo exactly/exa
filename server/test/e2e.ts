@@ -1577,6 +1577,7 @@ vi.mock("../utils/ramps/manteca", async (importOriginal: () => Promise<typeof ma
         .fn()
         .mockImplementation((externalId: string) => Promise.resolve(synthetics.get(externalId) ?? null)),
       getOrder: vi.fn().mockImplementation((id: string) => Promise.resolve(orders.get(id))),
+      getFullWithdraw: vi.fn().mockResolvedValue({}),
       getRampSynthetic: vi
         .fn()
         .mockImplementation((id: string) =>

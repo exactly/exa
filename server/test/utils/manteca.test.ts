@@ -3557,8 +3557,8 @@ describe("manteca utils", () => {
         () => manteca.getDestination("perez.mp", "ARGENTINA"),
         { exchange: "ARGENTINA", recipientName: "PEREZ" },
         [
-          { type: "object", path: "asset" },
-          { type: "object", path: "destination" },
+          { type: "loose_object", path: "asset" },
+          { type: "loose_object", path: "destination" },
         ],
       ],
       [
@@ -4770,6 +4770,19 @@ describe("manteca utils", () => {
       await expect(manteca.getRampSynthetic(synthetic.id)).resolves.toStrictEqual({ ...synthetic, details: {} });
     });
 
+    it("keeps the fields it doesn't read", async () => {
+      const synthetic = {
+        id: "6b116d3d5a21fdb97b14b78d",
+        numberId: "2401",
+        userExternalId: "rampoff", // cspell:ignore rampoff
+        userNumberId: "100117212",
+        stages: { "3": { stageType: "WITHDRAW", withdrawId: "695c7c9263f8f5a0fb931f00" } },
+      };
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchResponse(synthetic));
+
+      await expect(manteca.getRampSynthetic(synthetic.id)).resolves.toStrictEqual({ ...synthetic, details: {} });
+    });
+
     it("reads the stages of a synthetic", async () => {
       const synthetic = {
         id: "6b116d3d5a21fdb97b14b78d",
@@ -4787,6 +4800,33 @@ describe("manteca utils", () => {
       await expect(manteca.getRampSynthetic(synthetic.id)).resolves.toStrictEqual(synthetic);
       expect(fetchSpy.mock.calls[0]?.[0]).toBe("https://manteca.test/crypto/v2/synthetics/6b116d3d5a21fdb97b14b78d");
       expect(fetchSpy.mock.calls[0]?.[1]?.method).toBe("GET");
+    });
+  });
+
+  describe("getFullWithdraw", () => {
+    it("reads the whole withdraw", async () => {
+      const withdraw = {
+        id: "695c7c9263f8f5a0fb931f00",
+        numberId: "100022740",
+        network: "BANK_TRANSFER",
+        nationalId: "0000253100000000123456",
+        status: "EXECUTED",
+        asset: "ARS",
+        amount: "1394.48",
+      };
+      const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchResponse(withdraw));
+
+      await expect(manteca.getFullWithdraw(withdraw.id)).resolves.toStrictEqual(withdraw);
+      expect(fetchSpy.mock.calls[0]?.[0]).toBe(
+        "https://manteca.test/crypto/v2/stats/withdraws/695c7c9263f8f5a0fb931f00",
+      );
+      expect(fetchSpy.mock.calls[0]?.[1]?.method).toBe("GET");
+    });
+
+    it("rejects an operation id that isn't a string", async () => {
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchResponse({ id: "withdraw123", nationalId: null }));
+
+      await expect(manteca.getFullWithdraw("withdraw123")).rejects.toThrow();
     });
   });
 

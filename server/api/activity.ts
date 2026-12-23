@@ -102,7 +102,7 @@ Get the card purchases, deposits, repays, withdraws and pays of the authenticate
 
 \`include\` limits the activity to the given types. With \`maturity\`, card purchases, pays and repays are limited to that maturity, so only pays borrowed with an installment in it are left, and the response is a pdf statement when the request accepts \`application/pdf\`, with the card purchases and the pays borrowed in installments. When the request accepts \`text/csv\`, the response is the card purchases as csv, without declined ones. Send the IANA time zone of the device in the \`time-zone\` header to date statements and csv rows in it: statement purchases, payments and the period by day, the statement due date with its time and zone, and csv rows by second. Without it, or with a time zone the server doesn't know, they are in UTC.
 
-A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when the withdraw ran and updated by the provider's outcome.
+A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when the withdraw ran and updated by the provider's outcome. A manteca cash-out also carries the key \`to\` it was sent to, its \`recipient\`, the holder's \`name\` and masked \`legalId\` as manteca resolved them when it started, and, once paid, the \`operation\` id the banking network gave the transfer, such as the end-to-end id of a pix.
       `,
       tags: ["Activity"],
       security: [{ credentialAuth: [] }],
@@ -498,6 +498,15 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
                           amount: offramp.amount,
                           quote: offramp.quote,
                           destination: offramp.destination,
+                          to: offramp.to,
+                          ...(offramp.raw?.destination?.recipientName &&
+                            offramp.raw.destination.recipientLegalId && {
+                              recipient: {
+                                name: offramp.raw.destination.recipientName,
+                                legalId: offramp.raw.destination.recipientLegalId,
+                              },
+                            }),
+                          operation: offramp.raw?.withdraw?.nationalId,
                         },
                       }),
                     };
@@ -997,6 +1006,13 @@ const OfframpActivity = object({
   amount: optional(pipe(number(), finite(), minValue(0))),
   quote: optional(pipe(number(), finite(), gtValue(0))),
   destination: optional(string()),
+  to: optional(string()),
+  raw: optional(
+    object({
+      destination: optional(looseObject({ recipientName: optional(string()), recipientLegalId: optional(string()) })),
+      withdraw: optional(looseObject({ nationalId: optional(string()) })),
+    }),
+  ),
 });
 
 const Borrow = object({ maturity: bigint(), assets: bigint(), fee: bigint() });
@@ -1095,6 +1111,9 @@ const Activity = array(
           amount: optional(number()),
           quote: optional(number()),
           destination: optional(string()),
+          to: optional(string()),
+          recipient: optional(object({ name: string(), legalId: string() })),
+          operation: optional(string()),
         }),
       ),
     }),

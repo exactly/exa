@@ -41,6 +41,8 @@ const mock = vi.hoisted(() => {
         current().getPayCountries(...parameters),
       getPaymentLock: (...parameters: Parameters<Manteca["getPaymentLock"]>) => current().getPaymentLock(...parameters),
       getProvider: (...parameters: Parameters<Manteca["getProvider"]>) => current().getProvider(...parameters),
+      getFullWithdraw: (...parameters: Parameters<Manteca["getFullWithdraw"]>) =>
+        current().getFullWithdraw(...parameters),
       getOrder: (...parameters: Parameters<Manteca["getOrder"]>) => current().getOrder(...parameters),
       getRampSynthetic: (...parameters: Parameters<Manteca["getRampSynthetic"]>) =>
         current().getRampSynthetic(...parameters),
