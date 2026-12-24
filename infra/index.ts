@@ -36,6 +36,27 @@ const disabled = new Set([
 const features = modules.features.filter((feature) => disabled.has(feature));
 const enabled = <Spec>(specs: Readonly<Record<string, Spec>>) =>
   Object.entries(specs).filter(([name]) => !disabled.has(name));
+const environment = parse(
+  optional(picklist(["production", "sandbox"], "unknown environment"), "production"),
+  config.get("environment"),
+);
+const guarded = disabled.has("api")
+  ? []
+  : enabled(modules.services).filter(([name, { sources }]) => name !== "api" && sources[environment].length > 0);
+const enforced = new Set(
+  parse(
+    optional(
+      array(
+        picklist(
+          guarded.map(([name]) => name),
+          "unknown hook",
+        ),
+      ),
+      [],
+    ),
+    config.getObject("enforced"),
+  ),
+);
 const project = new Config("gcp").require("project");
 const location = config.get("location") ?? "us-west1";
 const domain = config.get("domain") ?? `${stack}.exactly.app`;
@@ -169,7 +190,8 @@ const targets = Object.fromEntries(
       name,
       {
         deletionProtection: false,
-        ingress: name === "api" ? "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER" : undefined,
+        ingress:
+          name === "api" || enforced.has(name) ? "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER" : "INGRESS_TRAFFIC_ALL",
         location,
         name: `${stack}-${name}`,
         scaling: {
@@ -236,6 +258,133 @@ if (targets.api) {
       name,
     });
   }
+  const api = new compute.BackendService("api", {
+    backends: [
+      {
+        group: new compute.RegionNetworkEndpointGroup("api", {
+          cloudRun: { service: targets.api.name },
+          name: `${stack}-api`,
+          networkEndpointType: "SERVERLESS",
+          region: location,
+        }).id,
+      },
+    ],
+    cdnPolicy: {
+      cacheKeyPolicy: { includeHost: true, includeProtocol: true, includeQueryString: true },
+      cacheMode: "USE_ORIGIN_HEADERS",
+      negativeCaching: false,
+    },
+    compressionMode: "AUTOMATIC",
+    enableCdn: true,
+    loadBalancingScheme: "EXTERNAL_MANAGED",
+    name: `${stack}-api`,
+    securityPolicy: new compute.SecurityPolicy(
+      "api",
+      {
+        name: `${stack}-api`,
+        rules: [
+          ...(
+            [
+              [
+                1000,
+                {
+                  expr: {
+                    expression: [
+                      "request.path.urlDecode().lower().matches('^/api/auth/authentication|^/api/auth/registration')",
+                      String.raw`request.path.urlDecode().matches('/[.]{1,2}/|/[.]{1,2}$') || request.path.urlDecode().contains('//') || request.path.urlDecode().contains('\\')`,
+                    ].join(" || "),
+                  },
+                },
+                60,
+                false,
+              ],
+              [2000, { expr: { expression: "request.path.urlDecode().startsWith('/api/')" } }, 1200, true],
+              [3000, { config: { srcIpRanges: ["*"] }, versionedExpr: "SRC_IPS_V1" }, 3000, true],
+            ] satisfies [number, types.input.compute.SecurityPolicyRuleMatch, number, boolean][]
+          ).map(([priority, match, count, ban]) => ({
+            action: ban ? "rate_based_ban" : "throttle",
+            match,
+            priority,
+            rateLimitOptions: {
+              ...(ban && {
+                banDurationSec: 300,
+                banThreshold: { count: Math.min(count * 10, 10_000), intervalSec: 60 },
+              }),
+              conformAction: "allow",
+              enforceOnKey: "IP",
+              exceedAction: "deny(429)",
+              rateLimitThreshold: { count, intervalSec: 60 },
+            },
+          })),
+          {
+            action: "allow",
+            match: { config: { srcIpRanges: ["*"] }, versionedExpr: "SRC_IPS_V1" },
+            priority: 2_147_483_647,
+          },
+        ],
+        type: "CLOUD_ARMOR",
+      },
+      { dependsOn: engine },
+    ).id,
+  });
+  const routes = guarded.map(([name, { sources }]) => {
+    const target = targets[name];
+    if (!target) throw new Error(`missing ${name} service`);
+    return {
+      paths: [`/hooks/${name}`],
+      routeAction: { urlRewrite: { pathPrefixRewrite: "/" } },
+      service: new compute.BackendService(name, {
+        backends: [
+          {
+            group: new compute.RegionNetworkEndpointGroup(name, {
+              cloudRun: { service: target.name },
+              name: `${stack}-${name}`,
+              networkEndpointType: "SERVERLESS",
+              region: location,
+            }).id,
+          },
+        ],
+        loadBalancingScheme: "EXTERNAL_MANAGED",
+        logConfig: { enable: true, sampleRate: 1 },
+        name: `${stack}-${name}`,
+        securityPolicy: new compute.SecurityPolicy(
+          name,
+          {
+            name: `${stack}-${name}`,
+            rules: [
+              ...Array.from({ length: Math.ceil(sources[environment].length / 10) }, (_, index) => ({
+                action: "allow",
+                match: {
+                  config: {
+                    srcIpRanges: sources[environment].slice(index * 10, index * 10 + 10).map((ip) => `${ip}/32`),
+                  },
+                  versionedExpr: "SRC_IPS_V1",
+                },
+                priority: 1000 + index,
+              })),
+              ...(enforced.has(name)
+                ? []
+                : [
+                    {
+                      action: "deny(403)",
+                      match: { config: { srcIpRanges: ["*"] }, versionedExpr: "SRC_IPS_V1" },
+                      preview: true,
+                      priority: 2_147_483_646,
+                    },
+                  ]),
+              {
+                action: enforced.has(name) ? "deny(403)" : "allow",
+                match: { config: { srcIpRanges: ["*"] }, versionedExpr: "SRC_IPS_V1" },
+                priority: 2_147_483_647,
+              },
+            ],
+            type: "CLOUD_ARMOR",
+          },
+          { dependsOn: engine },
+        ).id,
+      }).id,
+    };
+  });
   const https = new compute.TargetHttpsProxy("api", {
     certificateMap: interpolate`//certificatemanager.googleapis.com/${map.id}`,
     name: `${stack}-api`,
@@ -246,75 +395,19 @@ if (targets.api) {
       { dependsOn: engine },
     ).id,
     urlMap: new compute.URLMap("api", {
-      defaultService: new compute.BackendService("api", {
-        backends: [
-          {
-            group: new compute.RegionNetworkEndpointGroup("api", {
-              cloudRun: { service: targets.api.name },
-              name: `${stack}-api`,
-              networkEndpointType: "SERVERLESS",
-              region: location,
-            }).id,
-          },
-        ],
-        cdnPolicy: {
-          cacheKeyPolicy: { includeHost: true, includeProtocol: true, includeQueryString: true },
-          cacheMode: "USE_ORIGIN_HEADERS",
-          negativeCaching: false,
-        },
-        compressionMode: "AUTOMATIC",
-        enableCdn: true,
-        loadBalancingScheme: "EXTERNAL_MANAGED",
-        name: `${stack}-api`,
-        securityPolicy: new compute.SecurityPolicy(
-          "api",
-          {
-            name: `${stack}-api`,
-            rules: [
-              ...(
-                [
-                  [
-                    1000,
-                    {
-                      expr: {
-                        expression: [
-                          "request.path.urlDecode().lower().matches('^/api/auth/authentication|^/api/auth/registration')",
-                          String.raw`request.path.urlDecode().matches('/[.]{1,2}/|/[.]{1,2}$') || request.path.urlDecode().contains('//') || request.path.urlDecode().contains('\\')`,
-                        ].join(" || "),
-                      },
-                    },
-                    60,
-                    false,
-                  ],
-                  [2000, { expr: { expression: "request.path.urlDecode().startsWith('/api/')" } }, 1200, true],
-                  [3000, { config: { srcIpRanges: ["*"] }, versionedExpr: "SRC_IPS_V1" }, 3000, true],
-                ] satisfies [number, types.input.compute.SecurityPolicyRuleMatch, number, boolean][]
-              ).map(([priority, match, count, ban]) => ({
-                action: ban ? "rate_based_ban" : "throttle",
-                match,
-                priority,
-                rateLimitOptions: {
-                  ...(ban && {
-                    banDurationSec: 300,
-                    banThreshold: { count: Math.min(count * 10, 10_000), intervalSec: 60 },
-                  }),
-                  conformAction: "allow",
-                  enforceOnKey: "IP",
-                  exceedAction: "deny(429)",
-                  rateLimitThreshold: { count, intervalSec: 60 },
-                },
-              })),
+      defaultService: api.id,
+      ...(routes.length > 0
+        ? {
+            hostRules: [{ hosts: ["*"], pathMatcher: "hooks" }],
+            pathMatchers: [
               {
-                action: "allow",
-                match: { config: { srcIpRanges: ["*"] }, versionedExpr: "SRC_IPS_V1" },
-                priority: 2_147_483_647,
+                defaultService: api.id,
+                name: "hooks",
+                pathRules: routes,
               },
             ],
-            type: "CLOUD_ARMOR",
-          },
-          { dependsOn: engine },
-        ).id,
-      }).id,
+          }
+        : {}),
       name: `${stack}-api`,
     }).id,
   });
