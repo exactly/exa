@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type RefObject } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { Keyboard } from "react-native";
-import { LinearTransition } from "react-native-reanimated";
+import { FadeOut, LinearTransition } from "react-native-reanimated";
 
 import { selectionAsync } from "expo-haptics";
 import { router, useIsFocused, useLocalSearchParams } from "expo-router";
@@ -95,6 +95,7 @@ import useSingleMutation from "../../utils/useSingleMutation";
 import exaConfig from "../../utils/wagmi/exa";
 import useEstimateContractGas from "../../utils/wagmi/useEstimateContractGas";
 import AnimatedView from "../shared/AnimatedView";
+import Animation from "../shared/Animation";
 import Checkbox from "../shared/Checkbox";
 import IconButton from "../shared/IconButton";
 import MarketClosedBanner from "../shared/MarketClosedBanner";
@@ -103,6 +104,7 @@ import SafeView from "../shared/SafeView";
 import Button from "../shared/StyledButton";
 import Tabs from "../shared/Tabs";
 import Text from "../shared/Text";
+import useTakeover from "../shared/useTakeover";
 import View from "../shared/View";
 
 import type { Credential } from "@exactly/common/validation";
@@ -1190,508 +1192,556 @@ export default function Swaps() {
 
   const focused = useIsFocused();
   useCover(focused && (isSwapping || isSwapSuccess || !!writeContractError));
-  if (!isSwapping && !isSwapSuccess && !writeContractError)
+  const swapped = isSwapSuccess && !undelivered;
+  const phase =
+    isSwapping || (swapped && !delivered)
+      ? "pending"
+      : swapped
+        ? "success"
+        : isSwapSuccess || writeContractError
+          ? "failure"
+          : "form";
+  const completed = !!fromToken?.external || crossChain;
+  const takeover = useTakeover(
+    phase,
+    phase === "failure" ? "error" : phase === "success" && completed ? "success" : undefined,
+  );
+
+  const verify = (
+    <Animation
+      name="verify"
+      width="s9"
+      height="s9"
+      margin={-8}
+      fallback={<IdCard size={48} color="uiBrandSecondary" />}
+    />
+  );
+  const warning = (
+    <Animation
+      name="warning"
+      width="s9"
+      height="s9"
+      margin={-8}
+      fallback={<TriangleAlert size={48} color="uiNeutralSecondary" />}
+    />
+  );
+  if (phase === "form")
     return (
-      <SafeView fullScreen backgroundColor="backgroundSoft" keyboard>
-        <View
-          padded
-          flexDirection="row"
-          gap="s3_5"
-          paddingBottom="s4"
-          justifyContent="space-between"
-          alignItems="center"
-        >
-          <IconButton
-            icon={ArrowLeft}
-            aria-label={t("Back")}
-            onBack={() => {
-              if (router.canGoBack()) {
-                router.back();
-              } else {
-                router.dismissTo("/(main)/(home)/defi");
-              }
-            }}
-          />
-          <Text primary emphasized subHeadline>
-            {t("Swaps")}
-          </Text>
-          <IconButton
-            icon={CircleHelp}
-            aria-label={t("Help")}
-            onPress={() => {
-              presentArticle("11757863").catch(reportError);
-            }}
-          />
-        </View>
-        {chain.id === base.id && !isKYCFetched ? (
-          <YStack flex={1} justifyContent="center" alignItems="center" padding="s4">
-            <Spinner size="large" color="uiBrandSecondary" />
-          </YStack>
-        ) : processing ? (
-          <YStack flex={1} justifyContent="center" alignItems="center" gap="s3" padding="s4">
-            <IdCard size={48} color="uiBrandSecondary" />
-            <Text emphasized primary headline textAlign="center">
-              {t("Verification in review")}
-            </Text>
-            <Text secondary footnote textAlign="center">
-              {t("Your identity verification is under review. We'll let you know once it's been processed.")}
-            </Text>
-          </YStack>
-        ) : failed ? (
-          <YStack flex={1} justifyContent="center" alignItems="center" gap="s3" padding="s4">
-            <IdCard size={48} color="uiBrandSecondary" />
-            <Text emphasized primary headline textAlign="center">
-              {t("We couldn’t verify your identity")}
-            </Text>
-            <Text secondary footnote textAlign="center">
-              {t("This may be due to missing or incorrect information. Please contact support to resolve it.")}
-            </Text>
-            <Button
-              primary
-              marginTop="s4"
-              onPress={() => {
-                present().catch(reportError);
+      <AnimatedView flex={1} exiting={FadeOut.duration(250)}>
+        <SafeView fullScreen backgroundColor="backgroundSoft" keyboard>
+          <View
+            padded
+            flexDirection="row"
+            gap="s3_5"
+            paddingBottom="s4"
+            justifyContent="space-between"
+            alignItems="center"
+          >
+            <IconButton
+              icon={ArrowLeft}
+              aria-label={t("Back")}
+              onBack={() => {
+                if (router.canGoBack()) {
+                  router.back();
+                } else {
+                  router.dismissTo("/(main)/(home)/defi");
+                }
               }}
-            >
-              <Button.Text>{t("Contact support")}</Button.Text>
-              <Button.Icon>
-                <Headset />
-              </Button.Icon>
-            </Button>
-          </YStack>
-        ) : unavailable ? (
-          <YStack flex={1} justifyContent="center" alignItems="center" gap="s3" padding="s4">
-            <TriangleAlert size={48} color="uiNeutralSecondary" />
-            <Text emphasized primary headline textAlign="center">
-              {t("An error occurred. Please try again later.")}
+            />
+            <Text primary emphasized subHeadline>
+              {t("Swaps")}
             </Text>
-            <Button
-              primary
-              marginTop="s4"
-              loading={isKYCFetching}
-              disabled={isKYCFetching}
+            <IconButton
+              icon={CircleHelp}
+              aria-label={t("Help")}
               onPress={() => {
-                refetchKYC().catch(reportError);
+                presentArticle("11757863").catch(reportError);
               }}
-            >
-              <Button.Text>{t("Retry")}</Button.Text>
-              <Button.Icon>
-                <RefreshCw />
-              </Button.Icon>
-            </Button>
-          </YStack>
-        ) : unverified ? (
-          <YStack flex={1} justifyContent="center" alignItems="center" gap="s3" padding="s4">
-            <IdCard size={48} color="uiBrandSecondary" />
-            <Text emphasized primary headline textAlign="center">
-              {t("Verify your identity")}
-            </Text>
-            <Text secondary footnote textAlign="center">
-              {t("Complete identity verification to start swapping.")}
-            </Text>
-            <Button
-              primary
-              marginTop="s4"
-              loading={beginKYC.isPending}
-              disabled={beginKYC.isPending}
-              onPress={() => {
-                beginKYC.mutate(undefined, {
-                  onSuccess(result) {
-                    if (result.status === "complete") router.dismissTo("/(main)/(home)");
-                    else if (result.status === "blocked") router.push("/(main)/getting-started");
-                  },
-                  onError(error) {
-                    if (error instanceof APIError && error.text === "failed") {
-                      refetchKYC().catch(reportError);
-                      return;
-                    }
-                    errorToast(error, t("Error verifying identity"), { duration: 1000 });
-                    reportError(error);
-                  },
-                });
-              }}
-            >
-              <Button.Text>{t("Begin verifying")}</Button.Text>
-              <Button.Icon>
-                <IdCard />
-              </Button.Icon>
-            </Button>
-          </YStack>
-        ) : balancesUnavailable || chainsUnavailable ? (
-          <YStack flex={1} justifyContent="center" alignItems="center" gap="s3" padding="s4">
-            <TriangleAlert size={48} color="uiNeutralSecondary" />
-            <Text emphasized primary headline textAlign="center">
-              {t("An error occurred. Please try again later.")}
-            </Text>
-            <Button
-              primary
-              marginTop="s4"
-              loading={isBalancesFetching || isChainsFetching}
-              disabled={isBalancesFetching || isChainsFetching}
-              onPress={() => {
-                (balancesUnavailable ? refetchBalances() : refetchChains()).catch(reportError);
-              }}
-            >
-              <Button.Text>{t("Retry")}</Button.Text>
-              <Button.Icon>
-                <RefreshCw />
-              </Button.Icon>
-            </Button>
-          </YStack>
-        ) : empty ? (
-          <YStack flex={1} justifyContent="center" alignItems="center" gap="s3" padding="s4">
-            <TriangleAlert size={48} color="uiNeutralSecondary" />
-            <Text emphasized primary headline textAlign="center">
-              {t("Nothing to swap yet")}
-            </Text>
-            <Text secondary footnote textAlign="center">
-              {t("Deposit assets to start swapping.")}
-            </Text>
-          </YStack>
-        ) : (
-          <>
-            {tabs && (
-              <Tabs
-                items={[
-                  { key: "crypto", label: t("Crypto"), Icon: Coins },
-                  {
-                    key: "stocks",
-                    label: t("Stocks"),
-                    Icon: ChartNoAxesCombined,
-                    badge: !stocksTabSeen && (
-                      <Text
-                        pill
-                        caption2
-                        color="interactiveOnBaseBrandDefault"
-                        backgroundColor="interactiveBaseBrandDefault"
-                      >
-                        {t("NEW")}
-                      </Text>
-                    ),
-                  },
-                ]}
-                value={stocks ? "stocks" : "crypto"}
-                onChange={changeMode}
+            />
+          </View>
+          {chain.id === base.id && !isKYCFetched ? (
+            <YStack flex={1} justifyContent="center" alignItems="center" padding="s4">
+              <Animation
+                name="spinner"
+                width="s9"
+                height="s9"
+                fallback={<Spinner size="large" color="uiBrandSecondary" />}
               />
-            )}
-            <ScrollView
-              ref={swapsScrollReference}
-              showsVerticalScrollIndicator={false}
-              keyboardDismissMode="on-drag"
-              keyboardShouldPersistTaps="handled"
-              flex={1}
-            >
-              <View padded>
-                <YStack paddingBottom="s3" gap="s4_5">
-                  <MarketClosedBanner
-                    open={
-                      [fromToken, toToken].some((side) => !!side && isStock(allowlists, side.token)) && !marketOpen()
-                    }
-                  />
-                  <AnimatedView layout={LinearTransition} gap="s4_5">
-                    <YStack>
-                      {(["from", "to"] as const).map((type) => {
-                        const paying = type === "from";
-                        const tokenData = paying ? fromToken : toToken;
-                        return (
-                          <React.Fragment key={type}>
-                            {!paying && (
-                              <XStack paddingTop="s3_5" justifyContent="center" alignItems="center" zIndex={1}>
-                                <XStack
-                                  position="absolute"
-                                  width="s8"
-                                  height="s8"
-                                  borderRadius="r_0"
-                                  borderWidth={4}
-                                  borderColor="backgroundSoft"
-                                  backgroundColor={locked ? "interactiveDisabled" : "interactiveBaseBrandSoftDefault"}
-                                  justifyContent="center"
-                                  alignItems="center"
-                                  cursor={locked ? "not-allowed" : "pointer"}
-                                  role="button"
-                                  aria-label={t("Switch tokens")}
-                                  aria-disabled={locked}
-                                  disabled={locked}
-                                  rotate={`${flips * 180}deg`}
-                                  transition="quick"
-                                  opacity="press:0.85"
-                                  scale="press:0.9"
-                                  onPress={() => {
-                                    selectionAsync().catch(reportError);
-                                    if (debounceRef.current) clearTimeout(debounceRef.current);
-                                    typedRef.current = undefined;
-                                    setAcknowledged(false);
-                                    setFlips((count) => count + 1);
-                                    updateSwap((old) => ({
-                                      ...old,
-                                      fromAmount: 0n,
-                                      toAmount: 0n,
-                                      whole: false,
-                                      denied: [],
-                                      fromToken: old.toToken,
-                                      toToken: old.fromToken,
-                                      mode: undefined,
-                                    }));
-                                  }}
-                                >
-                                  <ArrowDownUp
-                                    size={20}
-                                    color={locked ? "interactiveOnDisabled" : "interactiveOnBaseBrandSoft"}
-                                  />
-                                </XStack>
-                              </XStack>
-                            )}
-                            <TokenInput
-                              key={String(tokenData?.external)}
-                              label={t(paying ? "You pay" : "You receive")}
-                              token={tokenData?.token}
-                              amount={paying ? fromAmount : toAmount}
-                              balance={
-                                getBalance(tokenData) +
-                                (!paying && tokenData?.external && toChain !== chain.id
-                                  ? (findDeposit(tokenData.token)?.floatingDepositAssets ?? 0n)
-                                  : 0n)
-                              }
-                              disabled={!paying || !tokenData}
-                              isLoading={isLifiLoading || !tokenData || isRouteLoading}
-                              isActive={paying}
-                              isDanger={paying && showWarning}
-                              max={paying && whole}
-                              onTokenSelect={() => {
-                                updateSwap((old) => ({ ...old, tokenSelectionType: type, tokenModalOpen: true }));
-                                setAcknowledged(false);
-                              }}
-                              onFocus={() => {
-                                setAcknowledged(false);
-                              }}
-                              onChange={
-                                paying
-                                  ? (value: bigint) => {
-                                      handleAmountChange(value);
-                                      setAcknowledged(false);
-                                    }
-                                  : undefined
-                              }
-                              onUseMax={paying ? maximize : undefined}
-                              usdValue={quotedUSD(route?.estimate, type)}
-                            />
-                          </React.Fragment>
-                        );
-                      })}
-                    </YStack>
-                    {priced && (
-                      <PriceSummary
-                        key={`${priced.token.chainId}:${priced.token.address}`}
-                        token={priced.token}
-                        onPress={() => {
-                          Keyboard.dismiss();
-                          router.push({
-                            pathname: "/asset",
-                            params: {
-                              chainId: String(priced.token.chainId),
-                              address: priced.token.address,
-                              market: priced.external
-                                ? undefined
-                                : networkMarkets
-                                    .get(priced.token.chainId as number)
-                                    ?.find(({ asset }) => asset === priced.token.address)?.market,
-                            },
-                          });
-                        }}
-                      />
-                    )}
-                    {fromToken && toToken && route && (
-                      <SwapDetails
-                        exchange={tool}
-                        fee={route.estimate.feeCosts?.reduce((sum, { percentage }) => sum + Number(percentage), 0)}
-                        slippage={crossChain || routed ? BigInt(bridgeSlippage * 1000) : SLIPPAGE_PERCENT}
-                        exchangeRate={getExchangeRate(fromToken.token, toToken.token, fromAmount, toAmount)}
-                        fromToken={fromToken.token}
-                        toToken={toToken.token}
-                        networkFeeUSD={networkFeeUSD}
-                        ownerPays={estimate?.owner}
-                        duration={
-                          crossChain || !fromToken.external
-                            ? (duration ?? (isInsufficientBalance ? undefined : null))
-                            : undefined
-                        }
-                      />
-                    )}
-                    <Text caption2 color="interactiveOnDisabled">
-                      <Trans
-                        i18nKey="Swaps are provided via <provider>LI.FI</provider> on decentralized networks. Some assets may not be available in every country, so please check your local regulations before swapping."
-                        components={{
-                          provider: (
-                            <Text
-                              role="link"
-                              cursor="pointer"
-                              caption2
-                              color="interactiveOnDisabled"
-                              textDecorationLine="underline"
-                              onPress={() => {
-                                Keyboard.dismiss();
-                                openBrowser(`https://li.fi/`).catch(reportError);
-                              }}
-                            />
-                          ),
-                        }}
-                      />
-                    </Text>
-                  </AnimatedView>
-                </YStack>
-              </View>
-            </ScrollView>
-            <YStack padding="s4" gap="s3">
-              {(!!failure || insufficientGas || rerouting || transient || !!kept) && (
-                <XStack
-                  gap="s4"
-                  alignItems="center"
-                  backgroundColor={severe ? "interactiveBaseErrorSoftDefault" : "interactiveBaseInformationSoftDefault"}
-                  borderRadius="r3"
-                  paddingHorizontal="s4"
-                  paddingVertical="s3"
-                >
-                  {severe ? (
-                    <OctagonX size={16} color="uiErrorSecondary" />
-                  ) : (
-                    <Info size={16} color="uiInfoSecondary" />
-                  )}
-                  <Text caption2 color={severe ? "uiErrorSecondary" : "uiInfoSecondary"} flex={1}>
-                    {failure === "collateral"
-                      ? t("This swap would leave your collateral below what your debt requires. Try a smaller amount.")
-                      : failure === "route"
-                        ? t("No route available for this swap. Try a different asset or network.")
-                        : failure === "liquidity"
-                          ? t("Not enough liquidity for this amount currently. Try a different amount.")
-                          : failure === "account"
-                            ? t(
-                                "Your account on {{network}} is being set up automatically. Your funds are safe, and you can swap them as soon as setup ends.",
-                                { network: alchemyChains.get(fromChain)?.name ?? fromNetworkName ?? String(fromChain) },
-                              )
-                            : failure === "queued"
-                              ? t("You have a pending request. Wait for it to be processed before swapping again.")
-                              : failure === "balance"
-                                ? t("Your balance changed. Check the amount and try again.")
-                                : failure
-                                  ? t("We can’t get a quote right now. Try again in a moment.")
-                                  : (shortfall ??
-                                    (rerouting
-                                      ? t("Trying another route...")
-                                      : transient
-                                        ? t("Retrying quote...")
-                                        : kept))}
-                  </Text>
-                  {!failure && reducible && !gasReserve && (
-                    <View role="button" cursor="pointer" hitSlop={16} onPress={maximize}>
-                      <Text caption2 emphasized color="uiErrorSecondary">
-                        {t("Use max")}
-                      </Text>
-                    </View>
-                  )}
-                </XStack>
-              )}
-              {impact >= 0.02 && (
-                <XStack gap="s3" alignItems="center">
-                  <TriangleAlert size={16} color="uiWarningSecondary" />
-                  <Text caption color="uiWarningSecondary" flex={1}>
-                    {t("High price impact: you receive {{percent}}% less value than you pay.", {
-                      percent: (impact * 100).toFixed(1),
-                    })}
-                  </Text>
-                </XStack>
-              )}
-              {showWarning && (
-                <YStack gap="s4_5">
-                  <Separator borderColor={danger ? "borderErrorStrong" : "borderNeutralSoft"} />
-                  <YStack gap="s3_5">
-                    {danger ? (
-                      <XStack gap="s3" alignItems="flex-start">
-                        <TriangleAlert size={16} color="uiErrorSecondary" />
-                        <Text caption color="uiErrorSecondary" flex={1}>
-                          {t("Swapping this much of your collateral could instantly trigger liquidation.")}
-                        </Text>
-                      </XStack>
-                    ) : null}
-                    <XStack
-                      gap="s3"
-                      alignItems="center"
-                      cursor="pointer"
-                      onPress={() => {
-                        setAcknowledged(!acknowledged);
-                      }}
-                    >
-                      <Checkbox danger={danger} checked={acknowledged}>
-                        <Checkbox.Indicator>
-                          <Check
-                            size={16}
-                            color={danger ? "interactiveOnBaseErrorDefault" : "interactiveOnBaseBrandDefault"}
-                          />
-                        </Checkbox.Indicator>
-                      </Checkbox>
-                      <Text caption color={danger ? "uiErrorSecondary" : "uiNeutralSecondary"} flex={1}>
-                        {t("I acknowledge the risks of swapping this much of my collateral assets.")}
-                      </Text>
-                    </XStack>
-                  </YStack>
-                  <Separator borderColor="borderNeutralSoft" />
-                </YStack>
-              )}
+            </YStack>
+          ) : processing ? (
+            <YStack flex={1} justifyContent="center" alignItems="center" gap="s3" padding="s4">
+              {verify}
+              <Text emphasized primary headline textAlign="center">
+                {t("Verification in review")}
+              </Text>
+              <Text secondary footnote textAlign="center">
+                {t("Your identity verification is under review. We'll let you know once it's been processed.")}
+              </Text>
+            </YStack>
+          ) : failed ? (
+            <YStack flex={1} justifyContent="center" alignItems="center" gap="s3" padding="s4">
+              {verify}
+              <Text emphasized primary headline textAlign="center">
+                {t("We couldn’t verify your identity")}
+              </Text>
+              <Text secondary footnote textAlign="center">
+                {t("This may be due to missing or incorrect information. Please contact support to resolve it.")}
+              </Text>
               <Button
-                primary={!(caution && acknowledged)}
-                dangerSecondary={caution && acknowledged}
-                disabled={disabled || (caution && !acknowledged)}
-                loading={isSimulating && !!route && !isInsufficientBalance && !undeployed}
-                width="100%"
+                primary
+                marginTop="s4"
                 onPress={() => {
-                  swap();
+                  present().catch(reportError);
                 }}
               >
-                <Button.Text>{buttonLabel}</Button.Text>
-                <Button.Icon>{failure === "account" ? <Clock /> : danger ? <TriangleAlert /> : <Repeat />}</Button.Icon>
+                <Button.Text>{t("Contact support")}</Button.Text>
+                <Button.Icon>
+                  <Headset />
+                </Button.Icon>
               </Button>
-              {failure === "account" && account && (
+            </YStack>
+          ) : unavailable ? (
+            <YStack flex={1} justifyContent="center" alignItems="center" gap="s3" padding="s4">
+              {warning}
+              <Text emphasized primary headline textAlign="center">
+                {t("An error occurred. Please try again later.")}
+              </Text>
+              <Button
+                primary
+                marginTop="s4"
+                loading={isKYCFetching}
+                disabled={isKYCFetching}
+                onPress={() => {
+                  refetchKYC().catch(reportError);
+                }}
+              >
+                <Button.Text>{t("Retry")}</Button.Text>
+                <Button.Icon>
+                  <RefreshCw />
+                </Button.Icon>
+              </Button>
+            </YStack>
+          ) : unverified ? (
+            <YStack flex={1} justifyContent="center" alignItems="center" gap="s3" padding="s4">
+              {verify}
+              <Text emphasized primary headline textAlign="center">
+                {t("Verify your identity")}
+              </Text>
+              <Text secondary footnote textAlign="center">
+                {t("Complete identity verification to start swapping.")}
+              </Text>
+              <Button
+                primary
+                marginTop="s4"
+                loading={beginKYC.isPending}
+                disabled={beginKYC.isPending}
+                onPress={() => {
+                  beginKYC.mutate(undefined, {
+                    onSuccess(result) {
+                      if (result.status === "complete") router.dismissTo("/(main)/(home)");
+                      else if (result.status === "blocked") router.push("/(main)/getting-started");
+                    },
+                    onError(error) {
+                      if (error instanceof APIError && error.text === "failed") {
+                        refetchKYC().catch(reportError);
+                        return;
+                      }
+                      errorToast(error, t("Error verifying identity"), { duration: 1000 });
+                      reportError(error);
+                    },
+                  });
+                }}
+              >
+                <Button.Text>{t("Begin verifying")}</Button.Text>
+                <Button.Icon>
+                  <IdCard />
+                </Button.Icon>
+              </Button>
+            </YStack>
+          ) : balancesUnavailable || chainsUnavailable ? (
+            <YStack flex={1} justifyContent="center" alignItems="center" gap="s3" padding="s4">
+              {warning}
+              <Text emphasized primary headline textAlign="center">
+                {t("An error occurred. Please try again later.")}
+              </Text>
+              <Button
+                primary
+                marginTop="s4"
+                loading={isBalancesFetching || isChainsFetching}
+                disabled={isBalancesFetching || isChainsFetching}
+                onPress={() => {
+                  (balancesUnavailable ? refetchBalances() : refetchChains()).catch(reportError);
+                }}
+              >
+                <Button.Text>{t("Retry")}</Button.Text>
+                <Button.Icon>
+                  <RefreshCw />
+                </Button.Icon>
+              </Button>
+            </YStack>
+          ) : empty ? (
+            <YStack flex={1} justifyContent="center" alignItems="center" gap="s3" padding="s4">
+              {warning}
+              <Text emphasized primary headline textAlign="center">
+                {t("Nothing to swap yet")}
+              </Text>
+              <Text secondary footnote textAlign="center">
+                {t("Deposit assets to start swapping.")}
+              </Text>
+            </YStack>
+          ) : (
+            <>
+              {tabs && (
+                <Tabs
+                  items={[
+                    { key: "crypto", label: t("Crypto"), Icon: Coins },
+                    {
+                      key: "stocks",
+                      label: t("Stocks"),
+                      Icon: ChartNoAxesCombined,
+                      badge: !stocksTabSeen && (
+                        <Text
+                          pill
+                          caption2
+                          color="interactiveOnBaseBrandDefault"
+                          backgroundColor="interactiveBaseBrandDefault"
+                        >
+                          {t("NEW")}
+                        </Text>
+                      ),
+                    },
+                  ]}
+                  value={stocks ? "stocks" : "crypto"}
+                  onChange={changeMode}
+                />
+              )}
+              <ScrollView
+                ref={swapsScrollReference}
+                showsVerticalScrollIndicator={false}
+                keyboardDismissMode="on-drag"
+                keyboardShouldPersistTaps="handled"
+                flex={1}
+              >
+                <View padded>
+                  <YStack paddingBottom="s3" gap="s4_5">
+                    <MarketClosedBanner
+                      open={
+                        [fromToken, toToken].some((side) => !!side && isStock(allowlists, side.token)) && !marketOpen()
+                      }
+                    />
+                    <AnimatedView layout={LinearTransition} gap="s4_5">
+                      <YStack>
+                        {(["from", "to"] as const).map((type) => {
+                          const paying = type === "from";
+                          const tokenData = paying ? fromToken : toToken;
+                          return (
+                            <React.Fragment key={type}>
+                              {!paying && (
+                                <XStack paddingTop="s3_5" justifyContent="center" alignItems="center" zIndex={1}>
+                                  <XStack
+                                    position="absolute"
+                                    width="s8"
+                                    height="s8"
+                                    borderRadius="r_0"
+                                    borderWidth={4}
+                                    borderColor="backgroundSoft"
+                                    backgroundColor={locked ? "interactiveDisabled" : "interactiveBaseBrandSoftDefault"}
+                                    justifyContent="center"
+                                    alignItems="center"
+                                    cursor={locked ? "not-allowed" : "pointer"}
+                                    role="button"
+                                    aria-label={t("Switch tokens")}
+                                    aria-disabled={locked}
+                                    disabled={locked}
+                                    rotate={`${flips * 180}deg`}
+                                    transition="quick"
+                                    opacity="press:0.85"
+                                    scale="press:0.9"
+                                    onPress={() => {
+                                      selectionAsync().catch(reportError);
+                                      if (debounceRef.current) clearTimeout(debounceRef.current);
+                                      typedRef.current = undefined;
+                                      setAcknowledged(false);
+                                      setFlips((count) => count + 1);
+                                      updateSwap((old) => ({
+                                        ...old,
+                                        fromAmount: 0n,
+                                        toAmount: 0n,
+                                        whole: false,
+                                        denied: [],
+                                        fromToken: old.toToken,
+                                        toToken: old.fromToken,
+                                        mode: undefined,
+                                      }));
+                                    }}
+                                  >
+                                    <ArrowDownUp
+                                      size={20}
+                                      color={locked ? "interactiveOnDisabled" : "interactiveOnBaseBrandSoft"}
+                                    />
+                                  </XStack>
+                                </XStack>
+                              )}
+                              <TokenInput
+                                key={String(tokenData?.external)}
+                                label={t(paying ? "You pay" : "You receive")}
+                                token={tokenData?.token}
+                                amount={paying ? fromAmount : toAmount}
+                                balance={
+                                  getBalance(tokenData) +
+                                  (!paying && tokenData?.external && toChain !== chain.id
+                                    ? (findDeposit(tokenData.token)?.floatingDepositAssets ?? 0n)
+                                    : 0n)
+                                }
+                                disabled={!paying || !tokenData}
+                                isLoading={isLifiLoading || !tokenData || isRouteLoading}
+                                isActive={paying}
+                                isDanger={paying && showWarning}
+                                max={paying && whole}
+                                onTokenSelect={() => {
+                                  updateSwap((old) => ({ ...old, tokenSelectionType: type, tokenModalOpen: true }));
+                                  setAcknowledged(false);
+                                }}
+                                onFocus={() => {
+                                  setAcknowledged(false);
+                                }}
+                                onChange={
+                                  paying
+                                    ? (value: bigint) => {
+                                        handleAmountChange(value);
+                                        setAcknowledged(false);
+                                      }
+                                    : undefined
+                                }
+                                onUseMax={paying ? maximize : undefined}
+                                usdValue={quotedUSD(route?.estimate, type)}
+                              />
+                            </React.Fragment>
+                          );
+                        })}
+                      </YStack>
+                      {priced && (
+                        <PriceSummary
+                          key={`${priced.token.chainId}:${priced.token.address}`}
+                          token={priced.token}
+                          onPress={() => {
+                            Keyboard.dismiss();
+                            router.push({
+                              pathname: "/asset",
+                              params: {
+                                chainId: String(priced.token.chainId),
+                                address: priced.token.address,
+                                market: priced.external
+                                  ? undefined
+                                  : networkMarkets
+                                      .get(priced.token.chainId as number)
+                                      ?.find(({ asset }) => asset === priced.token.address)?.market,
+                              },
+                            });
+                          }}
+                        />
+                      )}
+                      {fromToken && toToken && route && (
+                        <SwapDetails
+                          exchange={tool}
+                          fee={route.estimate.feeCosts?.reduce((sum, { percentage }) => sum + Number(percentage), 0)}
+                          slippage={crossChain || routed ? BigInt(bridgeSlippage * 1000) : SLIPPAGE_PERCENT}
+                          exchangeRate={getExchangeRate(fromToken.token, toToken.token, fromAmount, toAmount)}
+                          fromToken={fromToken.token}
+                          toToken={toToken.token}
+                          networkFeeUSD={networkFeeUSD}
+                          ownerPays={estimate?.owner}
+                          duration={
+                            crossChain || !fromToken.external
+                              ? (duration ?? (isInsufficientBalance ? undefined : null))
+                              : undefined
+                          }
+                        />
+                      )}
+                      <Text caption2 color="interactiveOnDisabled">
+                        <Trans
+                          i18nKey="Swaps are provided via <provider>LI.FI</provider> on decentralized networks. Some assets may not be available in every country, so please check your local regulations before swapping."
+                          components={{
+                            provider: (
+                              <Text
+                                role="link"
+                                cursor="pointer"
+                                caption2
+                                color="interactiveOnDisabled"
+                                textDecorationLine="underline"
+                                onPress={() => {
+                                  Keyboard.dismiss();
+                                  openBrowser(`https://li.fi/`).catch(reportError);
+                                }}
+                              />
+                            ),
+                          }}
+                        />
+                      </Text>
+                    </AnimatedView>
+                  </YStack>
+                </View>
+              </ScrollView>
+              <YStack padding="s4" gap="s3">
+                {(!!failure || insufficientGas || rerouting || transient || !!kept) && (
+                  <XStack
+                    gap="s4"
+                    alignItems="center"
+                    backgroundColor={
+                      severe ? "interactiveBaseErrorSoftDefault" : "interactiveBaseInformationSoftDefault"
+                    }
+                    borderRadius="r3"
+                    paddingHorizontal="s4"
+                    paddingVertical="s3"
+                  >
+                    {severe ? (
+                      <OctagonX size={16} color="uiErrorSecondary" />
+                    ) : (
+                      <Info size={16} color="uiInfoSecondary" />
+                    )}
+                    <Text caption2 color={severe ? "uiErrorSecondary" : "uiInfoSecondary"} flex={1}>
+                      {failure === "collateral"
+                        ? t(
+                            "This swap would leave your collateral below what your debt requires. Try a smaller amount.",
+                          )
+                        : failure === "route"
+                          ? t("No route available for this swap. Try a different asset or network.")
+                          : failure === "liquidity"
+                            ? t("Not enough liquidity for this amount currently. Try a different amount.")
+                            : failure === "account"
+                              ? t(
+                                  "Your account on {{network}} is being set up automatically. Your funds are safe, and you can swap them as soon as setup ends.",
+                                  {
+                                    network: alchemyChains.get(fromChain)?.name ?? fromNetworkName ?? String(fromChain),
+                                  },
+                                )
+                              : failure === "queued"
+                                ? t("You have a pending request. Wait for it to be processed before swapping again.")
+                                : failure === "balance"
+                                  ? t("Your balance changed. Check the amount and try again.")
+                                  : failure
+                                    ? t("We can’t get a quote right now. Try again in a moment.")
+                                    : (shortfall ??
+                                      (rerouting
+                                        ? t("Trying another route...")
+                                        : transient
+                                          ? t("Retrying quote...")
+                                          : kept))}
+                    </Text>
+                    {!failure && reducible && !gasReserve && (
+                      <View role="button" cursor="pointer" hitSlop={16} onPress={maximize}>
+                        <Text caption2 emphasized color="uiErrorSecondary">
+                          {t("Use max")}
+                        </Text>
+                      </View>
+                    )}
+                  </XStack>
+                )}
+                {impact >= 0.02 && (
+                  <XStack gap="s3" alignItems="center">
+                    <TriangleAlert size={16} color="uiWarningSecondary" />
+                    <Text caption color="uiWarningSecondary" flex={1}>
+                      {t("High price impact: you receive {{percent}}% less value than you pay.", {
+                        percent: (impact * 100).toFixed(1),
+                      })}
+                    </Text>
+                  </XStack>
+                )}
+                {showWarning && (
+                  <YStack gap="s4_5">
+                    <Separator borderColor={danger ? "borderErrorStrong" : "borderNeutralSoft"} />
+                    <YStack gap="s3_5">
+                      {danger ? (
+                        <XStack gap="s3" alignItems="flex-start">
+                          <TriangleAlert size={16} color="uiErrorSecondary" />
+                          <Text caption color="uiErrorSecondary" flex={1}>
+                            {t("Swapping this much of your collateral could instantly trigger liquidation.")}
+                          </Text>
+                        </XStack>
+                      ) : null}
+                      <XStack
+                        gap="s3"
+                        alignItems="center"
+                        cursor="pointer"
+                        onPress={() => {
+                          setAcknowledged(!acknowledged);
+                        }}
+                      >
+                        <Checkbox danger={danger} checked={acknowledged}>
+                          <Checkbox.Indicator>
+                            <Check
+                              size={16}
+                              color={danger ? "interactiveOnBaseErrorDefault" : "interactiveOnBaseBrandDefault"}
+                            />
+                          </Checkbox.Indicator>
+                        </Checkbox>
+                        <Text caption color={danger ? "uiErrorSecondary" : "uiNeutralSecondary"} flex={1}>
+                          {t("I acknowledge the risks of swapping this much of my collateral assets.")}
+                        </Text>
+                      </XStack>
+                    </YStack>
+                    <Separator borderColor="borderNeutralSoft" />
+                  </YStack>
+                )}
                 <Button
-                  transparent
+                  primary={!(caution && acknowledged)}
+                  dangerSecondary={caution && acknowledged}
+                  disabled={disabled || (caution && !acknowledged)}
+                  loading={isSimulating && !!route && !isInsufficientBalance && !undeployed}
                   width="100%"
                   onPress={() => {
-                    newMessage(deploymentMessage(t, account, fromChain)).catch(reportError);
+                    swap();
                   }}
                 >
-                  <Button.Text>{t("Contact support")}</Button.Text>
+                  <Button.Text>{buttonLabel}</Button.Text>
                   <Button.Icon>
-                    <Headset />
+                    {failure === "account" ? <Clock /> : danger ? <TriangleAlert /> : <Repeat />}
                   </Button.Icon>
                 </Button>
-              )}
-            </YStack>
-            <TokenSelectModal
-              key={tokenSelectionType}
-              withBalanceOnly={tokenSelectionType === "from"}
-              open={tokenModalOpen}
-              tokens={selectableTokens}
-              networks={tokenSelectionType === "to" && stocks ? undefined : networks}
-              onStocks={
-                tokenSelectionType === "to" && tabs && !stocks
-                  ? () => {
-                      changeMode("stocks");
-                    }
-                  : undefined
-              }
-              selected={tokenSelectionType === "from" ? fromToken : toToken}
-              onSelect={handleTokenSelect}
-              onClose={() => updateSwap((old) => ({ ...old, tokenModalOpen: false }))}
-              isLoading={isLifiLoading || (tokenSelectionType === "to" && !toToken)}
-              title={
-                tokenSelectionType === "from"
-                  ? t("Select token to pay")
-                  : stocks
-                    ? t("Select stock to receive")
-                    : t("Select token to receive")
-              }
-            />
-          </>
-        )}
-      </SafeView>
+                {failure === "account" && account && (
+                  <Button
+                    transparent
+                    width="100%"
+                    onPress={() => {
+                      newMessage(deploymentMessage(t, account, fromChain)).catch(reportError);
+                    }}
+                  >
+                    <Button.Text>{t("Contact support")}</Button.Text>
+                    <Button.Icon>
+                      <Headset />
+                    </Button.Icon>
+                  </Button>
+                )}
+              </YStack>
+              <TokenSelectModal
+                key={tokenSelectionType}
+                withBalanceOnly={tokenSelectionType === "from"}
+                open={tokenModalOpen}
+                tokens={selectableTokens}
+                networks={tokenSelectionType === "to" && stocks ? undefined : networks}
+                onStocks={
+                  tokenSelectionType === "to" && tabs && !stocks
+                    ? () => {
+                        changeMode("stocks");
+                      }
+                    : undefined
+                }
+                selected={tokenSelectionType === "from" ? fromToken : toToken}
+                onSelect={handleTokenSelect}
+                onClose={() => updateSwap((old) => ({ ...old, tokenModalOpen: false }))}
+                isLoading={isLifiLoading || (tokenSelectionType === "to" && !toToken)}
+                title={
+                  tokenSelectionType === "from"
+                    ? t("Select token to pay")
+                    : stocks
+                      ? t("Select stock to receive")
+                      : t("Select token to receive")
+                }
+              />
+            </>
+          )}
+        </SafeView>
+      </AnimatedView>
     );
   {
     const { fromAmount: resultFromAmount, fromToken: paid } = resultRef.current;
@@ -1708,45 +1758,51 @@ export default function Swaps() {
       toAmount: resultToAmount,
       toToken: received,
     };
-    if (isSwapping || (isSwapSuccess && !delivered && !undelivered))
-      return (
-        <Pending
-          {...properties}
-          network={crossChain ? networkName : undefined}
-          duration={resultRef.current.duration}
-          onClose={() => {
-            onClose();
-          }}
-        />
-      );
-    if (isSwapSuccess && !undelivered)
-      return (
-        <Success
-          {...properties}
-          chainId={fromChain}
-          completed={!!fromToken?.external || crossChain}
-          fee={
-            ownerSent
-              ? t("Paid by your wallet")
-              : resultRef.current.ownerPays
-                ? "—"
-                : resultRef.current.networkFeeUSD
-                  ? `$${resultRef.current.networkFeeUSD.toLocaleString(language, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-                  : undefined
-          }
-          hash={executionHash ?? receipt?.transactionHash}
-          onClose={() => {
-            onClose();
-          }}
-        />
-      );
     return (
-      <Failure
-        {...properties}
-        onClose={() => {
-          onClose();
-        }}
-      />
+      <View flex={1}>
+        {takeover.hold(
+          phase === "pending" ? (
+            <Pending
+              target={takeover.to}
+              {...properties}
+              network={crossChain ? networkName : undefined}
+              duration={resultRef.current.duration}
+              onClose={() => {
+                onClose();
+              }}
+            />
+          ) : phase === "success" ? (
+            <Success
+              target={takeover.to}
+              {...properties}
+              chainId={fromChain}
+              completed={completed}
+              fee={
+                ownerSent
+                  ? t("Paid by your wallet")
+                  : resultRef.current.ownerPays
+                    ? "—"
+                    : resultRef.current.networkFeeUSD
+                      ? `$${resultRef.current.networkFeeUSD.toLocaleString(language, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                      : undefined
+              }
+              hash={executionHash ?? receipt?.transactionHash}
+              onClose={() => {
+                onClose();
+              }}
+            />
+          ) : (
+            <Failure
+              {...properties}
+              target={takeover.to}
+              onClose={() => {
+                onClose();
+              }}
+            />
+          ),
+        )}
+        {takeover.overlay}
+      </View>
     );
   }
 }

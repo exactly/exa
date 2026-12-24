@@ -2,8 +2,8 @@ import React from "react";
 
 import { getTokens, Square } from "tamagui";
 
-import CategoryIcon from "./CategoryIcon";
-import PayIcon from "./PayIcon";
+import CategoryIcon, { categoryIcon } from "./CategoryIcon";
+import PayIcon, { payIcons } from "./PayIcon";
 import { ArrowDownToLine } from "../../generated/icons/ArrowDownToLine";
 import { ArrowUpFromLine } from "../../generated/icons/ArrowUpFromLine";
 import { CircleDollarSign } from "../../generated/icons/CircleDollarSign";
@@ -11,6 +11,7 @@ import { ClockAlert } from "../../generated/icons/ClockAlert";
 import { Import } from "../../generated/icons/Import";
 import { ShoppingCart } from "../../generated/icons/ShoppingCart";
 import { SquareDashed } from "../../generated/icons/SquareDashed";
+import Animation from "../shared/Animation";
 import Image from "../shared/Image";
 
 import type payState from "./payState";
@@ -34,7 +35,7 @@ export default function ActivityIcon({
   const size = variants[variant];
   const card = item.type === "panda" || (item.type === "card" && variant === "details");
   const uri = card && !refund && !processing ? item.merchant?.icon : undefined;
-  return (
+  const square = (
     <Square size={size.frame} borderRadius={size.radius} backgroundColor={uri ? "white" : "backgroundStrong"}>
       {pay ? (
         <PayIcon state={pay} size={getTokens().iconSize[size.pay].val} />
@@ -58,6 +59,34 @@ export default function ActivityIcon({
         <SquareDashed {...size.icon} color="uiNeutralPrimary" />
       )}
     </Square>
+  );
+  if (variant !== "details" || uri) return square;
+  const artboard = pay
+    ? payIcons[pay]
+    : refund
+      ? payIcons.refunded
+      : processing
+        ? payIcons.processing
+        : card
+          ? ({ name: categoryIcon(item.merchant?.mcc), color: "uiNeutralPrimary" } as const)
+          : undefined;
+  if (!artboard) {
+    return item.type === "received" || item.type === "sent" ? (
+      <Animation name={item.type} width="s11" height="s11" margin={-8} fallback={square} />
+    ) : (
+      square
+    );
+  }
+  return (
+    <Animation
+      name="icons"
+      artboard={artboard.name}
+      colors={{ accent: artboard.color }}
+      width="s11"
+      height="s11"
+      margin={-8}
+      fallback={square}
+    />
   );
 }
 

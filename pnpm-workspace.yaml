@@ -194,9 +194,11 @@ patchedDependencies:
   "@tamagui/web": patches/@tamagui__web.patch
   embedded-postgres: patches/embedded-postgres.patch
   eslint-config-universe: patches/eslint-config-universe.patch
+  expo-blur@59.0.1: patches/expo-blur@59.0.1.patch
   expo-modules-autolinking: patches/expo-modules-autolinking.patch
   expo-router@59.0.5: patches/expo-router@59.0.5.patch
   hono@4.13.26: patches/hono@4.13.26.patch
+  number-flow-react-native@0.5.1: patches/number-flow-react-native@0.5.1.patch
   nx: patches/nx.patch
   prool@0.2.17: patches/prool@0.2.17.patch
   react-native-persona: patches/react-native-persona.patch

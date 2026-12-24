@@ -47,6 +47,7 @@ import useIsBusiness from "../../utils/useIsBusiness";
 import usePortfolio, { type PortfolioAsset } from "../../utils/usePortfolio";
 import AmountField from "../shared/AmountField";
 import AssetLogo from "../shared/AssetLogo";
+import Digits from "../shared/Digits";
 import IconButton from "../shared/IconButton";
 import SafeView from "../shared/SafeView";
 import Skeleton from "../shared/Skeleton";
@@ -400,11 +401,16 @@ export default function Amount() {
               }}
             >
               <ArrowDownUp size={20} color="interactiveBaseBrandDefault" />
-              <Text title3 color="uiNeutralPlaceholder">
-                {mode === "usd"
-                  ? `${Number(formatUnits(destinationAmount, destinationDecimals)).toLocaleString(language, { maximumFractionDigits: 8 })} ${destination?.symbol ?? ""}`
-                  : `$${Number(formatUnits(floorCents(usdAmount), 18)).toLocaleString(language, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
-              </Text>
+              <Digits
+                title3
+                wrap
+                color="uiNeutralPlaceholder"
+                text={
+                  mode === "usd"
+                    ? `${Number(formatUnits(destinationAmount, destinationDecimals)).toLocaleString(language, { maximumFractionDigits: 8 })} ${destination?.symbol ?? ""}`
+                    : `$${Number(formatUnits(floorCents(usdAmount), 18)).toLocaleString(language, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                }
+              />
             </XStack>
           </YStack>
           <YStack gap="s3" marginTop="s4_5">
