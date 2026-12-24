@@ -7,12 +7,12 @@ tags: [critical]
 - assertTrue: '${http.post("http://localhost:3000/e2e/updates/reset", { body: "" }).ok}'
 - runFlow: ../subflows/launch.yaml
 - runFlow: ../subflows/assertNotifications.yaml
-- runFlow: ../subflows/transfer.yaml
+- runFlow: { file: ../subflows/transfer.yaml, env: { cancel: "true" } }
 - runFlow: ../subflows/passkeys.yaml
 - runFlow: ../subflows/swap.yaml
 - runFlow: ../subflows/eth.yaml
 - runFlow: ../subflows/portfolio.yaml
-- runFlow: ../subflows/credit.yaml
+- runFlow: { file: ../subflows/credit.yaml, env: { cancel: "true" } }
 - runFlow: ../subflows/assertOnboarding.yaml
 - runFlow: ../subflows/onboarding.yaml
 - runFlow: ../subflows/accounts.yaml

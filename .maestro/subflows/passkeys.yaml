@@ -11,6 +11,7 @@ appId: ${APP_ID ?? "app.exactly"}
 - assertTrue: ${output.account !== output.first}
 - runFlow: { file: tapAria.yaml, env: { aria: Settings } }
 - tapOn: Logout
+- runFlow: { file: cancelSign.yaml, env: { button: I already have an account, list: "true" } }
 - runFlow: { file: signIn.yaml, env: { passkey: "${output.firstPasskey}" } }
 - runFlow: dismissNotifications.yaml
 - evalScript: ${output.account = output.sendSpotlight = output.advanced = output.swapSheet = undefined}
