@@ -29,7 +29,6 @@ import { object, optional, parse, string, ValiError, type InferOutput } from "va
 import {
   ContractFunctionExecutionError,
   ContractFunctionRevertedError,
-  ContractFunctionZeroDataError,
   createTestClient,
   createWalletClient,
   decodeEventLog,
@@ -39,7 +38,6 @@ import {
   encodeFunctionData,
   encodePacked,
   erc20Abi,
-  ExecutionRevertedError,
   formatUnits,
   getAbiItem,
   getAddress,
@@ -48,6 +46,7 @@ import {
   hexToBytes,
   http,
   HttpRequestError,
+  InternalRpcError,
   isAddressEqual,
   keccak256,
   maxUint256,
@@ -58,6 +57,7 @@ import {
   parseEventLogs,
   publicActions,
   RawContractError,
+  RpcRequestError,
   toEventSelector,
   toHex,
   TransactionReceiptNotFoundError,
@@ -72,7 +72,7 @@ import {
 } from "viem";
 import { entryPoint06Abi, entryPoint06Address, getUserOperationHash } from "viem/account-abstraction";
 import { generatePrivateKey, privateKeyToAccount, privateKeyToAddress } from "viem/accounts";
-import { anvil, optimism } from "viem/chains";
+import { anvil } from "viem/chains";
 import {
   afterAll,
   afterEach,
@@ -100,11 +100,12 @@ import chain, {
   firewallAbi,
   issuerCheckerAbi,
   issuerCheckerAddress,
+  legacyProposalManagerAddress,
   marketAbi,
   marketUSDCAddress,
   marketWETHAddress,
+  mockPluginAddress,
   proposalManagerAbi,
-  proposalManagerAddress,
   upgradeableModularAccountAbi,
   usdcAddress,
 } from "@exactly/common/generated/chain";
@@ -117,7 +118,7 @@ import deploy from "@exactly/plugin/deploy.json";
 import activity from "../../api/activity";
 import ramp from "../../api/ramp";
 import database, { credentials, transactions } from "../../database";
-import createBlockHook, { legacyEmitters } from "../../hooks/block";
+import createBlockHook from "../../hooks/block";
 import createMantecaHook from "../../hooks/manteca";
 import t, { f } from "../../i18n";
 import authenticate from "../../middleware/auth";
@@ -420,40 +421,6 @@ describe("initialization", () => {
     );
   });
 
-  it("trusts a plugin whose proposal manager read reverts", async () => {
-    const { plugins } = await factoryEmitters();
-    const { readContract } = publicClient;
-    vi.spyOn(publicClient, "readContract").mockImplementation((parameters) =>
-      parameters.functionName === "proposalManager"
-        ? Promise.reject(new ExecutionRevertedError())
-        : readContract(parameters),
-    );
-    const currentHook = createBlockHook(defaults);
-    await currentHook.ready;
-
-    expect(await trusted(currentHook, [...plugins, padHex("0xbad", { size: 20 })])).toStrictEqual(plugins);
-  });
-
-  it("trusts the legacy factories and plugins on optimism", async () => {
-    const bytecode = await anvilClient.getCode({ address: exaAccountFactoryAddress });
-    if (!bytecode) throw new Error("missing factory");
-    await anvilClient.setCode({
-      address: legacyFactory,
-      bytecode: bytecode.replaceAll(
-        exaPluginAddress.slice(2).toLowerCase(),
-        legacyFactoryPlugin.slice(2).toLowerCase(),
-      ) as Hex,
-    });
-    onTestFinished(() => anvilClient.setCode({ address: legacyFactory, bytecode: "0x" }));
-    const currentHook = createBlockHook({ ...defaults, legacy: { [chain.id]: legacyEmitters[optimism.id] } });
-    await currentHook.ready;
-
-    expect(await trusted(currentHook, [legacyFactoryPlugin, ...legacyPlugins])).toStrictEqual([
-      legacyFactoryPlugin,
-      ...legacyPlugins,
-    ]);
-  });
-
   it("fails when listing webhooks fails", async () => {
     const error = new Error("listing failed");
     vi.mocked(getWebhooks).mockRejectedValueOnce(error);
@@ -510,45 +477,6 @@ describe("validation", () => {
     ).toStrictEqual([10, 11, 12, 13].map((chainId) => [new Error(`unknown network ${chainId}`)]));
   });
 
-  it("schedules proposals with the network that emitted them", async () => {
-    const zadd = spyZadd();
-    const args = {
-      account: bobAccount,
-      nonce: 666n,
-      market: secondNetwork.marketUSDC,
-      proposalType: ProposalType.Withdraw,
-      amount: 1n,
-      data: encodeAbiParameters([{ type: "address" }], [padHex("0x69", { size: 20 })]),
-      unlock: BigInt(Math.floor(Date.now() / 1000) + 3600),
-    };
-
-    const response = await appClient.index.$post({
-      ...blockPayloadWith([
-        {
-          topics: encodeEventTopics({ abi: proposalManagerAbi, eventName: "Proposed", args }) as [Hex, ...Hex[]],
-          data: encodeAbiParameters(
-            [{ type: "uint8" }, { type: "uint256" }, { type: "bytes" }, { type: "uint256" }],
-            [args.proposalType, args.amount, args.data, args.unlock],
-          ),
-          account: { address: secondNetwork.proposalManager },
-        },
-      ]),
-      query: { chain: String(secondNetwork.id) },
-    });
-
-    expect(response.status).toBe(200);
-    const member = zadd.mock.calls.find(([key]) => key === "proposals")?.[2];
-    if (!member) throw new Error("missing proposal");
-    onTestFinished(() => redis.zrem("proposals", member).then(() => undefined));
-    expect(deserialize(member)).toMatchObject({
-      account: bobAccount,
-      chainId: secondNetwork.id,
-      manager: secondNetwork.proposalManager,
-      market: secondNetwork.marketUSDC,
-      nonce: 666n,
-    });
-  });
-
   it("skips credentials lookup without proposals", async () => {
     const findMany = vi.spyOn(database.query.credentials, "findMany");
 
@@ -562,7 +490,7 @@ describe("validation", () => {
             block: {
               number: 1,
               timestamp: 1,
-              logs: [{ topics: [zeroHash], data: "0x", account: { address: proposalManagerAddress } }],
+              logs: [{ topics: [zeroHash], data: "0x", account: { address: exaPluginAddress } }],
             },
           },
         },
@@ -573,32 +501,13 @@ describe("validation", () => {
     expect(findMany).not.toHaveBeenCalled();
   });
 
-  it("publishes proposal events of the second network without its block", async () => {
-    const published = await listen(bobAccount);
-
-    const response = await appClient.index.$post({
-      ...blockPayloadWith([
-        {
-          topics: encodeEventTopics({
-            abi: proposalManagerAbi,
-            eventName: "ProposalNonceSet",
-            args: { account: bobAccount, nonce: 1n, executed: false },
-          }) as [Hash, ...Hash[]],
-          data: "0x",
-          account: { address: secondNetwork.proposalManager },
-        },
-      ]),
-      query: { chain: String(secondNetwork.id) },
+  it("drops malformed proposal logs", async () => {
+    const manager = await publicClient.readContract({
+      address: exaPreviewerAddress,
+      abi: exaPreviewerAbi,
+      functionName: "proposalManager",
+      args: [bobAccount],
     });
-
-    expect(response.status).toBe(200);
-    await vi.waitFor(() => expect(published).toHaveBeenCalledExactlyOnceWith("proposal"));
-  });
-
-  it("publishes proposal events when a proposal nonce is set", async () => {
-    const published = await listen(bobAccount);
-    const findMany = vi.spyOn(database.query.credentials, "findMany");
-
     const response = await appClient.index.$post({
       query: { chain: String(chain.id) },
       header: {},
@@ -609,17 +518,26 @@ describe("validation", () => {
             block: {
               number: 1,
               timestamp: 1,
-              logs: [
-                {
-                  topics: encodeEventTopics({
-                    abi: proposalManagerAbi,
-                    eventName: "ProposalNonceSet",
-                    args: { account: bobAccount, nonce: 1n, executed: false },
-                  }) as [Hash, ...Hash[]],
-                  data: "0x",
-                  account: { address: proposalManagerAddress },
-                },
-              ],
+              logs: (
+                [
+                  [manager, ["0x4cf7794d9c19185f7d95767c53e511e2e67ae50f68ece9c9079c6ae83403a3e7"]],
+                  [exaPluginAddress, ["0x0c652a21d96e4efed065c3ef5961e4be681be99b95dd55126669ae9be95767e0"]],
+                  [manager, [toEventSelector(getAbiItem({ abi: proposalManagerAbi, name: "ProposalNonceSet" }))]],
+                  [
+                    manager,
+                    [
+                      toEventSelector(getAbiItem({ abi: proposalManagerAbi, name: "ProposalNonceSet" })),
+                      padHex(bobAccount, { size: 32 }),
+                      padHex("0x1", { size: 32 }),
+                      padHex("0x2", { size: 32 }),
+                    ],
+                  ],
+                ] satisfies [Address, [Hex, ...Hex[]]][]
+              ).map(([address, topics]) => ({
+                topics,
+                data: "0x" as const,
+                account: { address },
+              })),
             },
           },
         },
@@ -627,8 +545,53 @@ describe("validation", () => {
     });
 
     expect(response.status).toBe(200);
-    expect(findMany).not.toHaveBeenCalled();
-    await vi.waitFor(() => expect(published).toHaveBeenCalledExactlyOnceWith("proposal", "1"));
+  });
+
+  it("publishes proposal events only when the account's proposal manager sets a nonce", async () => {
+    const published = await listen(bobAccount);
+    const [number, manager] = await Promise.all([
+      publicClient.getBlockNumber().then(Number),
+      publicClient.readContract({
+        address: exaPreviewerAddress,
+        abi: exaPreviewerAbi,
+        functionName: "proposalManager",
+        args: [bobAccount],
+      }),
+    ]);
+    const nonceSet = (height: number, emitter: Address) =>
+      appClient.index
+        .$post({
+          header: {},
+          query: { chain: String(chain.id) },
+          json: {
+            type: "GRAPHQL",
+            event: {
+              data: {
+                block: {
+                  number: height,
+                  timestamp: 1,
+                  logs: [
+                    {
+                      topics: encodeEventTopics({
+                        abi: proposalManagerAbi,
+                        eventName: "ProposalNonceSet",
+                        args: { account: bobAccount, nonce: 1n, executed: false },
+                      }) as [Hash, ...Hash[]],
+                      data: "0x",
+                      account: { address: emitter },
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        })
+        .then(({ status }) => status);
+
+    await expect(nonceSet(number - 1, exaPluginAddress)).resolves.toBe(200);
+    await expect(nonceSet(number, manager)).resolves.toBe(200);
+
+    await vi.waitFor(() => expect(published).toHaveBeenCalledExactlyOnceWith("proposal", String(number)));
   });
 
   it("tells the card service when an issuer checker changes", async () => {
@@ -686,6 +649,64 @@ describe("validation", () => {
       ["issuer", JSON.stringify({ address: issuerCheckerAddress, block: 7, chainId: chain.id })],
     ]);
   });
+
+  it("skips a plugin that can't name its issuer checker", async () => {
+    const publish = vi.spyOn(redis, "publish").mockResolvedValue(0);
+    const { readContract } = publicClient;
+    const read = vi
+      .spyOn(publicClient, "readContract")
+      .mockImplementation((parameters) =>
+        parameters.functionName === "ISSUER_CHECKER"
+          ? Promise.reject(revertError("ISSUER_CHECKER"))
+          : readContract(parameters),
+      );
+    const payload = (failure?: Error) => {
+      if (failure) {
+        read.mockImplementation((parameters) =>
+          parameters.functionName === "ISSUER_CHECKER" ? Promise.reject(failure) : readContract(parameters),
+        );
+      }
+      return appClient.index.$post({
+        query: { chain: String(chain.id) },
+        header: {},
+        json: {
+          type: "GRAPHQL",
+          event: {
+            data: {
+              block: {
+                timestamp: 1,
+                logs: [issuerCheckerAddress, marketUSDCAddress].map((address) => ({
+                  topics: encodeEventTopics({
+                    abi: issuerCheckerAbi,
+                    eventName: "IssuerSet",
+                    args: { issuer: bobAccount, account: bobAccount },
+                  }) as [Hash, ...Hash[]],
+                  data: "0x" as const,
+                  account: { address },
+                })),
+              },
+            },
+          },
+        },
+      });
+    };
+
+    const response = await payload();
+
+    expect(response.status).toBe(200);
+    expect(read.mock.calls.some(([{ functionName }]) => functionName === "ISSUER_CHECKER")).toBe(true);
+    expect(publish.mock.calls).toStrictEqual([
+      ["issuer", JSON.stringify({ address: issuerCheckerAddress, chainId: chain.id })],
+    ]);
+    await expect(
+      payload(
+        new ContractFunctionExecutionError(
+          new HttpRequestError({ url: "http://localhost:8545", details: "rpc unavailable" }),
+          { abi: exaPluginAbi, args: [], functionName: "ISSUER_CHECKER" },
+        ),
+      ).then(({ status }) => status),
+    ).resolves.toBe(500);
+  });
 });
 
 describe("every network", () => {
@@ -694,6 +715,106 @@ describe("every network", () => {
 
   beforeAll(async () => {
     payer = await createPayer("every-network", secondNetwork);
+  });
+
+  it("schedules proposals with the network that emitted them", async () => {
+    const zadd = spyZadd();
+    const args = {
+      account: payer.account,
+      nonce: 666n,
+      market: network.marketUSDC,
+      proposalType: ProposalType.Withdraw,
+      amount: 1n,
+      data: encodeAbiParameters([{ type: "address" }], [padHex("0x69", { size: 20 })]),
+      unlock: BigInt(Math.floor(Date.now() / 1000) + 3600),
+    };
+
+    const response = await appClient.index.$post({
+      ...blockPayloadWith(
+        [
+          {
+            topics: encodeEventTopics({ abi: proposalManagerAbi, eventName: "Proposed", args }) as [Hex, ...Hex[]],
+            data: encodeAbiParameters(
+              [{ type: "uint8" }, { type: "uint256" }, { type: "bytes" }, { type: "uint256" }],
+              [args.proposalType, args.amount, args.data, args.unlock],
+            ),
+            account: { address: network.proposalManager },
+          },
+        ],
+        Number(await target.getBlockNumber({ cacheTime: 0 })),
+      ),
+      query: { chain: String(network.id) },
+    });
+
+    expect(response.status).toBe(200);
+    const member = zadd.mock.calls.find(([key]) => key === "proposals")?.[2];
+    if (!member) throw new Error("missing proposal");
+    onTestFinished(() => redis.zrem("proposals", member).then(() => undefined));
+    expect(deserialize(member)).toMatchObject({
+      account: payer.account,
+      chainId: network.id,
+      manager: network.proposalManager,
+      market: network.marketUSDC,
+      nonce: 666n,
+    });
+  });
+
+  it("tells the card service when an issuer checker of the second network changes", async () => {
+    const publish = vi.spyOn(redis, "publish").mockResolvedValue(0);
+    const checker = await target.readContract({
+      address: network.exaPlugin,
+      abi: exaPluginAbi,
+      functionName: "ISSUER_CHECKER",
+    });
+    const block = Number(await target.getBlockNumber({ cacheTime: 0 }));
+
+    const response = await appClient.index.$post({
+      ...blockPayloadWith(
+        [
+          {
+            topics: encodeEventTopics({
+              abi: issuerCheckerAbi,
+              eventName: "IssuerSet",
+              args: { issuer: bobAccount, account: bobAccount },
+            }) as [Hash, ...Hash[]],
+            data: "0x",
+            account: { address: checker },
+          },
+        ],
+        block,
+      ),
+      query: { chain: String(network.id) },
+    });
+
+    expect(response.status).toBe(200);
+    expect(publish.mock.calls).toStrictEqual([
+      ["issuer", JSON.stringify({ address: checker, block, chainId: network.id })],
+    ]);
+  });
+
+  it("publishes proposal events of the second network without its block", async () => {
+    const published = await listen(payer.account);
+
+    const response = await appClient.index.$post({
+      ...blockPayloadWith(
+        [
+          {
+            topics: encodeEventTopics({
+              abi: proposalManagerAbi,
+              eventName: "ProposalNonceSet",
+              args: { account: payer.account, nonce: 1n, executed: false },
+            }) as [Hash, ...Hash[]],
+            data: "0x",
+            account: { address: network.proposalManager },
+          },
+        ],
+        Number(await target.getBlockNumber({ cacheTime: 0 })),
+      ),
+      query: { chain: String(network.id) },
+    });
+
+    expect(response.status).toBe(200);
+    await vi.waitFor(() => expect(published).toHaveBeenCalledExactlyOnceWith("proposal"));
   });
 
   it("executes weth withdraws on the network of their webhook", async () => {
@@ -740,7 +861,10 @@ describe("every network", () => {
     sendPushNotificationMock.mockResolvedValue({});
 
     const response = await appClient.index.$post({
-      ...blockPayloadWith([{ topics: proposal.topics, data: proposal.data, account: { address: proposal.address } }]),
+      ...blockPayloadWith(
+        [{ topics: proposal.topics, data: proposal.data, account: { address: proposal.address } }],
+        Number(receipt.blockNumber),
+      ),
       query: { chain: String(network.id) },
     });
 
@@ -792,6 +916,35 @@ describe("every network", () => {
 describe("proposal", () => {
   let proposals: Log<bigint, number, false, (typeof proposalManagerAbi)[29], true>[];
 
+  function logs(emitter?: Address) {
+    return proposals.map(({ topics, data, address }) => ({ topics, data, account: { address: emitter ?? address } }));
+  }
+
+  function notified() {
+    return proposals.every(({ address, args }) =>
+      sendPushNotificationMock.mock.calls.some(
+        ([{ userId, idempotencyKey }]) =>
+          userId === args.account &&
+          idempotencyKey ===
+            v5(`https://exact.ly/proposal/${chain.id}/${getAddress(address)}/${args.account}/${args.nonce}`, v5.URL),
+      ),
+    );
+  }
+
+  function scheduled(account: Address = bobAccount) {
+    return new Set(
+      vi.mocked(Redis.prototype).zadd.mock.calls.flatMap(([key, , message]) => {
+        if (key !== "proposals" || typeof message !== "string") return [];
+        const proposalPayload = deserialize(message);
+        if (typeof proposalPayload !== "object" || proposalPayload === null) return [];
+        if (!("account" in proposalPayload) || proposalPayload.account !== account) return [];
+        if (!("nonce" in proposalPayload)) return [];
+        const { nonce } = proposalPayload;
+        return proposals.some(({ args }) => args.nonce === nonce) ? [nonce] : [];
+      }),
+    );
+  }
+
   describe("with valid proposals", () => {
     beforeEach(async () => {
       const hashes = await Promise.all(
@@ -817,6 +970,142 @@ describe("proposal", () => {
     });
 
     afterEach(() => vi.useRealTimers());
+
+    it.each([
+      ["type", { proposalType: ProposalType.Redeem }],
+      ["amount", { amount: 1n }],
+      ["data", { data: encodeAbiParameters([{ type: "address" }], [padHex("0x70", { size: 20 })]) }],
+      ["market", { market: marketWETHAddress }],
+    ] as const)("drops queued proposals replaced with another %s", async (_, replacement) => {
+      sendPushNotificationMock.mockResolvedValue({});
+      vi.spyOn(ensClient, "getEnsName").mockResolvedValue(null);
+      if (vi.isMockFunction(keeper.exaSend)) throw new Error("unexpected keeper exaSend mock");
+      const exaSend = keeper.exaSend.bind(keeper);
+      const send = vi
+        .spyOn(keeper, "exaSend")
+        .mockImplementation((span, call, options) => exaSend(span, call, options));
+      spyZadd();
+
+      await expect(
+        Promise.all([
+          waitForProposalRemovals(proposals.map(({ args }) => args)),
+          post(
+            proposals.map(({ topics: [selector, ...indexed], address, args }) => {
+              const proposal = { ...args, ...replacement };
+              return {
+                topics: [
+                  selector,
+                  ...indexed.map((topic, index) => (index === 2 ? padHex(proposal.market, { size: 32 }) : topic)),
+                ],
+                data: encodeAbiParameters(
+                  [{ type: "uint8" }, { type: "uint256" }, { type: "bytes" }, { type: "uint256" }],
+                  [proposal.proposalType, proposal.amount, proposal.data, proposal.unlock],
+                ),
+                account: { address },
+              };
+            }),
+          ),
+        ]),
+      ).resolves.toStrictEqual([proposals.map(() => 1), expect.objectContaining({ status: 200 })]);
+
+      expect(send.mock.calls.filter(([, call]) => call.address === bobAccount)).toStrictEqual([]);
+
+      send.mockRestore();
+      await Promise.all([waitForSuccessfulProposalExecutions(proposals.map(({ args }) => args.nonce)), post(logs())]);
+      await vi.waitUntil(notified, 26_666);
+    });
+
+    it("retries proposals later each time the pending proposals read fails, reporting it once", async () => {
+      sendPushNotificationMock.mockResolvedValue({});
+      vi.spyOn(ensClient, "getEnsName").mockResolvedValue(null);
+      const { readContract } = publicClient;
+      const failures: { error: unknown; retry: unknown }[] = [];
+      const nonces = proposals.map(({ args }) => args.nonce);
+      vi.spyOn(publicClient, "readContract").mockImplementation((parameters) => {
+        const span = core.getActiveSpan();
+        const data = span && core.spanToJSON(span).attributes;
+        if (
+          parameters.functionName !== "pendingProposals" ||
+          (data?.["messaging.message.retry.count"] !== 0 && data?.["messaging.message.retry.count"] !== 1) ||
+          typeof data.account !== "string" ||
+          !isAddressEqual(data.account as Address, bobAccount) ||
+          !nonces.includes(BigInt(data.nonce as number))
+        ) {
+          return readContract(parameters);
+        }
+        const failure = new ContractFunctionExecutionError(
+          new HttpRequestError({ url: "http://localhost:8545", details: "rpc unavailable" }),
+          { abi: exaPreviewerAbi, args: [bobAccount], functionName: "pendingProposals" },
+        );
+        failures.push({ error: failure, retry: data["messaging.message.retry.count"] });
+        return Promise.reject(failure);
+      });
+      const zadd = spyZadd();
+      const zrem = vi.spyOn(Redis.prototype, "zrem");
+      const { off, spans } = watchSpans();
+      const queued = (messages: unknown[]) =>
+        messages
+          .map((message) =>
+            deserialize<{ account: Address; nonce: bigint; retryCount: number; unlock: bigint }>(String(message)),
+          )
+          .filter(({ account, nonce }) => isAddressEqual(account, bobAccount) && nonces.includes(nonce))
+          .map(({ nonce, retryCount }) => `${nonce}:${retryCount}`)
+          .toSorted();
+      const removed = () =>
+        queued(zrem.mock.calls.filter(([key]) => key === "proposals").map(([, message]) => message));
+      const retries = nonces.flatMap((nonce) => [`${nonce}:0`, `${nonce}:1`, `${nonce}:2`]).toSorted();
+
+      await expect(
+        Promise.all([
+          waitForSuccessfulProposalExecutions(nonces, 66_666).then((receipts) => receipts.map(({ status }) => status)),
+          post(logs()).then(({ status }) => status),
+        ]),
+      ).resolves.toStrictEqual([proposals.map(() => "success"), 200]);
+      await vi.waitUntil(() => removed().length === retries.length, 56_666);
+
+      expect(queued(zadd.mock.calls.filter(([key]) => key === "proposals").map((call) => call[2]))).toStrictEqual(
+        retries,
+      );
+      expect(removed()).toStrictEqual(retries);
+      expect(queued(await redis.zrange("proposals", 0, -1))).toStrictEqual([]);
+      expect(failures.map(({ retry }) => retry).toSorted()).toStrictEqual(nonces.flatMap(() => [0, 1]).toSorted());
+      expect(
+        vi.mocked(captureException).mock.calls.filter(([error]) => failures.some((failure) => failure.error === error)),
+      ).toStrictEqual(failures.filter(({ retry }) => retry === 0).map(({ error }) => [error, { level: "error" }]));
+      const unlocks = new Map(
+        zadd.mock.calls
+          .filter(([key]) => key === "proposals")
+          .map((call) => deserialize<{ account: Address; nonce: bigint; retryCount: number; unlock: bigint }>(call[2]))
+          .filter(({ account, nonce }) => isAddressEqual(account, bobAccount) && nonces.includes(nonce))
+          .map(({ nonce, retryCount, unlock }) => [`${nonce}:${retryCount}`, unlock]),
+      );
+      for (const nonce of nonces) {
+        expect((unlocks.get(`${nonce}:2`) ?? 0n) - (unlocks.get(`${nonce}:1`) ?? 0n)).toBeGreaterThanOrEqual(5n);
+      }
+      await vi.waitFor(() => {
+        const ended = spans();
+        expect(
+          ended
+            .filter(
+              ({ attributes }) =>
+                attributes["sentry.op"] === "queue.process" &&
+                isAddressEqual(attributes.account as Address, bobAccount) &&
+                nonces.includes(BigInt(attributes.nonce as number)),
+            )
+            .map(({ attributes, parent_span_id }) => {
+              const parent = ended.find(({ span_id }) => span_id === parent_span_id);
+              const message = parent?.attributes["sentry.status.message"];
+              return `${String(attributes["messaging.message.retry.count"])}:${typeof message === "string" ? message : String(parent?.status)}`;
+            })
+            .toSorted(),
+        ).toStrictEqual(nonces.flatMap(() => ["0:preflight_failed", "1:preflight_failed", "2:ok"]).toSorted());
+      });
+      off?.();
+      expect(
+        vi.mocked(keeper.exaSend).mock.calls.filter(([, call]) => call.functionName === "setProposalNonce"),
+      ).toStrictEqual([]);
+      await vi.waitUntil(notified, 26_666);
+    }, 96_666);
 
     it("execute withdraws", async () => {
       const published = await listen(bobAccount);
@@ -882,7 +1171,7 @@ describe("proposal", () => {
           recipient: "alice.eth",
         }),
         idempotencyKey: v5(
-          `https://exact.ly/proposal/${chain.id}/${proposalManagerAddress}/${withdraw.args.account}/${withdraw.args.nonce}`,
+          `https://exact.ly/proposal/${chain.id}/${getAddress(withdraw.address)}/${withdraw.args.account}/${withdraw.args.nonce}`,
           v5.URL,
         ),
       });
@@ -895,7 +1184,7 @@ describe("proposal", () => {
           recipient: shortenHex(receiver),
         }),
         idempotencyKey: v5(
-          `https://exact.ly/proposal/${chain.id}/${proposalManagerAddress}/${anotherWithdraw.args.account}/${anotherWithdraw.args.nonce}`,
+          `https://exact.ly/proposal/${chain.id}/${getAddress(anotherWithdraw.address)}/${anotherWithdraw.args.account}/${anotherWithdraw.args.nonce}`,
           v5.URL,
         ),
       });
@@ -905,6 +1194,153 @@ describe("proposal", () => {
       await vi.waitFor(() => expect(published).toHaveBeenCalledTimes(4));
       const block: unknown = expect.stringMatching(/^\d+$/);
       expect(published.mock.calls).toStrictEqual(Array.from({ length: 4 }, () => ["proposal", block]));
+    });
+
+    it("ignores proposals emitted by another plugin", async () => {
+      sendPushNotificationMock.mockResolvedValue({});
+      vi.spyOn(ensClient, "getEnsName").mockResolvedValue(null);
+      spyZadd();
+
+      expect(await post(logs(exaPluginAddress))).toHaveProperty("status", 200);
+      expect(scheduled()).toStrictEqual(new Set());
+
+      await expect(
+        Promise.all([
+          waitForSuccessfulProposalExecutions(proposals.map(({ args }) => args.nonce)),
+          waitForProposalRemovals(proposals.map(({ args }) => args)),
+          post(logs()),
+        ]),
+      ).resolves.toStrictEqual([expect.anything(), proposals.map(() => 1), expect.objectContaining({ status: 200 })]);
+      await vi.waitUntil(notified, 26_666);
+
+      expect(scheduled()).toStrictEqual(new Set(proposals.map(({ args }) => args.nonce)));
+    });
+
+    it("ignores proposals of accounts whose proposal manager lookup reverts", async () => {
+      sendPushNotificationMock.mockResolvedValue({});
+      vi.spyOn(ensClient, "getEnsName").mockResolvedValue(null);
+      const owner = privateKeyToAccount(generatePrivateKey());
+      const account = deriveAddress(exaAccountFactoryAddress, { x: padHex(owner.address), y: zeroHash });
+      await keeper.exaSend(
+        { name: "create account", op: "exa.account" },
+        {
+          address: exaAccountFactoryAddress,
+          abi: exaAccountFactoryAbi,
+          functionName: "createAccount",
+          args: [0n, [{ x: hexToBigInt(owner.address), y: 0n }]],
+        },
+      );
+      await database.insert(credentials).values({
+        id: "proposal-manager-reverts",
+        publicKey: new Uint8Array(hexToBytes(owner.address)),
+        account,
+        factory: exaAccountFactoryAddress,
+      });
+      const { readContract } = publicClient;
+      vi.spyOn(publicClient, "readContract").mockImplementation((parameters) =>
+        parameters.functionName === "proposalManager" && parameters.args?.[0] === account
+          ? Promise.reject(revertError("proposalManager"))
+          : readContract(parameters),
+      );
+      spyZadd();
+      const [proposal] = proposals;
+      if (!proposal) throw new Error("missing proposal");
+
+      await expect(
+        Promise.all([
+          waitForSuccessfulProposalExecutions(proposals.map(({ args }) => args.nonce)),
+          waitForProposalRemovals(proposals.map(({ args }) => args)),
+          post([
+            {
+              topics: [
+                proposal.topics[0],
+                encodeAbiParameters([{ type: "address" }], [account]),
+                ...proposal.topics.slice(2),
+              ],
+              data: proposal.data,
+              account: { address: proposal.address },
+            },
+            ...logs(),
+          ]),
+        ]),
+      ).resolves.toStrictEqual([expect.anything(), proposals.map(() => 1), expect.objectContaining({ status: 200 })]);
+      await vi.waitUntil(notified, 26_666);
+
+      expect(scheduled()).toStrictEqual(new Set(proposals.map(({ args }) => args.nonce)));
+      expect(scheduled(account)).toStrictEqual(new Set());
+    });
+
+    it.each([
+      ["plain", new Error("rpc unavailable")],
+      [
+        "wrapped",
+        getContractError(new HttpRequestError({ url: "http://localhost:8545", details: "rpc unavailable" }), {
+          abi: [],
+          args: [],
+          functionName: "proposalManager",
+        }),
+      ],
+      [
+        "internal",
+        getContractError(
+          new InternalRpcError(
+            new RpcRequestError({
+              body: {},
+              error: { code: InternalRpcError.code, message: "internal error" },
+              url: "http://localhost:8545",
+            }),
+          ),
+          { abi: [], args: [], functionName: "proposalManager" },
+        ),
+      ],
+    ])("fails when the proposal manager of an account can't be read (%s error)", async (_, error) => {
+      sendPushNotificationMock.mockResolvedValue({});
+      vi.spyOn(ensClient, "getEnsName").mockResolvedValue(null);
+      const { readContract } = publicClient;
+      vi.spyOn(publicClient, "readContract").mockImplementation((parameters) =>
+        parameters.functionName === "proposalManager" && parameters.args?.[0] === bobAccount
+          ? Promise.reject(error)
+          : readContract(parameters),
+      );
+      spyZadd();
+
+      expect(await post(logs())).toHaveProperty("status", 500);
+      expect(scheduled()).toStrictEqual(new Set());
+      expect(vi.mocked(captureException).mock.calls.filter(([captured]) => captured === error)).toStrictEqual([]);
+
+      vi.mocked(publicClient.readContract).mockRestore();
+      await expect(
+        Promise.all([
+          waitForSuccessfulProposalExecutions(proposals.map(({ args }) => args.nonce)),
+          waitForProposalRemovals(proposals.map(({ args }) => args)),
+          post(logs()),
+        ]),
+      ).resolves.toStrictEqual([expect.anything(), proposals.map(() => 1), expect.objectContaining({ status: 200 })]);
+      await vi.waitUntil(notified, 26_666);
+    });
+
+    it("notifies under the executing manager without reading it again", async () => {
+      sendPushNotificationMock.mockResolvedValue({});
+      vi.spyOn(ensClient, "getEnsName").mockResolvedValue(null);
+      const { readContract } = publicClient;
+      const error = new Error("rpc unavailable");
+      vi.spyOn(publicClient, "readContract").mockImplementation((parameters) =>
+        parameters.functionName === "proposalManager" &&
+        parameters.args?.[0] === bobAccount &&
+        parameters.blockNumber === undefined
+          ? Promise.reject(error)
+          : readContract(parameters),
+      );
+
+      await expect(
+        Promise.all([
+          waitForSuccessfulProposalExecutions(proposals.map(({ args }) => args.nonce)),
+          waitForProposalRemovals(proposals.map(({ args }) => args)),
+          post(logs()),
+        ]),
+      ).resolves.toStrictEqual([expect.anything(), proposals.map(() => 1), expect.objectContaining({ status: 200 })]);
+      await vi.waitUntil(notified, 26_666);
+      expect(vi.mocked(captureException).mock.calls.filter(([captured]) => captured === error)).toStrictEqual([]);
     });
 
     it("executes withdrawals despite a notification failure", async () => {
@@ -943,17 +1379,17 @@ describe("proposal", () => {
         expect(captureException).toHaveBeenCalledExactlyOnceWith(error);
       }, 26_666);
 
-      for (const [index, amount] of ["3", "4"].entries()) {
+      for (const [index, { address, args }] of proposals.entries()) {
         expect(sendPushNotification).toHaveBeenCalledWith({
           userId: bobAccount,
           headings: t("Withdraw completed"),
           contents: t("{{amount}} {{symbol}} sent to {{recipient}}", {
-            amount: f(amount),
+            amount: f(String(index + 3)),
             symbol: "USDC",
             recipient: "alice.eth",
           }),
           idempotencyKey: v5(
-            `https://exact.ly/proposal/${chain.id}/${proposalManagerAddress}/${proposals[index]?.args.account}/${proposals[index]?.args.nonce}`,
+            `https://exact.ly/proposal/${chain.id}/${getAddress(address)}/${args.account}/${args.nonce}`,
             v5.URL,
           ),
         });
@@ -973,7 +1409,7 @@ describe("proposal", () => {
       const failure = new Error("block number failed");
       const { getBlockNumber } = publicClient;
       vi.spyOn(publicClient, "getBlockNumber").mockImplementation((parameters) =>
-        parameters?.cacheTime === 0 ? Promise.reject(failure) : getBlockNumber(parameters),
+        parameters?.cacheTime === 0 && processing(bobAccount) ? Promise.reject(failure) : getBlockNumber(parameters),
       );
       vi.spyOn(ensClient, "getEnsName").mockResolvedValue(null);
       sendPushNotificationMock.mockResolvedValue({});
@@ -1017,19 +1453,217 @@ describe("proposal", () => {
       await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length === 2, 26_666);
     });
 
+    it("reports a failed pending proposals read after a requeue for another reason", async () => {
+      sendPushNotificationMock.mockResolvedValue({});
+      vi.spyOn(ensClient, "getEnsName").mockResolvedValue(null);
+      const proposal = proposals[0]!; // eslint-disable-line @typescript-eslint/no-non-null-assertion
+      const { estimateContractGas, readContract } = publicClient;
+      const failure = new ContractFunctionExecutionError(
+        new HttpRequestError({ url: "http://localhost:8545", details: "rpc unavailable" }),
+        { abi: exaPreviewerAbi, args: [bobAccount], functionName: "pendingProposals" },
+      );
+      const retry = () => {
+        const span = core.getActiveSpan();
+        const data = span && core.spanToJSON(span).attributes;
+        return data &&
+          typeof data.account === "string" &&
+          isAddressEqual(data.account as Address, bobAccount) &&
+          data.nonce === Number(proposal.args.nonce)
+          ? data["messaging.message.retry.count"]
+          : undefined;
+      };
+      let timelocked = false;
+      let failed = false;
+      vi.spyOn(publicClient, "estimateContractGas").mockImplementation((parameters) => {
+        if (
+          parameters.functionName !== "executeProposal" ||
+          parameters.args?.[0] !== proposal.args.nonce ||
+          timelocked
+        ) {
+          return estimateContractGas(parameters);
+        }
+        timelocked = true;
+        // eslint-disable-next-line @typescript-eslint/only-throw-error -- returns error
+        throw getContractError(
+          new RawContractError({ data: encodeErrorResult({ abi: proposalManagerAbi, errorName: "Timelocked" }) }),
+          { ...parameters, abi: proposalManagerAbi, args: [proposal.args.nonce] },
+        );
+      });
+      vi.spyOn(publicClient, "readContract").mockImplementation((parameters) => {
+        if (parameters.functionName !== "pendingProposals" || retry() !== 1 || failed) return readContract(parameters);
+        failed = true;
+        return Promise.reject(failure);
+      });
+      const zadd = spyZadd();
+
+      const nonces = proposals.map(({ args }) => args.nonce);
+      await expect(
+        Promise.all([
+          waitForSuccessfulProposalExecutions(nonces).then((receipts) => receipts.map(({ status }) => status)),
+          post(logs()).then(({ status }) => status),
+        ]),
+      ).resolves.toStrictEqual([proposals.map(() => "success"), 200]);
+
+      expect(vi.mocked(captureException).mock.calls.filter(([error]) => error === failure)).toStrictEqual([
+        [failure, { level: "error" }],
+      ]);
+      const requeued = zadd.mock.calls
+        .filter(([key]) => key === "proposals")
+        .map((call) => deserialize<{ account: Address; nonce: bigint; retryCount: number; unlock: bigint }>(call[2]))
+        .find(
+          ({ account, nonce, retryCount }) =>
+            isAddressEqual(account, bobAccount) && nonce === proposal.args.nonce && retryCount === 2,
+        );
+      expect((requeued?.unlock ?? 0n) - BigInt(Math.floor(Date.now() / 1000))).toBeLessThanOrEqual(5n);
+      await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length === 2, 26_666);
+    });
+
+    it("drops proposals delivered again after they ran", async () => {
+      sendPushNotificationMock.mockResolvedValue({});
+      vi.spyOn(ensClient, "getEnsName").mockResolvedValue(null);
+      const nonces = proposals.map(({ args }) => args.nonce);
+      await Promise.all([waitForSuccessfulProposalExecutions(nonces), post(logs())]);
+      await Promise.all(proposals.map(({ args }) => drained(args.account, args.nonce)));
+      await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length === 2, 26_666);
+      const sends = vi.spyOn(keeper, "exaSend").mockClear();
+      const removals = waitForProposalRemovals(proposals.map(({ args }) => args));
+
+      await expect(post(logs()).then(({ status }) => status)).resolves.toBe(200);
+
+      await expect(removals).resolves.toStrictEqual([1, 1]);
+      expect(sends).not.toHaveBeenCalled();
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
     it("ignores proposals emitted by another contract", async () => {
       vi.spyOn(ensClient, "getEnsName").mockResolvedValue(null);
       sendPushNotificationMock.mockResolvedValue({});
       const zadd = spyZadd();
+      const setAttribute = spySetAttribute();
+      const { readContract } = publicClient;
+      const previewed: unknown[] = [];
+      const read = vi.spyOn(publicClient, "readContract").mockImplementation((parameters) => {
+        if (parameters.address === exaPreviewerAddress && !processing(bobAccount)) previewed.push(parameters);
+        return readContract(parameters);
+      });
+      const getLogsSpy = vi.spyOn(publicClient, "getLogs");
+      const findMany = vi.spyOn(database.query.credentials, "findMany");
 
       const response = await post(logs(marketUSDCAddress));
 
       expect(response.status).toBe(200);
+      expect(setAttribute).toHaveBeenCalledWith("exa.untrusted", [marketUSDCAddress]);
+      expect(previewed).toStrictEqual([]);
+      expect(getLogsSpy).not.toHaveBeenCalled();
+      expect(findMany).not.toHaveBeenCalled();
+      read.mockRestore();
+      getLogsSpy.mockRestore();
+      findMany.mockRestore();
+      vi.mocked(getActiveSpan).mockReset();
       expect(
         zadd.mock.calls.filter(
           ([key, , member]) => key === "proposals" && proposals.some(({ args }) => member.includes(args.account)),
         ),
       ).toStrictEqual([]);
+
+      const removals = waitForProposalRemovals(proposals.map(({ args }) => args));
+      await post(logs());
+      await removals;
+      await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length === 2, 26_666);
+    });
+
+    it("looks for new proposal managers once per block", async () => {
+      vi.spyOn(ensClient, "getEnsName").mockResolvedValue(null);
+      sendPushNotificationMock.mockResolvedValue({});
+      const readContract = vi.spyOn(publicClient, "readContract");
+      const discoveries = () => readContract.mock.calls.filter(([{ functionName }]) => functionName === "EXA_PLUGIN");
+      await anvilClient.mine({ blocks: 1 });
+      const payload = blockPayloadWith(logs(marketUSDCAddress));
+      payload.json.event.data.block.number = Number(await publicClient.getBlockNumber({ cacheTime: 0 }));
+
+      const responses = await Promise.all([appClient.index.$post(payload), appClient.index.$post(payload)]);
+      const first = discoveries().length;
+      expect(await appClient.index.$post(payload)).toHaveProperty("status", 200);
+
+      expect(responses.map(({ status }) => status)).toStrictEqual([200, 200]);
+      expect(first).toBeGreaterThan(0);
+      expect(new Set(discoveries().map(([{ address }]) => address)).size).toBe(first);
+      expect(discoveries()).toHaveLength(first);
+
+      const removals = waitForProposalRemovals(proposals.map(({ args }) => args));
+      await post(logs());
+      await removals;
+      await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length === 2, 26_666);
+    });
+
+    it("fails without dropping when the proposal managers can't be read", async () => {
+      vi.spyOn(ensClient, "getEnsName").mockResolvedValue(null);
+      sendPushNotificationMock.mockResolvedValue({});
+      const { readContract } = publicClient;
+      const failure = new ContractFunctionExecutionError(
+        new HttpRequestError({ url: "http://localhost:8545", details: "rpc unavailable" }),
+        { abi: exaPluginAbi, args: [], functionName: "proposalManager" },
+      );
+      const read = vi
+        .spyOn(publicClient, "readContract")
+        .mockImplementation((parameters) =>
+          parameters.functionName === "proposalManager" && parameters.address !== exaPreviewerAddress
+            ? Promise.reject(failure)
+            : readContract(parameters),
+        );
+      await anvilClient.mine({ blocks: 1 });
+      const payload = blockPayloadWith(logs(marketUSDCAddress));
+      payload.json.event.data.block.number = Number(await publicClient.getBlockNumber({ cacheTime: 0 }));
+
+      expect(await appClient.index.$post(payload)).toHaveProperty("status", 500);
+
+      read.mockRestore();
+      const retried = vi.spyOn(publicClient, "readContract");
+      expect(await appClient.index.$post(payload)).toHaveProperty("status", 200);
+      expect(retried.mock.calls.filter(([{ functionName }]) => functionName === "EXA_PLUGIN").length).toBeGreaterThan(
+        0,
+      );
+      const removals = waitForProposalRemovals(proposals.map(({ args }) => args));
+      await post(logs());
+      await removals;
+      await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length === 2, 26_666);
+    });
+
+    it("looks for new proposal managers on every payload without a block number", async () => {
+      vi.spyOn(ensClient, "getEnsName").mockResolvedValue(null);
+      sendPushNotificationMock.mockResolvedValue({});
+      const readContract = vi.spyOn(publicClient, "readContract");
+      const discoveries = () => readContract.mock.calls.filter(([{ functionName }]) => functionName === "EXA_PLUGIN");
+      const payload = blockPayloadWith(logs(marketUSDCAddress));
+      Reflect.deleteProperty(payload.json.event.data.block, "number");
+
+      expect(await appClient.index.$post(payload)).toHaveProperty("status", 200);
+      const first = discoveries().length;
+      expect(await appClient.index.$post(payload)).toHaveProperty("status", 200);
+
+      expect(first).toBeGreaterThan(0);
+      expect(discoveries()).toHaveLength(2 * first);
+
+      const removals = waitForProposalRemovals(proposals.map(({ args }) => args));
+      await post(logs());
+      await removals;
+      await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length === 2, 26_666);
+    });
+
+    it("waits for the rpc to reach the block before looking for new proposal managers", async () => {
+      vi.spyOn(ensClient, "getEnsName").mockResolvedValue(null);
+      sendPushNotificationMock.mockResolvedValue({});
+      const readContract = vi.spyOn(publicClient, "readContract");
+      const discoveries = () => readContract.mock.calls.filter(([{ functionName }]) => functionName === "EXA_PLUGIN");
+      const payload = blockPayloadWith(logs(marketUSDCAddress));
+      payload.json.event.data.block.number = Number(await publicClient.getBlockNumber({ cacheTime: 0 })) + 3;
+
+      expect(await appClient.index.$post(payload)).toHaveProperty("status", 500);
+      expect(discoveries()).toStrictEqual([]);
+
+      await anvilClient.mine({ blocks: 3 });
+      expect(await appClient.index.$post(payload)).toHaveProperty("status", 200);
+      expect(discoveries().length).toBeGreaterThan(0);
 
       const removals = waitForProposalRemovals(proposals.map(({ args }) => args));
       await post(logs());
@@ -1063,57 +1697,38 @@ describe("proposal", () => {
       await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length >= proposals.length, 26_666);
     });
 
-    it("executes proposals emitted by a legacy plugin on optimism", async () => {
-      vi.spyOn(ensClient, "getEnsName").mockResolvedValue(null);
-      sendPushNotificationMock.mockResolvedValue({});
-      const currentHook = createBlockHook({ ...defaults, legacy: { [chain.id]: legacyEmitters[optimism.id] } });
-      await currentHook.ready;
-
-      const removals = waitForProposalRemovals(proposals.map(({ args }) => args));
-      const response = await testClient(currentHook.app).index.$post(blockPayloadWith(logs(legacyPlugins[0])));
-
-      expect(response.status).toBe(200);
-      await removals;
-      await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length === 2, 26_666);
-    });
-
     it.each([
-      ["an unknown error", new Error("rpc unavailable")],
-      ["an rpc error", new HttpRequestError({ url: "https://rpc.test" })],
-    ])("fails until the emitters can be read after %s", async (_, error) => {
+      ["a failed read", () => Promise.reject(new Error("rpc unavailable"))],
+      ["an empty read", () => publicClient.getCode({ address: zeroAddress })],
+    ])("fails until the previewer code can be read after %s", async (_, read) => {
       vi.spyOn(ensClient, "getEnsName").mockResolvedValue(null);
       sendPushNotificationMock.mockResolvedValue({});
-      const { readContract } = publicClient;
-      const lookup = vi
-        .spyOn(publicClient, "readContract")
-        .mockImplementation((parameters) =>
-          parameters.functionName === "EXA_PLUGIN" ? Promise.reject(error) : readContract(parameters),
-        );
+      const { getCode } = publicClient;
+      let failed = false;
+      vi.spyOn(publicClient, "getCode").mockImplementation((parameters) => {
+        if (failed || parameters.address !== exaPreviewerAddress) return getCode(parameters);
+        failed = true;
+        return read();
+      });
       const zadd = spyZadd();
       const currentHook = createBlockHook(defaults);
       const currentClient = testClient(currentHook.app);
       await currentHook.ready.catch(() => undefined);
 
-      const response = await currentClient.index.$post(blockPayloadWith(logs()));
-
-      expect(response.status).toBe(500);
+      await expect(currentClient.index.$post(blockPayloadWith(logs())).then(({ status }) => status)).resolves.toBe(500);
+      expect(failed).toBe(true);
       expect(
         zadd.mock.calls.filter(
           ([key, , member]) => key === "proposals" && proposals.some(({ args }) => member.includes(args.account)),
         ),
       ).toStrictEqual([]);
-      lookup.mockRestore();
 
       const removals = waitForProposalRemovals(proposals.map(({ args }) => args));
-      await currentClient.index.$post(blockPayloadWith(logs()));
+      await expect(currentClient.index.$post(blockPayloadWith(logs())).then(({ status }) => status)).resolves.toBe(200);
       await removals;
       await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length === 2, 26_666);
     });
   });
-
-  function logs(emitter?: Address) {
-    return proposals.map(({ topics, data, address }) => ({ topics, data, account: { address: emitter ?? address } }));
-  }
 
   describe("with a withdraw in the block", () => {
     beforeEach(async () => {
@@ -1151,6 +1766,8 @@ describe("proposal", () => {
       expect(removed).toStrictEqual([1]);
       expect(getSettlements).toHaveBeenCalledOnce();
       expect(getPaymentLock).not.toHaveBeenCalled();
+      const [proposal] = proposals;
+      if (!proposal) throw new Error("missing proposal");
       await vi.waitFor(
         () =>
           expect(sendPushNotification).toHaveBeenCalledExactlyOnceWith({
@@ -1162,7 +1779,7 @@ describe("proposal", () => {
               recipient: shortenHex(padHex("0x69", { size: 20 })),
             }),
             idempotencyKey: v5(
-              `https://exact.ly/proposal/${chain.id}/${proposalManagerAddress}/${proposals[0]?.args.account}/${proposals[0]?.args.nonce}`,
+              `https://exact.ly/proposal/${chain.id}/${getAddress(proposal.address)}/${proposal.args.account}/${proposal.args.nonce}`,
               v5.URL,
             ),
           }),
@@ -1241,7 +1858,7 @@ describe("proposal", () => {
       expect(removals).toStrictEqual([1]);
       await expect(
         publicClient.readContract({
-          address: proposalManagerAddress,
+          address: withdraw.address,
           abi: proposalManagerAbi,
           functionName: "nonces",
           args: [bobAccount],
@@ -1258,7 +1875,7 @@ describe("proposal", () => {
               recipient: shortenHex(padHex("0x69", { size: 20 })),
             }),
             idempotencyKey: v5(
-              `https://exact.ly/proposal/${chain.id}/${proposalManagerAddress}/${withdraw.args.account}/${withdraw.args.nonce}`,
+              `https://exact.ly/proposal/${chain.id}/${getAddress(withdraw.address)}/${withdraw.args.account}/${withdraw.args.nonce}`,
               v5.URL,
             ),
           }),
@@ -1284,7 +1901,11 @@ describe("proposal", () => {
       const executions = waitForSuccessfulProposalExecutions([redeem.args.nonce]);
       const removals = waitForProposalRemovals([{ account: redeem.args.account, nonce: redeem.args.nonce }]);
 
-      const [, [receipt], removed] = await Promise.all([postProposal(redeem), executions, removals]);
+      const [, [receipt], removed] = await Promise.all([
+        post([{ topics: redeem.topics, data: redeem.data, account: { address: redeem.address } }]),
+        executions,
+        removals,
+      ]);
       const [withdraw] = parseEventLogs({ abi: marketAbi, eventName: "Withdraw", logs: receipt?.logs ?? [] });
       await vi.waitUntil(() => sendPushNotification.mock.calls.length === 1, 26_666);
 
@@ -1298,14 +1919,14 @@ describe("proposal", () => {
           recipient: shortenHex(padHex("0x69", { size: 20 })),
         }),
         idempotencyKey: v5(
-          `https://exact.ly/proposal/${chain.id}/${proposalManagerAddress}/${redeem.args.account}/${redeem.args.nonce}`,
+          `https://exact.ly/proposal/${chain.id}/${getAddress(redeem.address)}/${redeem.args.account}/${redeem.args.nonce}`,
           v5.URL,
         ),
       });
       expect(removed).toStrictEqual([1]);
       await expect(
         publicClient.readContract({
-          address: proposalManagerAddress,
+          address: redeem.address,
           abi: proposalManagerAbi,
           functionName: "nonces",
           args: [bobAccount],
@@ -1337,7 +1958,11 @@ describe("proposal", () => {
       const executions = waitForSuccessfulProposalExecutions([redeem.args.nonce]);
       const removals = waitForProposalRemovals([{ account: redeem.args.account, nonce: redeem.args.nonce }]);
 
-      const [, [receipt], removed] = await Promise.all([postProposal(redeem), executions, removals]);
+      const [, [receipt], removed] = await Promise.all([
+        post([{ topics: redeem.topics, data: redeem.data, account: { address: redeem.address } }]),
+        executions,
+        removals,
+      ]);
       const [withdraw] = parseEventLogs({ abi: marketAbi, eventName: "Withdraw", logs: receipt?.logs ?? [] });
       await vi.waitUntil(() => sendPushNotification.mock.calls.length === 1, 26_666);
 
@@ -1352,7 +1977,7 @@ describe("proposal", () => {
           recipient: shortenHex(padHex("0x69", { size: 20 })),
         }),
         idempotencyKey: v5(
-          `https://exact.ly/proposal/${chain.id}/${proposalManagerAddress}/${redeem.args.account}/${redeem.args.nonce}`,
+          `https://exact.ly/proposal/${chain.id}/${getAddress(redeem.address)}/${redeem.args.account}/${redeem.args.nonce}`,
           v5.URL,
         ),
       });
@@ -1397,7 +2022,10 @@ describe("proposal", () => {
       });
       const removals = waitForProposalRemovals([{ account: redeem.args.account, nonce: redeem.args.nonce }]);
 
-      const [, removed] = await Promise.all([postProposal(redeem), removals]);
+      const [, removed] = await Promise.all([
+        post([{ topics: redeem.topics, data: redeem.data, account: { address: redeem.address } }]),
+        removals,
+      ]);
       await vi.waitUntil(() => sendPushNotification.mock.calls.length === 1, 26_666);
 
       expect(sendPushNotification).toHaveBeenCalledExactlyOnceWith({
@@ -1408,7 +2036,7 @@ describe("proposal", () => {
           recipient: ensName ?? shortenHex(padHex("0x69", { size: 20 })),
         }),
         idempotencyKey: v5(
-          `https://exact.ly/proposal/${chain.id}/${proposalManagerAddress}/${redeem.args.account}/${redeem.args.nonce}`,
+          `https://exact.ly/proposal/${chain.id}/${getAddress(redeem.address)}/${redeem.args.account}/${redeem.args.nonce}`,
           v5.URL,
         ),
       });
@@ -1989,7 +2617,7 @@ describe("proposal", () => {
       ).toStrictEqual(["ok", "claimed"]);
       await expect(
         publicClient.readContract({
-          address: proposalManagerAddress,
+          address: proposal.address,
           abi: proposalManagerAbi,
           functionName: "nonces",
           args: [bobAccount],
@@ -2022,7 +2650,7 @@ describe("proposal", () => {
       expect(removed).toStrictEqual([1]);
       await expect(
         publicClient.readContract({
-          address: proposalManagerAddress,
+          address: proposal.address,
           abi: proposalManagerAbi,
           functionName: "nonces",
           args: [bobAccount],
@@ -2094,65 +2722,115 @@ describe("proposal", () => {
       );
     }, 36_666);
 
-    it("holds a proposal of an older manager without reading the current queue", async () => {
-      const getOfframp = vi.spyOn(manteca, "getOfframp").mockImplementation(() => Promise.resolve(live()));
-      const { account, manager } = await releaseAccount();
+    it("holds a proposal of an older manager until its own queue reaches it", async () => {
+      const getOfframp = vi.spyOn(manteca, "getOfframp");
+      const { account, manager, owner } = await releaseAccount();
+      const receiver = padHex("0x69", { size: 20 });
+      await keeper.exaSend(
+        { name: "mint usdc", op: "exa.usdc" },
+        {
+          address: usdcAddress,
+          abi: parseAbi(["function mint(address to, uint256 amount)"]),
+          functionName: "mint",
+          args: [account, proposal.args.amount * 2n],
+        },
+      );
+      await keeper.exaSend(
+        { name: "poke", op: "exa.poke" },
+        { address: account, abi: exaPluginAbi, functionName: "poke", args: [marketUSDCAddress] },
+      );
+      await anvilClient.setBalance({ address: owner.address, value: 10n ** 18n });
+      const signer = createWalletClient({ chain, transport: http(), account: owner });
+      const propose = (amount: bigint, to: Address) =>
+        signer.writeContract({
+          address: account,
+          functionName: "execute",
+          args: [
+            account,
+            0n,
+            encodeFunctionData({
+              abi: exaPluginAbi,
+              functionName: "propose",
+              args: [
+                marketUSDCAddress,
+                amount,
+                ProposalType.Withdraw,
+                encodeAbiParameters([{ type: "address" }], [to]),
+              ],
+            }),
+          ],
+          abi: upgradeableModularAccountAbi,
+        });
+      const [earlier, later] = await getLogs([
+        await propose(1n, receiver),
+        await propose(proposal.args.amount, deposit),
+      ]);
+      if (!earlier || !later) throw new Error("missing proposals");
+      expect([earlier, later].map(({ address }) => getAddress(address))).toStrictEqual([manager, manager]);
+      await anvilClient.mine({ blocks: 1, interval: deploy.proposalManager.delay[anvil.id] });
+      vi.setSystemTime(new Date(Number(later.args.unlock + 10n) * 1000));
+      getOfframp.mockResolvedValue({
+        ...live(),
+        userExternalId: account.slice(2),
+        expireAt: new Date(Date.now() + 10 * 60_000).toISOString(),
+      });
       const reads = vi.spyOn(publicClient, "readContract");
       const zadd = spyZadd();
-      const removals = waitForProposalRemovals([{ account, nonce: 1n }]);
-      const zrem = vi.spyOn(Redis.prototype, "zrem");
+      const executions = waitForSuccessfulProposalExecutions([earlier.args.nonce, later.args.nonce]);
+      const removals = waitForProposalRemovals([{ account, nonce: later.args.nonce }]);
       const spans = recordSpans();
 
-      await postOfframp(proposedBy(manager, account, 1n));
+      await postOfframp(later);
       await vi.waitUntil(() => scheduledFor(zadd, account).some(({ held }) => held === true), 26_666);
-      const queue = reads.mock.calls
-        .filter(
-          ([{ args, functionName }]) =>
-            (functionName === "nonces" || functionName === "pendingProposals") && args?.[0] === account,
-        )
-        .map(([{ address, functionName }]) => [address, functionName]);
-      vi.setSystemTime(new Date(Number(proposal.args.unlock + 30n * 60n) * 1000));
+      await Promise.all([
+        executions.then((receipts) =>
+          expect(
+            hasExpectedTransfers(receipts, [
+              { receiver, amount: 1n },
+              { receiver: deposit, amount: proposal.args.amount },
+            ]),
+          ).toBe(true),
+        ),
+        removals.then((removed) => expect(removed).toStrictEqual([1])),
+      ]);
+      await drained(account, later.args.nonce);
 
-      await expect(removals).resolves.toStrictEqual([1]);
-      await vi.waitUntil(
-        () => zrem.mock.calls.filter((args) => matchProposal(account, 1n).zrem(args)).length === 2,
-        36_666,
-      );
       expect(
         spans()
           .filter(({ attributes }) => attributes["sentry.op"] === "offramp.check")
           .map(({ attributes }) => attributes["offramp.outcome"]),
-      ).toStrictEqual(["hold", "stalled"]);
-      expect(queue).toStrictEqual([[manager, "nonces"]]);
-      expect(getOfframp).not.toHaveBeenCalled();
-      expect(sendPushNotificationMock).not.toHaveBeenCalled();
-      await expect(
-        publicClient.readContract({
-          address: manager,
-          abi: proposalManagerAbi,
-          functionName: "nonces",
-          args: [account],
-        }),
-      ).resolves.toBe(0n);
-      await consume();
+      ).toStrictEqual(["hold", "none", "ok"]);
+      expect(
+        reads.mock.calls
+          .filter(
+            ([{ args, functionName }]) =>
+              (functionName === "nonces" ||
+                functionName === "pendingProposals" ||
+                functionName === "proposalManager") &&
+              args?.[0] === account,
+          )
+          .map(([{ address, functionName }]) => [address, functionName])
+          .slice(0, 4),
+      ).toStrictEqual([
+        [exaPreviewerAddress, "proposalManager"],
+        [exaPreviewerAddress, "pendingProposals"],
+        [exaPreviewerAddress, "proposalManager"],
+        [manager, "nonces"],
+      ]);
+      expect(getOfframp).toHaveBeenCalledExactlyOnceWith("offramp-111");
     }, 66_666);
 
-    it("drops a proposal of a manager the account doesn't use", async () => {
+    it("ignores a proposal of a manager the account doesn't use", async () => {
       const getOfframp = vi.spyOn(manteca, "getOfframp").mockResolvedValue(live());
       const { managers } = await factoryEmitters();
-      const manager = managers.find((address) => !isAddressEqual(address, proposalManagerAddress));
+      const manager = managers.find((address) => address !== undefined && !isAddressEqual(address, proposal.address));
       if (!manager) throw new Error("missing manager");
-      const nonces = (address: Address) =>
-        publicClient.readContract({ address, abi: proposalManagerAbi, functionName: "nonces", args: [bobAccount] });
-      await expect(nonces(manager)).resolves.toBe(0n);
-      const current = await nonces(proposalManagerAddress);
       const proposed = getAbiItem({ abi: proposalManagerAbi, name: "Proposed" });
-      const removals = waitForProposalRemovals([{ account: bobAccount, nonce: 0n }]);
-      const reads = vi.spyOn(publicClient, "readContract");
+      const zadd = spyZadd();
       const sends = vi.spyOn(keeper, "exaSend");
 
-      const [, removed] = await Promise.all([
-        postOfframp({
+      expect(
+        await postOfframp({
           address: manager,
           args: { ...proposal.args, nonce: 0n },
           data: proposal.data,
@@ -2161,29 +2839,17 @@ describe("proposal", () => {
             args: { account: bobAccount, nonce: 0n, market: proposal.args.market },
           }) as typeof proposal.topics,
         }),
-        removals,
-      ]);
-
-      expect(removed).toStrictEqual([1]);
+      ).toHaveProperty("status", 200);
+      expect(scheduledFor(zadd, bobAccount)).toStrictEqual([]);
       expect(getOfframp).not.toHaveBeenCalled();
-      expect(sendPushNotificationMock).not.toHaveBeenCalled();
       expect(sends).not.toHaveBeenCalled();
-      expect(
-        reads.mock.calls
-          .filter(([{ functionName }]) => functionName === "proposalManager")
-          .map(([{ address }]) => address),
-      ).toContain(exaPluginAddress);
-      await expect(nonces(manager)).resolves.toBe(0n);
-      await expect(nonces(proposalManagerAddress)).resolves.toBe(current);
-      await consume();
     });
 
     it.each([
       ["an error", new Error("rpc down")],
       ["an rpc error", new HttpRequestError({ url: "https://rpc.test" })],
-      ["empty data", new ContractFunctionZeroDataError({ functionName: "proposalManager" })],
     ])(
-      "retries when the plugin's manager read fails with %s",
+      "retries when the account's manager read fails with %s",
       async (_, error) => {
         const getOfframp = vi.spyOn(manteca, "getOfframp");
         const { account, manager } = await releaseAccount();
@@ -2223,26 +2889,61 @@ describe("proposal", () => {
       36_666,
     );
 
-    it("drops a proposal whose plugins answer empty data 30 minutes after it", async () => {
+    it("drops a proposal of a manager the account no longer uses", async () => {
       const getOfframp = vi.spyOn(manteca, "getOfframp").mockResolvedValue(live());
-      const { account, manager } = await releaseAccount();
-      vi.setSystemTime(new Date((Number(proposal.args.unlock) + 30 * 60) * 1000));
-      const { readContract } = publicClient;
-      vi.spyOn(publicClient, "readContract").mockImplementation((parameters) =>
-        parameters.functionName === "proposalManager" && processing(account)
-          ? Promise.reject(new ContractFunctionZeroDataError({ functionName: "proposalManager" }))
-          : readContract(parameters),
+      const { factory, plugin, rotate, spare } = await legacyPlugin();
+      const { account, manager } = await releaseAccount(
+        publicClient
+          .readContract({ address: plugin, abi: exaPluginAbi, functionName: "proposalManager" })
+          .then((current) => ({ factory, manager: current })),
       );
+      const number = Number(await publicClient.getBlockNumber({ cacheTime: 0 }));
+      onTestFinished(async () => {
+        await rotate(manager);
+      });
+      await rotate(spare);
+      const spans = recordSpans();
       const removals = waitForProposalRemovals([{ account, nonce: 0n }]);
+      const { address, args, data, topics } = proposedBy(manager, account, 0n);
 
-      const [, removed] = await Promise.all([postOfframp(proposedBy(manager, account, 0n)), removals]);
+      const [, removed] = await Promise.all([
+        appClient.index.$post({
+          ...withdrawProposal,
+          json: {
+            ...withdrawProposal.json,
+            event: {
+              ...withdrawProposal.json.event,
+              data: {
+                ...withdrawProposal.json.event.data,
+                block: {
+                  ...withdrawProposal.json.event.data.block,
+                  number,
+                  timestamp: Number(args.unlock) - deploy.proposalManager.delay[anvil.id],
+                  logs: [{ topics, data, account: { address } }],
+                },
+              },
+            },
+          },
+        }),
+        removals,
+      ]);
 
       expect(removed).toStrictEqual([1]);
+      expect(
+        spans()
+          .filter(({ attributes }) => attributes["sentry.op"] === "offramp.check")
+          .map(({ attributes }) => attributes["offramp.outcome"]),
+      ).toStrictEqual(["unmanaged"]);
       expect(getOfframp).not.toHaveBeenCalled();
       expect(sendPushNotificationMock).not.toHaveBeenCalled();
       expect(captureException).not.toHaveBeenCalled();
       await expect(
-        readContract({ address: manager, abi: proposalManagerAbi, functionName: "nonces", args: [account] }),
+        publicClient.readContract({
+          address: manager,
+          abi: proposalManagerAbi,
+          functionName: "nonces",
+          args: [account],
+        }),
       ).resolves.toBe(0n);
       await consume();
     });
@@ -2325,8 +3026,9 @@ describe("proposal", () => {
       expect(sendPushNotificationMock).not.toHaveBeenCalledWith(
         expect.objectContaining({ headings: t("Withdraw canceled") }),
       );
-      const scheduled = scheduledFor(zadd, bobAccount);
-      expect(scheduled.map(({ held, nonce, retryCount }) => [nonce, retryCount, held])).toStrictEqual([
+      expect(
+        scheduledFor(zadd, bobAccount).map(({ held, nonce, retryCount }) => [nonce, retryCount, held]),
+      ).toStrictEqual([
         [later.args.nonce, 0, false],
         [proposal.args.nonce, 1, true],
         [later.args.nonce, 1, true],
@@ -2381,7 +3083,7 @@ describe("proposal", () => {
       await vi.waitUntil(
         async () =>
           (await publicClient.readContract({
-            address: proposalManagerAddress,
+            address: proposal.address,
             abi: proposalManagerAbi,
             functionName: "nonces",
             args: [bobAccount],
@@ -2397,21 +3099,19 @@ describe("proposal", () => {
         level: "warning",
         fingerprint: ["offramp-check", "{{ default }}"],
       });
+      const messages = scheduledFor(zadd, bobAccount);
       expect(
         contractReads.mock.calls.filter(
           ([{ args, functionName }]) => functionName === "pendingProposals" && args?.[0] === bobAccount,
         ),
-      ).toHaveLength(1);
-      const scheduled = scheduledFor(zadd, bobAccount);
-      const holds = scheduled.filter(({ nonce }) => nonce === later.args.nonce);
+      ).toHaveLength(messages.length);
+      const holds = messages.filter(({ nonce }) => nonce === later.args.nonce);
       expect(holds.length).toBeGreaterThan(2);
       expect(holds.map(({ held, retryCount }) => [held, retryCount])).toStrictEqual(
         holds.map((_, index) => [index > 0, index]),
       );
       expect(
-        scheduled
-          .filter(({ nonce }) => nonce === proposal.args.nonce)
-          .map(({ held, retryCount }) => [held, retryCount]),
+        messages.filter(({ nonce }) => nonce === proposal.args.nonce).map(({ held, retryCount }) => [held, retryCount]),
       ).toStrictEqual([
         [true, 1],
         [true, 2],
@@ -2447,7 +3147,7 @@ describe("proposal", () => {
       await vi.waitUntil(
         async () =>
           (await publicClient.readContract({
-            address: proposalManagerAddress,
+            address: proposal.address,
             abi: proposalManagerAbi,
             functionName: "nonces",
             args: [bobAccount],
@@ -2565,7 +3265,7 @@ describe("proposal", () => {
         headings: t("Withdraw canceled"),
         contents: t("Your funds stayed in your account."),
         idempotencyKey: v5(
-          `https://exact.ly/proposal/${chain.id}/${proposalManagerAddress}/${skipped.args.account}/${skipped.args.nonce}/skip`,
+          `https://exact.ly/proposal/${chain.id}/${getAddress(proposal.address)}/${skipped.args.account}/${skipped.args.nonce}/skip`,
           v5.URL,
         ),
       });
@@ -2682,12 +3382,18 @@ describe("proposal", () => {
       );
     }
 
-    async function releaseAccount() {
-      const { managers } = await factoryEmitters();
-      const index = managers.findIndex((address) => !isAddressEqual(address, proposalManagerAddress));
-      const factory = [...factories.versions, ...factories.legacy][index];
-      const manager = managers[index];
-      if (!factory || !manager) throw new Error("missing release factory");
+    async function releaseAccount(
+      release: Promise<{ factory: Address; manager: Address }> = factoryEmitters().then(({ managers }) => {
+        const index = managers.findIndex(
+          (address) => address !== undefined && !isAddressEqual(address, proposal.address),
+        );
+        const factory = [...factories.versions, ...factories.legacy][index];
+        const manager = managers[index];
+        if (!factory || !manager) throw new Error("missing release factory");
+        return { factory, manager };
+      }),
+    ) {
+      const { factory, manager } = await release;
       const owner = privateKeyToAccount(generatePrivateKey());
       const account = deriveAddress(factory, { x: padHex(owner.address), y: zeroHash });
       await keeper.exaSend(
@@ -2707,7 +3413,7 @@ describe("proposal", () => {
       });
       await database.delete(transactions).where(eq(transactions.id, "offramp-111"));
       await quote("offramp-111", 0, account);
-      return { account, manager };
+      return { account, factory, manager, owner };
     }
 
     function proposedBy(manager: Address, account: Address, nonce: bigint) {
@@ -2742,7 +3448,7 @@ describe("proposal", () => {
       };
     }
 
-    function postOfframp(
+    async function postOfframp(
       ...withdraws: [
         Pick<typeof proposal, "address" | "args" | "data" | "topics">,
         ...{ address: Address; data: Hex; topics: [Hex, ...Hex[]] }[],
@@ -2758,6 +3464,7 @@ describe("proposal", () => {
               ...withdrawProposal.json.event.data,
               block: {
                 ...withdrawProposal.json.event.data.block,
+                number: Number(await publicClient.getBlockNumber({ cacheTime: 0 })),
                 timestamp: Number(withdraws[0].args.unlock) - deploy.proposalManager.delay[anvil.id],
                 logs: withdraws.map(({ topics, data, address }) => ({ topics, data, account: { address } })),
               },
@@ -2781,7 +3488,7 @@ describe("proposal", () => {
       );
       await expect(
         publicClient.readContract({
-          address: proposalManagerAddress,
+          address: proposal.address,
           abi: proposalManagerAbi,
           functionName: "nonces",
           args: [bobAccount],
@@ -2792,7 +3499,7 @@ describe("proposal", () => {
         headings: t("Withdraw canceled"),
         contents: t("Your funds stayed in your account."),
         idempotencyKey: v5(
-          `https://exact.ly/proposal/${chain.id}/${proposalManagerAddress}/${proposal.args.account}/${proposal.args.nonce}/skip`,
+          `https://exact.ly/proposal/${chain.id}/${getAddress(proposal.address)}/${proposal.args.account}/${proposal.args.nonce}/skip`,
           v5.URL,
         ),
       });
@@ -2843,7 +3550,7 @@ describe("proposal", () => {
       expect(removals).toStrictEqual([1]);
       await expect(
         publicClient.readContract({
-          address: proposalManagerAddress,
+          address: revert.address,
           abi: proposalManagerAbi,
           functionName: "nonces",
           args: [bobAccount],
@@ -3550,7 +4257,7 @@ describe("proposal", () => {
 
       await expect(
         publicClient.readContract({
-          address: proposalManagerAddress,
+          address: none.address,
           abi: proposalManagerAbi,
           functionName: "nonces",
           args: [bobAccount],
@@ -3713,16 +4420,25 @@ describe("proposal", () => {
 
 describe("legacy withdraw", () => {
   const withdrawUnlock = 1000n;
-  const withdrawOwner = padHex("0xdead", { size: 20 });
-  const withdrawAccount = deriveAddress(exaAccountFactoryAddress, { x: padHex(withdrawOwner), y: zeroHash });
+  const owner = privateKeyToAccount(generatePrivateKey());
+  const withdrawAccount = deriveAddress(exaAccountFactoryAddress, { x: padHex(owner.address), y: zeroHash });
   const withdrawMarket = getAddress(padHex("0xbeef", { size: 20 }));
   const withdrawReceiver = getAddress(padHex("0xcafe", { size: 20 }));
-  const { estimateContractGas } = publicClient;
+  const { estimateContractGas, readContract } = publicClient;
 
   beforeAll(async () => {
+    await keeper.exaSend(
+      { name: "create account", op: "exa.account" },
+      {
+        address: exaAccountFactoryAddress,
+        abi: exaAccountFactoryAbi,
+        functionName: "createAccount",
+        args: [0n, [{ x: hexToBigInt(owner.address), y: 0n }]],
+      },
+    );
     await database.insert(credentials).values({
       id: "legacy-withdraw",
-      publicKey: new Uint8Array(hexToBytes(withdrawOwner)),
+      publicKey: new Uint8Array(hexToBytes(owner.address)),
       account: withdrawAccount,
       factory: exaAccountFactoryAddress,
     });
@@ -3769,6 +4485,142 @@ describe("legacy withdraw", () => {
     ).toStrictEqual([]);
   });
 
+  it("ignores withdrawals emitted by an installed plugin that no factory ships", async () => {
+    if (!mockPluginAddress) throw new Error("missing mock plugin");
+    const stranger = createWalletClient({
+      chain,
+      transport: http(),
+      account: privateKeyToAccount(generatePrivateKey()),
+    });
+    const holder = deriveAddress(exaAccountFactoryAddress, { x: padHex(stranger.account.address), y: zeroHash });
+    await Promise.all([
+      anvilClient.setBalance({ address: stranger.account.address, value: 10n ** 24n }),
+      database.insert(credentials).values({
+        id: "legacy-withdraw-stranger",
+        publicKey: new Uint8Array(hexToBytes(stranger.account.address)),
+        account: holder,
+        factory: exaAccountFactoryAddress,
+      }),
+    ]);
+    await anvilClient.waitForTransactionReceipt({
+      hash: await stranger.writeContract({
+        address: exaAccountFactoryAddress,
+        abi: exaAccountFactoryAbi,
+        functionName: "createAccount",
+        args: [0n, [{ x: hexToBigInt(stranger.account.address), y: 0n }]],
+      }),
+    });
+    await anvilClient.waitForTransactionReceipt({
+      hash: await stranger.writeContract({
+        address: holder,
+        abi: upgradeableModularAccountAbi,
+        functionName: "executeBatch",
+        args: [
+          [
+            {
+              target: holder,
+              value: 0n,
+              data: encodeFunctionData({
+                abi: upgradeableModularAccountAbi,
+                functionName: "installPlugin",
+                args: [
+                  mockPluginAddress,
+                  keccak256(
+                    encodeAbiParameters(getAbiItem({ abi: exaPluginAbi, name: "pluginManifest" }).outputs, [
+                      await publicClient.readContract({
+                        address: mockPluginAddress,
+                        abi: exaPluginAbi,
+                        functionName: "pluginManifest",
+                      }),
+                    ]),
+                  ),
+                  "0x",
+                  [],
+                ],
+              }),
+            },
+          ],
+        ],
+      }),
+    });
+    const zadd = spyZadd();
+    const setAttribute = vi.fn();
+    vi.mocked(getActiveSpan).mockReturnValue({ setAttribute } as unknown as ReturnType<typeof getActiveSpan>);
+    onTestFinished(() => {
+      vi.mocked(getActiveSpan).mockReset();
+    });
+
+    expect(
+      await publicClient.readContract({
+        address: holder,
+        abi: upgradeableModularAccountAbi,
+        functionName: "getInstalledPlugins",
+      }),
+    ).toContain(mockPluginAddress);
+    expect(await appClient.index.$post(legacyPayload(1_550_000n, holder, mockPluginAddress))).toHaveProperty(
+      "status",
+      200,
+    );
+    expect(zadd.mock.calls.filter(([key, , member]) => key === "withdraw" && member.includes(holder))).toStrictEqual(
+      [],
+    );
+    expect(setAttribute).toHaveBeenCalledWith("exa.untrusted", [mockPluginAddress]);
+  });
+
+  it("ignores withdrawals from an undeployed account", async () => {
+    spyZadd();
+
+    const signer = privateKeyToAccount(generatePrivateKey());
+    const undeployed = deriveAddress(exaAccountFactoryAddress, { x: padHex(signer.address), y: zeroHash });
+    await database.insert(credentials).values({
+      id: "legacy-withdraw-undeployed",
+      publicKey: new Uint8Array(hexToBytes(signer.address)),
+      account: undeployed,
+      factory: exaAccountFactoryAddress,
+    });
+
+    expect(await appClient.index.$post(legacyPayload(1_600_000n, undeployed))).toHaveProperty("status", 200);
+    expect(
+      vi
+        .mocked(Redis.prototype)
+        .zadd.mock.calls.filter(([key, , member]) => key === "withdraw" && member.includes(undeployed)),
+    ).toStrictEqual([]);
+  });
+
+  it("ignores withdrawals from an account whose plugins read reverts", async () => {
+    vi.spyOn(publicClient, "readContract").mockImplementation((parameters) =>
+      parameters.functionName === "getInstalledPlugins" && parameters.address === withdrawAccount
+        ? Promise.reject(revertError("getInstalledPlugins"))
+        : readContract(parameters),
+    );
+    spyZadd();
+
+    expect(await appClient.index.$post(legacyPayload(1_650_000n))).toHaveProperty("status", 200);
+    expect(
+      vi
+        .mocked(Redis.prototype)
+        .zadd.mock.calls.filter(([key, , member]) => key === "withdraw" && member.includes(withdrawAccount)),
+    ).toStrictEqual([]);
+  });
+
+  it("fails when the account's plugins can't be read", async () => {
+    const error = new Error("rpc unavailable");
+    vi.spyOn(publicClient, "readContract").mockImplementation((parameters) =>
+      parameters.functionName === "getInstalledPlugins" && parameters.address === withdrawAccount
+        ? Promise.reject(error)
+        : readContract(parameters),
+    );
+    spyZadd();
+
+    expect(await appClient.index.$post(legacyPayload(1_750_000n))).toHaveProperty("status", 500);
+    expect(
+      vi
+        .mocked(Redis.prototype)
+        .zadd.mock.calls.filter(([key, , member]) => key === "withdraw" && member.includes(withdrawAccount)),
+    ).toStrictEqual([]);
+    expect(vi.mocked(captureException).mock.calls.filter(([captured]) => captured === error)).toStrictEqual([]);
+  });
+
   it("ignores proposals from unknown accounts", async () => {
     const unknownAccount = getAddress(padHex("0xbad", { size: 20 }));
     const proposed = getAbiItem({ abi: proposalManagerAbi, name: "Proposed" });
@@ -3787,7 +4639,7 @@ describe("legacy withdraw", () => {
         proposed.inputs.filter(({ indexed }) => !indexed),
         [ProposalType.Withdraw, 1n, encodeAbiParameters([{ type: "address" }], [unknownAccount]), 1n],
       ),
-      account: { address: proposalManagerAddress },
+      account: { address: exaPluginAddress },
     });
 
     const response = await appClient.index.$post(payload);
@@ -3800,16 +4652,15 @@ describe("legacy withdraw", () => {
     expect(sendPushNotificationMock).not.toHaveBeenCalledWith(expect.objectContaining({ userId: unknownAccount }));
   });
 
-  async function createFactoryAccount() {
-    const owner = privateKeyToAccount(generatePrivateKey());
-    const account = deriveAddress(exaAccountFactoryAddress, { x: padHex(owner.address), y: zeroHash });
+  async function createFactoryAccount(signer = privateKeyToAccount(generatePrivateKey())) {
+    const account = deriveAddress(exaAccountFactoryAddress, { x: padHex(signer.address), y: zeroHash });
     await keeper.exaSend(
       { name: "create account", op: "exa.account" },
       {
         address: exaAccountFactoryAddress,
         abi: exaAccountFactoryAbi,
         functionName: "createAccount",
-        args: [0n, [{ x: hexToBigInt(owner.address), y: 0n }]],
+        args: [0n, [{ x: hexToBigInt(signer.address), y: 0n }]],
       },
     );
     return account;
@@ -3823,11 +4674,11 @@ describe("legacy withdraw", () => {
 
   async function proposedAtHead(account: Address) {
     const payload = await payloadAtHead(1n, withdrawAccount);
-    payload.json.event.data.block.logs = [proposedLog(account)];
+    payload.json.event.data.block.logs = [await proposedLog(account)];
     return payload;
   }
 
-  function proposedLog(account: Address) {
+  async function proposedLog(account: Address) {
     const proposed = getAbiItem({ abi: proposalManagerAbi, name: "Proposed" });
     return {
       topics: encodeEventTopics({
@@ -3838,14 +4689,20 @@ describe("legacy withdraw", () => {
         proposed.inputs.filter(({ indexed }) => !indexed),
         [ProposalType.Withdraw, 1n, encodeAbiParameters([{ type: "address" }], [account]), 1n],
       ),
-      account: { address: proposalManagerAddress },
+      account: {
+        address: await publicClient.readContract({
+          address: exaPluginAddress,
+          abi: exaPluginAbi,
+          functionName: "proposalManager",
+        }),
+      },
     };
   }
 
   it("schedules proposals from factory accounts without credentials", async () => {
     const account = await createFactoryAccount();
     const payload = await payloadAtHead(1n, account);
-    payload.json.event.data.block.logs = [proposedLog(account)];
+    payload.json.event.data.block.logs = [await proposedLog(account)];
     const zadd = spyZadd();
     const setAttribute = spySetAttribute();
 
@@ -3857,13 +4714,134 @@ describe("legacy withdraw", () => {
     expect(capturedFor(account)).toEqual([]);
   });
 
+  it("schedules proposals of a factory account named by a foreign nonce log before it was deployed", async () => {
+    const signer = privateKeyToAccount(generatePrivateKey());
+    const account = deriveAddress(exaAccountFactoryAddress, { x: padHex(signer.address), y: zeroHash });
+    const nonce = await payloadAtHead(1n, withdrawAccount);
+    nonce.json.event.data.block.logs = [
+      {
+        topics: encodeEventTopics({
+          abi: proposalManagerAbi,
+          eventName: "ProposalNonceSet",
+          args: { account, nonce: 1n, executed: true },
+        }) as [Hex, ...Hex[]],
+        data: "0x",
+        account: { address: padHex("0xbad", { size: 20 }) },
+      },
+    ];
+    expect(await appClient.index.$post(nonce)).toHaveProperty("status", 200);
+    await createFactoryAccount(signer);
+    const zadd = spyZadd();
+
+    expect(await appClient.index.$post(await proposedAtHead(account))).toHaveProperty("status", 200);
+    expect(zadd.mock.calls.filter((call) => call[0] === "proposals" && call[2].includes(account))).toHaveLength(1);
+  });
+
+  it.each([
+    ["the webhook block", true],
+    ["the latest block when the webhook has no block number", false],
+  ])("reads the proposal manager at %s", async (_, numbered) => {
+    const account = await createFactoryAccount();
+    const payload = await proposedAtHead(account);
+    const { number, ...block } = payload.json.event.data.block;
+    vi.spyOn(publicClient, "readContract");
+    const zadd = spyZadd();
+
+    await expect(
+      appClient.index
+        .$post({
+          ...payload,
+          json: {
+            ...payload.json,
+            event: {
+              ...payload.json.event,
+              data: { ...payload.json.event.data, block: { ...block, ...(numbered && { number }) } },
+            },
+          },
+        })
+        .then(({ status }) => status),
+    ).resolves.toBe(200);
+    expect(zadd.mock.calls.filter((call) => call[0] === "proposals" && call[2].includes(account))).toHaveLength(1);
+    expect(
+      vi
+        .mocked(publicClient.readContract)
+        .mock.calls.filter(([{ functionName, args }]) => functionName === "proposalManager" && args?.[0] === account)
+        .map(([{ blockNumber, stateOverride }]) => [blockNumber, stateOverride]),
+    ).toStrictEqual([
+      numbered
+        ? [
+            BigInt(number),
+            [{ address: exaPreviewerAddress, code: await publicClient.getCode({ address: exaPreviewerAddress }) }],
+          ]
+        : [undefined, undefined],
+    ]);
+  });
+
+  it("schedules proposals of a spare proposal manager", async () => {
+    const { factory, plugin, rotate, spare: manager } = await legacyPlugin();
+    const previous = await publicClient.readContract({
+      address: plugin,
+      abi: exaPluginAbi,
+      functionName: "proposalManager",
+    });
+    onTestFinished(async () => {
+      await rotate(previous);
+    });
+    await rotate(manager);
+    const signer = privateKeyToAccount(generatePrivateKey());
+    const account = deriveAddress(factory, { x: padHex(signer.address), y: zeroHash });
+    await keeper.exaSend(
+      { name: "create account", op: "exa.account" },
+      {
+        address: factory,
+        abi: exaAccountFactoryAbi,
+        functionName: "createAccount",
+        args: [0n, [{ x: hexToBigInt(signer.address), y: 0n }]],
+      },
+    );
+    await anvilClient.setBalance({ address: signer.address, value: 10n ** 18n });
+    const receipt = await anvilClient.waitForTransactionReceipt({
+      hash: await createWalletClient({ chain, transport: http(), account: signer }).writeContract({
+        address: account,
+        functionName: "execute",
+        args: [
+          account,
+          0n,
+          encodeFunctionData({
+            abi: exaPluginAbi,
+            functionName: "propose",
+            args: [marketUSDCAddress, 1n, ProposalType.Withdraw, encodeAbiParameters([{ type: "address" }], [account])],
+          }),
+        ],
+        abi: upgradeableModularAccountAbi,
+      }),
+    });
+    const zadd = spyZadd();
+
+    expect(receipt.logs.map(({ address }) => getAddress(address))).toContain(manager);
+    const payload = blockPayloadWith(
+      receipt.logs.map(({ address, topics, data }) => ({
+        topics: topics as [Hex, ...Hex[]],
+        data,
+        account: { address },
+      })),
+    );
+    payload.json.event.data.block.number = Number(receipt.blockNumber);
+    expect(await appClient.index.$post(payload)).toHaveProperty("status", 200);
+    expect(
+      zadd.mock.calls
+        .filter(([key, , member]) => key === "proposals" && member.includes(account))
+        .map((call) => deserialize<{ nonce: bigint }>(call[2])),
+    ).toStrictEqual([expect.objectContaining({ nonce: 0n })]);
+  });
+
   it("reports proposals of unknown type as validation errors", async () => {
     const account = await createFactoryAccount();
     const payload = await payloadAtHead(1n, account);
     const proposed = getAbiItem({ abi: proposalManagerAbi, name: "Proposed" });
     payload.json.event.data.block.logs = [
       {
-        ...proposedLog(account),
+        ...(await proposedLog(account)),
         data: encodeAbiParameters(
           proposed.inputs.filter(({ indexed }) => !indexed),
           [99, 1n, encodeAbiParameters([{ type: "address" }], [account]), 1n],
@@ -3906,7 +4884,7 @@ describe("legacy withdraw", () => {
     const account = await createFactoryAccount();
     const accounts = [account, ...Array.from({ length: 100 }, () => privateKeyToAccount(generatePrivateKey()).address)];
     const payload = await payloadAtHead(1n, withdrawAccount);
-    payload.json.event.data.block.logs = accounts.map((address) => proposedLog(address));
+    payload.json.event.data.block.logs = await Promise.all(accounts.map((address) => proposedLog(address)));
     const original = publicClient.getLogs.bind(publicClient);
     const lookups = vi
       .spyOn(publicClient, "getLogs")
@@ -3981,7 +4959,7 @@ describe("legacy withdraw", () => {
     const account = await createFactoryAccount();
     const accounts = [...Array.from({ length: 100 }, () => privateKeyToAccount(generatePrivateKey()).address), account];
     const payload = await payloadAtHead(1n, withdrawAccount);
-    payload.json.event.data.block.logs = accounts.map((address) => proposedLog(address));
+    payload.json.event.data.block.logs = await Promise.all(accounts.map((address) => proposedLog(address)));
     const lookups = vi.spyOn(publicClient, "getLogs");
     const zadd = spyZadd();
     const setAttribute = spySetAttribute();
@@ -4030,6 +5008,15 @@ describe("legacy withdraw", () => {
 
     expect(response.status).toBe(500);
     expect(zadd.mock.calls.filter((call) => call[2].includes(account))).toEqual([]);
+  });
+
+  it("fails without queueing when the rpc is behind the block of a credentialed account", async () => {
+    const payload = await payloadAtHead(1_406_250n, withdrawAccount);
+    payload.json.event.data.block.number += 1000;
+    spyZadd();
+
+    expect(await appClient.index.$post(payload)).toHaveProperty("status", 500);
+    expect(vi.mocked(Redis.prototype).zadd.mock.calls.filter((call) => call[2].includes(withdrawAccount))).toEqual([]);
   });
 
   it("schedules withdrawals from factory accounts without credentials", async () => {
@@ -4171,9 +5158,10 @@ describe("legacy withdraw", () => {
         ? Promise.resolve({ status: "success" } as TransactionReceipt)
         : exaSend(span, call, options),
     );
-    vi.spyOn(publicClient, "readContract").mockImplementation(({ functionName }) => {
-      if (functionName === "decimals") return Promise.resolve(6);
-      if (functionName === "symbol") return Promise.resolve("exaUSDC");
+    vi.spyOn(publicClient, "readContract").mockImplementation((parameters) => {
+      if (parameters.functionName === "getInstalledPlugins") return readContract(parameters);
+      if (parameters.functionName === "decimals") return Promise.resolve(6);
+      if (parameters.functionName === "symbol") return Promise.resolve("exaUSDC");
       return Promise.reject(new Error("unexpected readContract call"));
     });
 
@@ -4210,9 +5198,10 @@ describe("legacy withdraw", () => {
         ? Promise.resolve({ status: "success" } as TransactionReceipt)
         : exaSend(span, call, options),
     );
-    vi.spyOn(publicClient, "readContract").mockImplementation(({ functionName }) => {
-      if (functionName === "decimals") return Promise.resolve(6);
-      if (functionName === "symbol") return Promise.resolve("exaUSDC");
+    vi.spyOn(publicClient, "readContract").mockImplementation((parameters) => {
+      if (parameters.functionName === "getInstalledPlugins") return readContract(parameters);
+      if (parameters.functionName === "decimals") return Promise.resolve(6);
+      if (parameters.functionName === "symbol") return Promise.resolve("exaUSDC");
       return Promise.reject(new Error("unexpected readContract call"));
     });
 
@@ -4248,9 +5237,10 @@ describe("legacy withdraw", () => {
         ? Promise.resolve({ status: "success" } as TransactionReceipt)
         : exaSend(span, call, options),
     );
-    vi.spyOn(publicClient, "readContract").mockImplementation(({ functionName }) => {
-      if (functionName === "decimals") return Promise.resolve(6);
-      if (functionName === "symbol") return Promise.resolve("exaUSDC");
+    vi.spyOn(publicClient, "readContract").mockImplementation((parameters) => {
+      if (parameters.functionName === "getInstalledPlugins") return readContract(parameters);
+      if (parameters.functionName === "decimals") return Promise.resolve(6);
+      if (parameters.functionName === "symbol") return Promise.resolve("exaUSDC");
       return Promise.reject(new Error("unexpected readContract call"));
     });
 
@@ -4289,9 +5279,10 @@ describe("legacy withdraw", () => {
         ? Promise.resolve({ status: "success" } as TransactionReceipt)
         : exaSend(span, call, options),
     );
-    vi.spyOn(publicClient, "readContract").mockImplementation(({ functionName }) => {
-      if (functionName === "decimals") return Promise.resolve(6);
-      if (functionName === "symbol") return Promise.resolve("exaUSDC");
+    vi.spyOn(publicClient, "readContract").mockImplementation((parameters) => {
+      if (parameters.functionName === "getInstalledPlugins") return readContract(parameters);
+      if (parameters.functionName === "decimals") return Promise.resolve(6);
+      if (parameters.functionName === "symbol") return Promise.resolve("exaUSDC");
       return Promise.reject(new Error("unexpected readContract call"));
     });
 
@@ -11511,7 +12502,7 @@ const withdrawProposal = {
     event: {
       data: {
         block: {
-          number: 24_484_514,
+          number: 1,
           timestamp: 1_796_126_400,
           logs: [{ topics: [], data: "0x", account: { address: zeroAddress } }],
         },
@@ -11521,6 +12512,17 @@ const withdrawProposal = {
     },
   },
 };
+
+beforeEach(async () => {
+  withdrawProposal.json.event.data.block.number = Number(await publicClient.getBlockNumber({ cacheTime: 0 }));
+});
+
+function revertError(functionName: string) {
+  return new ContractFunctionExecutionError(new ContractFunctionRevertedError({ abi: [], functionName }), {
+    abi: [],
+    functionName,
+  });
+}
 
 function hasExpectedTransfers(
   receipts: readonly TransactionReceipt[],
@@ -11548,7 +12550,7 @@ function hasExpectedTransfers(
   return true;
 }
 
-async function waitForSuccessfulProposalExecutions(expectedNonces: bigint[]) {
+async function waitForSuccessfulProposalExecutions(expectedNonces: bigint[], timeout = 26_666) {
   if (vi.isMockFunction(keeper.exaSend)) throw new Error("unexpected keeper exaSend mock");
   const exaSend = keeper.exaSend.bind(keeper);
   const expected = new Set(expectedNonces);
@@ -11569,7 +12571,7 @@ async function waitForSuccessfulProposalExecutions(expectedNonces: bigint[]) {
     if (nonce !== undefined && receipt?.status === "success") successfulReceipts.set(nonce, receipt);
     return receipt;
   });
-  await vi.waitUntil(() => expectedNonces.every((nonce) => successfulReceipts.has(nonce)), 26_666).catch(() => null);
+  await vi.waitUntil(() => expectedNonces.every((nonce) => successfulReceipts.has(nonce)), timeout).catch(() => null);
   return expectedNonces.map((nonce) => {
     const receipt = successfulReceipts.get(nonce);
     if (!receipt)
@@ -11646,22 +12648,6 @@ function proposeWithdraw(
       args: [market, amount, proposalType, encodeAbiParameters([{ type: "address" }], [receiver])],
     }),
   );
-}
-
-function postProposal({ address, data, topics }: { address: Address; data: Hex; topics: [Hex, ...Hex[]] }) {
-  return appClient.index.$post({
-    ...withdrawProposal,
-    json: {
-      ...withdrawProposal.json,
-      event: {
-        ...withdrawProposal.json.event,
-        data: {
-          ...withdrawProposal.json.event.data,
-          block: { ...withdrawProposal.json.event.data.block, logs: [{ topics, data, account: { address } }] },
-        },
-      },
-    },
-  });
 }
 
 async function getLogs(hashes: Hex[]) {
@@ -12052,13 +13038,6 @@ async function spyScopeSetUser() {
   return setUser;
 }
 
-const legacyFactory = getAddress("0x8D493AF799162Ac3f273e8918B2842447f702163");
-const legacyFactoryPlugin = getAddress("0xBeE265c71EDdaEfa035b6966D8f744261E5dd182");
-const legacyPlugins = [
-  getAddress("0x2Bbaf52f13513CE325066D387c1dA1F260c26887"),
-  getAddress("0x87aF7e4892e47a7De34dF689bA5f3bCccED3e5DE"),
-] as const;
-
 async function factoryEmitters() {
   const plugins = await Promise.all(
     [...factories.versions, ...factories.legacy].map((address) =>
@@ -12070,14 +13049,51 @@ async function factoryEmitters() {
       publicClient
         .readContract({ address, abi: exaPluginAbi, functionName: "proposalManager" })
         .catch((error: unknown) => {
-          if (error instanceof ContractFunctionExecutionError && error.cause instanceof ContractFunctionRevertedError) {
-            return;
-          }
+          if (error instanceof ContractFunctionExecutionError) return;
           throw error;
         }),
     ),
   );
-  return { plugins, managers: managers.filter((manager) => manager !== undefined) };
+  return { plugins, managers };
+}
+
+async function legacyPlugin() {
+  if (!legacyProposalManagerAddress) throw new Error("missing legacy proposal manager");
+  const spare = legacyProposalManagerAddress;
+  const plugins = await Promise.all(
+    factories.legacy.map((address) =>
+      publicClient
+        .readContract({ address, abi: exaAccountFactoryAbi, functionName: "EXA_PLUGIN" })
+        .catch(() => zeroAddress),
+    ),
+  );
+  const index = await Promise.all(
+    plugins.map((plugin) =>
+      publicClient.readContract({
+        address: spare,
+        abi: proposalManagerAbi,
+        functionName: "hasRole",
+        args: [keccak256(toHex("PROPOSER_ROLE")), plugin],
+      }),
+    ),
+  ).then((roles) => roles.indexOf(true));
+  const [factory, plugin] = [factories.legacy[index], plugins[index]];
+  if (!factory || !plugin) throw new Error("missing legacy plugin");
+  return {
+    factory,
+    plugin,
+    spare,
+    rotate: async (to: Address) =>
+      anvilClient.waitForTransactionReceipt({
+        hash: await anvilClient.writeContract({
+          address: plugin,
+          abi: exaPluginAbi,
+          functionName: "setProposalManager",
+          args: [to],
+          account: null,
+        }),
+      }),
+  };
 }
 
 function scheduledFor(zadd: ReturnType<typeof spyZadd>, account: Address) {
@@ -12100,14 +13116,20 @@ function post(logs: Parameters<typeof blockPayloadWith>[0]) {
   return appClient.index.$post(blockPayloadWith(logs));
 }
 
-function blockPayloadWith(logs: { account: { address: Address }; data: Hex; topics: [Hex, ...Hex[]] }[]) {
+function blockPayloadWith(
+  logs: { account: { address: Address }; data: Hex; topics: [Hex, ...Hex[]] }[],
+  number = withdrawProposal.json.event.data.block.number,
+) {
   return {
     ...withdrawProposal,
     json: {
       ...withdrawProposal.json,
       event: {
         ...withdrawProposal.json.event,
-        data: { ...withdrawProposal.json.event.data, block: { ...withdrawProposal.json.event.data.block, logs } },
+        data: {
+          ...withdrawProposal.json.event.data,
+          block: { ...withdrawProposal.json.event.data.block, logs, number },
+        },
       },
     },
   };
@@ -12177,30 +13199,6 @@ function expectNotExecuted(
     ...attributes,
     "pay.outcome": outcome,
   });
-}
-
-async function trusted(hook: ReturnType<typeof createBlockHook>, emitters: readonly Address[]) {
-  const setAttribute = spySetAttribute();
-  const proposed = getAbiItem({ abi: proposalManagerAbi, name: "Proposed" });
-  const logs = emitters.map((emitter) => ({ emitter, account: privateKeyToAccount(generatePrivateKey()).address }));
-  const payload = blockPayloadWith(
-    logs.map(({ emitter, account }) => ({
-      topics: encodeEventTopics({
-        abi: [proposed],
-        args: { account, nonce: 0n, market: marketUSDCAddress },
-      }) as [Hex, ...Hex[]],
-      data: encodeAbiParameters(
-        proposed.inputs.filter(({ indexed }) => !indexed),
-        [ProposalType.Withdraw, 1n, encodeAbiParameters([{ type: "address" }], [account]), 1n],
-      ),
-      account: { address: emitter },
-    })),
-  );
-  payload.json.event.data.block.number = Number(await publicClient.getBlockNumber({ cacheTime: 0 }));
-  const response = await testClient(hook.app).index.$post(payload);
-  expect(response.status).toBe(200);
-  const unknown = setAttribute.mock.calls.find(([key]) => key === "exa.unknown")?.[1] as undefined | unknown[];
-  return logs.filter(({ account }) => unknown?.includes(account)).map(({ emitter }) => emitter);
 }
 
 function spySetAttribute() {

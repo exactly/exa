@@ -207,7 +207,7 @@ export default defineConfig([
                 id === anvil.id
                   ? [
                       deploy3("legacy"),
-                      ...(["factory", "v0Factory"] as const).map((name) => {
+                      ...(["factory", "v0Factory", "rotationFactory"] as const).map((name) => {
                         const address = loadBroadcast("Legacy", id).returns?.[name]?.value;
                         if (!address) throw new Error(`missing legacy ${name}`);
                         return getAddress(address);
@@ -344,7 +344,6 @@ export default defineConfig([
                 marketUSDC: loadDeployment("MarketUSDC").address,
                 marketWETH: loadDeployment("MarketWETH").address,
                 previewer: loadDeployment("Previewer").address,
-                proposalManager: loadBroadcast("ProposalManager").transactions[0]?.contractAddress,
                 ratePreviewer: loadDeployment("RatePreviewer").address,
                 refunder: loadBroadcast("Refunder").transactions[0]?.contractAddress,
                 usdc: loadDeployment("USDC").address,
@@ -360,6 +359,8 @@ export default defineConfig([
                 balancerVault: loadDeployment("Balancer2Vault", false)?.address,
                 exa: loadDeployment("EXA", false)?.address,
                 flashLoanAdapter: loadDeployment("FlashLoanAdapter", false)?.address,
+                legacyProposalManager: loadBroadcast("Legacy", chainId, undefined, false)?.returns?.proposalManager
+                  ?.value,
                 mockPlugin: loadBroadcast("Legacy", chainId, undefined, false)?.returns?.mockPlugin?.value,
               }).map(
                 ([key, address]) =>
