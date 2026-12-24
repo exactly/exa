@@ -33,3 +33,13 @@ env:
     commands: [{ runScript: { file: ../dist/deposited.js, env: { account: "${output.account}", network: Anvil2 } } }]
 - assertTrue: ${output.deposited === 100}
 - runFlow: ../subflows/storeCoverage.yaml
+- evalScript: ${output.account = undefined}
+- runFlow: ../subflows/launch.yaml
+- runFlow:
+    file: ../subflows/mint.yaml
+    env: { asset: USDC, to: "${output.account}", amount: "420" }
+- assertTrue: '${http.post("http://localhost:3000/e2e/country?country=BR", { body: output.credential }).ok}'
+- runFlow: ../subflows/verifyIdentity.yaml
+- runFlow: ../subflows/virtual.yaml
+- scrollUntilVisible: { element: "Good (morning|afternoon|evening)!", direction: UP }
+- runFlow: ../subflows/storeCoverage.yaml
