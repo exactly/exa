@@ -255,8 +255,22 @@ export default function route({
             {
               manteca: {
                 provider: "manteca" as const,
-                onramp: mantecaProvider.onramp,
-                status: mantecaProvider.status,
+                ...("pending" in mantecaProvider && mantecaProvider.pending?.[0]
+                  ? {
+                      onramp: {
+                        ...mantecaProvider.onramp,
+                        currencies: [
+                          ...mantecaProvider.pending
+                            .filter(({ status }) => status !== "CONTACT_SUPPORT")
+                            .map(({ currency }) => currency),
+                          ...mantecaProvider.onramp.currencies,
+                        ],
+                      },
+                      status: mantecaProvider.pending.some(({ status }) => status === "NOT_STARTED")
+                        ? ("NOT_STARTED" as const)
+                        : mantecaProvider.status,
+                    }
+                  : { onramp: mantecaProvider.onramp, status: mantecaProvider.status }),
               } satisfies InferInput<typeof ProviderInfo>,
               bridge: { provider: "bridge" as const, ...bridgeProvider } satisfies InferInput<typeof ProviderInfo>,
             },
@@ -275,7 +289,13 @@ export default function route({
             ...(mantecaProvider && {
               manteca: {
                 provider: "manteca" as const,
-                ...(sides.has("manteca-on") && { on: mantecaProvider.onramp }),
+                ...(sides.has("manteca-on") && {
+                  on: {
+                    ...mantecaProvider.onramp,
+                    ...("pending" in mantecaProvider &&
+                      mantecaProvider.pending && { pending: mantecaProvider.pending }),
+                  },
+                }),
                 ...(sides.has("manteca-off") && { off: mantecaProvider.offramp }),
                 status: mantecaProvider.status,
               },
@@ -2737,7 +2757,7 @@ const RampResponse = object({
         depositAlias: optional(string()),
         cbu: string(),
         displayName: picklist(["CBU", "CVU"]),
-        beneficiaryName: string(),
+        beneficiaryName: optional(string()),
         fee: string(),
         estimatedProcessingTime: string(),
       }),
@@ -2917,7 +2937,19 @@ const ProviderSides = object({
   manteca: optional(
     object({
       provider: literal("manteca"),
-      on: optional(MantecaOnramp),
+      on: optional(
+        object({
+          ...MantecaOnramp.entries,
+          pending: optional(
+            array(
+              object({
+                currency: picklist(currencies),
+                status: picklist(["CONTACT_SUPPORT", "NOT_STARTED", "ONBOARDING"]),
+              }),
+            ),
+          ),
+        }),
+      ),
       off: optional(object({ currencies: array(OfframpCurrency) })),
       status: ProviderStatus,
     }),

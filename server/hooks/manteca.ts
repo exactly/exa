@@ -1733,8 +1733,9 @@ export default function hook({
     onesignal
       .sendPushNotification({
         userId: owner,
-        headings: t("Fiat onramp activated"),
-        contents: t("Your fiat onramp account has been activated"),
+        ...(externalId.endsWith("-ARS")
+          ? { headings: t("Your CVU is ready"), contents: t("You now have your own CVU to deposit pesos") }
+          : { headings: t("Fiat onramp activated"), contents: t("Your fiat onramp account has been activated") }),
         idempotencyKey: v5(`https://exact.ly/manteca-account/${externalId}/active`, v5.URL),
       })
       .catch((error: unknown) => captureException(error, { level: "error" }));
