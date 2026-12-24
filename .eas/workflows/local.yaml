@@ -18,7 +18,7 @@ jobs:
     after: [approval]
     if: ${{ after.approval.status != 'failure' }}
     environment: development
-    env: { APP_DOMAIN: localhost }
+    env: { APP_DOMAIN: localhost, EXPO_PUBLIC_ENV: e2e }
     outputs:
       android_fingerprint_hash: ${{ steps.fingerprint.outputs.android }}
       ios_fingerprint_hash: ${{ steps.fingerprint.outputs.ios }}
@@ -203,7 +203,7 @@ jobs:
     needs: [fingerprint]
     after: [ios_get]
     if: ${{ !after.ios_get.outputs.build_id }}
-    image: sdk-55
+    image: macos-tahoe-26.6-xcode-27.1
     env: { APPLE_TEAM_ID: 665NDX7LBZ, EXPO_UNSTABLE_METRO_OPTIMIZE_GRAPH: "1", EXPO_UNSTABLE_TREE_SHAKING: "1" }
     params: { platform: ios, profile: e2e:local }
 

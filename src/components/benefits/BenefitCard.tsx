@@ -1,7 +1,7 @@
-import React, { memo, useMemo } from "react";
+import React, { memo } from "react";
 import { useTranslation } from "react-i18next";
 import { Platform } from "react-native";
-import { Gesture, GestureDetector } from "react-native-gesture-handler";
+import { GestureDetector, useTapGesture } from "react-native-gesture-handler";
 
 import { useTheme, XStack, YStack } from "tamagui";
 
@@ -19,7 +19,7 @@ export default memo(function BenefitCard({ benefit, onPress }: BenefitCardProper
   const { t } = useTranslation();
   const { uiNeutralPrimary } = useTheme();
   const BenefitLogo = benefit.logo;
-  const tap = useMemo(() => Gesture.Tap().runOnJS(true).onEnd(onPress), [onPress]);
+  const tap = useTapGesture({ runOnJS: true, onDeactivate: onPress });
   return (
     <GestureDetector gesture={tap}>
       <YStack

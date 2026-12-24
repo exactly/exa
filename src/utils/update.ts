@@ -3,6 +3,7 @@ import { makeMutable } from "react-native-reanimated";
 import { scheduleOnUI } from "react-native-worklets";
 
 import Constants from "expo-constants";
+import type { Props as SplashProperties } from "expo-splash-screen/plugin";
 import {
   addUpdatesStateChangeListener,
   checkForUpdateAsync,
@@ -290,7 +291,9 @@ async function restart(route: string | undefined, fixed: boolean, boot: boolean,
 
 export function screen() {
   const dark = Appearance.getColorScheme() === "dark";
-  const splashes = Platform.OS === "ios" ? Constants.expoConfig?.ios?.splash : Constants.expoConfig?.android?.splash;
+  const splashes = Constants.expoConfig?.plugins?.find(
+    (plugin): plugin is [string, SplashProperties] => Array.isArray(plugin) && plugin[0] === "expo-splash-screen",
+  )?.[1];
   return {
     backgroundColor: dark ? splashes?.dark?.backgroundColor : splashes?.backgroundColor,
     image: dark ? splashDark : splash,
