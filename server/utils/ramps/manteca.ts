@@ -1874,6 +1874,7 @@ export async function payAvailability(
   persona: Pick<ReturnType<typeof createPersona>, "getAccount" | "getDocument">,
 ): Promise<InferOutput<typeof PayAvailability>> {
   const [countries, account] = await Promise.all([getPayCountries(), getPayAccount(credentialId, persona)]);
+  if (!account) getActiveSpan()?.setAttributes({ "pay.exit": "no persona account" });
   const stored = account?.attributes.fields.documents.value ?? [];
   const live = currenciesOf(countries);
   const documents = await withLicenses(
