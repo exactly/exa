@@ -42,6 +42,10 @@ env:
 - assertVisible: USDC.e on Anvil2
 - runFlow: ../subflows/dismissSheet.yaml
 - evalScript: ${output.dismissed = "USDC.e on Anvil2"}
+- runScript:
+    file: ../dist/allowance.js
+    env: { asset: USDC.e, owner: "${output.account}", network: Anvil2, amount: "10" }
+- assertTrue: ${output.allowance === 10}
 - tapOn: Swap
 - tapOn: { id: Select token, index: 0 }
 - tapOn: USDC.e
@@ -54,6 +58,10 @@ env:
     file: ../dist/bridge.js
     env: { network: Anvil2, to: "${output.account}", amount: "4.004" }
 - assertVisible: completed
+- runScript:
+    file: ../dist/allowance.js
+    env: { asset: USDC.e, owner: "${output.account}", network: Anvil2 }
+- assertTrue: ${output.allowance === 0}
 - runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Close } }
 - runFlow: { file: ../subflows/waitAriaGone.yaml, env: { aria: Pending operations } }
 - extendedWaitUntil: { notVisible: ".+ arrived on Anvil", timeout: 15000 }

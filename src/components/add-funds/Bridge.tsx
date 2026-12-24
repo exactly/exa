@@ -524,7 +524,7 @@ export default function Bridge() {
     isFetching: isBridgeQuoteFetching,
     refetch: refetchQuote,
     // eslint-disable-next-line @tanstack/query/exhaustive-deps -- the trace only observes the quote
-  } = useQuery<RouteFrom>({
+  } = useQuery<null | RouteFrom>({
     queryKey: [
       "bridge",
       "quote",
@@ -568,7 +568,7 @@ export default function Bridge() {
       );
     },
     enabled: bridgeQuoteEnabled,
-    refetchInterval: 15_000,
+    refetchInterval: ({ state }) => (state.data === null ? false : 15_000),
     meta: { warnError: () => true },
   });
 
@@ -845,9 +845,10 @@ export default function Bridge() {
           return false;
         }
         setBridgeStatus(t("Submitting bridge transaction..."));
-        const calls = routeCalls(from, requiresApproval ? (currentAllowance ?? 0n) : maxUint256);
         const forceAtomic = is(object({ atomic: object({ status: literal("supported") }) }), sourceCapabilities);
-        const sent = await startSpan({ name: "wallet.send", op: "wallet.send", parentSpan: root }, () =>
+        const allowed = requiresApproval ? (currentAllowance ?? 0n) : maxUint256;
+        const calls = routeCalls(from, allowed, isExaSender || forceAtomic);
+        const sent = await startSpan({ name: "wallet.send", op: "wallet.send", parentSpan: root }, async () =>
           isExaSender
             ? sendCallsTx({
                 chainId: source.chain,
@@ -858,13 +859,15 @@ export default function Bridge() {
                   retry: () => setBridgeStatus(t("Retrying bridge transaction...")),
                 },
               })
-            : sendOwnerCalls({
+            : ((forceAtomic
+                ? await sendOwnerCalls({ account: senderAddress, chainId: source.chain, forceAtomic, calls })
+                : undefined) ??
+              sendOwnerCalls({
                 account: senderAddress,
                 chainId: source.chain,
-                forceAtomic,
                 experimental_fallback: true,
-                calls,
-              }),
+                calls: forceAtomic ? routeCalls(from, allowed, false) : calls,
+              })),
         );
         const tracked = destinationToken && {
           amount: from.toAmount,
@@ -1383,11 +1386,15 @@ export default function Bridge() {
                   {t("The quote expired. Review the new amount and confirm again.")}
                 </Text>
               )}
-              {bridgeQuoteError && senderAddress && account && sourceAmount > 0n && !insufficientBalance && (
-                <Text caption2 color="interactiveOnBaseWarningSoft">
-                  {t("Unable to fetch a bridge quote right now. Please adjust the amount or try again later.")}
-                </Text>
-              )}
+              {(!!bridgeQuoteError || bridgeQuote === null) &&
+                senderAddress &&
+                account &&
+                sourceAmount > 0n &&
+                !insufficientBalance && (
+                  <Text caption2 color="interactiveOnBaseWarningSoft">
+                    {t("Unable to fetch a bridge quote right now. Please adjust the amount or try again later.")}
+                  </Text>
+                )}
               {isEstimateError && senderAddress && account && sourceAmount > 0n && !insufficientBalance && (
                 <Text caption2 color="interactiveOnBaseWarningSoft">
                   {t("We couldn’t estimate the network fee. Please adjust the amount or try again later.")}

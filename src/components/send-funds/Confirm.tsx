@@ -66,12 +66,14 @@ import {
   classify,
   getRouteFrom,
   lifiChainsOptions,
+  lifiDiamond,
   lifiTokensOptions,
   quoteValidity,
   routeCalls,
   statsOptions,
   statusOptions,
   trackable,
+  type RouteFrom,
 } from "../../utils/lifi";
 import networkOptions, { marketWETH } from "../../utils/networkOptions";
 import parseAmount from "../../utils/parseAmount";
@@ -258,7 +260,7 @@ export default function Confirm() {
   const fromAmount = whole ? balance - gasReserve : requestedFrom;
   const destinationAmount = routed ? requestedAmount : fromAmount;
 
-  const [confirmed, setConfirmed] = useState<Awaited<ReturnType<typeof getRouteFrom>>>();
+  const [confirmed, setConfirmed] = useState<RouteFrom>();
   const [denied, setDenied] = useState<string[]>([]);
   const [enableSimulations, setEnableSimulations] = useState(true);
   const [room, setRoom] = useState(0);
@@ -343,7 +345,8 @@ export default function Confirm() {
       !!receiver &&
       !blocked &&
       !unverified,
-    refetchInterval: ({ state }) => (state.error && classify(state.error) !== "quote" ? false : quoteValidity / 3),
+    refetchInterval: ({ state }) =>
+      state.data === null || (state.error && classify(state.error) !== "quote") ? false : quoteValidity / 3,
     retry: false,
     meta: { dropError: () => true },
   });
@@ -392,10 +395,8 @@ export default function Confirm() {
   } = useQuery({
     queryKey: ["lifi", "wrapper", payChain],
     queryFn: async () => {
-      const networks = await queryClient.ensureQueryData(lifiChainsOptions);
-      const { diamondAddress } = networks.find((item) => item.id === payChain) ?? {};
-      if (!diamondAddress) throw new Error(`unsupported chain ${payChain}`);
-      const diamond = getAddress(diamondAddress);
+      const diamond = lifiDiamond(payChain);
+      if (!diamond) throw new Error(`unsupported chain ${payChain}`);
       const wrapper = await readContract(exa, {
         address: diamond,
         chainId: payChain,
@@ -987,22 +988,24 @@ export default function Confirm() {
       ? "route"
       : unverified
         ? "ens"
-        : routeError && !transient
-          ? classify(routeError)
-          : prepareError
-            ? stalled
-              ? undefined
-              : (reverted ??
-                (routed && tool && !outage && !estimateFailed
-                  ? denied.length < 3 && !denied.includes(tool)
-                    ? undefined
-                    : "route"
-                  : queued
-                    ? "queued"
-                    : "prepare"))
-            : destinationFailure
-              ? "quote"
-              : undefined;
+        : route === null
+          ? "route"
+          : routeError && !transient
+            ? classify(routeError)
+            : prepareError
+              ? stalled
+                ? undefined
+                : (reverted ??
+                  (routed && tool && !outage && !estimateFailed
+                    ? denied.length < 3 && !denied.includes(tool)
+                      ? undefined
+                      : "route"
+                    : queued
+                      ? "queued"
+                      : "prepare"))
+              : destinationFailure
+                ? "quote"
+                : undefined;
   const highFee = feePercent !== undefined && feePercent > 3;
   const retrying = stalled
     ? t("This route is temporarily unavailable. Retrying automatically...")

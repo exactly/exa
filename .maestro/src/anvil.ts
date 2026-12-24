@@ -115,6 +115,11 @@ export default function anvil(
   network?: string,
 ): RpcLog[];
 export default function anvil(
+  method: "eth_getStorageAt",
+  params: readonly [account: Address, slot: Hex, block: BlockIdentifier | BlockNumber<number> | BlockTag],
+  network?: string,
+): Hex;
+export default function anvil(
   method: "eth_getTransactionCount",
   params: readonly [account: Address, block: BlockIdentifier | BlockNumber<number> | BlockTag],
   network?: string,
@@ -142,6 +147,11 @@ export default function anvil(
 export default function anvil(
   method: "anvil_setBalance",
   params: readonly [account: Address, balance: string],
+  network?: string,
+): void;
+export default function anvil(
+  method: "anvil_setStorageAt",
+  params: readonly [account: Address, slot: Hex, value: Hex],
   network?: string,
 ): void;
 export default function anvil(
