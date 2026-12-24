@@ -15,7 +15,7 @@ import {
 import { automation, Config, getStack, interpolate } from "@pulumi/pulumi";
 import { execFileSync } from "node:child_process";
 import { hash } from "node:crypto";
-import { array, object, optional, parse, parseJson, picklist, pipe, regex, string, union } from "valibot";
+import { array, number, object, optional, parse, parseJson, picklist, pipe, regex, string, union } from "valibot";
 
 import modules from "./utils/modules.ts";
 import rejectSecrets from "./utils/rejectSecrets.ts";
@@ -42,7 +42,22 @@ const memorystore = config.getBoolean("valkeyStandby")
       optional(union([pipe(string(), regex(/^[a-z][\da-z-]*$/)), pipe(string(), parseJson(), valkey)])),
       config.get("valkey"),
     );
-const databases = parse(optional(object({ database: string(), indexer: string() })), config.getObject("databases"));
+const databases = parse(
+  optional(
+    union([
+      pipe(string(), regex(/^[a-z][\da-z-]*$/)),
+      pipe(
+        string(),
+        parseJson(),
+        object({
+          database: object({ connections: number(), tier: string() }),
+          indexer: object({ connections: number(), tier: string() }),
+        }),
+      ),
+    ]),
+  ),
+  config.get("databases"),
+);
 const features = modules.features.filter((feature) => disabled.has(feature));
 const enabled = <Spec>(specs: Readonly<Record<string, Spec>>) =>
   Object.entries(specs).filter(([name]) => !disabled.has(name));
@@ -106,7 +121,8 @@ const gateway = new compute.RouterNat("egress", {
 });
 export const egressIp = address.address;
 
-const instance = (name: "database" | "indexer") => `${project}:${location}:${stack}-${name}`;
+const instance = (name: "database" | "indexer") =>
+  `${project}:${location}:${typeof databases === "string" ? databases : stack}-${name}`;
 const user = (email: Output<string>) => email.apply((value) => value.replace(/\.gserviceaccount\.com$/, ""));
 
 const image = interpolate`${
@@ -140,6 +156,8 @@ function module(
   const account = serviceaccount.getAccountOutput({
     accountId: `${stack}-${name}${kind === "api" ? "" : `-${kind}`}`,
   });
+  const database = databases && postgres && indexer !== "only";
+  const views = databases && indexer && !disabled.has("indexer");
   return {
     name,
     template: {
@@ -157,13 +175,12 @@ function module(
           ],
           envs: [
             { name: "APP_DOMAIN", value: domain },
-            ...(databases && (postgres || indexer)
+            ...(database || views
               ? [
-                  ...(postgres && indexer !== "only"
-                    ? [{ name: "DATABASE_INSTANCE", value: instance("database") }]
-                    : []),
+                  ...(database ? [{ name: "DATABASE_INSTANCE", value: instance("database") }] : []),
+                  ...(typeof databases === "string" ? [{ name: "DATABASE_IP_TYPE", value: "PSC" }] : []),
                   { name: "DATABASE_USER", value: user(account.email) },
-                  ...(indexer ? [{ name: "INDEXER_INSTANCE", value: instance("indexer") }] : []),
+                  ...(views ? [{ name: "INDEXER_INSTANCE", value: instance("indexer") }] : []),
                 ]
               : []),
             { name: "DEBUG", value: "exa:*" },
@@ -207,7 +224,7 @@ function module(
   };
 }
 
-const pusher = databases && serviceaccount.getAccountOutput({ accountId: `${stack}-db-push` });
+const pusher = typeof databases === "object" && serviceaccount.getAccountOutput({ accountId: `${stack}-db-push` });
 const pushed = pusher
   ? [
       new cloudrunv2.Job(
@@ -588,13 +605,14 @@ if (!disabled.has("indexer")) {
       { name: "APP_STACK", value: stack },
       ...(databases
         ? [
+            ...(typeof databases === "string" ? [{ name: "DATABASE_IP_TYPE", value: "PSC" }] : []),
             { name: "DATABASE_USER", value: user(indexer.email) },
             { name: "INDEXER_INSTANCE", value: instance("indexer") },
           ]
         : []),
     ],
   };
-  const indexerAccess = modules.indexer.map(
+  const indexerAccess = (databases ? [] : modules.indexer).map(
     (secret) =>
       new secretmanager.SecretIamMember(`indexer-${secret}-access`, {
         member: interpolate`serviceAccount:${indexer.email}`,
