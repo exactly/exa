@@ -7,7 +7,8 @@ import "./mocks/segment";
 import "./mocks/sentry";
 import "./mocks/wallet";
 
-import { serve } from "@hono/node-server";
+import { serve, type HttpBindings } from "@hono/node-server";
+import { RESPONSE_ALREADY_SENT } from "@hono/node-server/utils/response";
 import {
   ExtendedKeyUsage,
   ExtendedKeyUsageExtension,
@@ -446,10 +447,15 @@ describe("e2e", () => {
 
           const expiring = new Set<string>();
           const holds = new Map<string, { held: boolean; released: PromiseWithResolvers<void> }>();
+          let offline = false;
           const argentina = new Set<string>();
           const { fetch } = app;
           app.fetch = async (incoming, ...rest) => {
             const { pathname } = new URL(incoming.url);
+            if (offline && /^\/api(?:\/|$)/.test(pathname)) {
+              (rest[0] as HttpBindings).outgoing.destroy();
+              return RESPONSE_ALREADY_SENT;
+            }
             const request = await locate(incoming);
             if (request.method === "POST" && pathname === "/hooks/panda") {
               const payload: unknown = await request
@@ -524,6 +530,10 @@ describe("e2e", () => {
             const id = await c.req.text();
             holds.get(id.toLowerCase())?.released.resolve();
             holds.delete(id.toLowerCase());
+            return c.json({ code: "ok" });
+          });
+          app.post("/e2e/offline", async (c) => {
+            offline = (await c.req.text()) === "on";
             return c.json({ code: "ok" });
           });
           app.post("/e2e/offboard", async (c) => {
