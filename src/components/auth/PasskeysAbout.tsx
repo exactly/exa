@@ -37,7 +37,7 @@ export default function PasskeysAbout() {
             <ScrollView flex={1} showsVerticalScrollIndicator={false}>
               <View flex={1} gap="s8">
                 <View gap="s5">
-                  <Text fontSize={17} fontWeight="bold" textAlign="left">
+                  <Text fontSize={17} emphasized textAlign="left">
                     {t("How passkeys work")}
                   </Text>
                   <Text fontSize={16} color="uiNeutralSecondary" textAlign="left">
@@ -47,7 +47,7 @@ export default function PasskeysAbout() {
                   </Text>
                 </View>
                 <YStack gap="s5">
-                  <Text fontSize={17} fontWeight="bold" textAlign="left">
+                  <Text fontSize={17} emphasized textAlign="left">
                     {t("Passkeys advantages")}
                   </Text>
                   {advantages.map(({ title, body }) => (

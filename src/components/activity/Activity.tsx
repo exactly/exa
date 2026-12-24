@@ -108,7 +108,7 @@ const ListHeader = memo(function ListHeader({ title }: { title: boolean }) {
     <View>
       {title && (
         <View padded backgroundColor="backgroundSoft">
-          <Text fontSize={20} fontWeight="bold">
+          <Text fontSize={20} emphasized>
             {t("All Activity")}
           </Text>
         </View>

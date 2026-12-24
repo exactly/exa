@@ -1,11 +1,12 @@
 import { Input, styled } from "tamagui";
 
-import { tabular } from "./Text";
+import { alternates, tabular } from "./Text";
 
 export default styled(Input, {
   size: false,
   // @ts-expect-error tamagui 3 types font variants as an impossible string and array intersection
   fontVariant: ["stylistic-one", "stylistic-two", "stylistic-three"],
+  ...alternates,
   fontSize: 15,
   lineHeight: "web:4",
   letterSpacing: "4",
