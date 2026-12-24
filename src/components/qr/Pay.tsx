@@ -32,7 +32,8 @@ import chain, { chains, marketAbi, marketUSDCAddress } from "@exactly/common/gen
 import parsePay from "@exactly/common/pay";
 import { maxV, WAD, withdrawLimit } from "@exactly/lib";
 
-import RateSheet, { availabilityOptions, flag, format, quotesOptions } from "./RateSheet";
+import Flag from "./Flag";
+import RateSheet, { availabilityOptions, format, quotesOptions } from "./RateSheet";
 import Status from "./Status";
 import { ArrowDownToLine } from "../../generated/icons/ArrowDownToLine";
 import { ArrowLeft } from "../../generated/icons/ArrowLeft";
@@ -946,7 +947,7 @@ export default function Pay() {
             {shown.rate && shown.currency && (
               <XStack alignSelf="stretch" justifyContent="space-between" alignItems="center" gap="s3">
                 <XStack gap="s2" alignItems="center">
-                  <Text caption>{flag(shown.currency)}</Text>
+                  <Flag currency={shown.currency} size={getTokens().space.s4.val} />
                   <Text caption secondary>
                     {t("Exchange rate")}
                   </Text>
@@ -1136,7 +1137,7 @@ export default function Pay() {
           )}
           <XStack justifyContent="space-between" alignItems="center" gap="s3" cursor="pointer" onPress={showRates}>
             <XStack gap="s2" alignItems="center">
-              {currency && <Text caption>{flag(currency)}</Text>}
+              {currency && <Flag currency={currency} size={getTokens().space.s4.val} />}
               <Text caption secondary>
                 {t("Exchange rate")}
               </Text>
