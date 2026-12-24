@@ -1,5 +1,6 @@
 import { captureException, getActiveSpan, logger, SPAN_STATUS_ERROR } from "@sentry/core";
 import { rawTimeZones } from "@vvo/tzdb";
+import { countries as world } from "countries-list";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import {
@@ -477,15 +478,21 @@ export default function manteca(key: string, url: string) {
     return await principals.response;
   }
   async function getPaymentLock(code: string) {
-    return await request(PaymentLockResponse, `/crypto/v2/payment-locks/${code}`, {}, undefined, "GET", 10_000).catch(
-      (error: unknown) => {
-        if (error instanceof ServiceError && error.status === 404) return;
-        if (error instanceof ServiceError && typeof error.cause === "string" && error.cause.includes("EXPIRED_LOCK")) {
-          return null;
-        }
-        throw error;
-      },
-    );
+    const lock = await request(
+      PaymentLockResponse,
+      `/crypto/v2/payment-locks/${code}`,
+      {},
+      undefined,
+      "GET",
+      10_000,
+    ).catch((error: unknown) => {
+      if (error instanceof ServiceError && error.status === 404) return;
+      if (error instanceof ServiceError && typeof error.cause === "string" && error.cause.includes("EXPIRED_LOCK")) {
+        return null;
+      }
+      throw error;
+    });
+    return lock && { ...lock, paymentAsset: localDollars.get(lock.paymentAsset) ?? lock.paymentAsset };
   }
   async function getProvider(account: Address, countryCode?: string) {
     if (supportedChains[chain.id] !== "OPTIMISM") {
@@ -682,26 +689,38 @@ export default function manteca(key: string, url: string) {
       },
     );
   }
+  async function getPrice(ticker: string) {
+    return await request(QuoteResponse, `/crypto/v2/prices/direct/${ticker}`, {}, undefined, "GET", 10_000);
+  }
   async function getQuote(coinPair: string) {
     const cached = quotes.get(coinPair);
     if (cached && Date.now() < cached.expiry) return await cached.response;
     const entry: Quote = {
       expiry: Date.now() + 60_000,
-      response: request(QuoteResponse, `/crypto/v2/prices/direct/${coinPair}`, {}, undefined, "GET", 10_000).then(
-        (quote) => {
-          const value = { buy: quote.buy, sell: quote.sell };
-          expiries.set(value, entry.expiry);
-          return value;
-        },
-        (error: unknown): undefined => {
-          if (error instanceof ServiceError && typeof error.cause === "string" && error.cause.includes("PRICE_NF")) {
-            captureException(error, { level: "warning", fingerprint: ["{{ default }}", "PRICE_NF"] });
-            throw new Error("not supported currency", { cause: error });
-          }
-          captureException(error, { level: "error" });
-          entry.expiry = Date.now() + 10_000;
-        },
-      ),
+      response: getPrice(coinPair)
+        .catch(async (error: unknown) => {
+          const [coin, currency = ""] = coinPair.split("_");
+          const dollar = `${currency.slice(0, 1)}USD`;
+          if (localDollars.get(dollar) !== currency || !unpriced(error)) throw error;
+          const currencies = currenciesOf(await getPayCountries());
+          if (!currencies.includes(currency)) throw error;
+          return await getPrice(`${coin}_${dollar}`);
+        })
+        .then(
+          (quote) => {
+            const value = { buy: quote.buy, sell: quote.sell };
+            expiries.set(value, entry.expiry);
+            return value;
+          },
+          (error: unknown): undefined => {
+            if (unpriced(error)) {
+              captureException(error, { level: "warning", fingerprint: ["{{ default }}", "PRICE_NF"] });
+              throw new Error("not supported currency", { cause: error });
+            }
+            captureException(error, { level: "error" });
+            entry.expiry = Date.now() + 10_000;
+          },
+        ),
     };
     quotes.set(coinPair, entry);
     return await entry.response;
@@ -795,7 +814,7 @@ export default function manteca(key: string, url: string) {
       captureException(new Error("manteca not supported chain id"), { level: "error", contexts: { chain } });
       throw new Error("not supported chain id");
     }
-    return await request(PaymentLockResponse, "/crypto/v2/payment-locks", {}, lock, "POST", 10_000).catch(
+    const locked = await request(PaymentLockResponse, "/crypto/v2/payment-locks", {}, lock, "POST", 10_000).catch(
       (error: unknown) => {
         if (error instanceof ServiceError && typeof error.cause === "string") {
           const { cause } = error;
@@ -867,6 +886,7 @@ export default function manteca(key: string, url: string) {
         throw error;
       },
     );
+    return { ...locked, paymentAsset: localDollars.get(locked.paymentAsset) ?? locked.paymentAsset };
   }
   async function onboarding(account: Address, credentialId: string, persona: ReturnType<typeof createPersona>) {
     const externalId = account.replace("0x", "");
@@ -1884,6 +1904,15 @@ export function payStep(
 }
 
 export const payCurrencies = pipe(string(), regex(/^[A-Z]{3}$/));
+const localDollars = new Map(
+  Object.entries(world).flatMap(([country, { currency: tenders }]) =>
+    tenders.includes("USD")
+      ? tenders
+          .filter((tender) => tender !== "USD" && tender.startsWith(country))
+          .map((tender): [string, string] => [`${tender.slice(0, 1)}USD`, tender])
+      : [],
+  ),
+);
 export function payCountry(currency: string) {
   return currency.slice(0, 2);
 }
@@ -2387,6 +2416,10 @@ export function isSender(
     "pay.exchange.lock": sender.exchange,
   });
   return false;
+}
+
+function unpriced(error: unknown) {
+  return error instanceof ServiceError && typeof error.cause === "string" && error.cause.includes("PRICE_NF");
 }
 
 function legalId(value: string) {

@@ -760,7 +760,7 @@ export default function hook({
               properties: {
                 ...properties,
                 amount: Number(payload.data.amount),
-                currency: payload.data.asset,
+                currency: properties.currency ?? payload.data.asset,
                 partial: payload.data.partial,
                 reason: payload.data.refundReason,
                 type: "merchant",

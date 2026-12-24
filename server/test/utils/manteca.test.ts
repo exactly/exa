@@ -76,6 +76,24 @@ function mockFetchResponse(body: unknown) {
   } as Response;
 }
 
+function mockPrices(live: string[], ...tickers: string[]) {
+  return vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
+    const url = input as string;
+    const ticker = tickers.find((listed) => url.endsWith(`/prices/direct/${listed}`));
+    return Promise.resolve(
+      url.startsWith("https://manteca.test/crypto/v2/users")
+        ? mockFetchResponse({ data: live.map((externalId) => ({ externalId, status: "ACTIVE" })) })
+        : ticker
+          ? mockFetchResponse({ ticker, timestamp: "2024-01-01T00:00:00Z", buy: "1.011", sell: "0.991" })
+          : mockFetchError(404, JSON.stringify({ internalStatus: "PRICE_NF", message: "Price not found." })),
+    );
+  });
+}
+
+function pricesOf(fetchSpy: ReturnType<typeof mockPrices>) {
+  return fetchSpy.mock.calls.flatMap(([url]) => (url as string).split("/prices/direct/")[1] ?? []);
+}
+
 function mockFetchError(status: number, message: string) {
   return {
     ok: false,
@@ -362,6 +380,98 @@ describe("manteca utils", () => {
       expect(result).toEqual({
         buy: "1000.00",
         sell: "990.00",
+      });
+    });
+
+    it("quotes a live country that uses the dollar with the name manteca gives it", async () => {
+      const fetchSpy = mockPrices(["Exactly-panama"], "USDC_PUSD");
+      const quotes = createManteca("manteca", "https://manteca.test");
+
+      await expect(quotes.getQuote("USDC_PAB")).resolves.toStrictEqual({ buy: "1.011", sell: "0.991" });
+      await expect(quotes.getQuote("USDC_PAB")).resolves.toStrictEqual({ buy: "1.011", sell: "0.991" });
+      expect(pricesOf(fetchSpy)).toStrictEqual(["USDC_PAB", "USDC_PUSD"]);
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("quotes a country that uses the dollar with its own currency once it has a price", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(0);
+      const quotes = createManteca("manteca", "https://manteca.test");
+      mockPrices(["Exactly-panama"], "USDC_PUSD");
+      await quotes.getQuote("USDC_PAB");
+
+      vi.setSystemTime(60_000);
+      const fetchSpy = mockPrices(["Exactly-panama"], "USDC_PAB", "USDC_PUSD").mockClear();
+      await expect(quotes.getQuote("USDC_PAB")).resolves.toStrictEqual({ buy: "1.011", sell: "0.991" });
+      expect(pricesOf(fetchSpy)).toStrictEqual(["USDC_PAB"]);
+      expect(captureException).not.toHaveBeenCalled();
+      vi.useRealTimers();
+    });
+
+    it.each([
+      ["BRL", "Exactly-brazil", "BUSD"], // cspell:ignore BUSD
+      ["CLP", "Exactly-chile", "CUSD"], // cspell:ignore CUSD
+      ["GTQ", "Exactly-guatemala", "GUSD"], // cspell:ignore GUSD
+      ["PEN", "Exactly-peru", "PUSD"],
+      ["PYG", "Exactly-paraguay", "PUSD"],
+    ])("never quotes %s with a dollar when its price is missing", async (currency, country, dollar) => {
+      const fetchSpy = mockPrices([country, "Exactly-panama"], "USDC_PUSD", `USDC_${dollar}`);
+      const quotes = createManteca("manteca", "https://manteca.test");
+
+      await expect(quotes.getQuote("USDC_PAB")).resolves.toStrictEqual({ buy: "1.011", sell: "0.991" });
+      fetchSpy.mockClear();
+      await expect(quotes.getQuote(`USDC_${currency}`)).rejects.toThrow(new Error("not supported currency"));
+      expect(pricesOf(fetchSpy)).toStrictEqual([`USDC_${currency}`]);
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(expect.any(ServiceError), {
+        level: "warning",
+        fingerprint: ["{{ default }}", "PRICE_NF"],
+      });
+    });
+
+    it("throws not supported currency when the dollar has no price either", async () => {
+      const fetchSpy = mockPrices(["Exactly-panama"]);
+
+      await expect(createManteca("manteca", "https://manteca.test").getQuote("USDC_PAB")).rejects.toThrow(
+        new Error("not supported currency"),
+      );
+      expect(pricesOf(fetchSpy)).toStrictEqual(["USDC_PAB", "USDC_PUSD"]);
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(expect.any(ServiceError), {
+        level: "warning",
+        fingerprint: ["{{ default }}", "PRICE_NF"],
+      });
+    });
+
+    it("asks for the dollar only when the price is missing", async () => {
+      const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchError(500, "error"));
+
+      await expect(createManteca("manteca", "https://manteca.test").getQuote("USDC_PAB")).resolves.toBeUndefined();
+      expect(fetchSpy).toHaveBeenCalledOnce();
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(expect.any(ServiceError), { level: "error" });
+    });
+
+    it("returns undefined when the live countries can't be read", async () => {
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(
+          mockFetchError(404, JSON.stringify({ internalStatus: "PRICE_NF", message: "Price not found." })),
+        )
+        .mockResolvedValue(mockFetchError(500, "error"));
+
+      await expect(createManteca("manteca", "https://manteca.test").getQuote("USDC_PAB")).resolves.toBeUndefined();
+      expect(pricesOf(fetchSpy)).toStrictEqual(["USDC_PAB"]);
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(expect.any(ServiceError), { level: "error" });
+    });
+
+    it("never quotes a country that isn't live with its dollar", async () => {
+      const fetchSpy = mockPrices(["Exactly-peru"], "USDC_PUSD");
+
+      await expect(createManteca("manteca", "https://manteca.test").getQuote("USDC_PAB")).rejects.toThrow(
+        new Error("not supported currency"),
+      );
+      expect(pricesOf(fetchSpy)).toStrictEqual(["USDC_PAB"]);
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(expect.any(ServiceError), {
+        level: "warning",
+        fingerprint: ["{{ default }}", "PRICE_NF"],
       });
     });
 
@@ -2769,6 +2879,32 @@ describe("manteca utils", () => {
       expect(captureException).not.toHaveBeenCalled();
     });
 
+    it("returns the iso code of a country that uses the dollar", async () => {
+      const lock = {
+        code: "1389ce57-0098-443b-b833-7c1ec6757f8c",
+        type: "QR3",
+        companyId: "68a6270d62a6d9f582f40c00",
+        userId: "6adff39f0ee31861fc20cdaf",
+        userNumberId: "100114168",
+        sender: { exchange: "PANAMA", legalId: "812345678" },
+        paymentAssetAmount: "5.00",
+        paymentAsset: "PUSD",
+        paymentAgainstAmount: "5.05500000",
+        expireAt: "2026-12-23T20:12:43.000-03:00",
+        creationTime: "2026-12-23T20:07:43.634-03:00",
+      };
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchResponse(lock));
+
+      await expect(
+        manteca.lockPayment({
+          paymentDestination: "qr",
+          against: "USDC",
+          sender: { legalIdNationality: "PANAMA", legalId: "812345678", name: "JANE", surname: "DOE" },
+        }),
+      ).resolves.toStrictEqual({ ...lock, paymentAsset: "PAB" });
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
     it.each([
       [
         "invalid amount",
@@ -3251,6 +3387,48 @@ describe("manteca utils", () => {
       });
       expect(fetchSpy.mock.calls[0]?.[0]).toBe(`https://manteca.test/crypto/v2/payment-locks/${lock.code}`);
       expect(fetchSpy.mock.calls[0]?.[1]?.method).toBe("GET");
+    });
+
+    it("returns the iso code of a country that uses the dollar", async () => {
+      const lock = {
+        code: "1389ce57-0098-443b-b833-7c1ec6757f8c",
+        type: "QR3",
+        companyId: "68a6270d62a6d9f582f40c00",
+        userId: "6adff39f0ee31861fc20cdaf",
+        userNumberId: "100114168",
+        sender: { exchange: "PANAMA", legalId: "812345678" },
+        paymentAssetAmount: "5.00",
+        paymentAsset: "PUSD",
+        paymentAgainstAmount: "5.05500000",
+        expireAt: "2026-12-23T20:12:43.000-03:00",
+        creationTime: "2026-12-23T20:07:43.634-03:00",
+      };
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchResponse(lock));
+
+      await expect(manteca.getPaymentLock(lock.code)).resolves.toStrictEqual({
+        ...lock,
+        paymentAsset: "PAB",
+      });
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("keeps an asset that names no currency", async () => {
+      const lock = {
+        code: "1389ce57-0098-443b-b833-7c1ec6757f8c",
+        type: "QR3",
+        companyId: "68a6270d62a6d9f582f40c00",
+        userId: "6adff39f0ee31861fc20cdaf",
+        userNumberId: "100114168",
+        paymentAssetAmount: "5.00",
+        paymentAsset: "POINTS",
+        paymentAgainstAmount: "5.05500000",
+        expireAt: "2026-12-23T20:12:43.000-03:00",
+        creationTime: "2026-12-23T20:07:43.634-03:00",
+      };
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchResponse(lock));
+
+      await expect(manteca.getPaymentLock(lock.code)).resolves.toStrictEqual(lock);
+      expect(captureException).not.toHaveBeenCalled();
     });
 
     it("returns null for an expired lock", async () => {

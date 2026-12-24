@@ -4629,6 +4629,23 @@ describe("manteca hook", () => {
       expect(captureException).not.toHaveBeenCalled();
     });
 
+    it("tracks a merchant refund with the currency of its payment", async () => {
+      await enqueue({ payment: { ...payment, currency: "PAB" } });
+      await post(refund({ asset: "PUSD" })); // cspell:ignore PUSD
+
+      await expectTracked("PayRefund", `pay-refund/${id}/${at}`, {
+        ...properties(),
+        merchant: { name: "Ricardo Fort", country: "PA" },
+        amount: 1000,
+        currency: "PAB",
+        partial: true,
+        reason: "User initiated refund",
+        type: "merchant",
+        usdAmount: 1.43,
+      });
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
     it("tracks a merchant refund without a payment job", async () => {
       vi.spyOn(publicClient, "request").mockResolvedValueOnce(operation(payer));
       await record();
