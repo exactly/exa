@@ -10,6 +10,7 @@ import { ArrowRight } from "../../generated/icons/ArrowRight";
 import errorToast from "../../utils/errorToast";
 import { APIError } from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
+import Hero from "../shared/Hero";
 import Image from "../shared/Image";
 import SafeView from "../shared/SafeView";
 import Button from "../shared/StyledButton";
@@ -29,10 +30,7 @@ export default function Intro({
   return (
     <SafeView fullScreen backgroundColor="backgroundSoft">
       <View fullScreen padded gap="s7">
-        <YStack flex={1} justifyContent="center" gap="s6">
-          <View width="100%" aspectRatio={1} justifyContent="center" alignItems="center">
-            <Image source={documents} contentFit="contain" width="100%" height="100%" />
-          </View>
+        <Hero picture={<Image source={documents} contentFit="contain" width="100%" height="100%" />}>
           <YStack gap="s4" paddingHorizontal="s4">
             <Text title emphasized textAlign="center" color="interactiveTextBrandDefault">
               {t("Add your business details")}
@@ -42,7 +40,7 @@ export default function Intro({
             </Text>
             <Article center id="18925751" label={t("What you need")} />
           </YStack>
-        </YStack>
+        </Hero>
         <YStack gap="s5">
           <Button
             primary

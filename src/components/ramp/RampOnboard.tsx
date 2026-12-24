@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 
 import { Redirect, useLocalSearchParams, useRouter } from "expo-router";
 
-import { ScrollView, YStack } from "tamagui";
+import { YStack } from "tamagui";
 
 import AssetHero from "./AssetHero";
 import { ArrowLeft } from "../../generated/icons/ArrowLeft";
@@ -11,6 +11,7 @@ import { ArrowRight } from "../../generated/icons/ArrowRight";
 import { bridgeMethods, isValidCurrency } from "../../utils/currencies";
 import { presentArticle } from "../../utils/intercom";
 import reportError from "../../utils/reportError";
+import Hero from "../shared/Hero";
 import IconButton from "../shared/IconButton";
 import SafeView from "../shared/SafeView";
 import Button from "../shared/StyledButton";
@@ -56,54 +57,47 @@ export default function RampOnboard({ direction }: { direction: "offramp" | "onr
             />
           </View>
         </View>
-        <View flex={1} gap="s4_5">
-          <YStack flex={1} padding="s4" gap="s6">
-            <YStack flex={1} justifyContent="center">
-              <AssetHero direction={direction} currency={currency || undefined} network={network || undefined} />
-              <ScrollView flexGrow={0} flexShrink={0} maxHeight="100%">
-                <YStack gap="s4" alignSelf="center">
-                  <Text title emphasized textAlign="center" color="interactiveTextBrandDefault">
-                    {offramp
-                      ? isCrypto
-                        ? t("Send {{crypto}} to {{network}}", { crypto: currency, network })
-                        : t("Send {{currency}} using your USDC", { currency })
-                      : isCrypto
-                        ? t("Deposit {{crypto}} via {{network}}", { crypto: currency, network })
-                        : currency === "EUR"
-                          ? t("Receive USDC from euro transfers")
-                          : t("Turn {{currency}} transfers to onchain USDC", { currency })}
-                  </Text>
-                  <Text color="uiNeutralPlaceholder" footnote textAlign="center">
-                    {offramp
-                      ? isCrypto
-                        ? t("Send USDC from your Exa account and receive {{crypto}} on {{network}}.", {
-                            crypto: currency,
-                            network,
-                          })
-                        : method
-                          ? t(
-                              "Transfer USDC to a bank account via {{method}}. Add the beneficiary's bank details to start.",
-                              { method: t(method) },
-                            )
-                          : t("Transfer USDC to a bank account. Add the beneficiary's bank details to start.")
-                      : isCrypto
-                        ? t("Send {{crypto}} on {{network}} and receive funds in your Exa account.", {
-                            crypto: currency,
-                            network,
-                          })
-                        : currency === "EUR"
-                          ? t(
-                              "Get paid in euros by any company, or transfer from a bank account in your name. Everything arrives as USDC.",
-                            )
-                          : t(
-                              "Transfer from accounts in your name and automatically receive USDC in your Exa account.",
-                            )}
-                  </Text>
-                </YStack>
-              </ScrollView>
-            </YStack>
+        <Hero
+          picture={<AssetHero direction={direction} currency={currency || undefined} network={network || undefined} />}
+        >
+          <YStack gap="s4" paddingHorizontal="s4">
+            <Text title emphasized textAlign="center" color="interactiveTextBrandDefault">
+              {offramp
+                ? isCrypto
+                  ? t("Send {{crypto}} to {{network}}", { crypto: currency, network })
+                  : t("Send {{currency}} using your USDC", { currency })
+                : isCrypto
+                  ? t("Deposit {{crypto}} via {{network}}", { crypto: currency, network })
+                  : currency === "EUR"
+                    ? t("Receive USDC from euro transfers")
+                    : t("Turn {{currency}} transfers to onchain USDC", { currency })}
+            </Text>
+            <Text color="uiNeutralPlaceholder" footnote textAlign="center">
+              {offramp
+                ? isCrypto
+                  ? t("Send USDC from your Exa account and receive {{crypto}} on {{network}}.", {
+                      crypto: currency,
+                      network,
+                    })
+                  : method
+                    ? t(
+                        "Transfer USDC to a bank account via {{method}}. Add the beneficiary's bank details to start.",
+                        { method: t(method) },
+                      )
+                    : t("Transfer USDC to a bank account. Add the beneficiary's bank details to start.")
+                : isCrypto
+                  ? t("Send {{crypto}} on {{network}} and receive funds in your Exa account.", {
+                      crypto: currency,
+                      network,
+                    })
+                  : currency === "EUR"
+                    ? t(
+                        "Get paid in euros by any company, or transfer from a bank account in your name. Everything arrives as USDC.",
+                      )
+                    : t("Transfer from accounts in your name and automatically receive USDC in your Exa account.")}
+            </Text>
           </YStack>
-        </View>
+        </Hero>
 
         <YStack gap="s4_5">
           <Button

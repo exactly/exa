@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 
 import { Redirect, useLocalSearchParams, useRouter } from "expo-router";
 
-import { ScrollView, YStack } from "tamagui";
+import { YStack } from "tamagui";
 
 import { spanToJSON, startNewTrace } from "@sentry/browser";
 import { startInactiveSpan, type Span } from "@sentry/react-native";
@@ -19,6 +19,7 @@ import { isValidCurrency } from "../../utils/currencies";
 import { startAddressKYC, startMantecaKYC } from "../../utils/persona";
 import queryClient, { APIError } from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
+import Hero from "../shared/Hero";
 import IconButton from "../shared/IconButton";
 import SafeView from "../shared/SafeView";
 import Button from "../shared/StyledButton";
@@ -183,38 +184,31 @@ export default function KYC() {
             />
           </View>
         </View>
-        <ScrollView flex={1}>
-          <View flex={1} gap="s4_5">
-            <YStack flex={1} padding="s4" gap="s6">
-              <YStack flex={1} justifyContent="center">
-                <View width="100%" aspectRatio={1} justifyContent="center" alignItems="center">
-                  <ThemedSvg xml={faceId} width="100%" height="100%" />
-                </View>
-                <YStack gap="s4" alignSelf="center">
-                  <Text title emphasized textAlign="center" color="interactiveTextBrandDefault">
-                    {update
-                      ? isAddress
-                        ? t("Your address needs to be verified")
-                        : undocumented
-                          ? t("Verify your identity")
-                          : t("Your ID needs to be updated")
-                      : t("We need more information about you")}
-                  </Text>
-                  <Text color="uiNeutralPlaceholder" footnote textAlign="center">
-                    {update
-                      ? isAddress
-                        ? t("There was an issue with your address. Please update your information to continue.")
-                        : undocumented
-                          ? t("We need a passport, national ID or driver’s license. Please verify one to continue.")
-                          : t("There was an issue with your tax ID. Please update your information to continue.")
-                      : t("You’ll be able to add funds soon.")}
-                  </Text>
-                </YStack>
-              </YStack>
+        <Hero picture={<ThemedSvg xml={faceId} width="100%" height="100%" />}>
+          <YStack flexGrow={1} justifyContent="space-between" gap="s4_5">
+            <YStack gap="s4" paddingHorizontal="s4">
+              <Text title emphasized textAlign="center" color="interactiveTextBrandDefault">
+                {update
+                  ? isAddress
+                    ? t("Your address needs to be verified")
+                    : undocumented
+                      ? t("Verify your identity")
+                      : t("Your ID needs to be updated")
+                  : t("We need more information about you")}
+              </Text>
+              <Text color="uiNeutralPlaceholder" footnote textAlign="center">
+                {update
+                  ? isAddress
+                    ? t("There was an issue with your address. Please update your information to continue.")
+                    : undocumented
+                      ? t("We need a passport, national ID or driver’s license. Please verify one to continue.")
+                      : t("There was an issue with your tax ID. Please update your information to continue.")
+                  : t("You’ll be able to add funds soon.")}
+              </Text>
             </YStack>
-          </View>
-        </ScrollView>
-        {isBridge ? <BridgeDisclaimer /> : <MantecaDisclaimer />}
+            {isBridge ? <BridgeDisclaimer /> : <MantecaDisclaimer />}
+          </YStack>
+        </Hero>
         <Button onPress={handlePress} primary disabled={isPending} loading={isPending}>
           <Button.Text>
             {isPending

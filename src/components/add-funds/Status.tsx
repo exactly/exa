@@ -5,7 +5,7 @@ import { Platform, Pressable } from "react-native";
 import { Redirect, useLocalSearchParams, useRouter } from "expo-router";
 
 import { toast } from "@tamagui/toast";
-import { ScrollView, Spinner, YStack } from "tamagui";
+import { Spinner, YStack } from "tamagui";
 
 import { spanToJSON, startNewTrace } from "@sentry/browser";
 import { startInactiveSpan, type Span } from "@sentry/react-native";
@@ -29,6 +29,7 @@ import openBrowser from "../../utils/openBrowser";
 import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import { getBridgeLink, getRampProviders, origin, startRampOnboarding, type RampProviders } from "../../utils/server";
+import Hero from "../shared/Hero";
 import IconButton from "../shared/IconButton";
 import Image from "../shared/Image";
 import SafeView from "../shared/SafeView";
@@ -371,68 +372,65 @@ export default function Status() {
             />
           </View>
         ) : null}
-        <ScrollView flex={1}>
-          <View flex={1} gap="s4_5">
-            <YStack flex={1} padding="s4" gap="s6">
-              <YStack flex={1} justifyContent="center">
-                <View width="100%" aspectRatio={1} justifyContent="center" alignItems="center">
-                  {needsMoreInfo ? (
-                    <Image source={documents} contentFit="contain" width="100%" height="100%" paddingHorizontal="s7" />
-                  ) : isOnboarding || needsSupport ? (
-                    <ThemedSvg xml={faceId} width="100%" height="100%" />
-                  ) : (
-                    <ThemedSvg xml={denied} width="100%" height="100%" />
-                  )}
-                </View>
-                <YStack gap="s4" alignSelf="center">
-                  <Text title emphasized textAlign="center" color="interactiveTextBrandDefault">
-                    {needsMoreInfo
-                      ? t("Bridge needs more information")
-                      : needsLiveness
-                        ? t("Verify your identity")
-                        : inReview
-                          ? t("Verification in review")
-                          : needsSupport
-                            ? t("We couldn’t complete your verification")
-                            : isOnboarding
-                              ? t("Almost there!")
-                              : t("Verification failed")}
-                  </Text>
-                  <Text
-                    color={needsSupport || needsMoreInfo ? "uiNeutralSecondary" : "uiNeutralPlaceholder"}
-                    footnote
-                    textAlign="center"
-                  >
-                    {needsMoreInfo
-                      ? providerStatus === "ACTIVE" && currency
-                        ? t("Bridge needs a few more details to enable {{currency}}.", { currency })
-                        : t("Bridge needs a few more details before creating your account.")
-                      : needsLiveness
-                        ? liveness === "pending"
-                          ? Platform.OS === "web"
-                            ? t("Your selfie check is almost ready.")
-                            : t("Your selfie check is almost ready. It opens in a few seconds.")
-                          : linkOpened
-                            ? t("We’re checking your selfie. If you didn’t finish it, continue your verification.")
-                            : currency === "BRL"
-                              ? t("Take a quick selfie so we can open an account in your name.")
-                              : t("Complete your verification to add funds.")
-                        : inReview
-                          ? t("Bridge is reviewing your details. {{currency}} will be available soon.", { currency })
-                          : needsSupport
-                            ? t("Reach out to our support team and we’ll get you back on track.")
-                            : isOnboarding
-                              ? opening && !!liveness
-                                ? t("We’re opening your account in your name. You’ll be able to add funds soon.")
-                                : t("We’re verifying your information. You’ll be able to add funds soon.")
-                              : t("There was an error verifying your information.")}
-                  </Text>
-                </YStack>
-              </YStack>
+        <Hero
+          picture={
+            needsMoreInfo ? (
+              <Image source={documents} contentFit="contain" width="100%" height="100%" paddingHorizontal="s7" />
+            ) : isOnboarding || needsSupport ? (
+              <ThemedSvg xml={faceId} width="100%" height="100%" />
+            ) : (
+              <ThemedSvg xml={denied} width="100%" height="100%" />
+            )
+          }
+        >
+          <YStack flexGrow={1} justifyContent="space-between" gap="s4_5">
+            <YStack gap="s4" paddingHorizontal="s4">
+              <Text title emphasized textAlign="center" color="interactiveTextBrandDefault">
+                {needsMoreInfo
+                  ? t("Bridge needs more information")
+                  : needsLiveness
+                    ? t("Verify your identity")
+                    : inReview
+                      ? t("Verification in review")
+                      : needsSupport
+                        ? t("We couldn’t complete your verification")
+                        : isOnboarding
+                          ? t("Almost there!")
+                          : t("Verification failed")}
+              </Text>
+              <Text
+                color={needsSupport || needsMoreInfo ? "uiNeutralSecondary" : "uiNeutralPlaceholder"}
+                footnote
+                textAlign="center"
+              >
+                {needsMoreInfo
+                  ? providerStatus === "ACTIVE" && currency
+                    ? t("Bridge needs a few more details to enable {{currency}}.", { currency })
+                    : t("Bridge needs a few more details before creating your account.")
+                  : needsLiveness
+                    ? liveness === "pending"
+                      ? Platform.OS === "web"
+                        ? t("Your selfie check is almost ready.")
+                        : t("Your selfie check is almost ready. It opens in a few seconds.")
+                      : linkOpened
+                        ? t("We’re checking your selfie. If you didn’t finish it, continue your verification.")
+                        : currency === "BRL"
+                          ? t("Take a quick selfie so we can open an account in your name.")
+                          : t("Complete your verification to add funds.")
+                    : inReview
+                      ? t("Bridge is reviewing your details. {{currency}} will be available soon.", { currency })
+                      : needsSupport
+                        ? t("Reach out to our support team and we’ll get you back on track.")
+                        : isOnboarding
+                          ? opening && !!liveness
+                            ? t("We’re opening your account in your name. You’ll be able to add funds soon.")
+                            : t("We’re verifying your information. You’ll be able to add funds soon.")
+                          : t("There was an error verifying your information.")}
+              </Text>
             </YStack>
-          </View>
-        </ScrollView>
-        {!needsSupport && (typedProvider === "bridge" ? <BridgeDisclaimer /> : <MantecaDisclaimer />)}
+            {!needsSupport && (typedProvider === "bridge" ? <BridgeDisclaimer /> : <MantecaDisclaimer />)}
+          </YStack>
+        </Hero>
         {ready ? (
           needsLiveness ? (
             <Button
