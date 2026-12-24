@@ -11,6 +11,7 @@ export type Job = {
   delayedAt?: number;
   factory: Address;
   origin: "activity" | "allow";
+  otherPandaId?: string;
   pandaId?: string;
   poked?: Address[];
   publicKey: Hex;

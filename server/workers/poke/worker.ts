@@ -187,6 +187,7 @@ export default function worker({
         const notAllowed = `NotAllowed(${job.data.account})`;
         const pending: Address[] = [];
         let poked = false;
+        let moved = false;
         for (const [index, { asset, balance }] of balances.entries()) {
           if (hasETH && asset === WETH) continue;
           if (balance === 0n) {
@@ -219,6 +220,7 @@ export default function worker({
           }
           if (reason === MARKET_FROZEN) continue;
           if (!receipt) {
+            if (reason === NO_BALANCE) moved = true;
             pending.push(asset);
             continue;
           }
@@ -234,20 +236,21 @@ export default function worker({
                   .map(({ asset: remaining }) => remaining)
                   .filter((remaining) => !(hasETH && remaining === WETH)),
               ],
-              ...(chain.id === exaChain.id && { credit: true as const }),
+              credit: true,
               poked: [...(job.data.poked ?? []), asset],
             });
-          } else if (chain.id === exaChain.id && !job.data.credit) {
+          } else if (!job.data.credit) {
             await job.updateData({ ...job.data, credit: true });
           }
         }
+        const users = [job.data.pandaId, job.data.otherPandaId].flatMap((user) => (user ? [user] : []));
         await Promise.all([
-          poked &&
-            job.data.pandaId &&
-            remember(bullmq, job.data.pandaId, job.data.account, chain.id).catch((error: unknown) =>
+          (poked || moved) &&
+            users.length > 0 &&
+            remember(bullmq, users, job.data.account, chain.id).catch((error: unknown) =>
               captureException(error, { level: "warning", tags: { chainId: chain.id } }),
             ),
-          job.data.credit && queueCredit(job),
+          (job.data.credit ?? moved) && queueCredit(job),
         ]);
         if (job.data.origin === "activity" && pending.length > 0) {
           await job.updateData({ ...job.data, assets: pending });
@@ -297,6 +300,7 @@ export default function worker({
             chainId: data.chainId,
             factory: data.factory,
             origin: "activity",
+            otherPandaId: data.otherPandaId,
             pandaId: data.pandaId,
             publicKey: data.publicKey,
             salt: data.salt,
