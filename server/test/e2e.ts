@@ -1772,6 +1772,7 @@ vi.mock("../utils/ramps/manteca", async (importOriginal: () => Promise<typeof ma
             return true;
           },
         ),
+      getAccountBalance: vi.fn().mockResolvedValue("0"),
       getOwner: vi
         .fn()
         .mockImplementation((address: string) => Promise.resolve(getAddress(`0x${address.slice(0, 40)}`))),

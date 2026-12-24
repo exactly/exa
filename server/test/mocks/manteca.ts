@@ -28,6 +28,8 @@ const mock = vi.hoisted(() => {
       createOfframp: (...parameters: Parameters<Manteca["createOfframp"]>) => current().createOfframp(...parameters),
       createOrder: (...parameters: Parameters<Manteca["createOrder"]>) => current().createOrder(...parameters),
       executePayment: (...parameters: Parameters<Manteca["executePayment"]>) => current().executePayment(...parameters),
+      getAccountBalance: (...parameters: Parameters<Manteca["getAccountBalance"]>) =>
+        current().getAccountBalance(...parameters),
       getDeposit: (...parameters: Parameters<Manteca["getDeposit"]>) => current().getDeposit(...parameters),
       getDepositDetails: (...parameters: Parameters<Manteca["getDepositDetails"]>) =>
         current().getDepositDetails(...parameters),
