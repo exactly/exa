@@ -77,7 +77,7 @@ import {
   statusOptions,
   trackable,
 } from "../../utils/lifi";
-import networkOptions, { marketWETH } from "../../utils/networkOptions";
+import networkOptions, { marketWETH, refreshNetworks } from "../../utils/networkOptions";
 import parseAmount from "../../utils/parseAmount";
 import { format } from "../../utils/precision";
 import queryClient, { migrateAccount } from "../../utils/queryClient";
@@ -659,7 +659,9 @@ export default function Confirm() {
     },
     onSuccess() {
       if (Platform.OS !== "web") notificationAsync(NotificationFeedbackType.Success).catch(reportError);
-      if (external) queryClient.invalidateQueries({ queryKey: ["lifi", "balances"] }).catch(reportError);
+      if (!external) return;
+      queryClient.invalidateQueries({ queryKey: ["lifi", "balances"] }).catch(reportError);
+      refreshNetworks().catch(reportError);
     },
     async mutationFn(resume: boolean) {
       if (resume) return sendCalls([], { onFailure: (bundle) => fail(address, bundleId(bundle)) });
@@ -903,6 +905,7 @@ export default function Confirm() {
   useEffect(() => {
     if (routeStatus?.status !== "DONE" && routeStatus?.status !== "FAILED") return;
     queryClient.invalidateQueries({ queryKey: ["lifi", "balances"] }).catch(reportError);
+    refreshNetworks().catch(reportError);
   }, [routeStatus?.status]);
   useEffect(() => {
     if (!executionHash) return;
@@ -913,6 +916,7 @@ export default function Confirm() {
   useEffect(() => {
     if (!resumed || !success) return;
     queryClient.invalidateQueries({ queryKey: ["lifi", "balances"] }).catch(reportError);
+    refreshNetworks().catch(reportError);
   }, [resumed, success]);
 
   useEffect(() => {
