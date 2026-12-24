@@ -4,6 +4,7 @@ import ARS from "../../assets/images/ars.svg";
 import background from "../../assets/images/background.svg";
 import Base from "../../assets/images/base.svg";
 import BRL from "../../assets/images/brl.svg";
+import COP from "../../assets/images/cop.svg";
 import EUR from "../../assets/images/euro.svg";
 import MXN from "../../assets/images/mxn.svg";
 import GBP from "../../assets/images/pounds.svg";
@@ -19,7 +20,7 @@ import View from "../shared/View";
 type SvgComponent = React.FC<{ height: string; viewBox?: string; width: string }>;
 type Layer = { Svg: SvgComponent; viewBox?: string };
 
-const fiat: Record<string, SvgComponent> = { ARS, BRL, EUR, GBP, MXN, USD };
+const fiat: Record<string, SvgComponent> = { ARS, BRL, COP, EUR, GBP, MXN, USD };
 const networks: Record<string, SvgComponent> = { BASE: Base, SOLANA: Solana, STELLAR: Stellar, TRON: Tron };
 const crypto: Record<string, SvgComponent> = { USDC, USDT };
 
