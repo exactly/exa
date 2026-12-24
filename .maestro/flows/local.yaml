@@ -18,5 +18,10 @@ tags: [critical]
 - runFlow: ../subflows/accounts.yaml
 - runFlow: ../subflows/assertBenefits.yaml
 - runFlow: ../subflows/ach.yaml
+- assertTrue: '${http.post("http://localhost:3000/e2e/argentina", { body: output.credential }).ok}'
+- pressKey: Home
+- launchApp: { stopApp: false }
+- runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Pay with QR } }
+- runFlow: ../subflows/scanPay.yaml
 - runFlow: ../subflows/storeCoverage.yaml
 - runFlow: ../subflows/updates.yaml
