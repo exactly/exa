@@ -8,6 +8,7 @@ export default define({
       secrets: [
         "auth-secret",
         "bridge-api-key",
+        "events-redis-urls",
         "intercom-identity-key",
         "manteca-api-key",
         "panda-api-key",

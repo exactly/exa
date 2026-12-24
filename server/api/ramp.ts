@@ -2158,7 +2158,7 @@ Returns the synthetic of the payment once the server executed it, or \`FAILED\` 
         if (!code) return c.json({ code: "payment not found" }, 404);
         const payment = await getPayment(manteca, (id) => pay.getJob(id), {
           timestamp: () =>
-            publicClient
+            operation.client
               .getBlock({ blockNumber: operation.receipt.blockNumber })
               .then((block) => Number(block.timestamp)),
           code,

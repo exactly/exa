@@ -14,6 +14,6 @@
 
 ## signers
 
-- **signers stay enabled**: meta creates a module's signer keys when the module leaves `exa:disabled`, and protects them. gcp never frees a key name, so a module whose keys exist never goes back to `exa:disabled`. to re-enable one whose keys were dropped from state, `pulumi import` them first.
+- **signers stay enabled**: meta creates a module's signer keys when the module leaves `exa:disabled`, and protects them. gcp never frees a key name, so a module whose keys exist never goes back to `exa:disabled`: list it in `exa:stopped`, which stops the module and keeps what meta declares for it. to re-enable one whose keys were dropped from state, `pulumi import` them first.
 
 @../common/AGENTS.md
