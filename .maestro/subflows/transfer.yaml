@@ -66,3 +66,11 @@ appId: ${APP_ID ?? "app.exactly"}
 - assertVisible: Send to
 - runFlow: { file: tapAria.yaml, env: { aria: Back } }
 - runFlow: { file: tapAria.yaml, env: { aria: Back } }
+- assertTrue: '${http.post("http://localhost:3000/e2e/offline", { body: "on" }).ok}'
+- runFlow: { file: tapAria.yaml, env: { aria: Home } }
+- assertVisible: Can't reach Exa
+- assertTrue: '${http.post("http://localhost:3000/e2e/pay", { body: output.credential }).ok}'
+- assertTrue: '${http.post("http://localhost:3000/e2e/offline", { body: "off" }).ok}'
+- runFlow: { file: scrollTo.yaml, env: { element: "ARS 14,000.00", center: true } }
+- assertNotVisible: Can't reach Exa
+- runFlow: { file: tapAria.yaml, env: { aria: Home } }
