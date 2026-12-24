@@ -10685,8 +10685,8 @@ describe("pay", () => {
       const job = await checks.getJob(id);
       if (!job) throw new Error("missing job");
       const checked = delayed(id);
-      await job.promote();
       if (now !== undefined) vi.setSystemTime(now);
+      await job.promote();
       await checked;
       await expect(checks.getJobState(id)).resolves.toBe("delayed");
       return checks.getJob(id);
