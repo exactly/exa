@@ -23,7 +23,7 @@ import {
   startSpan,
 } from "@sentry/node";
 import { E_TIMEOUT, Mutex, withTimeout } from "async-mutex";
-import { DrizzleQueryError, eq } from "drizzle-orm";
+import { DrizzleQueryError, eq, inArray } from "drizzle-orm";
 import { Hono } from "hono";
 import { testClient } from "hono/testing";
 import { once } from "node:events";
@@ -3375,7 +3375,7 @@ describe("card operations", () => {
         { label: "a non-error", error: "lookup failed", cardId: "replay-lookup-failure-raw", amount: 63 },
       ])("returns 569 when the replay lookup fails with $label", async ({ error, cardId, amount }) => {
         const { json } = await failCreated(cardId, amount);
-        vi.spyOn(publicClient, "getContractEvents").mockRejectedValueOnce(error);
+        vi.spyOn(publicClient, "getContractEvents").mockResolvedValueOnce([]).mockRejectedValueOnce(error);
 
         const response = await appClient.index.$post({ ...authorization, json });
 
@@ -3387,7 +3387,7 @@ describe("card operations", () => {
       it("returns 569 when the replay finds no collection", async () => {
         const cardId = "replay-no-collection";
         const { json } = await failCreated(cardId, 56);
-        vi.spyOn(publicClient, "getContractEvents").mockResolvedValueOnce([]);
+        vi.spyOn(publicClient, "getContractEvents").mockResolvedValueOnce([]).mockResolvedValueOnce([]);
 
         const response = await appClient.index.$post({ ...authorization, json });
 
@@ -3409,7 +3409,7 @@ describe("card operations", () => {
             payload: { bodies: [{ action: "updated", id: "other" }], type: "panda" },
           },
         ]);
-        vi.spyOn(publicClient, "getContractEvents").mockResolvedValueOnce([]);
+        vi.spyOn(publicClient, "getContractEvents").mockResolvedValueOnce([]).mockResolvedValueOnce([]);
 
         const response = await appClient.index.$post({ ...authorization, json });
 
@@ -3420,7 +3420,156 @@ describe("card operations", () => {
         ).resolves.toMatchObject({ hashes: [zeroHash] });
       });
 
-      it("skips the repair when another transaction holds the collection", async () => {
+      it.each([
+        { label: "debit", mode: 0, amount: 401, functionName: "collectDebit" },
+        { label: "credit", mode: 1, amount: 402, functionName: "collectCredit" },
+        { label: "installments", mode: 3, amount: 403, functionName: "collectInstallments" },
+      ])("collects purchases of the same second once each with $label", async ({ mode, amount, functionName }) => {
+        const cardId = `twin-${mode}`;
+        await database
+          .insert(cards)
+          .values([{ id: cardId, credentialId: "cred", tenant: "OP", lastFour: "9999", mode }]);
+        const exaSend = vi.spyOn(keeper, "exaSend");
+        const purchase = twin(cardId, amount);
+        const ids = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
+
+        const statuses: number[] = [];
+        for (const id of [...ids, ...ids]) {
+          const { status } = await appClient.index.$post(purchase(id));
+          statuses.push(status);
+        }
+        const settled = await appClient.index.$post(purchase(ids[1] ?? "", { amount, authorizedAmount: amount }));
+        const rows = await database.query.transactions.findMany({ where: inArray(transactions.id, ids) });
+        const receipts = await Promise.all(
+          rows.map(({ hashes }) =>
+            publicClient.waitForTransactionReceipt({ hash: hashes[0] as Hex, confirmations: 0 }),
+          ),
+        );
+
+        expect(statuses).toStrictEqual([200, 200, 200, 200, 200, 200]);
+        expect(settled.status).toBe(200);
+        expect(new Set(receipts.map(({ transactionHash }) => transactionHash)).size).toBe(3);
+        expect(receipts.map((receipt) => usdcToCollector(receipt))).toStrictEqual(
+          ids.map(() => BigInt(amount) * 10_000n),
+        );
+        await expect(charges(amount)).resolves.toHaveLength(3);
+        expect(new Set(exaSend.mock.calls.map(([, call]) => call.functionName))).toStrictEqual(new Set([functionName]));
+        expect(captureException).not.toHaveBeenCalledWith(new Error("collection already stored"), expect.anything());
+      });
+
+      it("collects a purchase approved while another of the same second was collected", async () => {
+        const cardId = "twin-approved";
+        const mutex = withTimeout(new Mutex(), 26_666);
+        vi.spyOn(Panda, "getMutex").mockReturnValue(mutex);
+        await database
+          .insert(cards)
+          .values([{ id: cardId, credentialId: "cred", tenant: "OP", lastFour: "9999", mode: 0 }]);
+        const purchase = twin(cardId, 405);
+        const request = (id: string) =>
+          appClient.index.$post({
+            ...authorization,
+            json: {
+              ...authorization.json,
+              body: {
+                ...authorization.json.body,
+                id,
+                spend: { ...authorization.json.body.spend, cardId, amount: 405, authorizedAmount: 405 },
+              },
+            },
+          });
+        const [first, second] = [crypto.randomUUID(), crypto.randomUUID()];
+
+        const approved = await request(first);
+        const waiting = request(second);
+        const collected = await appClient.index.$post(purchase(first));
+        const queued = await waiting;
+        const twinned = await appClient.index.$post(purchase(second));
+
+        expect([approved, collected, queued, twinned].map(({ status }) => status)).toStrictEqual([200, 200, 200, 200]);
+        expect(mutex.isLocked()).toBe(false);
+        await expect(charges(405)).resolves.toHaveLength(2);
+        expect(captureException).not.toHaveBeenCalledWith(new Error("collection already stored"), expect.anything());
+      });
+
+      it("collects a purchase of the same second once after its lookup fails", async () => {
+        const cardId = "twin-lookup";
+        await database
+          .insert(cards)
+          .values([{ id: cardId, credentialId: "cred", tenant: "OP", lastFour: "9999", mode: 0 }]);
+        const purchase = twin(cardId, 407);
+        const id = crypto.randomUUID();
+        const first = await appClient.index.$post(purchase(crypto.randomUUID()));
+        vi.spyOn(publicClient, "getContractEvents").mockRejectedValueOnce(new Error("lookup failed"));
+
+        const failed = await appClient.index.$post(purchase(id));
+
+        await expect(charges(407)).resolves.toHaveLength(1);
+
+        const redelivered = await appClient.index.$post(purchase(id));
+
+        expect(first.status).toBe(200);
+        expect(failed.status).toBe(500);
+        expect(redelivered.status).toBe(200);
+        await expect(charges(407)).resolves.toHaveLength(2);
+      });
+
+      it("collects a purchase of the same second again when its transaction never lands", async () => {
+        const cardId = "twin-dropped";
+        await database
+          .insert(cards)
+          .values([{ id: cardId, credentialId: "cred", tenant: "OP", lastFour: "9999", mode: 0 }]);
+        const purchase = twin(cardId, 406);
+        const id = crypto.randomUUID();
+        const first = await appClient.index.$post(purchase(crypto.randomUUID()));
+        const wait = publicClient.waitForTransactionReceipt;
+        const receipt = vi
+          .spyOn(publicClient, "waitForTransactionReceipt")
+          .mockImplementation((parameters) => wait({ ...parameters, timeout: 200 }));
+        const send = vi.spyOn(publicClient, "sendRawTransaction").mockResolvedValue("0x");
+        const dropped = await appClient.index.$post(purchase(id));
+        receipt.mockRestore();
+        send.mockRestore();
+
+        await expect(charges(406)).resolves.toHaveLength(1);
+
+        const redelivered = await appClient.index.$post(purchase(id));
+        const repeated = await appClient.index.$post(purchase(id));
+
+        expect(first.status).toBe(200);
+        expect(dropped.status).toBe(569);
+        expect(redelivered.status).toBe(200);
+        expect(repeated.status).toBe(200);
+        await expect(charges(406)).resolves.toHaveLength(2);
+      });
+
+      it("settles only the difference when a purchase of the same second was not stored", async () => {
+        const cardId = "twin-lost";
+        await database
+          .insert(cards)
+          .values([{ id: cardId, credentialId: "cred", tenant: "OP", lastFour: "9999", mode: 0 }]);
+        const purchase = twin(cardId, 404);
+        const id = crypto.randomUUID();
+        const first = await appClient.index.$post(purchase(crypto.randomUUID()));
+        const writes = failTransactionWrites(4);
+        const lost = await appClient.index.$post(purchase(id));
+        writes.mockRestore();
+
+        const settled = await appClient.index.$post(purchase(id, { amount: 414, authorizedAmount: 404 }));
+        const tx = await database.query.transactions.findFirst({ where: eq(transactions.id, id) });
+        const receipt = await publicClient.waitForTransactionReceipt({
+          hash: tx?.hashes.at(-1) as Hex,
+          confirmations: 0,
+        });
+
+        expect(first.status).toBe(200);
+        expect(lost.status).toBe(569);
+        expect(settled.status).toBe(200);
+        expect(usdcToCollector(receipt)).toBe(100_000n);
+        await expect(charges(404)).resolves.toHaveLength(2);
+        await expect(charges(414)).resolves.toHaveLength(0);
+      });
+
+      it("skips the repair of a forced capture when another transaction holds the collection", async () => {
         const cardId = "replay-other-transaction";
         const { json, authorizedAt } = await failCreated(cardId, 58);
         const logs = await collections(580_000n, authorizedAt);
@@ -3437,7 +3586,22 @@ describe("card operations", () => {
           },
         ]);
 
-        const response = await appClient.index.$post({ ...authorization, json });
+        const response = await appClient.index.$post({
+          ...authorization,
+          json: {
+            ...json,
+            action: "completed",
+            body: {
+              ...json.body,
+              spend: {
+                ...json.body.spend,
+                authorizedAmount: 58,
+                postedAt: new Date().toISOString(),
+                status: "completed",
+              },
+            },
+          },
+        });
 
         expect(response.status).toBe(200);
         expect(captureException).toHaveBeenCalledWith(new Error("collection already stored"), { level: "error" });
@@ -10009,6 +10173,44 @@ async function failCreated(cardId: string, amount: number) {
 let past = Math.floor(Date.now() / 1000);
 function failedAt() {
   return new Date((past -= 3600) * 1000).toISOString();
+}
+
+function twin(cardId: string, amount: number) {
+  const authorizedAt = failedAt();
+  return (id: string, settlement?: { amount: number; authorizedAmount: number }) =>
+    ({
+      ...authorization,
+      json: {
+        ...authorization.json,
+        id: settlement ? crypto.randomUUID() : id,
+        action: settlement ? "completed" : "created",
+        body: {
+          ...authorization.json.body,
+          id,
+          spend: {
+            ...authorization.json.body.spend,
+            cardId,
+            amount,
+            authorizedAmount: amount,
+            authorizedAt,
+            ...(settlement && { ...settlement, postedAt: new Date().toISOString(), status: "completed" }),
+          },
+        },
+      },
+    }) as Parameters<typeof appClient.index.$post>[0];
+}
+
+function charges(amount: number) {
+  return publicClient
+    .getContractEvents({
+      abi: issuerCheckerAbi,
+      eventName: "Collected",
+      address: issuerCheckerAddress,
+      args: { account },
+      fromBlock: 0n,
+      strict: true,
+    })
+    .then((logs) => logs.filter(({ args }) => args.amount === BigInt(amount) * 10_000n));
 }
 
 async function collections(amount: bigint, authorizedAt: string) {

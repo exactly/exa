@@ -1536,6 +1536,10 @@ function isTransient(error: unknown): error is Error {
   );
 }
 
+function offset(id: string) {
+  return Number(BigInt(`0x${id.replaceAll(/[^0-9a-f]/g, "")}`) % 3599n) + 1;
+}
+
 async function prepareCollection(
   card: { credential: { account: string }; mode: number },
   payload: v.InferOutput<typeof Transaction>,
@@ -1556,8 +1560,14 @@ async function prepareCollection(
           const { amount, authorizedAmount, authorizedAt } = payload.body.spend;
           if (!(await isCreated(database, payload.body.id, payload.body.spend.cardId))) {
             const timestamp = BigInt(Math.floor(new Date(authorizedAt).getTime() / 1000));
+            const shifted = timestamp - BigInt(offset(payload.body.id));
             const { free } = authorizedAmount
-              ? await findCollections(database, payload.body.id, account, (args) => args.timestamp === timestamp)
+              ? await findCollections(
+                  database,
+                  payload.body.id,
+                  account,
+                  (args) => args.timestamp === timestamp || args.timestamp === shifted,
+                )
               : { free: [] };
             const [log] = free;
             if (!log || free.some(({ args }) => args.amount === BigInt(Math.round((amount / 100) * 1e6)))) {
@@ -1584,11 +1594,28 @@ async function prepareCollection(
     const authorized = Math.floor(
       (payload.body.spend.authorizedAt ? new Date(payload.body.spend.authorizedAt) : new Date()).getTime() / 1000, // TODO remove fallback
     );
+    const taken =
+      payload.action === "created" &&
+      (await publicClient.readContract({
+        abi: issuerCheckerAbi,
+        address: issuerCheckerAddress,
+        functionName: "collections",
+        args: [
+          account,
+          keccak256(encodeAbiParameters([{ type: "uint256" }, { type: "uint256" }], [amount, BigInt(authorized)])),
+        ],
+      })) &&
+      (await findCollections(
+        database,
+        payload.body.id,
+        account,
+        (args) => args.amount === amount && args.timestamp === BigInt(authorized),
+      ).then(({ found, free }) => found.length > 0 && free.length === 0));
     const timestamp =
       payload.action === "updated" ||
       (payload.action === "completed" && amount !== BigInt(Math.round((payload.body.spend.amount / 100) * 1e6)))
         ? authorized - Number(BigInt(`0x${payload.id.replaceAll(/[^0-9a-f]/g, "")}`) % 3600n)
-        : authorized;
+        : authorized - (taken ? offset(payload.body.id) : 0);
     const signature = await signIssuerOp({ account, amount, timestamp }, issuer); // TODO replace with payload signature
     if (payload.body.spend.signature) {
       await startSpan(
