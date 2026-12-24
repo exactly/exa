@@ -25,7 +25,7 @@ const mocks = {
   drizzle: vi.fn<() => typeof database>(),
   intercom: vi.fn<(key: string) => typeof intercom>(),
   manteca: vi.fn<(key: string, url: string) => object>(),
-  panda: vi.fn<(config: { key: string; url: string }) => object>(),
+  panda: vi.fn<(config: { key: string; url: string }, baseConfig?: { key: string; url: string }) => object>(),
   pax: vi.fn<(config: { associateKey: string; key: string; url: string }) => object>(),
   persona: vi.fn<(key: string, url: string) => object>(),
   sardine: vi.fn<(key: string, url: string) => object>(),
@@ -103,6 +103,8 @@ describe("api bin", () => {
       "manteca-api-url",
       "api-panda-api-key",
       "panda-api-url",
+      "api-panda-base-api-key",
+      "panda-base-api-url",
       "pax-associate-id-key",
       "api-pax-api-key",
       "pax-api-url",
@@ -117,6 +119,10 @@ describe("api bin", () => {
       new Set(modules.services.api.secrets.filter((secret) => secret !== "sentry-dsn")),
     );
     expect(new Set(mocks.secret.mock.calls.map(([, secrets]) => secrets)).size).toBe(1);
+    expect(mocks.panda).toHaveBeenCalledExactlyOnceWith(
+      { key: "api-panda-api-key", url: "panda-api-url" },
+      { key: "api-panda-base-api-key", url: "panda-base-api-url" },
+    );
     const queue = expect.objectContaining({
       close: expect.any(Function) as unknown,
       enqueue: expect.any(Function) as unknown,
@@ -197,6 +203,8 @@ describe("api bin", () => {
       "manteca-api-url",
       "api-panda-api-key",
       "panda-api-url",
+      "api-panda-base-api-key",
+      "panda-base-api-url",
       "api-persona-api-key",
       "persona-api-url",
       "api-sardine-api-key",
