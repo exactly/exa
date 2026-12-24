@@ -1,7 +1,7 @@
 import { decodeEventLog, encodeEventTopics, erc20Abi, formatUnits, isAddressEqual, zeroAddress } from "viem";
 import { entryPoint06Abi } from "viem/account-abstraction";
 
-import { alchemyChains } from "@exactly/common/generated/chain";
+import { chains as exaChains } from "@exactly/common/generated/chain";
 
 import { lifiChainsOptions, lifiTokensOptions } from "./lifi";
 import queryClient from "./queryClient";
@@ -29,7 +29,7 @@ export default async function paidFee(
   if (!operation) return;
   const { actualGasCost, paymaster } = operation.args;
   if (paymaster === zeroAddress) {
-    const currency = alchemyChains.get(chainId)?.nativeCurrency;
+    const currency = exaChains[chainId]?.nativeCurrency;
     if (!currency) return;
     const chains = await queryClient.ensureQueryData(lifiChainsOptions).catch(() => undefined);
     const price = chains?.find(({ id }) => id === chainId)?.nativeToken.priceUSD;

@@ -3,19 +3,14 @@ import { and, eq, isNotNull, notExists } from "drizzle-orm";
 import { parse, safeParse } from "valibot";
 import { bytesToHex, encodeFunctionData, keccak256, parseAbi, toHex, zeroAddress } from "viem";
 
-import chain, {
-  activityChains,
-  chains,
-  exaPreviewerAbi,
-  firewallAbi,
-  simple7702AccountAddress,
-} from "@exactly/common/generated/chain";
+import chain, { chains, exaPreviewerAbi, firewallAbi, simple7702AccountAddress } from "@exactly/common/generated/chain";
 import { Address } from "@exactly/common/validation";
 
 import { attempts, name, type Batch, type Job } from "./job";
 import createAllow from "./queue";
 import { credentials, organizations } from "../../database/schema";
 import { own } from "../../supervise";
+import { clients } from "../../utils/publicClient";
 import wallet from "../../utils/wallet";
 import createPoke from "../poke/queue";
 import createWorker from "../worker";
@@ -78,7 +73,7 @@ export default function worker({
               const account = safeParse(Address, credential.account);
               return account.success ? [{ ...credential, account: account.output }] : [];
             });
-            const ids = [...chains.keys()];
+            const ids = [...clients.keys()];
             const results = await Promise.allSettled(
               ids.map(async (chainId) => {
                 const client = wallet(allower, network(chainId));
@@ -230,7 +225,7 @@ export default function worker({
 function firewall(client: ReturnType<typeof wallet>, chainId: number) {
   return client
     .readContract({
-      address: parse(Address, chains.get(chainId)?.exaPreviewer),
+      address: parse(Address, chains[chainId]?.exaPreviewer),
       functionName: "discover",
       args: [[]],
       abi: exaPreviewerAbi,
@@ -257,7 +252,7 @@ async function pending<T extends { account: Address }>(
 }
 
 function network(id: number) {
-  const found = activityChains.get(id);
-  if (!found?.smartAccount) throw new Error(`unsupported chain ${id}`);
+  const found = chains[id];
+  if (!found?.activity || !found.smartAccount) throw new Error(`unsupported chain ${id}`);
   return found;
 }

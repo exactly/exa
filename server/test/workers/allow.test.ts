@@ -31,12 +31,11 @@ import {
   type Hex,
 } from "viem";
 import { generatePrivateKey, privateKeyToAddress } from "viem/accounts";
-import { moonbeamDev } from "viem/chains";
+import { moonbeamDev, optimism } from "viem/chains";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 
 import deriveAddress from "@exactly/common/deriveAddress";
 import chain, {
-  activityChains,
   auditorAbi,
   chains,
   exaAccountFactoryAddress,
@@ -59,14 +58,14 @@ import type * as Poke from "../../workers/poke/queue";
 import type createPoke from "../../workers/poke/queue";
 import type * as sentry from "@sentry/node";
 
-const anvil = activityChains.get(chain.id);
-const anvil2 = activityChains.get(moonbeamDev.id);
+const anvil = chains[chain.id];
+const anvil2 = chains[moonbeamDev.id];
 if (!anvil?.smartAccount || !anvil2?.smartAccount) throw new Error("missing local networks");
 const anvil2Client = createTestClient({ chain: anvil2, mode: "anvil", transport: http() })
   .extend(publicActions)
   .extend(walletActions);
 const { firewall } = await anvil2Client.readContract({
-  address: parse(Address, chains.get(moonbeamDev.id)?.exaPreviewer),
+  address: parse(Address, chains[moonbeamDev.id]?.exaPreviewer),
   functionName: "discover",
   args: [[]],
   abi: exaPreviewerAbi,
@@ -591,8 +590,8 @@ describe("allow backfill", () => {
     const unavailable = new HttpRequestError({ url: "https://rpc.test" });
     let reads: MockInstance | undefined;
     await spyWallet(
-      (client) => vi.spyOn(client, "readContract").mockRejectedValue(unavailable),
       (client) => (reads = vi.spyOn(client, "readContract")),
+      (client) => vi.spyOn(client, "readContract").mockRejectedValue(unavailable),
     );
 
     worker = allowWorker({ allower, bullmq, database });
@@ -676,7 +675,7 @@ describe("allow backfill at scale", () => {
 
   it("checks candidates through multicall3", async () => {
     const accounts = await scale();
-    const multicall3 = activityChains.get(moonbeamDev.id)?.contracts?.multicall3?.address.toLowerCase();
+    const multicall3 = chains[moonbeamDev.id]?.contracts?.multicall3?.address.toLowerCase();
     const addBulk = spyBackfill();
     const calls = spyCalls();
 
@@ -964,21 +963,21 @@ describe("allow worker", () => {
     ]);
   });
 
-  it("fails on unsupported chains", async () => {
+  it.each([0, optimism.id])("fails on unsupported chain %i", async (chainId) => {
     const setUser = await spyScopeSetUser();
 
-    await expect(jobFinished(account, undefined, { chainId: 0 })).rejects.toThrow("unsupported chain 0");
+    await expect(jobFinished(account, undefined, { chainId })).rejects.toThrow(`unsupported chain ${chainId}`);
 
     expect(walletCalls()).toStrictEqual([]);
     expect(pokes()).toStrictEqual([]);
     expect(users(setUser)).toStrictEqual([[{ id: account }]]);
     expect(captures()).toStrictEqual([
       [
-        new Error("unsupported chain 0"),
+        new Error(`unsupported chain ${chainId}`),
         {
           extra: { account, attempts: 1, id: account },
           level: "error",
-          tags: { queue: "allow", job: "allow", chainId: 0 },
+          tags: { queue: "allow", job: "allow", chainId },
         },
       ],
     ]);

@@ -33,8 +33,8 @@ const mocks = vi.hoisted(() => ({ networks: new Map<string, NonNullable<ReturnTy
 
 vi.mock(import("@exactly/common/generated/chain"), async (importOriginal) => ({
   ...(await importOriginal()),
-  get activityChains() {
-    return new Map([...mocks.networks.values()].map((current, index) => [index, current]));
+  get chains() {
+    return Object.fromEntries([...mocks.networks.values()].map((current, index) => [index, current]));
   },
 }));
 vi.mock(import("../../utils/alchemy"), async (importOriginal) => ({
@@ -658,7 +658,9 @@ function address(index: number) {
 }
 
 function networks(...capabilities: string[]) {
-  return new Map(capabilities.map((capability) => [capability, { ...chain, alchemyNetwork: capability }]));
+  return new Map(
+    capabilities.map((capability) => [capability, { ...chain, activity: true as const, alchemyNetwork: capability }]),
+  );
 }
 
 function source(accounts: Address[] | Promise<{ account: Address }[]>) {

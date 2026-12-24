@@ -6,7 +6,6 @@ import { bytesToBigInt, erc20Abi, hexToBytes, parseUnits, zeroAddress, type Loca
 
 import { dataSuffix } from "@exactly/common/attribution";
 import exaChain, {
-  activityChains,
   auditorAbi,
   chains,
   exaAccountFactoryAbi,
@@ -84,21 +83,20 @@ export default function worker({
       name,
       ready: Promise.all([credit.ready(), poke.ready()]),
       async process(job, span, token) {
-        const chain = activityChains.get(job.data.chainId);
-        if (!chain?.smartAccount) throw new Error(`unsupported chain ${job.data.chainId}`);
+        const chain = chains[job.data.chainId];
+        if (!chain?.activity || !chain.smartAccount) throw new Error(`unsupported chain ${job.data.chainId}`);
         const wallet = createWallet(poker, chain);
         const isDeployed = !!(await wallet.getCode({ address: job.data.account }));
         span.setAttribute("exa.new", !isDeployed);
-        const exaPreviewer = chains.get(chain.id)?.exaPreviewer;
         const client = chain.id === exaChain.id ? publicClient : wallet;
         const marketsByAsset = new Map<Address, Address>(
-          exaPreviewer
+          chain.auditor
             ? await client
-                .readContract({ address: exaPreviewer, functionName: "assets", abi: exaPreviewerAbi })
+                .readContract({ address: chain.exaPreviewer, functionName: "assets", abi: exaPreviewerAbi })
                 .then((markets) => markets.map(({ asset, market }) => [parse(Address, asset), parse(Address, market)]))
             : [],
         );
-        const balances = exaPreviewer
+        const balances = chain.auditor
           ? await Promise.all(
               [...new Set(job.data.assets ?? [ETH, ...marketsByAsset.keys()])]
                 .filter((asset) => asset === ETH || marketsByAsset.has(asset))
@@ -181,7 +179,7 @@ export default function worker({
             properties: { source: job.data.source },
           });
         }
-        if (!exaPreviewer) return;
+        if (!chain.auditor) return;
         const hasETH = balances.some(({ asset, balance }) => asset === ETH && balance > 0n);
         const notAllowed = `NotAllowed(${job.data.account})`;
         const pending: Address[] = [];
@@ -268,8 +266,8 @@ export default function worker({
   }
 
   function recheck(data: Job, assets = data.poked) {
-    const chain = activityChains.get(data.chainId);
-    if (!assets || !chain?.smartAccount) return;
+    const chain = chains[data.chainId];
+    if (!assets || !chain?.activity || !chain.smartAccount) return;
     continueTrace({ sentryTrace: data.sentryTrace, baggage: data.sentryBaggage }, () => {
       const pending: Promise<unknown> = startSpan(
         { name: "poke recheck", op: "exa.recheck", attributes: { account: data.account }, forceTransaction: true },

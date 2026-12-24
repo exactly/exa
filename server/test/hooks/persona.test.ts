@@ -48,6 +48,7 @@ import listen, { flush } from "../events";
 
 import type * as C from "@exactly/common/generated/chain";
 
+const protocols = Object.values(chains).flatMap(({ auditor, id }) => (auditor ? [id] : []));
 const queue = createAllow(redis);
 const allow = { ...queue, enqueue: vi.fn(queue.enqueue.bind(queue)) };
 const pandaConfig = { key: "panda", url: "https://panda.test" };
@@ -155,7 +156,7 @@ describe("with reference", () => {
     });
     expect(sardine.customer.mock.calls.at(-1)?.[0].customer).not.toHaveProperty("isEmailVerified");
     expect(allow.enqueue.mock.calls).toStrictEqual(
-      [...chains.keys()].map((chainId) => [
+      protocols.map((chainId) => [
         {
           account,
           chainId,
@@ -499,7 +500,7 @@ describe("with reference", () => {
     expect(response.status).toBe(200);
     await vi.waitFor(() => expect(events).toHaveBeenCalledExactlyOnceWith("kyc"));
     expect(allow.enqueue.mock.calls).toStrictEqual(
-      [...chains.keys()].map((chainId) => [
+      protocols.map((chainId) => [
         {
           account,
           chainId,
@@ -746,7 +747,7 @@ describe("persona hook", () => {
 
     expect(response.status).toBe(200);
     expect(allow.enqueue.mock.calls).toStrictEqual(
-      [...chains.keys()].map((chainId) => [
+      protocols.map((chainId) => [
         {
           account,
           chainId,
@@ -852,7 +853,7 @@ describe("persona hook", () => {
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toStrictEqual({ id: "new-panda-id" });
     expect(allow.enqueue.mock.calls).toStrictEqual(
-      [...chains.keys()].map((chainId) => [
+      protocols.map((chainId) => [
         {
           account,
           chainId,
@@ -968,7 +969,7 @@ describe("persona hook", () => {
 
     expect(response.status).toBe(500);
     expect(errorConsole).toHaveBeenCalledWith(error);
-    expect(allow.enqueue).toHaveBeenCalledTimes(chains.size);
+    expect(allow.enqueue).toHaveBeenCalledTimes(protocols.length);
     expect(panda.createUser).not.toHaveBeenCalled();
   });
 
@@ -1567,7 +1568,7 @@ describe("business representative", () => {
       ["authorized-user", CLASSIC_PRODUCT_ID, 200_000, "evt_representative_123", undefined, undefined],
     ]);
     expect(allow.enqueue.mock.calls).toStrictEqual(
-      [...chains.keys()].map((chainId) => [
+      protocols.map((chainId) => [
         {
           account,
           chainId,
@@ -2039,7 +2040,7 @@ describe("business representative", () => {
     expect(vi.mocked(panda.createCard).mock.calls).toStrictEqual([
       ["authorized-user", CLASSIC_PRODUCT_ID, undefined, "evt_representative_123", undefined, undefined],
     ]);
-    expect(allow.enqueue).toHaveBeenCalledTimes(chains.size);
+    expect(allow.enqueue).toHaveBeenCalledTimes(protocols.length);
     expect(captureException).not.toHaveBeenCalled();
     await expect(
       database.query.credentials.findFirst({ columns: { pandaId: true }, where: eq(credentials.id, referenceId) }),
@@ -2245,7 +2246,7 @@ describe("business representative", () => {
     expect(vi.mocked(panda.createCard).mock.calls).toStrictEqual([
       ["business-user", CLASSIC_PRODUCT_ID, 200_000, "evt_representative_123", undefined, undefined],
     ]);
-    expect(allow.enqueue).toHaveBeenCalledTimes(chains.size);
+    expect(allow.enqueue).toHaveBeenCalledTimes(protocols.length);
     expect(captureException).not.toHaveBeenCalled();
     await expect(
       database.query.cards.findMany({

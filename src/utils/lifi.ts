@@ -60,9 +60,9 @@ import { base } from "viem/chains";
 
 import alchemyAPIKey from "@exactly/common/alchemyAPIKey";
 import chain, {
-  alchemyChains,
   auditorAddress,
   exaAddress,
+  chains as exaChains,
   exaPreviewerAbi,
   exaPreviewerCode,
   lifiURL,
@@ -70,7 +70,6 @@ import chain, {
   marketWETHAddress,
   mockSwapperAbi,
   proposalManagerAddress,
-  chains as protocols,
   swapperAddress,
 } from "@exactly/common/generated/chain";
 import { Address as AddressSchema, Hex } from "@exactly/common/validation";
@@ -91,7 +90,7 @@ export const lifiChainsOptions = queryOptions({
   queryFn: async () => {
     if (!lifiURL) return [];
     ensureConfig();
-    return getChains({ chainTypes });
+    return fetchChains();
   },
 });
 
@@ -304,6 +303,11 @@ export function chainTypeOf(receiver: string) {
   return chainTypes.find((type) => safeParse(receiverSchema(type), receiver).success);
 }
 
+async function fetchChains() {
+  const available = await getChains({ chainTypes });
+  return available.map((item) => ({ ...item, name: exaChains[item.id]?.name ?? item.name }));
+}
+
 let configured = false;
 function ensureConfig() {
   if (configured || !lifiURL) return;
@@ -315,7 +319,7 @@ function ensureConfig() {
     providers: [EVM({ getWalletClient: () => Promise.resolve(publicClient) })],
     rpcUrls: Object.fromEntries(Object.entries(alchemyURLs).map(([id, url]) => [id, [url]])),
   });
-  config.loading = getChains({ chainTypes })
+  config.loading = fetchChains()
     .then((availableChains) => {
       config.setChains(availableChains);
       queryClient.setQueryData(lifiChainsOptions.queryKey, availableChains);
@@ -684,7 +688,10 @@ export function getBridgeSources(
 ): BridgeSources {
   const usdByChain: Record<number, number> = {};
   const usdByToken: Record<string, number> = {};
-  const networks = new Set<number>([chain.id, ...protocols.keys()]);
+  const networks = new Set<number>([
+    chain.id,
+    ...Object.values(exaChains).flatMap(({ auditor, id }) => (auditor ? [id] : [])),
+  ]);
   const tokensByChain: Record<number, Token[]> = Object.fromEntries([...networks].map((id) => [id, []]));
   for (const token of allTokens) if (networks.has(token.chainId)) tokensByChain[token.chainId]?.push(token);
   const balancesByChain: Record<number, TokenBalance[]> = {};
@@ -912,7 +919,7 @@ const unsupportedMethod = Symbol("unsupported method");
 const unsupported = new Set<number>();
 
 const alchemyURLs = Object.fromEntries(
-  [...alchemyChains.values()].map(({ id, rpcUrls }) => [id, `${rpcUrls.alchemy.http[0]}/${alchemyAPIKey}`]),
+  Object.values(exaChains).map(({ id, rpcUrls }) => [id, `${rpcUrls.alchemy.http[0]}/${alchemyAPIKey}`]),
 );
 
 const Balances = object({

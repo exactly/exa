@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 
 import { YStack } from "tamagui";
 
-import { alchemyChains } from "@exactly/common/generated/chain";
+import { chains } from "@exactly/common/generated/chain";
 
 import ModalSheet from "./ModalSheet";
 import Button from "./StyledButton";
@@ -39,7 +39,7 @@ export default function SetupSheet({
             <Text subHeadline color="uiNeutralSecondary">
               {t(
                 "Your account on {{network}} is being set up automatically, at no cost to you. We wait for low network fees, so this can take a while.",
-                { network: alchemyChains.get(chainId)?.name ?? String(chainId) },
+                { network: chains[chainId]?.name ?? String(chainId) },
               )}
             </Text>
             <Text subHeadline color="uiNeutralSecondary">

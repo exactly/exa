@@ -11,7 +11,7 @@ import { ContractFunctionExecutionError, ContractFunctionRevertedError, zeroAddr
 import { base } from "viem/chains";
 import { useReadContract } from "wagmi";
 
-import chain, { alchemyChains, auditorAbi, auditorAddress, firewallAbi } from "@exactly/common/generated/chain";
+import chain, { auditorAbi, auditorAddress, chains as exaChains, firewallAbi } from "@exactly/common/generated/chain";
 import { withdrawLimit } from "@exactly/lib";
 
 import NetworkSheet from "./NetworkSheet";
@@ -150,7 +150,7 @@ export default function AssetSelection() {
     () => [
       ...new Set(
         allAssets.flatMap((asset) =>
-          asset.chainId !== chain.id && alchemyChains.get(asset.chainId)?.smartAccount ? [asset.chainId] : [],
+          asset.chainId !== chain.id && exaChains[asset.chainId]?.smartAccount ? [asset.chainId] : [],
         ),
       ),
     ],
@@ -439,8 +439,7 @@ export default function AssetSelection() {
             <XStack padding="s3_5" borderRadius="r3" backgroundColor="uiNeutralTertiary">
               <Text flex={1} subHeadline color="uiNeutralSecondary">
                 {t("This QR code is for {{network}}. You have nothing to send there.", {
-                  network:
-                    chains?.find((item) => item.id === locked)?.name ?? alchemyChains.get(locked)?.name ?? network,
+                  network: chains?.find((item) => item.id === locked)?.name ?? exaChains[locked]?.name ?? network,
                 })}
               </Text>
             </XStack>
@@ -505,7 +504,7 @@ export default function AssetSelection() {
                     ),
                   });
                   const chainName =
-                    chains?.find((item) => item.id === chainId)?.name ?? alchemyChains.get(chainId)?.name ?? chain.name;
+                    chains?.find((item) => item.id === chainId)?.name ?? exaChains[chainId]?.name ?? chain.name;
                   const sendable =
                     !!advanced ||
                     asset.type !== "external" ||
@@ -632,7 +631,7 @@ export default function AssetSelection() {
                 {trending.map((token) => {
                   const chainName =
                     chains?.find((item) => item.id === (token.chainId as number))?.name ??
-                    alchemyChains.get(token.chainId)?.name ??
+                    exaChains[token.chainId]?.name ??
                     chain.name;
                   return (
                     <Row

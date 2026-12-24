@@ -38,7 +38,7 @@ import {
 } from "viem";
 import { useReadContract } from "wagmi";
 
-import chain, { alchemyChains, proposalManagerAddress } from "@exactly/common/generated/chain";
+import chain, { chains as exaChains, proposalManagerAddress } from "@exactly/common/generated/chain";
 import { proposalManagerAbi } from "@exactly/common/generated/hooks";
 import ProposalType from "@exactly/common/ProposalType";
 import shortenHex from "@exactly/common/shortenHex";
@@ -189,9 +189,7 @@ export default function Confirm() {
   const payPrice = market ? market.usdPrice : parseAmount(payStats?.priceUSD ?? external?.priceUSD, 18);
   const { data: advanced } = useQuery<boolean>({ queryKey: ["settings", "advanced-mode"] });
   const networkName =
-    chains?.find((item) => item.id === destinationChain)?.name ??
-    alchemyChains.get(destinationChain)?.name ??
-    chain.name;
+    chains?.find((item) => item.id === destinationChain)?.name ?? exaChains[destinationChain]?.name ?? chain.name;
   const destination = useMemo(() => {
     if (typeof toToken !== "string") return;
     if (

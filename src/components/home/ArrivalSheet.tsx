@@ -8,7 +8,7 @@ import { XStack, YStack } from "tamagui";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { zeroAddress } from "viem";
 
-import chain, { alchemyChains } from "@exactly/common/generated/chain";
+import chain, { chains as exaChains } from "@exactly/common/generated/chain";
 
 import { ArrowRight } from "../../generated/icons/ArrowRight";
 import deployedOptions from "../../utils/deployedOptions";
@@ -54,7 +54,7 @@ export default function ArrivalSheet({ focused }: { focused: boolean }) {
   const { isFetched: kyc } = useKYC();
   const allowlists = useAllowlists();
   const networks = [...new Set(crossChainAssets.map(({ chainId }) => chainId))].filter(
-    (id) => allowlists[String(id)] && alchemyChains.get(id)?.smartAccount,
+    (id) => allowlists[String(id)] && exaChains[id]?.smartAccount,
   );
   const factories = useQueries({ queries: networks.map((id) => deployedOptions(credential?.factory, id)) });
   const previews = useQueries({ queries: networks.map((id) => networkOptions(address, id)) });
@@ -109,7 +109,7 @@ export default function ArrivalSheet({ focused }: { focused: boolean }) {
   const network =
     variant === "swap"
       ? chain.name
-      : (chains?.find(({ id }) => id === arrival.chainId)?.name ?? alchemyChains.get(arrival.chainId)?.name ?? "");
+      : (chains?.find(({ id }) => id === arrival.chainId)?.name ?? exaChains[arrival.chainId]?.name ?? "");
   const values = { asset: arrival.symbol, chain: chain.name };
   const copy = {
     swap: {

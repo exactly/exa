@@ -11,7 +11,7 @@ import { arbitrum, base, bsc, mainnet, optimism, polygon } from "viem/chains";
 import { useReadContract } from "wagmi";
 
 import alchemyAPIKey from "@exactly/common/alchemyAPIKey";
-import chain, { alchemyChains, chains, pricePreviewerAbi, pricePreviewerCode } from "@exactly/common/generated/chain";
+import chain, { chains, pricePreviewerAbi, pricePreviewerCode } from "@exactly/common/generated/chain";
 
 import { isStock, marketOpen, type Allowlists } from "./lifi";
 import useAllowlists from "./useAllowlists";
@@ -77,7 +77,7 @@ export function useHistory(
     placeholderData: keepPreviousData,
     meta: { warnError: () => true },
     queryFn: async () => {
-      const url = alchemyChains.get(token.chainId)?.rpcUrls.alchemy.http[0];
+      const url = chains[token.chainId]?.rpcUrls.alchemy.http[0];
       if (!url || !alchemyAPIKey) return null;
       const now = Math.floor(Date.now() / 1000);
       const response = await fetch(`https://api.g.alchemy.com/prices/v1/${alchemyAPIKey}/tokens/historical`, {
@@ -109,7 +109,7 @@ export function useHistory(
 
 export function useFeed(token?: { address: string; chainId: number; symbol: string }, inverse = false) {
   const chainId = token?.chainId ?? chain.id;
-  const auditor = chains.get(chainId)?.auditor;
+  const auditor = chains[chainId]?.auditor;
   const allowlists = useAllowlists();
   const markets = useReadContract({
     abi: pricePreviewerAbi,

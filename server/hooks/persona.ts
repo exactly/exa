@@ -39,7 +39,7 @@ import {
 import { bytesToHex } from "viem";
 
 import domain from "@exactly/common/domain";
-import { chains, isBase } from "@exactly/common/generated/chain";
+import { isBase } from "@exactly/common/generated/chain";
 import { CLASSIC_PRODUCT_ID } from "@exactly/common/panda";
 import { Address } from "@exactly/common/validation";
 
@@ -61,6 +61,7 @@ import {
   PANDA_TEMPLATE,
   PAY_TEMPLATE,
 } from "../utils/persona";
+import { clients } from "../utils/publicClient";
 import { tenant } from "../utils/segment";
 import ServiceError from "../utils/ServiceError";
 import validatorHook from "../utils/validatorHook";
@@ -552,7 +553,7 @@ export default function hook({
                   .then(() => user.id);
               }));
           await Promise.all(
-            [...chains.keys()].map((chainId) =>
+            [...clients.keys()].map((chainId) =>
               allow.enqueue({
                 account,
                 chainId,
@@ -667,7 +668,7 @@ export default function hook({
       async function enqueueAllow(current: NonNullable<typeof credential>) {
         if (account.success)
           await Promise.all(
-            [...chains.keys()].map((chainId) =>
+            [...clients.keys()].map((chainId) =>
               allow.enqueue({
                 account: account.output,
                 chainId,

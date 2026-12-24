@@ -32,7 +32,7 @@ import {
 import { mainnet } from "viem/chains";
 import { useCapabilities, useEnsName, useReadContract, useSendCalls } from "wagmi";
 
-import chain, { chains as protocols } from "@exactly/common/generated/chain";
+import chain, { chains as exaChains } from "@exactly/common/generated/chain";
 import shortenHex from "@exactly/common/shortenHex";
 import { WAD } from "@exactly/lib";
 
@@ -66,7 +66,7 @@ import {
   type RouteFrom,
   type TokenBalance,
 } from "../../utils/lifi";
-import networkOptions from "../../utils/networkOptions";
+import networkOptions, { networks } from "../../utils/networkOptions";
 import openBrowser from "../../utils/openBrowser";
 import parseAmount from "../../utils/parseAmount";
 import { display, format } from "../../utils/precision";
@@ -340,7 +340,7 @@ export default function Bridge() {
                   !isRestricted(country, allowlists, { address: asset, chainId: id }),
               )
               .map(({ asset, symbol }) =>
-                symbol === "exaWETH" && (protocols.get(id) ?? chain).nativeCurrency?.symbol === "ETH"
+                symbol === "exaWETH" && (exaChains[id] ?? chain).nativeCurrency?.symbol === "ETH"
                   ? zeroAddress
                   : asset.toLowerCase(),
               ),
@@ -413,7 +413,7 @@ export default function Bridge() {
 
   const destinationChainId = effectiveDestination?.chain ?? chain.id;
   const destinationNetwork =
-    chains?.find(({ id }) => id === destinationChainId)?.name ?? (protocols.get(destinationChainId) ?? chain).name;
+    chains?.find(({ id }) => id === destinationChainId)?.name ?? (exaChains[destinationChainId] ?? chain).name;
   const isRemoteDestination = destinationChainId !== chain.id;
   const destinationTokens = tokensByChain?.[destinationChainId] ?? [];
   const isSameChain = !!effectiveDestination && source?.chain === effectiveDestination.chain;
@@ -477,7 +477,7 @@ export default function Bridge() {
         if (assets.length === 0) return [];
         const chainData: Pick<Chain, "id" | "logoURI" | "name"> = chains?.find((item) => item.id === id) ?? {
           id,
-          name: (protocols.get(id) ?? chain).name,
+          name: (exaChains[id] ?? chain).name,
           logoURI: undefined,
         };
         return [
@@ -1700,7 +1700,6 @@ function ProcessingScreen({
   );
 }
 
-const networks = [chain.id, ...[...protocols.keys()].filter((id) => id !== chain.id)];
 const remotes = networks.slice(1);
 
 function byNetwork<T>(results: { data?: { markets?: T }; isLoading: boolean }[]): {

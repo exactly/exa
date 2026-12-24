@@ -6,7 +6,7 @@ import { useRouter } from "expo-router";
 
 import { useQuery } from "@tanstack/react-query";
 
-import chain, { alchemyChains } from "@exactly/common/generated/chain";
+import chain, { chains } from "@exactly/common/generated/chain";
 
 import AssetRow from "./AssetRow";
 import AssetSection from "./AssetSection";
@@ -41,7 +41,7 @@ export default function ExternalAssets({ assets }: { assets: PortfolioAsset[] })
     ...new Set(
       assets
         .flatMap((asset) => (asset.type === "external" ? [asset.chainId] : []))
-        .filter((chainId) => chainId !== chain.id && alchemyChains.get(chainId)?.smartAccount),
+        .filter((chainId) => chainId !== chain.id && chains[chainId]?.smartAccount),
     ),
   ];
 

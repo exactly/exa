@@ -48,7 +48,7 @@ import { getSymbol } from "../../utils/currencies";
 import errorToast from "../../utils/errorToast";
 import { returnAfterFunding } from "../../utils/fundingExit";
 import { present } from "../../utils/intercom";
-import networkOptions, { network, refreshNetworks } from "../../utils/networkOptions";
+import networkOptions, { network, networks, refreshNetworks } from "../../utils/networkOptions";
 import parseAmount from "../../utils/parseAmount";
 import publicClient from "../../utils/publicClient";
 import queryClient from "../../utils/queryClient";
@@ -402,7 +402,7 @@ export default function Pay() {
   }
   function via(target: Extract<Lock, { code: string }>) {
     const [first] = target.operations ?? [];
-    return first && chains.has(first.chainId) ? first.chainId : chain.id;
+    return first && chains[first.chainId]?.auditor ? first.chainId : chain.id;
   }
   function prepareKeyOf(target?: Extract<Lock, { code: string }>) {
     return [
@@ -1327,7 +1327,6 @@ type Prepared = {
   operation: NonNullable<Extract<Lock, { code: string }>["operations"]>[number]["userOp"];
   receiver: Address;
 };
-const networks = [...chains.keys()];
 const tried = new Set<string>();
 const relocked = new Set<string>();
 

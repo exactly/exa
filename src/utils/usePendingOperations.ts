@@ -4,13 +4,14 @@ import { skipToken, useMutationState, useQueries, useQuery } from "@tanstack/rea
 import { readContract } from "@wagmi/core/actions";
 import { isAddressEqual, zeroAddress } from "viem";
 
-import chain, { appPreviewerAbi, appPreviewerCode, chains } from "@exactly/common/generated/chain";
+import chain, { appPreviewerAbi, appPreviewerCode } from "@exactly/common/generated/chain";
 import ProposalType, {
   decodeCrossRepayAtMaturity,
   decodeRepayAtMaturity,
   decodeRollDebt,
 } from "@exactly/common/ProposalType";
 
+import { networks } from "./networkOptions";
 import useAccount from "./useAccount";
 import { bridgesOptions, tracked } from "./useBridges";
 import exa from "./wagmi/exa";
@@ -24,7 +25,7 @@ export default function usePendingOperations() {
   const { address: account } = useAccount();
   const { data: bridges } = useQuery(bridgesOptions(account));
   const proposals = useQueries({
-    queries: chainIds.map((chainId) => ({
+    queries: networks.map((chainId) => ({
       queryKey: ["proposals", exaAccount, chainId],
       queryFn: exaAccount
         ? async () => {
@@ -56,7 +57,7 @@ export default function usePendingOperations() {
               ),
           ),
         isFetching: results[0]?.isFetching ?? false,
-        isPendingOn: (chainId: number) => results[chainIds.indexOf(chainId)]?.isPending ?? false,
+        isPendingOn: (chainId: number) => results[networks.indexOf(chainId)]?.isPending ?? false,
         refetch: () => Promise.all(results.map(({ refetch }) => refetch())),
       }),
       [bridges],
@@ -108,5 +109,3 @@ export default function usePendingOperations() {
     proposals,
   };
 }
-
-const chainIds = [chain.id, ...[...chains.keys()].filter((id) => id !== chain.id)];

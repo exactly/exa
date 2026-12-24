@@ -1,617 +1,740 @@
 {
   "1": {
+    "name": "Ethereum Mainnet",
     "network": "ETH_MAINNET",
     "slug": "eth-mainnet",
     "webhooks": true
   },
   "10": {
+    "name": "OP Mainnet Mainnet",
     "network": "OPT_MAINNET",
     "slug": "opt-mainnet",
     "webhooks": true
   },
   "25": {
+    "name": "Cronos Mainnet",
     "network": "CRONOS_MAINNET",
     "slug": "cronos-mainnet"
   },
   "30": {
+    "name": "Rootstock Mainnet",
     "network": "ROOTSTOCK_MAINNET",
     "slug": "rootstock-mainnet"
   },
   "31": {
+    "name": "Rootstock Testnet",
     "network": "ROOTSTOCK_TESTNET",
     "slug": "rootstock-testnet",
     "testnet": true
   },
   "56": {
+    "name": "BNB Smart Chain Mainnet",
     "network": "BNB_MAINNET",
     "slug": "bnb-mainnet",
     "webhooks": true
   },
   "97": {
+    "name": "BNB Smart Chain Testnet",
     "network": "BNB_TESTNET",
     "slug": "bnb-testnet",
     "testnet": true,
     "webhooks": true
   },
   "100": {
+    "name": "Gnosis Mainnet",
     "network": "GNOSIS_MAINNET",
     "slug": "gnosis-mainnet",
     "webhooks": true
   },
   "130": {
+    "name": "Unichain Mainnet",
     "network": "UNICHAIN_MAINNET",
     "slug": "unichain-mainnet",
     "webhooks": true
   },
   "137": {
+    "name": "Polygon Mainnet",
     "network": "MATIC_MAINNET",
     "slug": "polygon-mainnet",
     "webhooks": true
   },
   "143": {
+    "name": "Monad Mainnet",
     "network": "MONAD_MAINNET",
     "slug": "monad-mainnet",
     "webhooks": true
   },
   "146": {
+    "name": "Sonic Mainnet",
     "network": "SONIC_MAINNET",
     "slug": "sonic-mainnet",
     "webhooks": true
   },
   "196": {
+    "name": "X Layer Mainnet",
     "network": "XLAYER_MAINNET",
     "slug": "xlayer-mainnet"
   },
   "204": {
+    "name": "opBNB Mainnet",
     "network": "OPBNB_MAINNET",
     "slug": "opbnb-mainnet"
   },
   "232": {
+    "name": "Lens Mainnet",
     "network": "LENS_MAINNET",
     "slug": "lens-mainnet"
   },
   "252": {
+    "name": "Frax Mainnet",
     "network": "FRAX_MAINNET",
     "slug": "frax-mainnet"
   },
   "288": {
+    "name": "Boba Mainnet",
     "network": "BOBA_MAINNET",
     "slug": "boba-mainnet"
   },
   "300": {
+    "name": "ZKsync Sepolia",
     "network": "ZKSYNC_SEPOLIA",
     "slug": "zksync-sepolia",
     "testnet": true,
     "webhooks": true
   },
   "312": {
+    "name": "Zksync Testnet",
     "network": "ZKSYNC_TESTNET",
     "slug": "zksync-testnet",
     "testnet": true
   },
   "324": {
+    "name": "ZKsync Mainnet",
     "network": "ZKSYNC_MAINNET",
     "slug": "zksync-mainnet",
     "webhooks": true
   },
   "338": {
+    "name": "Cronos Testnet",
     "network": "CRONOS_TESTNET",
     "slug": "cronos-testnet",
     "testnet": true
   },
   "360": {
+    "name": "Shape Mainnet",
     "network": "SHAPE_MAINNET",
     "slug": "shape-mainnet",
     "webhooks": true
   },
   "480": {
+    "name": "World Chain Mainnet",
     "network": "WORLDCHAIN_MAINNET",
     "slug": "worldchain-mainnet",
     "webhooks": true
   },
   "545": {
+    "name": "Flow EVM Testnet",
     "network": "FLOW_TESTNET",
     "slug": "flow-testnet",
     "testnet": true
   },
   "592": {
+    "name": "Astar Mainnet",
     "network": "ASTAR_MAINNET",
     "slug": "astar-mainnet"
   },
   "747": {
+    "name": "Flow EVM Mainnet",
     "network": "FLOW_MAINNET",
     "slug": "flow-mainnet"
   },
   "869": {
+    "name": "WorldMobileChain Mainnet",
     "network": "WORLDMOBILECHAIN_MAINNET",
     "slug": "worldmobilechain-mainnet"
   },
   "919": {
+    "name": "Mode Sepolia",
     "network": "MODE_SEPOLIA",
     "slug": "mode-sepolia",
     "testnet": true
   },
   "988": {
+    "name": "Stable Mainnet",
     "network": "STABLE_MAINNET",
     "slug": "stable-mainnet"
   },
   "998": {
+    "name": "Hyperliquid Testnet",
     "network": "HYPERLIQUID_TESTNET",
     "slug": "hyperliquid-testnet",
     "testnet": true
   },
   "999": {
+    "name": "Hyperliquid Mainnet",
     "network": "HYPERLIQUID_MAINNET",
     "slug": "hyperliquid-mainnet",
     "webhooks": true
   },
   "1088": {
+    "name": "Metis Mainnet",
     "network": "METIS_MAINNET",
     "slug": "metis-mainnet",
     "webhooks": true
   },
   "1301": {
+    "name": "Unichain Sepolia",
     "network": "UNICHAIN_SEPOLIA",
     "slug": "unichain-sepolia",
     "testnet": true,
     "webhooks": true
   },
   "1315": {
+    "name": "DATA Network Aeneid",
     "network": "STORY_AENEID",
     "slug": "story-aeneid",
     "testnet": true
   },
   "1328": {
+    "name": "Sei Testnet",
     "network": "SEI_TESTNET",
     "slug": "sei-testnet",
     "testnet": true
   },
   "1329": {
+    "name": "Sei Mainnet",
     "network": "SEI_MAINNET",
     "slug": "sei-mainnet"
   },
   "1439": {
+    "name": "Injective Testnet",
     "network": "INJECTIVE_TESTNET",
     "slug": "injective-testnet",
     "testnet": true
   },
   "1514": {
+    "name": "DATA Network Mainnet",
     "network": "STORY_MAINNET",
     "slug": "story-mainnet"
   },
   "1672": {
+    "name": "Pharos Mainnet",
     "network": "PHAROS_MAINNET",
     "slug": "pharos-mainnet"
   },
   "1776": {
+    "name": "Injective Mainnet",
     "network": "INJECTIVE_MAINNET",
     "slug": "injective-mainnet"
   },
   "1868": {
+    "name": "Soneium Mainnet",
     "network": "SONEIUM_MAINNET",
     "slug": "soneium-mainnet",
     "webhooks": true
   },
   "1946": {
+    "name": "Soneium Minato",
     "network": "SONEIUM_MINATO",
     "slug": "soneium-minato",
     "testnet": true,
     "webhooks": true
   },
   "1952": {
+    "name": "X Layer Testnet",
     "network": "XLAYER_TESTNET",
     "slug": "xlayer-testnet",
     "testnet": true
   },
   "2020": {
+    "name": "Ronin Mainnet",
     "network": "RONIN_MAINNET",
     "slug": "ronin-mainnet",
     "webhooks": true
   },
   "2201": {
+    "name": "Stable Testnet",
     "network": "STABLE_TESTNET",
     "slug": "stable-testnet",
     "testnet": true
   },
   "2741": {
+    "name": "Abstract Mainnet",
     "network": "ABSTRACT_MAINNET",
     "slug": "abstract-mainnet",
     "webhooks": true
   },
   "4114": {
+    "name": "Citrea Mainnet",
     "network": "CITREA_MAINNET",
     "slug": "citrea-mainnet"
   },
   "4153": {
+    "name": "Rise Mainnet",
     "network": "RISE_MAINNET",
     "slug": "rise-mainnet"
   },
   "4217": {
+    "name": "Tempo Mainnet",
     "network": "TEMPO_MAINNET",
     "slug": "tempo-mainnet",
     "webhooks": true
   },
   "4326": {
+    "name": "MegaETH Mainnet",
     "network": "MEGAETH_MAINNET",
     "slug": "megaeth-mainnet"
   },
   "4663": {
+    "name": "Robinhood Chain Mainnet",
     "network": "ROBINHOOD_MAINNET",
     "slug": "robinhood-mainnet",
     "webhooks": true
   },
   "4801": {
+    "name": "World Chain Sepolia",
     "network": "WORLDCHAIN_SEPOLIA",
     "slug": "worldchain-sepolia",
     "testnet": true,
     "webhooks": true
   },
   "5000": {
+    "name": "Mantle Mainnet",
     "network": "MANTLE_MAINNET",
     "slug": "mantle-mainnet",
     "webhooks": true
   },
   "5003": {
+    "name": "Mantle Sepolia",
     "network": "MANTLE_SEPOLIA",
     "slug": "mantle-sepolia",
     "testnet": true,
     "webhooks": true
   },
   "5042": {
+    "name": "Arc Mainnet",
     "network": "ARC_MAINNET",
     "slug": "arc-mainnet",
     "webhooks": true
   },
   "5115": {
+    "name": "Citrea Testnet",
     "network": "CITREA_TESTNET",
     "slug": "citrea-testnet",
     "testnet": true
   },
   "5371": {
+    "name": "Settlus Mainnet",
     "network": "SETTLUS_MAINNET",
     "slug": "settlus-mainnet",
     "webhooks": true
   },
   "5373": {
+    "name": "Settlus Sepolia",
     "network": "SETTLUS_SEPTESTNET",
     "slug": "settlus-septestnet",
     "testnet": true,
     "webhooks": true
   },
   "5611": {
+    "name": "opBNB Testnet",
     "network": "OPBNB_TESTNET",
     "slug": "opbnb-testnet",
     "testnet": true
   },
   "6343": {
+    "name": "MegaETH Testnet",
     "network": "MEGAETH_TESTNET",
     "slug": "megaeth-testnet",
     "testnet": true
   },
   "6900": {
+    "name": "Anime Sepolia",
     "network": "ANIME_SEPOLIA",
     "slug": "anime-sepolia",
     "testnet": true,
     "webhooks": true
   },
   "8217": {
+    "name": "Kaia Mainnet",
     "network": "KAIA_MAINNET",
     "slug": "kaia-mainnet"
   },
   "8453": {
+    "name": "Base Mainnet",
     "network": "BASE_MAINNET",
     "slug": "base-mainnet",
     "webhooks": true
   },
   "9745": {
+    "name": "Plasma Mainnet",
     "network": "PLASMA_MAINNET",
     "slug": "plasma-mainnet",
     "webhooks": true
   },
   "9746": {
+    "name": "Plasma Testnet",
     "network": "PLASMA_TESTNET",
     "slug": "plasma-testnet",
     "testnet": true
   },
   "10143": {
+    "name": "Monad Testnet",
     "network": "MONAD_TESTNET",
     "slug": "monad-testnet",
     "testnet": true,
     "webhooks": true
   },
   "10200": {
+    "name": "Gnosis Chiado",
     "network": "GNOSIS_CHIADO",
     "slug": "gnosis-chiado",
     "testnet": true,
     "webhooks": true
   },
   "11011": {
+    "name": "Shape Sepolia",
     "network": "SHAPE_SEPOLIA",
     "slug": "shape-sepolia",
     "testnet": true,
     "webhooks": true
   },
   "11124": {
+    "name": "Abstract Testnet",
     "network": "ABSTRACT_TESTNET",
     "slug": "abstract-testnet",
     "testnet": true,
     "webhooks": true
   },
   "14601": {
+    "name": "Sonic Testnet",
     "network": "SONIC_TESTNET",
     "slug": "sonic-testnet",
     "testnet": true
   },
   "20310": {
+    "name": "Alpen Testnet",
     "network": "ALPEN_TESTNET",
     "slug": "alpen-testnet",
     "testnet": true
   },
   "28882": {
+    "name": "Boba Sepolia",
     "network": "BOBA_SEPOLIA",
     "slug": "boba-sepolia",
     "testnet": true
   },
   "29032": {
+    "name": "Alpen Mainnet",
     "network": "ALPEN_MAINNET",
     "slug": "alpen-mainnet"
   },
   "33002": {
+    "name": "Zero [EVM Zone]",
     "network": "ZEROINTEROP_MAINNET",
     "slug": "zerointerop-mainnet"
   },
   "33111": {
+    "name": "ApeChain Curtis",
     "network": "APECHAIN_CURTIS",
     "slug": "apechain-curtis",
     "testnet": true,
     "webhooks": true
   },
   "33139": {
+    "name": "ApeChain Mainnet",
     "network": "APECHAIN_MAINNET",
     "slug": "apechain-mainnet",
     "webhooks": true
   },
   "34443": {
+    "name": "Mode Mainnet",
     "network": "MODE_MAINNET",
     "slug": "mode-mainnet"
   },
   "36900": {
+    "name": "ADI Mainnet",
     "network": "ADI_MAINNET",
     "slug": "adi-mainnet"
   },
   "37111": {
+    "name": "Lens Sepolia",
     "network": "LENS_SEPOLIA",
     "slug": "lens-sepolia",
     "testnet": true
   },
   "42018": {
+    "name": "Mythos Mainnet",
     "network": "MYTHOS_MAINNET",
     "slug": "mythos-mainnet"
   },
   "42161": {
+    "name": "Arbitrum Mainnet",
     "network": "ARB_MAINNET",
     "slug": "arb-mainnet",
     "webhooks": true
   },
   "42220": {
+    "name": "Celo Mainnet",
     "network": "CELO_MAINNET",
     "slug": "celo-mainnet",
     "webhooks": true
   },
   "42431": {
+    "name": "Tempo Moderato",
     "network": "TEMPO_MODERATO",
     "slug": "tempo-moderato",
     "testnet": true,
     "webhooks": true
   },
   "43113": {
+    "name": "Avalanche Fuji",
     "network": "AVAX_FUJI",
     "slug": "avax-fuji",
     "testnet": true,
     "webhooks": true
   },
   "43114": {
+    "name": "Avalanche Mainnet",
     "network": "AVAX_MAINNET",
     "slug": "avax-mainnet",
     "webhooks": true
   },
   "46630": {
+    "name": "Robinhood Chain Testnet",
     "network": "ROBINHOOD_TESTNET",
     "slug": "robinhood-testnet",
     "testnet": true,
     "webhooks": true
   },
   "57073": {
+    "name": "Ink Mainnet",
     "network": "INK_MAINNET",
     "slug": "ink-mainnet",
     "webhooks": true
   },
   "59141": {
+    "name": "Linea Sepolia",
     "network": "LINEA_SEPOLIA",
     "slug": "linea-sepolia",
     "testnet": true,
     "webhooks": true
   },
   "59144": {
+    "name": "Linea Mainnet",
     "network": "LINEA_MAINNET",
     "slug": "linea-mainnet",
     "webhooks": true
   },
   "60808": {
+    "name": "BOB Mainnet",
     "network": "BOB_MAINNET",
     "slug": "bob-mainnet"
   },
   "69000": {
+    "name": "Anime Mainnet",
     "network": "ANIME_MAINNET",
     "slug": "anime-mainnet",
     "webhooks": true
   },
   "80002": {
+    "name": "Polygon Amoy",
     "network": "MATIC_AMOY",
     "slug": "polygon-amoy",
     "testnet": true,
     "webhooks": true
   },
   "80069": {
+    "name": "Berachain Bepolia",
     "network": "BERACHAIN_BEPOLIA",
     "slug": "berachain-bepolia",
     "testnet": true,
     "webhooks": true
   },
   "80094": {
+    "name": "Berachain Mainnet",
     "network": "BERACHAIN_MAINNET",
     "slug": "berachain-mainnet",
     "webhooks": true
   },
   "84532": {
+    "name": "Base Sepolia",
     "network": "BASE_SEPOLIA",
     "slug": "base-sepolia",
     "testnet": true,
     "webhooks": true
   },
   "91342": {
+    "name": "Giwa Sepolia",
     "network": "GIWA_SEPOLIA",
     "slug": "giwa-sepolia",
     "testnet": true,
     "webhooks": true
   },
   "99801": {
+    "name": "Elysium Testnet",
     "network": "ELYSIUM_TESTNET",
     "slug": "elysium-testnet",
     "testnet": true,
     "webhooks": true
   },
   "99901": {
+    "name": "Elysium Mainnet",
     "network": "ELYSIUM_MAINNET",
     "slug": "elysium-mainnet",
     "webhooks": true
   },
   "99999": {
+    "name": "ADI Testnet AB",
     "network": "ADI_TESTNET",
     "slug": "adi-testnet",
     "testnet": true
   },
   "202601": {
+    "name": "Ronin Saigon",
     "network": "RONIN_SAIGON",
     "slug": "ronin-saigon",
     "testnet": true,
     "webhooks": true
   },
   "421614": {
+    "name": "Arbitrum Sepolia",
     "network": "ARB_SEPOLIA",
     "slug": "arb-sepolia",
     "testnet": true,
     "webhooks": true
   },
   "534352": {
+    "name": "Scroll Mainnet",
     "network": "SCROLL_MAINNET",
     "slug": "scroll-mainnet",
     "webhooks": true
   },
   "560048": {
+    "name": "Ethereum Hoodi",
     "network": "ETH_HOODI",
     "slug": "eth-hoodi",
     "testnet": true
   },
   "685685": {
+    "name": "Gensyn Testnet",
     "network": "GENSYN_TESTNET",
     "slug": "gensyn-testnet",
     "testnet": true,
     "webhooks": true
   },
   "685689": {
+    "name": "Gensyn Mainnet",
     "network": "GENSYN_MAINNET",
     "slug": "gensyn-mainnet"
   },
   "688689": {
+    "name": "Pharos Atlantic",
     "network": "PHAROS_ATLANTIC",
     "slug": "pharos-atlantic",
     "testnet": true
   },
   "737373": {
+    "name": "Katana Bokuto",
     "network": "KATANA_BOKUTO",
     "slug": "katana-bokuto",
     "testnet": true
   },
   "747474": {
+    "name": "Katana Mainnet",
     "network": "KATANA_MAINNET",
     "slug": "katana-mainnet"
   },
   "763373": {
+    "name": "Ink Sepolia",
     "network": "INK_SEPOLIA",
     "slug": "ink-sepolia",
     "testnet": true,
     "webhooks": true
   },
   "808813": {
+    "name": "BOB Sepolia",
     "network": "BOB_SEPOLIA",
     "slug": "bob-sepolia",
     "testnet": true
   },
   "2019775": {
+    "name": "Jovay Testnet",
     "network": "JOVAY_TESTNET",
     "slug": "jovay-testnet",
     "testnet": true
   },
   "3313939": {
+    "name": "ApeChain Testnet",
     "network": "APECHAIN_TESTNET",
     "slug": "apechain-testnet",
     "testnet": true,
     "webhooks": true
   },
   "5042002": {
+    "name": "Arc Testnet",
     "network": "ARC_TESTNET",
     "slug": "arc-testnet",
     "testnet": true,
     "webhooks": true
   },
   "5734951": {
+    "name": "Jovay Mainnet",
     "network": "JOVAY_MAINNET",
     "slug": "jovay-mainnet"
   },
   "6985385": {
+    "name": "Humanity Mainnet",
     "network": "HUMANITY_MAINNET",
     "slug": "humanity-mainnet"
   },
   "7777777": {
+    "name": "Zora Mainnet",
     "network": "ZORA_MAINNET",
     "slug": "zora-mainnet",
     "webhooks": true
   },
   "11142220": {
+    "name": "Celo Sepolia",
     "network": "CELO_SEPOLIA",
     "slug": "celo-sepolia",
     "testnet": true,
     "webhooks": true
   },
   "11155111": {
+    "name": "Ethereum Sepolia",
     "network": "ETH_SEPOLIA",
     "slug": "eth-sepolia",
     "testnet": true,
     "webhooks": true
   },
   "11155420": {
+    "name": "OP Mainnet Sepolia",
     "network": "OPT_SEPOLIA",
     "slug": "opt-sepolia",
     "testnet": true,
     "webhooks": true
   },
   "11155931": {
+    "name": "Rise Testnet",
     "network": "RISE_TESTNET",
     "slug": "rise-testnet",
     "testnet": true
   },
   "728126428": {
+    "name": "Tron Mainnet",
     "network": "TRON_MAINNET",
     "slug": "tron-mainnet"
   },
   "999999999": {
+    "name": "Zora Sepolia",
     "network": "ZORA_SEPOLIA",
     "slug": "zora-sepolia",
     "testnet": true,
     "webhooks": true
   },
   "3448148188": {
+    "name": "Tron Testnet",
     "network": "TRON_TESTNET",
     "slug": "tron-testnet",
     "testnet": true

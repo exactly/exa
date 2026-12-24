@@ -30,10 +30,9 @@ import {
 import { anvil } from "viem/chains";
 
 import exaChain, {
-  activityChains,
+  chains,
   exaPreviewerAbi,
   exaPreviewerAddress,
-  factoryChains,
   lifiURL,
   marketAbi,
   usdcAddress,
@@ -149,7 +148,7 @@ export default function hook({
       setContext("alchemy", payload);
       setTag("alchemy.network", payload.event.network);
       getActiveSpan()?.setAttribute(SEMANTIC_ATTRIBUTE_SENTRY_OP, "alchemy.activity");
-      if (!factoryChains.has(chain.id)) {
+      if (chain.startBlock === undefined) {
         captureException(new Error("activity without factory"), {
           level: "fatal",
           fingerprint: ["{{ default }}", payload.event.network],
@@ -428,9 +427,9 @@ export default function hook({
           return;
         }
         const networks = new Set(named.map(({ network }) => network));
-        const missing = [...activityChains.values()]
-          .map(({ alchemyNetwork }) => alchemyNetwork)
-          .filter((network) => !networks.has(network));
+        const missing = Object.values(chains).flatMap(({ activity, alchemyNetwork }) =>
+          activity && !networks.has(alchemyNetwork) ? [alchemyNetwork] : [],
+        );
         if (missing.length > 0) {
           captureException(new Error("missing activity webhook"), {
             level: "warning",

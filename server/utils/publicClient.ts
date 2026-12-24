@@ -4,14 +4,16 @@ import { array, object, optional, parse, string, unknown, type InferOutput } fro
 import { createPublicClient, http, type Chain, type HttpTransportConfig, type PublicClient } from "viem";
 
 import alchemyAPIKey from "@exactly/common/alchemyAPIKey";
-import chain, { alchemyChains, chains } from "@exactly/common/generated/chain";
+import chain, { chains } from "@exactly/common/generated/chain";
 import multicall3 from "@exactly/common/multicall3";
 
 const publicClient = alchemyClient(chain);
 export default publicClient;
 
 export const clients: ReadonlyMap<number, PublicClient> = new Map(
-  [...chains.keys()].map((id) => [id, id === chain.id ? publicClient : alchemyClient(alchemyChains.get(id) as Chain)]),
+  Object.values(chains)
+    .filter(({ auditor }) => auditor)
+    .map((network) => [network.id, network.id === chain.id ? publicClient : alchemyClient(network as Chain)]),
 );
 
 export function alchemyClient<C extends Chain>(

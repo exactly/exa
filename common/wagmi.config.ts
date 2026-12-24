@@ -115,31 +115,30 @@ export default defineConfig([
                 .map((asset) => getAddress(loadDeployment(asset, true, id).address)),
             ]),
           );
-          const chainContracts = (chain ? sameSide.map(([{ id }]) => id) : [anvil.id, moonbeamDev.id]).map((id) => {
-            const exaPreviewer = loadBroadcast("ExaPreviewer", id).transactions[0]?.contractAddress;
-            if (!exaPreviewer) throw new Error(`missing exaPreviewer on ${id}`);
-            const balancerVault = loadDeployment("Balancer2Vault", false, id)?.address;
-            return [
-              id,
-              {
-                auditor: getAddress(loadDeployment("Auditor", true, id).address),
-                ...(balancerVault && { balancerVault: getAddress(balancerVault) }),
-                exaPreviewer: getAddress(exaPreviewer),
-                integrationPreviewer: getAddress(loadDeployment("IntegrationPreviewer", true, id).address),
-                marketUSDC: getAddress(loadDeployment("MarketUSDC", true, id).address),
-                marketWETH: getAddress(loadDeployment("MarketWETH", true, id).address),
-                previewer: getAddress(loadDeployment("Previewer", true, id).address),
-                ratePreviewer: getAddress(loadDeployment("RatePreviewer", true, id).address),
-              },
-            ] as const;
-          });
+          const protocols = Object.fromEntries(
+            (chain ? sameSide.map(([{ id }]) => id) : [anvil.id, moonbeamDev.id]).map((id) => {
+              const exaPreviewer = loadBroadcast("ExaPreviewer", id).transactions[0]?.contractAddress;
+              if (!exaPreviewer) throw new Error(`missing exaPreviewer on ${id}`);
+              const balancerVault = loadDeployment("Balancer2Vault", false, id)?.address;
+              return [
+                id,
+                {
+                  auditor: getAddress(loadDeployment("Auditor", true, id).address),
+                  ...(balancerVault && { balancerVault: getAddress(balancerVault) }),
+                  exaPreviewer: getAddress(exaPreviewer),
+                  integrationPreviewer: getAddress(loadDeployment("IntegrationPreviewer", true, id).address),
+                  marketUSDC: getAddress(loadDeployment("MarketUSDC", true, id).address),
+                  marketWETH: getAddress(loadDeployment("MarketWETH", true, id).address),
+                  previewer: getAddress(loadDeployment("Previewer", true, id).address),
+                  ratePreviewer: getAddress(loadDeployment("RatePreviewer", true, id).address),
+                },
+              ];
+            }),
+          );
           const networkConfig: Record<
             string,
-            undefined | { network: string; slug: string; testnet?: boolean; webhooks?: boolean }
+            undefined | { name: string; network: string; slug: string; testnet?: boolean; webhooks?: boolean }
           > = alchemyNetworks;
-          const slugs = Object.fromEntries(
-            Object.entries(networkConfig).flatMap(([id, config]) => (config ? [[id, config.slug]] : [])),
-          ) as Record<number, string | undefined>;
           const admin = getAddress(perChain(deploy.accounts.admin));
           const create3Factory = getAddress(perChain(deploy.factory.create3));
           const version = perChain(factoryVersion);
@@ -184,8 +183,12 @@ export default defineConfig([
             ],
           };
           function chainFields(id: number | string) {
+            const network = networkConfig[id];
+            const name = Object.values(chains).find((c) => c.id === Number(id))?.name ?? network?.name;
             return {
-              ...(networkConfig[id]?.testnet && { testnet: true }),
+              ...(network && { name: name?.replace(/(?<!^OP) Mainnet$/, "") }),
+              ...(chainId === optimism.id && Number(id) === optimism.id && { name: `Optimism (${optimism.name})` }),
+              ...(network?.testnet && { testnet: true }),
               ...((id in deploy.accounts.swapper || id in factoryChainBlocks) && {
                 swapper: getAddress(perChain(deploy.accounts.swapper, Number(id))),
               }),
@@ -201,11 +204,9 @@ export default defineConfig([
           ).flatMap((c) => {
             if (typeof c !== "object" || !("rpcUrls" in c)) return [];
             const { alchemy, ...rpcUrls } = c.rpcUrls;
-            const slug = slugs[c.id];
-            if (!alchemy && !slug) return [];
-            const alchemyNetwork = networkConfig[c.id]?.network;
-            if (!alchemyNetwork) return [];
-            const url = chain ? (alchemy?.http[0] ?? `https://${slug}.g.alchemy.com/v2`) : anvilAlchemy;
+            const config = networkConfig[c.id];
+            if (!config) return [];
+            const url = chain ? (alchemy?.http[0] ?? `https://${config.slug}.g.alchemy.com/v2`) : anvilAlchemy;
             const name = Object.entries(chains).find(([, v]) => isDeepStrictEqual(v, { ...c, rpcUrls }))?.[0];
             if (!name && (c.formatters ?? c.serializers ?? c.fees)) throw new Error(`lossy chain ${c.id}`);
             return [
@@ -214,47 +215,46 @@ export default defineConfig([
                 name,
                 multicall3: Boolean(c.contracts?.multicall3),
                 source: name
-                  ? `{ ...${name}, smartAccount: true, rpcUrls: { ...${name}.rpcUrls, alchemy: { http: ["${url}"] } }, alchemyNetwork: "${alchemyNetwork}"${fieldSource(c.id)} }`
-                  : `defineChain(${JSON.stringify({ ...c, smartAccount: true, rpcUrls: { ...rpcUrls, alchemy: { http: [url] } }, alchemyNetwork, ...chainFields(c.id) })})`,
+                  ? `{ ...${name}, smartAccount: true, rpcUrls: { ...${name}.rpcUrls, alchemy: { http: ["${url}"] } }, alchemyNetwork: "${config.network}"${fieldSource(c.id)} }`
+                  : `defineChain(${JSON.stringify({ ...c, smartAccount: true, rpcUrls: { ...rpcUrls, alchemy: { http: [url] } }, alchemyNetwork: config.network, ...chainFields(c.id) })})`,
               },
             ];
           });
-          for (const [id, network] of Object.entries(slugs)) {
-            if (alchemyChains.some((c) => c.id === Number(id))) continue;
+          for (const [id, config] of Object.entries(networkConfig)) {
+            if (!config || alchemyChains.some((c) => c.id === Number(id))) continue;
             const [name, known] = Object.entries(chains).find(([, c]) => c.id === Number(id)) ?? [];
-            const url = chain ? `https://${network}.g.alchemy.com/v2` : anvilAlchemy;
-            const alchemyNetwork = networkConfig[id]?.network;
-            if (!alchemyNetwork) throw new Error(`missing alchemy network ${id}`);
+            const url = chain ? `https://${config.slug}.g.alchemy.com/v2` : anvilAlchemy;
             alchemyChains.push({
               id: Number(id),
               name,
               multicall3: Boolean(known?.contracts && "multicall3" in known.contracts),
               source: name
-                ? `{ ...${name}, rpcUrls: { ...${name}.rpcUrls, alchemy: { http: ["${url}"] } }, alchemyNetwork: "${alchemyNetwork}"${fieldSource(id)} }`
+                ? `{ ...${name}, rpcUrls: { ...${name}.rpcUrls, alchemy: { http: ["${url}"] } }, alchemyNetwork: "${config.network}"${fieldSource(id)} }`
                 : JSON.stringify({
                     id: Number(id),
-                    name: network,
                     rpcUrls: {
                       default: { http: [chain ? url : anvil.rpcUrls.default.http[0]] },
                       alchemy: { http: [url] },
                     },
-                    alchemyNetwork,
+                    alchemyNetwork: config.network,
                     ...chainFields(id),
                   }),
             });
           }
-          const factoryChains = Object.entries(factoryChainBlocks).flatMap(([key, startBlock]) => {
-            const id = Number(key);
-            if (id === anvil.id || id === moonbeamDev.id) return chain ? [] : [{ id, startBlock }];
-            const known = Object.values(chains).find((c) => c.id === id);
-            if (!known) throw new Error(`unknown factory chain ${id}`);
-            const alchemyChain = alchemyChains.find((c) => c.id === id);
-            if (!alchemyChain) throw new Error(`missing alchemy chain ${id}`);
-            if (!alchemyChain.multicall3) throw new Error(`missing multicall3 ${id}`);
-            return chain && Boolean(known.testnet) === testnet ? [{ id, startBlock }] : [];
-          });
-          for (const [id] of chainContracts) {
-            if (!factoryChains.some((current) => current.id === id)) throw new Error(`missing factory chain ${id}`);
+          const startBlocks: Record<string, number | undefined> = Object.fromEntries(
+            Object.entries(factoryChainBlocks).filter(([key]) => {
+              const id = Number(key);
+              if (id === anvil.id || id === moonbeamDev.id) return !chain;
+              const known = Object.values(chains).find((c) => c.id === id);
+              if (!known) throw new Error(`unknown factory chain ${id}`);
+              const alchemyChain = alchemyChains.find((c) => c.id === id);
+              if (!alchemyChain) throw new Error(`missing alchemy chain ${id}`);
+              if (!alchemyChain.multicall3) throw new Error(`missing multicall3 ${id}`);
+              return chain && Boolean(known.testnet) === testnet;
+            }),
+          );
+          for (const id of Object.keys(protocols)) {
+            if (!(id in startBlocks)) throw new Error(`missing factory chain ${id}`);
           }
           const allowlists: Record<string, Record<string, string>> = { ...deploy.proposalManager.allowlist };
           if (!chain) {
@@ -267,29 +267,7 @@ export default defineConfig([
             );
             allowlists[moonbeamDev.id] = { "0x345108DA76464B8115ABcDBf0E8C969c470aE02c": "USDC.e" };
           }
-          const activityChains = alchemyChains.flatMap(({ id }) =>
-            (
-              chain
-                ? networkConfig[id]?.webhooks && Boolean(networkConfig[id].testnet) === testnet
-                : id === anvil.id || id === moonbeamDev.id
-            )
-              ? [[id, {}] as const]
-              : [],
-          );
-          for (const { id } of factoryChains) {
-            if (!activityChains.some(([current]) => current === id)) throw new Error(`missing activity chain ${id}`);
-          }
-          const source = alchemyChains.find(({ id }) => id === chainId)?.source;
-          if (chain && !source) throw new Error("missing alchemy chain");
-          function chainMap(entries: readonly (readonly [number, Record<string, unknown>])[]) {
-            return `new Map([${entries
-              .map(([id, fields]) => {
-                const s = id === chainId ? "chain" : alchemyChains.find((c) => c.id === id)?.source;
-                if (!s) throw new Error(`missing alchemy chain ${id}`);
-                return `[${id}, { ${s.startsWith("{") ? s.slice(1, -1).trim() : `...${s}`}, ${JSON.stringify(fields).slice(1, -1)} }]`;
-              })
-              .join(", ")}])`;
-          }
+          if (!alchemyChains.some(({ id }) => id === chainId)) throw new Error("missing alchemy chain");
           return {
             imports: [
               'import { defineChain } from "viem"',
@@ -301,13 +279,11 @@ export default defineConfig([
                 debtManager: loadDeployment("DebtRoller", false)?.address ?? loadDeployment("DebtManager").address,
                 exaPlugin: loadBroadcast("ExaPlugin").transactions[0]?.contractAddress,
                 exaPreviewer: loadBroadcast("ExaPreviewer").transactions[0]?.contractAddress,
-                integrationPreviewer: loadDeployment("IntegrationPreviewer").address,
                 issuerChecker: loadBroadcast("IssuerChecker").transactions[0]?.contractAddress,
                 marketUSDC: loadDeployment("MarketUSDC").address,
                 marketWETH: loadDeployment("MarketWETH").address,
                 previewer: loadDeployment("Previewer").address,
                 proposalManager: loadBroadcast("ProposalManager").transactions[0]?.contractAddress,
-                ratePreviewer: loadDeployment("RatePreviewer").address,
                 refunder: loadBroadcast("Refunder").transactions[0]?.contractAddress,
                 usdc: loadDeployment("USDC").address,
                 weth: loadDeployment("WETH").address,
@@ -319,9 +295,7 @@ export default defineConfig([
                 return `export const ${key}Address = "${getAddress(address)}" as const`;
               }),
               ...Object.entries({
-                balancerVault: loadDeployment("Balancer2Vault", false)?.address,
                 exa: loadDeployment("EXA", false)?.address,
-                flashLoanAdapter: loadDeployment("FlashLoanAdapter", false)?.address,
                 mockPlugin: loadBroadcast("Legacy", chainId, undefined, false)?.returns?.mockPlugin?.value,
               }).map(
                 ([key, address]) =>
@@ -340,9 +314,10 @@ export default defineConfig([
               `export const exaPreviewerCode: \`0x\${string}\` | undefined = ${testnet ? `"${ExaPreviewer.bytecode.object}"` : "undefined"}`,
               `export const factories: Readonly<Record<"legacy" | "versions", readonly \`0x\${string}\`[]>> = ${JSON.stringify(factories)}`,
               `export const pricePreviewerCode: \`0x\${string}\` = "${PricePreviewer.bytecode.object}"`,
+              'type Protocol = Readonly<Record<"auditor" | "exaPreviewer" | "integrationPreviewer" | "marketUSDC" | "marketWETH" | "previewer" | "ratePreviewer" | "swapper", `0x${string}`> & { balancerVault?: `0x${string}` }>',
               'type AlchemyChain = ((Chain & { smartAccount: true }) | (Omit<Chain, "nativeCurrency"> & { nativeCurrency?: Chain["nativeCurrency"]; smartAccount?: never })) & { alchemyNetwork: string; rpcUrls: { alchemy: { http: readonly [string] } }; swapper?: `0x${string}` }',
               ...(chain
-                ? [`const chain: AlchemyChain & { smartAccount: true; swapper: \`0x\${string}\` } = ${source}`]
+                ? []
                 : [
                     "const chain = anvil as Chain as AlchemyChain & { smartAccount: true; swapper: `0x${string}` }",
                     "chain.smartAccount = true",
@@ -356,15 +331,25 @@ export default defineConfig([
                     `chain.contracts = { multicall3: { address: "${optimism.contracts.multicall3.address}" } }`,
                     'chain.blockExplorers = { default: { name: "Otterscan", url: "http://localhost:5100" } }',
                   ]),
-              `export const activityChains: ReadonlyMap<number, AlchemyChain> = ${chainMap(activityChains)}`,
-              `export const alchemyChains: ReadonlyMap<number, AlchemyChain> = new Map<number, AlchemyChain>([${alchemyChains
-                .map(({ id, source: s }) => `[${id}, ${id === chainId ? "chain" : s}]`)
-                .join(", ")}])`,
-              `export const chains: ReadonlyMap<number, AlchemyChain & Readonly<Record<"auditor" | "exaPreviewer" | "integrationPreviewer" | "marketUSDC" | "marketWETH" | "previewer" | "ratePreviewer" | "swapper", \`0x\${string}\`> & { balancerVault?: \`0x\${string}\` }>> = ${chainMap(chainContracts)}`,
-              `export const factoryChains: ReadonlyMap<number, AlchemyChain & Readonly<{ startBlock: number; swapper: \`0x\${string}\` }>> = ${chainMap(factoryChains.map(({ id, startBlock }) => [id, { startBlock }] as const))}`,
+              `export const chains: Readonly<Record<number, AlchemyChain & Readonly<{ activity?: true; startBlock?: number }> & (Protocol | { [K in Exclude<keyof Protocol, "swapper">]?: undefined })>> = { ${alchemyChains
+                .map(({ id, source }) => {
+                  const activity = chain
+                    ? networkConfig[id]?.webhooks && Boolean(networkConfig[id].testnet) === testnet
+                    : id === anvil.id || id === moonbeamDev.id;
+                  const startBlock = startBlocks[id];
+                  if (startBlock !== undefined && !activity) throw new Error(`missing activity chain ${id}`);
+                  const fields = JSON.stringify({
+                    ...(activity && { activity }),
+                    startBlock,
+                    ...protocols[id],
+                  }).slice(1, -1);
+                  return `${id}: { ${source.startsWith("{") ? source.slice(1, -1).trim() : `...${source}`}${fields && `, ${fields}`} }`;
+                })
+                .join(", ")} }`,
               `export const isBase: boolean = ${chainId === base.id || chainId === baseSepolia.id}`,
               `export const lifiURL: string | undefined = ${JSON.stringify({ [anvil.id]: "http://localhost:3000/e2e/lifi/v1", [base.id]: "https://li.quest/v1", [optimism.id]: "https://li.quest/v1" }[chainId])}`,
-              `export default chain as Chain & { alchemyNetwork: string; swapper: \`0x\${string}\`; smartAccount: true; contracts: { multicall3: { address: \`0x\${string}\` } }; rpcUrls: { alchemy: { http: readonly [string] } } }`,
+              "/** @deprecated use chains */",
+              `export default ${chain ? `chains[${chainId}]` : "chain"} as Chain & { alchemyNetwork: string; swapper: \`0x\${string}\`; smartAccount: true; contracts: { multicall3: { address: \`0x\${string}\` } }; rpcUrls: { alchemy: { http: readonly [string] } } }`,
             ].join("\n"),
           };
         },

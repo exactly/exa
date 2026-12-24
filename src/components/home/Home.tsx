@@ -11,7 +11,7 @@ import { TimeToFullDisplay } from "@sentry/react-native";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useBytecode } from "wagmi";
 
-import chain, { alchemyChains, marketUSDCAddress } from "@exactly/common/generated/chain";
+import chain, { chains, marketUSDCAddress } from "@exactly/common/generated/chain";
 import { PLATINUM_PRODUCT_ID } from "@exactly/common/panda";
 import { borrowLimit, healthFactor, WAD, withdrawLimit } from "@exactly/lib";
 
@@ -119,7 +119,7 @@ export default function Home() {
     () => [
       ...new Set(
         allAssets.flatMap(({ type, chainId }) =>
-          type === "external" && chainId !== chain.id && alchemyChains.get(chainId)?.smartAccount ? [chainId] : [],
+          type === "external" && chainId !== chain.id && chains[chainId]?.smartAccount ? [chainId] : [],
         ),
       ),
     ],

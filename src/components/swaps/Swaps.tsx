@@ -20,7 +20,7 @@ import { base } from "viem/chains";
 import { useReadContract } from "wagmi";
 import { hashFn } from "wagmi/query";
 
-import chain, { alchemyChains, factoryChains } from "@exactly/common/generated/chain";
+import chain, { chains as exaChains } from "@exactly/common/generated/chain";
 import { auditorAbi, marketAbi, upgradeableModularAccountAbi } from "@exactly/common/generated/hooks";
 import ProposalType from "@exactly/common/ProposalType";
 import revertReason from "@exactly/common/revertReason";
@@ -338,8 +338,10 @@ export default function Swaps() {
   );
   const tabs =
     !restricted &&
-    [...factoryChains.keys()].some((chainId) =>
-      [...(allowlists[chainId] ?? [])].some((address) => isStock(allowlists, { address, chainId })),
+    Object.values(exaChains).some(
+      ({ id, startBlock }) =>
+        startBlock !== undefined &&
+        [...(allowlists[id] ?? [])].some((address) => isStock(allowlists, { address, chainId: id })),
     );
   const stocks =
     tabs && (mode ? mode === "stocks" : toToken ? isStock(allowlists, toToken.token) : filter === "stocks");
@@ -1566,7 +1568,7 @@ export default function Swaps() {
                           : failure === "account"
                             ? t(
                                 "Your account on {{network}} is being set up automatically. Your funds are safe, and you can swap them as soon as setup ends.",
-                                { network: alchemyChains.get(fromChain)?.name ?? fromNetworkName ?? String(fromChain) },
+                                { network: exaChains[fromChain]?.name ?? fromNetworkName ?? String(fromChain) },
                               )
                             : failure === "queued"
                               ? t("You have a pending request. Wait for it to be processed before swapping again.")
