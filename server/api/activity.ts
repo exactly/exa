@@ -686,6 +686,8 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
               }),
             });
             if (panda.success) {
+              const { operations: collected, status, usdAmount: total } = panda.output;
+              if (collected.length === 0 && total === 0 && status !== "declined") return;
               if (maturity === undefined || pdf) return { ...panda.output, cardId, lastFour };
               const operations: typeof panda.output.operations = [];
               for (const operation of panda.output.operations) {

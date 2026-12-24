@@ -726,6 +726,7 @@ export default function hook({
             ) {
               return c.json({ code: "transaction not found" }, 553 as UnofficialStatusCode);
             }
+            if (refundAmount === 0) return c.json({ code: "ok" });
             const timestamp = // TODO use update timestamp when provided
               Math.floor(new Date(payload.body.spend.authorizedAt).getTime() / 1000) -
               Number(BigInt(`0x${payload.id.replaceAll(/[^0-9a-f]/g, "")}`) % 3600n);
@@ -907,11 +908,33 @@ export default function hook({
                   (payload.action === "completed" &&
                     !(await isCreated(database, payload.body.id, payload.body.spend.cardId))),
             );
-            const mode = await within(redis.get(`mode:${payload.body.id}`), "mode read timeout");
+            const [mode, created] = await Promise.all([
+              within(redis.get(`mode:${payload.body.id}`), "mode read timeout"),
+              payload.action === "updated" && payload.body.spend.authorizationUpdateAmount > 0
+                ? isCreated(database, payload.body.id, payload.body.spend.cardId)
+                : undefined,
+            ]);
             if (payload.action === "created" && mode === null) {
               captureMessage("authorized mode not found", { level: "warning" });
             }
             const authorized = mode === null ? card : { ...card, mode: Number(mode) };
+            if (payload.action === "updated" && created === false) {
+              const { free } = await findCollections(
+                database,
+                payload.body.id,
+                account,
+                (args) =>
+                  args.timestamp === BigInt(Math.floor(new Date(payload.body.spend.authorizedAt).getTime() / 1000)),
+              );
+              if (free.length === 0) {
+                captureMessage("panda increment before created", { level: "warning" });
+                return c.json({ code: "transaction not found" }, 553 as UnofficialStatusCode);
+              }
+              if (free.some(({ args }) => args.amount >= BigInt(Math.round((payload.body.spend.amount / 100) * 1e6)))) {
+                await webhook.enqueue({ account }, payload.id);
+                return c.json({ code: "ok" });
+              }
+            }
             const { amount, call, hold } = await prepareCollection(
               authorized,
               payload,
@@ -934,22 +957,23 @@ export default function hook({
                 .where(and(eq(transactions.id, payload.body.id), eq(transactions.cardId, payload.body.spend.cardId)))
                 .returning({ id: transactions.id });
               if (appended.length === 0) {
-                const repaired = hold
-                  ? await database
-                      .insert(transactions)
-                      .values({
-                        id: payload.body.id,
-                        cardId: payload.body.spend.cardId,
-                        hashes: [hold],
-                        payload: {
-                          bodies: [{ ...(jsonBody as object), createdAt: new Date().toISOString() }],
-                          type: "panda",
-                        },
-                      })
-                      .onConflictDoNothing()
-                      .returning({ id: transactions.id })
-                  : [];
-                if (repaired.length === 0) throw new Error("transaction not found");
+                const inserted =
+                  hold || payload.action === "created"
+                    ? await database
+                        .insert(transactions)
+                        .values({
+                          id: payload.body.id,
+                          cardId: payload.body.spend.cardId,
+                          hashes: [hold ?? zeroHash],
+                          payload: {
+                            bodies: [{ ...(jsonBody as object), createdAt: new Date().toISOString() }],
+                            type: "panda",
+                          },
+                        })
+                        .onConflictDoNothing()
+                        .returning({ id: transactions.id })
+                    : [];
+                if (inserted.length === 0) throw new Error("transaction not found");
               }
               collected = true;
 

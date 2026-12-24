@@ -3838,6 +3838,37 @@ describe("card operations", () => {
       expect(response.status).toBe(200);
     });
 
+    it("skips reversals of a zero authorization", async () => {
+      const id = "zero-reversed";
+      await database
+        .insert(transactions)
+        .values([{ id, cardId: "card", hashes: [zeroHash], payload: { bodies: [], type: "panda" } }]);
+
+      const response = await appClient.index.$post({
+        ...authorization,
+        json: {
+          ...authorization.json,
+          action: "updated",
+          body: {
+            ...authorization.json.body,
+            id,
+            spend: {
+              ...authorization.json.body.spend,
+              amount: 0,
+              authorizationUpdateAmount: 0,
+              authorizedAt: new Date().toISOString(),
+              cardId: "card",
+              localAmount: 0,
+              status: "reversed",
+            },
+          },
+        },
+      });
+
+      expect(response.status).toBe(200);
+      expect(refund.enqueue).not.toHaveBeenCalled();
+    });
+
     it("fails with spending transaction not found", async () => {
       const response = await appClient.index.$post({
         ...authorization,
@@ -4255,14 +4286,13 @@ describe("card operations", () => {
           ...authorization,
           json: {
             ...authorization.json,
-            action: "updated",
+            action: "created",
             body: {
               ...authorization.json.body,
               id: cardId,
               spend: {
                 ...authorization.json.body.spend,
                 amount: 60,
-                authorizationUpdateAmount: 60,
                 authorizedAt: new Date().toISOString(),
                 cardId,
                 status: "pending",
@@ -4276,7 +4306,7 @@ describe("card operations", () => {
           userId: account,
           event: "PandaCollectionFailed",
           properties: expect.objectContaining({
-            action: "updated",
+            action: "created",
             functionName: "collectCredit",
             id: cardId,
             knownTransaction: false,
@@ -4980,6 +5010,335 @@ describe("card operations", () => {
         });
 
         expect(response.status).toBe(500);
+        await expect(
+          database.query.transactions.findFirst({ where: eq(transactions.id, cardId) }),
+        ).resolves.toBeUndefined();
+      });
+
+      it("retries an incremental update that arrives before created", async () => {
+        const cardId = "incremental-before-created";
+        const authorizedAt = new Date().toISOString();
+        await database
+          .insert(cards)
+          .values([{ id: cardId, credentialId: "cred", tenant: "OP", lastFour: "9999", mode: 0 }]);
+        const update = {
+          ...authorization,
+          json: {
+            ...authorization.json,
+            id: "a1b2c3-0004",
+            action: "updated" as const,
+            body: {
+              ...authorization.json.body,
+              id: cardId,
+              spend: {
+                ...authorization.json.body.spend,
+                amount: 30,
+                authorizedAmount: 30,
+                authorizationUpdateAmount: 5,
+                authorizedAt,
+                cardId,
+                localAmount: 30,
+                status: "pending" as const,
+              },
+            },
+          },
+        };
+
+        const feedback = vi.spyOn(sardine, "feedback");
+        const early = await appClient.index.$post(update);
+
+        expect(early.status).toBe(553);
+        await expect(early.json()).resolves.toStrictEqual({ code: "transaction not found" });
+        expect(captureMessage).toHaveBeenCalledWith("panda increment before created", { level: "warning" });
+        expect(feedback).not.toHaveBeenCalledWith(expect.objectContaining({ transaction: { id: cardId } }));
+        expect(sendPushNotificationMock).not.toHaveBeenCalledWith(
+          expect.objectContaining({ topic: `card-purchase/${cardId}` }),
+        );
+        await expect(
+          database.query.transactions.findFirst({ where: eq(transactions.id, cardId) }),
+        ).resolves.toBeUndefined();
+
+        const created = await appClient.index.$post({
+          ...authorization,
+          json: {
+            ...authorization.json,
+            action: "created",
+            body: {
+              ...authorization.json.body,
+              id: cardId,
+              spend: { ...authorization.json.body.spend, amount: 25, cardId, localAmount: 25, authorizedAt },
+            },
+          },
+        });
+        const retried = await appClient.index.$post(update);
+
+        expect(created.status).toBe(200);
+        expect(retried.status).toBe(200);
+
+        const transaction = await database.query.transactions.findFirst({ where: eq(transactions.id, cardId) });
+        const receipts = await Promise.all(
+          (transaction?.hashes ?? []).map((hash) =>
+            publicClient.waitForTransactionReceipt({ hash: hash as Hex, confirmations: 0 }),
+          ),
+        );
+
+        expect(receipts.map((receipt) => usdcToCollector(receipt))).toStrictEqual([250_000n, 50_000n]);
+      });
+
+      it("force-captures once after an incremental update that arrived before created", async () => {
+        const cardId = "incremental-without-created";
+        const authorizedAt = new Date().toISOString();
+        await database
+          .insert(cards)
+          .values([{ id: cardId, credentialId: "cred", tenant: "OP", lastFour: "9999", mode: 0 }]);
+        const spend = {
+          ...authorization.json.body.spend,
+          amount: 32,
+          authorizedAmount: 32,
+          authorizedAt,
+          cardId,
+          localAmount: 32,
+        };
+
+        const update = {
+          ...authorization,
+          json: {
+            ...authorization.json,
+            id: "a1b2c3-0005",
+            action: "updated" as const,
+            body: {
+              ...authorization.json.body,
+              id: cardId,
+              spend: { ...spend, authorizationUpdateAmount: 5, status: "pending" as const },
+            },
+          },
+        };
+        const updateResponse = await appClient.index.$post(update);
+        const completeResponse = await appClient.index.$post({
+          ...authorization,
+          json: {
+            ...authorization.json,
+            action: "completed",
+            body: {
+              ...authorization.json.body,
+              id: cardId,
+              spend: { ...spend, postedAt: new Date().toISOString(), status: "completed" },
+            },
+          },
+        });
+        const retried = await appClient.index.$post(update);
+
+        expect(updateResponse.status).toBe(553);
+        expect(completeResponse.status).toBe(200);
+        expect(retried.status).toBe(200);
+
+        const transaction = await database.query.transactions.findFirst({ where: eq(transactions.id, cardId) });
+        const receipt = await publicClient.waitForTransactionReceipt({
+          hash: transaction?.hashes[0] as Hex,
+          confirmations: 0,
+        });
+
+        expect(transaction?.hashes).toHaveLength(1);
+        expect(usdcToCollector(receipt)).toBe(320_000n);
+      });
+
+      it("collects incremental updates on a zero authorization", async () => {
+        const cardId = "incremental-on-zero";
+        const authorizedAt = new Date().toISOString();
+        await database
+          .insert(cards)
+          .values([{ id: cardId, credentialId: "cred", tenant: "OP", lastFour: "9999", mode: 0 }]);
+        const spend = { ...authorization.json.body.spend, amount: 0, authorizedAt, cardId, localAmount: 0 };
+        const increment = (id: string, amount: number, authorizationUpdateAmount: number) =>
+          appClient.index.$post({
+            ...authorization,
+            json: {
+              ...authorization.json,
+              id,
+              action: "updated",
+              body: {
+                ...authorization.json.body,
+                id: cardId,
+                spend: { ...spend, amount, authorizationUpdateAmount, localAmount: amount, status: "pending" },
+              },
+            },
+          });
+
+        const created = await appClient.index.$post({
+          ...authorization,
+          json: { ...authorization.json, action: "created", body: { ...authorization.json.body, id: cardId, spend } },
+        });
+        const stored = await database.query.transactions.findFirst({ where: eq(transactions.id, cardId) });
+        const first = await increment("a1b2c3-000c", 43, 43);
+        const second = await increment("a1b2c3-000d", 48, 5);
+        const completed = await appClient.index.$post({
+          ...authorization,
+          json: {
+            ...authorization.json,
+            id: "a1b2c3-000e",
+            action: "completed",
+            body: {
+              ...authorization.json.body,
+              id: cardId,
+              spend: {
+                ...spend,
+                amount: 48,
+                authorizedAmount: 48,
+                localAmount: 48,
+                postedAt: new Date().toISOString(),
+                status: "completed",
+              },
+            },
+          },
+        });
+        const transaction = await database.query.transactions.findFirst({ where: eq(transactions.id, cardId) });
+        const receipts = await Promise.all(
+          [1, 2].map((index) =>
+            publicClient.waitForTransactionReceipt({ hash: transaction?.hashes[index] as Hex, confirmations: 0 }),
+          ),
+        );
+
+        expect(created.status).toBe(200);
+        expect(stored?.hashes).toStrictEqual([zeroHash]);
+        expect(first.status).toBe(200);
+        expect(second.status).toBe(200);
+        expect(completed.status).toBe(200);
+        expect(transaction?.hashes).toStrictEqual([zeroHash, expect.any(String), expect.any(String), zeroHash]);
+        expect(receipts.map((receipt) => usdcToCollector(receipt))).toStrictEqual([430_000n, 50_000n]);
+      });
+
+      it("collects an incremental update that arrives after settlement", async () => {
+        const cardId = "incremental-after-settlement";
+        const authorizedAt = new Date().toISOString();
+        await database
+          .insert(cards)
+          .values([{ id: cardId, credentialId: "cred", tenant: "OP", lastFour: "9999", mode: 0 }]);
+        const spend = { ...authorization.json.body.spend, amount: 26, authorizedAt, cardId, localAmount: 26 };
+
+        const created = await appClient.index.$post({
+          ...authorization,
+          json: { ...authorization.json, action: "created", body: { ...authorization.json.body, id: cardId, spend } },
+        });
+        const completed = await appClient.index.$post({
+          ...authorization,
+          json: {
+            ...authorization.json,
+            id: "a1b2c3-0007",
+            action: "completed",
+            body: {
+              ...authorization.json.body,
+              id: cardId,
+              spend: {
+                ...spend,
+                amount: 33,
+                authorizedAmount: 31,
+                localAmount: 33,
+                postedAt: new Date().toISOString(),
+                status: "completed",
+              },
+            },
+          },
+        });
+        const updated = await appClient.index.$post({
+          ...authorization,
+          json: {
+            ...authorization.json,
+            id: "a1b2c3-0008",
+            action: "updated",
+            body: {
+              ...authorization.json.body,
+              id: cardId,
+              spend: { ...spend, amount: 31, authorizationUpdateAmount: 5, localAmount: 31, status: "pending" },
+            },
+          },
+        });
+
+        expect(created.status).toBe(200);
+        expect(completed.status).toBe(200);
+        expect(updated.status).toBe(200);
+
+        const transaction = await database.query.transactions.findFirst({ where: eq(transactions.id, cardId) });
+        const receipts = await Promise.all(
+          (transaction?.hashes ?? []).map((hash) =>
+            publicClient.waitForTransactionReceipt({ hash: hash as Hex, confirmations: 0 }),
+          ),
+        );
+
+        expect(receipts.map((receipt) => usdcToCollector(receipt))).toStrictEqual([260_000n, 20_000n, 50_000n]);
+      });
+
+      it("collects an incremental update delivered after a later one", async () => {
+        const cardId = "incremental-out-of-order";
+        const authorizedAt = new Date().toISOString();
+        await database
+          .insert(cards)
+          .values([{ id: cardId, credentialId: "cred", tenant: "OP", lastFour: "9999", mode: 0 }]);
+        const spend = { ...authorization.json.body.spend, amount: 29, authorizedAt, cardId, localAmount: 29 };
+        const increment = (id: string, amount: number) =>
+          appClient.index.$post({
+            ...authorization,
+            json: {
+              ...authorization.json,
+              id,
+              action: "updated",
+              body: {
+                ...authorization.json.body,
+                id: cardId,
+                spend: { ...spend, amount, authorizationUpdateAmount: 6, localAmount: amount, status: "pending" },
+              },
+            },
+          });
+
+        const created = await appClient.index.$post({
+          ...authorization,
+          json: { ...authorization.json, action: "created", body: { ...authorization.json.body, id: cardId, spend } },
+        });
+        const later = await increment("a1b2c3-000c", 41);
+        const earlier = await increment("a1b2c3-000d", 35);
+
+        expect(created.status).toBe(200);
+        expect(later.status).toBe(200);
+        expect(earlier.status).toBe(200);
+
+        const transaction = await database.query.transactions.findFirst({ where: eq(transactions.id, cardId) });
+        const receipts = await Promise.all(
+          (transaction?.hashes ?? []).map((hash) =>
+            publicClient.waitForTransactionReceipt({ hash: hash as Hex, confirmations: 0 }),
+          ),
+        );
+
+        expect(receipts.map((receipt) => usdcToCollector(receipt))).toStrictEqual([290_000n, 60_000n, 60_000n]);
+      });
+
+      it("skips an incremental update that a created collection without its row already covers", async () => {
+        const cardId = "incremental-in-unwritten-created";
+        const { authorizedAt } = await failCreated(cardId, 37);
+
+        const updated = await appClient.index.$post({
+          ...authorization,
+          json: {
+            ...authorization.json,
+            id: "a1b2c3-000b",
+            action: "updated",
+            body: {
+              ...authorization.json.body,
+              id: cardId,
+              spend: {
+                ...authorization.json.body.spend,
+                amount: 37,
+                authorizationUpdateAmount: 5,
+                authorizedAt,
+                cardId,
+                localAmount: 37,
+                status: "pending",
+              },
+            },
+          },
+        });
+
+        expect(updated.status).toBe(200);
+        expect(hookQueue.enqueue).toHaveBeenLastCalledWith({ account }, "a1b2c3-000b");
+        await expect(collections(370_000n, authorizedAt)).resolves.toHaveLength(1);
         await expect(
           database.query.transactions.findFirst({ where: eq(transactions.id, cardId) }),
         ).resolves.toBeUndefined();
@@ -6294,7 +6653,7 @@ describe("concurrency", () => {
       expect(Panda.getMutex(account2)?.isLocked()).toBe(true);
     });
 
-    it("keeps mutex when an update of its failed collection is collected", async () => {
+    it("keeps mutex when an update of its failed collection is retried", async () => {
       const cardId = `${account2}-card`;
       const spend = await appClient.index.$post({
         ...authorization,
@@ -6336,7 +6695,7 @@ describe("concurrency", () => {
 
       expect(spend.status).toBe(200);
       expect(failed.status).not.toBe(200);
-      expect(updated.status).toBe(200);
+      expect(updated.status).toBe(553);
       expect(Panda.getMutex(account2)?.isLocked()).toBe(true);
 
       const collect = await appClient.index.$post({ ...created, json: { ...created.json, id: `${cardId}-retried` } });

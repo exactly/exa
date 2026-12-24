@@ -6,7 +6,7 @@ import { enableTracing } from "../mocks/traceClient";
 import { walletClient } from "../mocks/wallet";
 
 import { captureException } from "@sentry/node";
-import { eq } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import { testClient } from "hono/testing";
 import assert from "node:assert";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -622,6 +622,30 @@ describe.concurrent("authenticated", () => {
         expect(receipt).not.toHaveBeenCalled();
       } finally {
         await database.delete(transactions).where(eq(transactions.id, "declined"));
+      }
+    });
+
+    it("skips purchases with a zero authorization", async () => {
+      const zero = retried(0);
+      const body = { ...zero, body: { ...zero.body, spend: { ...zero.body.spend, amount: 0, localAmount: 0 } } };
+      const row = { cardId: "first-activity-card", hashes: [zeroHash] };
+      await database.insert(transactions).values([
+        { ...row, id: "zero-pending", payload: { type: "panda", bodies: [body] } },
+        { ...row, id: "zero-declined", payload: { type: "panda", bodies: [{ ...body, status: "declined" }] } },
+      ]);
+      try {
+        const response = await appClient.index.$get(
+          { query: { include: "card" } },
+          { headers: { "test-credential-id": "bob" } },
+        );
+
+        expect(response.status).toBe(200);
+        const json = (await response.json()) as CardActivity[];
+        expect(json.flatMap((item) => (item.usdAmount === 0 && "status" in item ? [item.status] : []))).toStrictEqual([
+          "declined",
+        ]);
+      } finally {
+        await database.delete(transactions).where(inArray(transactions.id, ["zero-pending", "zero-declined"]));
       }
     });
 
