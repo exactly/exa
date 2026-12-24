@@ -1125,6 +1125,9 @@ importers:
       canonicalize:
         specifier: ^3.0.0
         version: 3.0.0
+      countries-list:
+        specifier: ^3.4.1
+        version: 3.4.1
       cyrillic-to-translit-js:
         specifier: ^3.2.1
         version: 3.2.1
@@ -9103,6 +9106,9 @@ packages:
     peerDependenciesMeta:
       typescript:
         optional: true
+
+  countries-list@3.4.1:
+    resolution: {integrity: sha512-sKLGAZD5EAdzQwQ19vOp/9u33MTjmZ0CkdXPYtp/An6cyIlJ/E8TwGf2FcPe1AnzHO+h7nbTfoHyXIi58Hpa+Q==}
 
   crc@4.3.2:
     resolution: {integrity: sha512-uGDHf4KLLh2zsHa8D8hIQ1H/HtFQhyHrc0uhHBcoKGol/Xnb+MPYfUMw7cvON6ze/GUESTudKayDcJC5HnJv1A==}
@@ -26417,6 +26423,8 @@ snapshots:
       path-type: 4.0.0
     optionalDependencies:
       typescript: 5.9.3
+
+  countries-list@3.4.1: {}
 
   crc@4.3.2(buffer@6.0.3):
     optionalDependencies:
