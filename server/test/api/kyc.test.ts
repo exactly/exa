@@ -4,7 +4,7 @@ import "../mocks/persona";
 import * as segment from "../mocks/segment";
 import "../mocks/sentry";
 
-import { captureException, spanToJSON, startSpan } from "@sentry/node";
+import { captureException, setContext, spanToJSON, startSpan } from "@sentry/node";
 import canonicalize from "canonicalize";
 import { eq } from "drizzle-orm";
 import { testClient } from "hono/testing";
@@ -2127,6 +2127,110 @@ describe("authenticated", () => {
         });
         expect(response.status).toBe(200);
       });
+    });
+  });
+
+  describe("panda scope", () => {
+    it("returns not started without a panda user", async () => {
+      const getApplicationStatus = vi.spyOn(panda, "getApplicationStatus");
+
+      const response = await getPersonal();
+
+      expect(getApplicationStatus).not.toHaveBeenCalled();
+      expect(response.status).toBe(400);
+      await expect(response.json()).resolves.toStrictEqual({ code: "not started" });
+    });
+
+    it("returns ok when the issuer approves", async () => {
+      await database.update(credentials).set({ pandaId: "pandaId" }).where(eq(credentials.id, "bob"));
+      const getApplicationStatus = vi
+        .spyOn(panda, "getApplicationStatus")
+        .mockResolvedValue({ id: "pandaId", applicationStatus: "approved" });
+
+      const response = await getPersonal();
+
+      expect(getApplicationStatus).toHaveBeenCalledExactlyOnceWith("pandaId");
+      expect(setContext).toHaveBeenLastCalledWith("panda", { reason: undefined, status: "approved" });
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    });
+
+    it.each(["denied", "locked", "canceled"] as const)(
+      "returns denied when the issuer status is %s",
+      async (status) => {
+        await database.update(credentials).set({ pandaId: "pandaId" }).where(eq(credentials.id, "bob"));
+        vi.spyOn(panda, "getApplicationStatus").mockResolvedValue({
+          id: "pandaId",
+          applicationStatus: status,
+          applicationReason: "WRONG_USER_REGION",
+        });
+
+        const response = await getPersonal();
+
+        expect(setContext).toHaveBeenLastCalledWith("panda", { reason: "WRONG_USER_REGION", status });
+        expect(captureException).not.toHaveBeenCalled();
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "denied", reason: "region" });
+      },
+    );
+
+    it.each(["OTHER_REASON", undefined])("hides the issuer reason %s", async (applicationReason) => {
+      await database.update(credentials).set({ pandaId: "pandaId" }).where(eq(credentials.id, "bob"));
+      vi.spyOn(panda, "getApplicationStatus").mockResolvedValue({
+        id: "pandaId",
+        applicationStatus: "denied",
+        applicationReason,
+      });
+
+      const response = await getPersonal();
+
+      expect(setContext).toHaveBeenLastCalledWith("panda", { reason: applicationReason, status: "denied" });
+      expect(captureException).not.toHaveBeenCalled();
+      expect(response.status).toBe(400);
+      await expect(response.json()).resolves.toStrictEqual({ code: "denied", reason: "account" });
+    });
+
+    it("returns processing while the issuer decides", async () => {
+      await database.update(credentials).set({ pandaId: "pandaId" }).where(eq(credentials.id, "bob"));
+      vi.spyOn(panda, "getApplicationStatus").mockResolvedValue({ id: "pandaId", applicationStatus: "pending" });
+
+      const response = await getPersonal();
+
+      expect(setContext).toHaveBeenLastCalledWith("panda", { reason: undefined, status: "pending" });
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toStrictEqual({ code: "processing" });
+    });
+
+    it("answers when business is disabled", async () => {
+      await database.update(credentials).set({ pandaId: "pandaId" }).where(eq(credentials.id, "bob"));
+      vi.spyOn(panda, "getApplicationStatus").mockResolvedValue({ id: "pandaId", applicationStatus: "approved" });
+
+      const response = await getPersonal(
+        testClient(
+          route({
+            auth: authenticate(""),
+            business: false,
+            database,
+            panda,
+            persona,
+            redis,
+            segment: createSegment("segment"),
+          }),
+        ),
+      );
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    });
+
+    it("is not a scope to post", async () => {
+      const response = await appClient.index.$post(
+        // @ts-expect-error the post route has no panda scope
+        { json: { scope: "panda" } },
+        { headers: { "test-credential-id": "bob", SessionID: "fakeSession", "do-connecting-ip": "127.0.0.1" } },
+      );
+
+      expect(response.status).toBe(400);
     });
   });
 
@@ -5001,3 +5105,7 @@ const inquiry = {
     },
   },
 } as const;
+
+function getPersonal(client = appClient) {
+  return client.index.$get({ query: { scope: "panda" } }, { headers: { "test-credential-id": "bob" } });
+}

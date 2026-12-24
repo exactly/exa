@@ -173,7 +173,7 @@ const dehydrateOptions = {
       "zxing",
     ].includes(queryKey[0] as string) &&
     !(queryKey[0] === "card" && queryKey[1] !== "details") &&
-    !(queryKey[0] === "kyc" && queryKey[1] !== "status") &&
+    !(queryKey[0] === "kyc" && queryKey[1] !== "status" && queryKey[1] !== "panda") &&
     !(queryKey[0] === "onesignal" && queryKey[1] === "prompt") &&
     !(queryKey[0] === "lifi" && queryKey[1] !== "balances") &&
     !(

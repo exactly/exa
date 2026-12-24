@@ -5,6 +5,7 @@ import { useRouter } from "expo-router";
 
 import { ScrollView, XStack, YStack } from "tamagui";
 
+import { useQuery } from "@tanstack/react-query";
 import { useBytecode } from "wagmi";
 
 import chain from "@exactly/common/generated/chain";
@@ -17,8 +18,10 @@ import { IdCard } from "../../generated/icons/IdCard";
 import errorToast from "../../utils/errorToast";
 import { newMessage, presentArticle } from "../../utils/intercom";
 import reportError from "../../utils/reportError";
+import { refusal, type CardDetails, type KYCStatus } from "../../utils/server";
 import useAccount from "../../utils/useAccount";
 import useBeginKYC from "../../utils/useBeginKYC";
+import useIsBusiness from "../../utils/useIsBusiness";
 import useKYC from "../../utils/useKYC";
 import useOnboardingSteps from "../../utils/useOnboardingSteps";
 import IconButton from "../shared/IconButton";
@@ -37,6 +40,13 @@ export default function GettingStarted() {
   const steps = useOnboardingSteps({ kyc, isDeployed: !!bytecode });
   const currentStep = steps.find(({ status }) => status === "pending");
   const done = !currentStep && kyc === "approved";
+  const business = useIsBusiness();
+  const { data: card } = useQuery<CardDetails>({ queryKey: ["card", "details"], enabled: done && !business });
+  const { data: application } = useQuery<KYCStatus>({
+    queryKey: ["kyc", "panda"],
+    enabled: done && !business && card === null,
+  });
+  const refused = card === null ? refusal(application) : undefined;
   const header = isFetched && !error ? currentStep : undefined;
   return (
     <SafeView
@@ -77,7 +87,18 @@ export default function GettingStarted() {
             gap="s6"
             flex={1}
           >
-            {done ? (
+            {done && refused ? (
+              <YStack flex={1} justifyContent="center" gap="s4">
+                <Text emphasized title3 color="uiBrandSecondary" textAlign="center">
+                  {refused === "region"
+                    ? t("We can’t issue cards in your country yet")
+                    : t("We can’t issue a card for your account")}
+                </Text>
+                <Text subHeadline color="uiNeutralSecondary" textAlign="center">
+                  {t("You can still add funds and send.")}
+                </Text>
+              </YStack>
+            ) : done ? (
               <>
                 <YStack flex={1} justifyContent="center" gap="s4">
                   <Text emphasized title3 color="uiBrandSecondary" textAlign="center">
