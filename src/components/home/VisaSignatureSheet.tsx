@@ -17,14 +17,13 @@ import { X } from "../../generated/icons/X";
 import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import { setCardStatus } from "../../utils/server";
+import Hero from "../shared/Hero";
 import IconButton from "../shared/IconButton";
-import ModalSheet, { ScrollView } from "../shared/ModalSheet";
+import ModalSheet from "../shared/ModalSheet";
 import SafeView from "../shared/SafeView";
 import Button from "../shared/StyledButton";
 import Text from "../shared/Text";
 import View from "../shared/View";
-
-const scrollContentContainerStyle = { flexGrow: 1, paddingTop: 50 };
 
 export default function VisaSignatureSheet({ open, onClose }: { onClose: () => void; open: boolean }) {
   const { t } = useTranslation();
@@ -62,39 +61,42 @@ export default function VisaSignatureSheet({ open, onClose }: { onClose: () => v
     onClose();
   }, [isSuccess, onSuccess, onClose]);
   return (
-    <ModalSheet key={open ? "open" : "closed"} open={open} onClose={close} heightPercent={100} backgroundColor="black">
-      <SafeView paddingTop="s0" flex={1} backgroundColor="black">
+    <ModalSheet
+      key={open ? "open" : "closed"}
+      open={open}
+      onClose={close}
+      heightPercent={100}
+      backgroundColor="black"
+      scrollsUnderInset
+    >
+      <SafeView flex={1} paddingTop="s8" paddingHorizontal="s5" backgroundColor="black">
         <View position="absolute" top="s5" right="s5" zIndex={100_000}>
           <IconButton icon={X} size={25} color="uiNeutralSecondary" aria-label={t("Close")} onPress={close} />
         </View>
-        <ScrollView contentContainerStyle={scrollContentContainerStyle} maxHeight="web:100vh">
-          <YStack
-            flex={1}
-            paddingHorizontal="s5"
-            paddingTop="s5"
-            gap="s5"
-            justifyContent={isSuccess || isIdle || isError ? "space-between" : "center"}
-          >
-            <View flex={1} justifyContent="center" alignItems="center">
-              {isPending ? (
-                <SvgUri
-                  width="100%"
-                  height="100%"
-                  preserveAspectRatio="xMidYMid"
-                  uri="https://assets.exactly.app/platinum-full.svg"
-                />
-              ) : (
-                <SignatureCard
-                  width="100%"
-                  height="100%"
-                  preserveAspectRatio="xMidYMid"
-                  {...(Platform.OS === "web" ? undefined : { shouldRasterizeIOS: true })}
-                />
-              )}
-            </View>
+        <Hero
+          ratio={320 / 202}
+          picture={
+            isPending ? (
+              <SvgUri
+                width="100%"
+                height="100%"
+                preserveAspectRatio="xMidYMid"
+                uri="https://assets.exactly.app/platinum-full.svg"
+              />
+            ) : (
+              <SignatureCard
+                width="100%"
+                height="100%"
+                preserveAspectRatio="xMidYMid"
+                {...(Platform.OS === "web" ? undefined : { shouldRasterizeIOS: true })}
+              />
+            )
+          }
+        >
+          <YStack gap="s7" paddingTop="s7">
             {(isIdle || isError) && (
               <>
-                <YStack flex={1} gap="s5" alignItems="center" justifyContent="center">
+                <YStack gap="s5" alignItems="center">
                   <Text emphasized title color="white" textAlign="center">
                     {t("Level up your Exa Card")}
                   </Text>
@@ -158,7 +160,7 @@ export default function VisaSignatureSheet({ open, onClose }: { onClose: () => v
             {isPending && <Pending />}
             {isSuccess && <Success onPress={onSuccess} />}
           </YStack>
-        </ScrollView>
+        </Hero>
       </SafeView>
     </ModalSheet>
   );
@@ -167,7 +169,7 @@ export default function VisaSignatureSheet({ open, onClose }: { onClose: () => v
 function Pending() {
   const { t } = useTranslation();
   return (
-    <YStack flex={1} gap="s5" alignItems="center">
+    <YStack gap="s5" alignItems="center">
       <Spinner color="white" size="large" width="s7" height="s7" />
       <Text emphasized title3 color="white" textAlign="center">
         {t("Deactivating current Exa Card")}
@@ -179,7 +181,7 @@ function Pending() {
 function Success({ onPress }: { onPress: () => void }) {
   const { t } = useTranslation();
   return (
-    <YStack flex={1} justifyContent="space-between" alignItems="center">
+    <YStack gap="s7" alignItems="center">
       <YStack gap="s5" alignItems="center">
         <Check size={40} color="backgroundBrand" />
         <YStack gap="s3_5">

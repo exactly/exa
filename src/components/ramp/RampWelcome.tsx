@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 
 import { useRouter } from "expo-router";
 
-import { ScrollView, YStack } from "tamagui";
+import { YStack } from "tamagui";
 
 import ARS from "../../assets/images/ars.svg";
 import BRL from "../../assets/images/brl.svg";
@@ -19,6 +19,7 @@ import errorToast from "../../utils/errorToast";
 import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import useBeginKYC from "../../utils/useBeginKYC";
+import Hero from "../shared/Hero";
 import IconButton from "../shared/IconButton";
 import SafeView from "../shared/SafeView";
 import Button from "../shared/StyledButton";
@@ -43,9 +44,9 @@ export default function RampWelcome({ direction }: { direction: "offramp" | "onr
             }}
           />
         </View>
-        <ScrollView flex={1}>
-          <YStack flex={1} padding="s4" gap="s6" justifyContent="center">
-            <View width="100%" aspectRatio={1}>
+        <Hero
+          picture={
+            <>
               <View position="absolute" width="100%" height="100%">
                 <ThemedSvg xml={background} width="100%" height="100%" />
               </View>
@@ -58,25 +59,26 @@ export default function RampWelcome({ direction }: { direction: "offramp" | "onr
                   </View>
                 );
               })}
-            </View>
-            <YStack gap="s6">
-              <Text title emphasized textAlign="center" color="interactiveTextBrandDefault">
-                {t(
-                  direction === "offramp"
-                    ? "Send money in dollars, euros, and more"
-                    : "Receive money in dollars, euros, and more",
-                )}
-              </Text>
-              <Text footnote textAlign="center" color="uiNeutralSecondary">
-                {t(
-                  direction === "offramp"
-                    ? "Send USDC from Exa App to bank accounts in supported currencies."
-                    : "Share your account details to receive transfers in supported currencies from anywhere. Funds arrive as USDC in Exa App.",
-                )}
-              </Text>
-            </YStack>
+            </>
+          }
+        >
+          <YStack gap="s4" paddingHorizontal="s4">
+            <Text title emphasized textAlign="center" color="interactiveTextBrandDefault">
+              {t(
+                direction === "offramp"
+                  ? "Send money in dollars, euros, and more"
+                  : "Receive money in dollars, euros, and more",
+              )}
+            </Text>
+            <Text footnote textAlign="center" color="uiNeutralSecondary">
+              {t(
+                direction === "offramp"
+                  ? "Send USDC from Exa App to bank accounts in supported currencies."
+                  : "Share your account details to receive transfers in supported currencies from anywhere. Funds arrive as USDC in Exa App.",
+              )}
+            </Text>
           </YStack>
-        </ScrollView>
+        </Hero>
         <Button
           primary
           disabled={beginKYC.isPending}
