@@ -27,6 +27,13 @@ import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import type { Context } from "hono";
 import type { Redis } from "ioredis";
 
+export const cookie = {
+  httpOnly: true,
+  ...(domain === "localhost"
+    ? ({ sameSite: "lax", secure: false } as const)
+    : ({ sameSite: "none", secure: true, partitioned: true } as const)),
+};
+
 export default function createCredential({
   authSecret,
   database,
@@ -93,10 +100,7 @@ export default function createCredential({
     const sessionKey = crypto.randomUUID();
     await setSignedCookie(c, "credential_id", `${id}.${expires.getTime()}`, authSecret, {
       expires,
-      httpOnly: true,
-      ...(domain === "localhost"
-        ? { sameSite: "lax", secure: false }
-        : { sameSite: "none", secure: true, partitioned: true }),
+      ...cookie,
     });
     sardine
       .customer({

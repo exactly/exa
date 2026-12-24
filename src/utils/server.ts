@@ -82,6 +82,7 @@ queryClient.setQueryDefaults<number | undefined>(["auth"], {
             if (!assertion) throw new Error("bad assertion");
             return { method: "webauthn" as const, ...assertion };
           });
+    await leaving;
     const post = await api.auth.authentication.$post(
       { json },
       { init: { signal: deadline(signal) }, headers: authHeaders(sessionId) },
@@ -231,12 +232,12 @@ function settled<T>(request: Promise<T>, code: string, timeout = 10 * 60_000) {
 }
 
 const expired = new WeakSet<AbortSignal>();
-function deadline(signal?: AbortSignal) {
+function deadline(signal?: AbortSignal, timeout = 60_000) {
   const controller = new AbortController();
   setTimeout(() => {
     expired.add(controller.signal);
     controller.abort();
-  }, 60_000);
+  }, timeout);
   if (signal?.aborted) controller.abort();
   signal?.addEventListener("abort", () => {
     controller.abort();
@@ -641,6 +642,7 @@ async function register(hints?: string[]) {
             if (!attestation) throw new Error("bad attestation");
             return attestation;
           });
+  await leaving;
   const post = await api.auth.registration.$post(
     { json },
     { init: { signal: deadline() }, headers: authHeaders(sessionId) },
@@ -728,6 +730,21 @@ export async function auth() {
     .finally(() => {
       authenticating = undefined;
     }));
+}
+
+let leaving: Promise<unknown> | undefined;
+export function left() {
+  return leaving;
+}
+export function signOut() {
+  leaving ??= Promise.race([
+    parseResponse(api.auth.authentication.$delete({}, { init: { signal: deadline(undefined, 5000) } })).catch(
+      reportError,
+    ),
+    new Promise((resolve) => setTimeout(resolve, 5000)),
+  ]).finally(() => {
+    leaving = undefined;
+  });
 }
 
 const Auth = pipe(
