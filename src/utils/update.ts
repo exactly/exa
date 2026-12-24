@@ -1,4 +1,4 @@
-import { Appearance, AppState, Platform } from "react-native";
+import { Appearance, AppState, Image, Platform } from "react-native";
 import { makeMutable } from "react-native-reanimated";
 import { scheduleOnUI } from "react-native-worklets";
 
@@ -268,10 +268,15 @@ async function restart(route: string | undefined, fixed: boolean, boot: boolean,
             },
           );
         }
+        const { backgroundColor, image, size } = screen();
+        const asset = Image.resolveAssetSource(image);
         await reloadAsync({
           reloadScreenOptions: {
-            backgroundColor: screen().backgroundColor,
-            ...(Platform.OS === "ios" && { image: screen().image, imageResizeMode: "contain" }),
+            backgroundColor,
+            ...(Platform.OS === "ios" && {
+              image: asset ? { url: asset.uri, width: size, height: size } : image,
+              imageResizeMode: "contain",
+            }),
           },
         });
         return true;
@@ -297,6 +302,7 @@ export function screen() {
   return {
     backgroundColor: dark ? splashes?.dark?.backgroundColor : splashes?.backgroundColor,
     image: dark ? splashDark : splash,
+    size: splashes?.imageWidth ?? 200,
   };
 }
 
