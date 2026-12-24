@@ -1,9 +1,23 @@
 appId: ${APP_ID ?? "app.exactly"}
 ---
 - runFlow:
-    when: { platform: web, true: "${method === 'webauthn'}" }
+    when: { true: "${method === 'webauthn' && (maestro.platform !== 'android' || !!list)}" }
     commands:
-      - matchBiometrics: { success: false }
-      - tapOn: { text: "${button}", enabled: true }
+      - runFlow: { when: { platform: web }, commands: [{ matchBiometrics: { success: false } }] }
+      - runFlow:
+          when: { true: "${!button.startsWith('Hold')}" }
+          commands: [{ tapOn: { text: "${button}", enabled: true } }]
+      - runFlow:
+          when: { true: "${button.startsWith('Hold')}" }
+          commands: [{ longPressOn: { text: "${button}", enabled: true } }]
+      - runFlow:
+          when: { platform: ios }
+          commands: [{ assertVisible: "Use( Selected)? Passkey" }, { tapOn: close }]
+      - runFlow:
+          when: { platform: android }
+          commands:
+            - copyTextFrom: Choose a saved passkey.*|Selection mode.*
+            - back
+            - runFlow: { when: { true: "${maestro.copiedText.startsWith('Selection mode')}" }, commands: [back] }
       - assertVisible: { text: "${button}", enabled: true }
-      - matchBiometrics
+      - runFlow: { when: { platform: web }, commands: [matchBiometrics] }
