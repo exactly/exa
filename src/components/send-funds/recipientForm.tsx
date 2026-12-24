@@ -243,6 +243,9 @@ export function TextField({
       <Entry
         autoCapitalize={autoCapitalize}
         flex={1}
+        alignSelf="native:stretch"
+        height="native:auto"
+        marginVertical="native:-s1"
         placeholder={placeholder}
         value={value}
         onChangeText={onChangeText}

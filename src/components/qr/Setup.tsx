@@ -150,7 +150,7 @@ export default function Setup() {
 
   const tax = pay.step === "cuit";
   return (
-    <SafeView fullScreen>
+    <SafeView fullScreen keyboard>
       <View gap="s4_5" fullScreen padded>
         <IconButton alignSelf="flex-start" icon={ArrowLeft} aria-label={t("Back")} onPress={close} />
         <ScrollView flex={1}>

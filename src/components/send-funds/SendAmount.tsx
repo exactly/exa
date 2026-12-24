@@ -108,7 +108,7 @@ export default function SendAmount() {
   if (!fiatCurrency || !contactString || providerString !== "bridge") return <Redirect href="/send-funds" />;
 
   return (
-    <SafeView fullScreen backgroundColor="backgroundMild">
+    <SafeView fullScreen backgroundColor="backgroundMild" keyboard>
       <View gap="s5" fullScreen padded>
         <XStack gap="s3_5" justifyContent="space-between" alignItems="center">
           <IconButton

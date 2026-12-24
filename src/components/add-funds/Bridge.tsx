@@ -1117,7 +1117,7 @@ export default function Bridge() {
   }
 
   return (
-    <SafeView fullScreen>
+    <SafeView fullScreen keyboard>
       <View fullScreen>
         <View
           padded

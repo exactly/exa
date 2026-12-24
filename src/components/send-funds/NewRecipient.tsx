@@ -221,7 +221,7 @@ export default function NewRecipient() {
   const info = currentStep.fields.some((field) => field.info);
 
   return (
-    <SafeView fullScreen backgroundColor="backgroundMild">
+    <SafeView fullScreen backgroundColor="backgroundMild" keyboard>
       <View gap="s5" fullScreen padded>
         <XStack gap="s3_5" justifyContent="space-between" alignItems="center">
           <IconButton

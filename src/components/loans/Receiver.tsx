@@ -81,7 +81,7 @@ export default function Receiver() {
     );
   }
   return (
-    <SafeView fullScreen paddingBottom="s0">
+    <SafeView fullScreen paddingBottom="s0" keyboard>
       <View padded flexDirection="row" gap="s3_5" paddingBottom="s4" justifyContent="space-between" alignItems="center">
         <IconButton
           icon={ArrowLeft}

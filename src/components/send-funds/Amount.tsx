@@ -1,6 +1,6 @@
 import React, { useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { KeyboardAvoidingView, Platform } from "react-native";
+import { Platform } from "react-native";
 
 import { selectionAsync } from "expo-haptics";
 import { Redirect, useLocalSearchParams, useRouter } from "expo-router";
@@ -99,7 +99,6 @@ export default function Amount() {
     refetch: refetchTokens,
   } = useQuery(lifiTokensOptions);
   const { data: swapSheetHidden } = useQuery<boolean>({ queryKey: ["settings", "swap-sheet"] });
-  const { data: banner = 0 } = useQuery<number>({ queryKey: ["banner"] });
   const { data: advanced } = useQuery<boolean>({ queryKey: ["settings", "advanced-mode"] });
 
   const destinationToken = useMemo(
@@ -333,322 +332,316 @@ export default function Amount() {
   }
 
   return (
-    <SafeView fullScreen>
-      <KeyboardAvoidingView
-        behavior="padding"
-        keyboardVerticalOffset={Platform.OS === "ios" ? banner : 0}
-        style={{ flex: 1 }}
-      >
-        <View gap="s4_5" fullScreen padded>
-          <XStack gap="s3_5" justifyContent="space-between" alignItems="center">
-            <IconButton
-              icon={ArrowLeft}
-              aria-label={t("Back")}
-              onBack={() => {
-                if (router.canGoBack()) router.back();
-                else router.replace({ pathname: "/send-funds/asset", params: { receiver, ens, chainType, network } });
-              }}
-            />
-            {destination || unavailable ? (
-              <Text
-                emphasized
-                subHeadline
-                primary
-                numberOfLines={1}
-                onPress={() => {
-                  inputRef.current?.blur();
-                }}
-              >
-                {destination
-                  ? t("Send {{symbol}} on {{network}}", { symbol: destination.symbol, network: networkName })
-                  : t("Send on {{network}}", { network: networkName })}
-              </Text>
-            ) : (
-              <Skeleton width={200} height={21} />
-            )}
-            <IconButton
-              icon={CircleHelp}
-              aria-label={t("Help")}
+    <SafeView fullScreen keyboard>
+      <View gap="s4_5" fullScreen padded>
+        <XStack gap="s3_5" justifyContent="space-between" alignItems="center">
+          <IconButton
+            icon={ArrowLeft}
+            aria-label={t("Back")}
+            onBack={() => {
+              if (router.canGoBack()) router.back();
+              else router.replace({ pathname: "/send-funds/asset", params: { receiver, ens, chainType, network } });
+            }}
+          />
+          {destination || unavailable ? (
+            <Text
+              emphasized
+              subHeadline
+              primary
+              numberOfLines={1}
               onPress={() => {
-                presentArticle(business ? "18925786" : advanced ? "17069822" : "9056481").catch(reportError);
+                inputRef.current?.blur();
               }}
+            >
+              {destination
+                ? t("Send {{symbol}} on {{network}}", { symbol: destination.symbol, network: networkName })
+                : t("Send on {{network}}", { network: networkName })}
+            </Text>
+          ) : (
+            <Skeleton width={200} height={21} />
+          )}
+          <IconButton
+            icon={CircleHelp}
+            aria-label={t("Help")}
+            onPress={() => {
+              presentArticle(business ? "18925786" : advanced ? "17069822" : "9056481").catch(reportError);
+            }}
+          />
+        </XStack>
+        <ScrollView
+          flex={1}
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={{ flexGrow: 1 }}
+        >
+          <YStack flex={1} gap="s6" alignItems="center" justifyContent="center">
+            <AmountField
+              ref={inputRef}
+              aria-label={t("Amount")}
+              symbol={mode === "usd" ? "$" : destination?.symbol}
+              suffix={mode === "token"}
+              value={value}
+              decimals={mode === "usd" ? 2 : destinationDecimals}
+              selection={max && !entry.typed ? { start: 0, end: value.length } : undefined}
+              onChangeText={change}
+              color={color}
             />
-          </XStack>
-          <ScrollView
-            flex={1}
-            showsVerticalScrollIndicator={false}
-            keyboardShouldPersistTaps="handled"
-            contentContainerStyle={{ flexGrow: 1 }}
-          >
-            <YStack flex={1} gap="s6" alignItems="center" justifyContent="center">
-              <AmountField
-                ref={inputRef}
-                aria-label={t("Amount")}
-                symbol={mode === "usd" ? "$" : destination?.symbol}
-                suffix={mode === "token"}
-                value={value}
-                decimals={mode === "usd" ? 2 : destinationDecimals}
-                selection={max && !entry.typed ? { start: 0, end: value.length } : undefined}
-                onChangeText={change}
-                color={color}
-              />
-              <XStack
-                gap="s3"
-                alignItems="center"
-                cursor="pointer"
-                hitSlop={12}
-                role="button"
-                aria-label={t("Switch amount currency")}
-                opacity="press:0.7"
-                onPress={() => {
-                  selectionAsync().catch(reportError);
-                  router.setParams({ mode: mode === "token" ? "usd" : undefined });
-                }}
-              >
-                <ArrowDownUp size={20} color="interactiveBaseBrandDefault" />
-                <Text title3 color="uiNeutralPlaceholder">
-                  {mode === "usd"
-                    ? `${Number(formatUnits(destinationAmount, destinationDecimals)).toLocaleString(language, { maximumFractionDigits: 8 })} ${destination?.symbol ?? ""}`
-                    : `$${Number(formatUnits(floorCents(usdAmount), 18)).toLocaleString(language, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+            <XStack
+              gap="s3"
+              alignItems="center"
+              cursor="pointer"
+              hitSlop={12}
+              role="button"
+              aria-label={t("Switch amount currency")}
+              opacity="press:0.7"
+              onPress={() => {
+                selectionAsync().catch(reportError);
+                router.setParams({ mode: mode === "token" ? "usd" : undefined });
+              }}
+            >
+              <ArrowDownUp size={20} color="interactiveBaseBrandDefault" />
+              <Text title3 color="uiNeutralPlaceholder">
+                {mode === "usd"
+                  ? `${Number(formatUnits(destinationAmount, destinationDecimals)).toLocaleString(language, { maximumFractionDigits: 8 })} ${destination?.symbol ?? ""}`
+                  : `$${Number(formatUnits(floorCents(usdAmount), 18)).toLocaleString(language, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+              </Text>
+            </XStack>
+          </YStack>
+          <YStack gap="s3" marginTop="s4_5">
+            {(!!advanced || !!pay) && (
+              <>
+                <Text emphasized subHeadline primary paddingHorizontal="s4">
+                  {t("Pay with")}
                 </Text>
-              </XStack>
-            </YStack>
-            <YStack gap="s3" marginTop="s4_5">
-              {(!!advanced || !!pay) && (
-                <>
-                  <Text emphasized subHeadline primary paddingHorizontal="s4">
-                    {t("Pay with")}
-                  </Text>
-                  <XStack alignItems="center" borderWidth={1} borderColor="borderNeutralStrong" borderRadius="r3">
-                    <XStack
-                      flex={1}
-                      gap="s3"
-                      padding="s4"
-                      alignItems="center"
-                      cursor={advanced ? "pointer" : undefined}
-                      role={advanced ? "button" : undefined}
-                      aria-label={advanced ? t("Select an asset") : undefined}
-                      opacity={advanced ? "press:0.7" : undefined}
-                      onPress={
-                        advanced
-                          ? () => {
-                              setPayOpen(true);
-                            }
-                          : undefined
-                      }
-                    >
-                      {paySymbol ? (
-                        <>
-                          <AssetLogo
-                            uri={payLogoURI}
-                            symbol={paySymbol}
-                            width={32}
-                            height={32}
-                            chainId={payChain}
-                            network
-                          />
-                          <YStack gap="s2" flex={1}>
-                            <Text callout primary>
-                              {paySymbol}
-                            </Text>
-                            <Text footnote secondary>
-                              {`$${Number(formatUnits(floorCents(payUSD), 18)).toLocaleString(language, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} `}
-                              <Text footnote color="uiNeutralPlaceholder">
-                                {`(${Number(formatUnits(available, payDecimals)).toLocaleString(language, { maximumFractionDigits: 8 })})`}
-                              </Text>
-                            </Text>
-                          </YStack>
-                        </>
-                      ) : (
-                        <>
-                          <View width="s6" height="s6" borderRadius="r_0" backgroundColor="interactiveDisabled" />
-                          <Text flex={1} callout primary>
-                            {t("Select an asset")}
+                <XStack alignItems="center" borderWidth={1} borderColor="borderNeutralStrong" borderRadius="r3">
+                  <XStack
+                    flex={1}
+                    gap="s3"
+                    padding="s4"
+                    alignItems="center"
+                    cursor={advanced ? "pointer" : undefined}
+                    role={advanced ? "button" : undefined}
+                    aria-label={advanced ? t("Select an asset") : undefined}
+                    opacity={advanced ? "press:0.7" : undefined}
+                    onPress={
+                      advanced
+                        ? () => {
+                            setPayOpen(true);
+                          }
+                        : undefined
+                    }
+                  >
+                    {paySymbol ? (
+                      <>
+                        <AssetLogo
+                          uri={payLogoURI}
+                          symbol={paySymbol}
+                          width={32}
+                          height={32}
+                          chainId={payChain}
+                          network
+                        />
+                        <YStack gap="s2" flex={1}>
+                          <Text callout primary>
+                            {paySymbol}
                           </Text>
-                        </>
-                      )}
-                    </XStack>
-                    {!!pay && (
-                      <View
-                        alignSelf="stretch"
-                        justifyContent="center"
-                        paddingRight={advanced ? "s2" : "s4"}
-                        cursor="pointer"
-                        role="button"
-                        accessible
-                        opacity="press:0.85"
-                        {...(Platform.OS === "web" && {
-                          onMouseDown: (event: { preventDefault: () => void }) => {
-                            event.preventDefault();
-                          },
-                        })}
-                        onPress={() => {
-                          selectionAsync().catch(reportError);
-                          setEntry({ mode: "max", pick, text: "" });
-                        }}
-                      >
-                        <View
-                          paddingVertical="s2"
-                          paddingHorizontal="s3"
-                          borderRadius="r2"
-                          backgroundColor={max ? "interactiveBaseBrandDefault" : "interactiveBaseBrandSoftDefault"}
-                        >
-                          <Text
-                            emphasized
-                            footnote
-                            color={max ? "interactiveOnBaseBrandDefault" : "interactiveOnBaseBrandSoft"}
-                          >
-                            {t("MAX")}
+                          <Text footnote secondary>
+                            {`$${Number(formatUnits(floorCents(payUSD), 18)).toLocaleString(language, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} `}
+                            <Text footnote color="uiNeutralPlaceholder">
+                              {`(${Number(formatUnits(available, payDecimals)).toLocaleString(language, { maximumFractionDigits: 8 })})`}
+                            </Text>
                           </Text>
-                        </View>
-                      </View>
-                    )}
-                    {advanced && (
-                      <View
-                        aria-hidden
-                        alignSelf="stretch"
-                        justifyContent="center"
-                        paddingRight="s4"
-                        cursor="pointer"
-                        opacity="press:0.7"
-                        onPress={() => {
-                          setPayOpen(true);
-                        }}
-                      >
-                        <ChevronRight size={20} color="interactiveBaseBrandDefault" />
-                      </View>
+                        </YStack>
+                      </>
+                    ) : (
+                      <>
+                        <View width="s6" height="s6" borderRadius="r_0" backgroundColor="interactiveDisabled" />
+                        <Text flex={1} callout primary>
+                          {t("Select an asset")}
+                        </Text>
+                      </>
                     )}
                   </XStack>
-                </>
-              )}
-              {exceeds && (
-                <XStack
-                  gap="s4"
-                  alignItems="center"
-                  backgroundColor="interactiveBaseErrorSoftDefault"
-                  borderRadius="r3"
-                  paddingHorizontal="s4"
-                  paddingVertical="s3_5"
-                >
-                  <CircleX size={16} color="uiErrorSecondary" />
-                  <Text caption2 color="uiErrorSecondary" flex={1}>
-                    {t("Insufficient balance. Try a different amount.")}
-                  </Text>
+                  {!!pay && (
+                    <View
+                      alignSelf="stretch"
+                      justifyContent="center"
+                      paddingRight={advanced ? "s2" : "s4"}
+                      cursor="pointer"
+                      role="button"
+                      accessible
+                      opacity="press:0.85"
+                      {...(Platform.OS === "web" && {
+                        onMouseDown: (event: { preventDefault: () => void }) => {
+                          event.preventDefault();
+                        },
+                      })}
+                      onPress={() => {
+                        selectionAsync().catch(reportError);
+                        setEntry({ mode: "max", pick, text: "" });
+                      }}
+                    >
+                      <View
+                        paddingVertical="s2"
+                        paddingHorizontal="s3"
+                        borderRadius="r2"
+                        backgroundColor={max ? "interactiveBaseBrandDefault" : "interactiveBaseBrandSoftDefault"}
+                      >
+                        <Text
+                          emphasized
+                          footnote
+                          color={max ? "interactiveOnBaseBrandDefault" : "interactiveOnBaseBrandSoft"}
+                        >
+                          {t("MAX")}
+                        </Text>
+                      </View>
+                    </View>
+                  )}
+                  {advanced && (
+                    <View
+                      aria-hidden
+                      alignSelf="stretch"
+                      justifyContent="center"
+                      paddingRight="s4"
+                      cursor="pointer"
+                      opacity="press:0.7"
+                      onPress={() => {
+                        setPayOpen(true);
+                      }}
+                    >
+                      <ChevronRight size={20} color="interactiveBaseBrandDefault" />
+                    </View>
+                  )}
                 </XStack>
-              )}
-              {coarse && !exceeds && (
-                <XStack
-                  gap="s4"
-                  alignItems="center"
-                  backgroundColor="interactiveBaseWarningSoftDefault"
-                  borderRadius="r3"
-                  paddingHorizontal="s4"
-                  paddingVertical="s3_5"
-                >
-                  <TriangleAlert size={16} color="uiWarningSecondary" />
-                  <Text caption2 color="uiWarningSecondary" flex={1}>
-                    {t("{{symbol}} can’t represent this amount. ${{amount}} will be sent.", {
-                      symbol: destination?.symbol,
-                      amount: Number(formatUnits(sentUSD, 18)).toLocaleString(language, {
-                        minimumFractionDigits: 2,
-                        maximumFractionDigits: 2,
-                      }),
-                    })}
-                  </Text>
-                </XStack>
-              )}
-              {unpriced && (
-                <XStack
-                  gap="s4"
-                  alignItems="center"
-                  backgroundColor="interactiveBaseErrorSoftDefault"
-                  borderRadius="r3"
-                  paddingHorizontal="s4"
-                  paddingVertical="s3_5"
-                >
-                  <CircleX size={16} color="uiErrorSecondary" />
-                  <Text caption2 color="uiErrorSecondary" flex={1}>
-                    {t("Price unavailable for {{symbol}}. Choose another asset to send.", {
-                      symbol: destination.symbol,
-                    })}
-                  </Text>
-                </XStack>
-              )}
-              {unpricedPay && (
-                <XStack
-                  gap="s4"
-                  alignItems="center"
-                  backgroundColor="interactiveBaseErrorSoftDefault"
-                  borderRadius="r3"
-                  paddingHorizontal="s4"
-                  paddingVertical="s3_5"
-                >
-                  <CircleX size={16} color="uiErrorSecondary" />
-                  <Text caption2 color="uiErrorSecondary" flex={1}>
-                    {t("Price unavailable for {{symbol}}. Choose another asset to pay with.", { symbol: paySymbol })}
-                  </Text>
-                </XStack>
-              )}
-              {blocked && (
-                <XStack
-                  gap="s4"
-                  alignItems="center"
-                  backgroundColor="interactiveBaseErrorSoftDefault"
-                  borderRadius="r3"
-                  paddingHorizontal="s4"
-                  paddingVertical="s3_5"
-                >
-                  <CircleX size={16} color="uiErrorSecondary" />
-                  <Text caption2 color="uiErrorSecondary" flex={1}>
-                    {failed
-                      ? t("Couldn't load asset details. Please try again.")
-                      : t("This asset is no longer available on {{network}}. Choose another asset to send.", {
-                          network: networkName,
-                        })}
-                  </Text>
-                </XStack>
-              )}
-            </YStack>
-          </ScrollView>
-          {blocked && (
-            <Button
-              primary
-              loading={priceFailed ? expired.some(({ isFetching }) => isFetching) : isTokensError && isTokensFetching}
-              onPress={() => {
-                if (priceFailed) for (const { refetch } of expired) refetch().catch(reportError);
-                else if (isTokensError) refetchTokens().catch(reportError);
-                else router.dismissTo({ pathname: "/send-funds/asset", params: { receiver, ens, chainType, network } });
-              }}
-            >
-              <Button.Text>{failed ? t("Try again") : t("Change send asset")}</Button.Text>
-              <Button.Icon>
-                <ArrowRight size={20} />
-              </Button.Icon>
-            </Button>
-          )}
-          {!exceeds && !unpriced && !unpricedPay && !blocked && (
-            <Button
-              primary
-              loading={waiting}
-              disabled={destinationAmount <= 0n || fromAmount <= 0n || !pay || !destination || waiting}
-              onPress={() => {
-                if (routed && !swapSheetHidden) {
-                  setSwapOpen(true);
-                  return;
-                }
-                proceed();
-              }}
-            >
-              <Button.Text>
-                {destinationAmount <= 0n ? t("Enter amount") : pay ? t("Review") : t("Select an asset")}
-              </Button.Text>
-              <Button.Icon>
-                {destinationAmount > 0n && pay ? <ArrowRight size={20} /> : <ArrowUp size={20} />}
-              </Button.Icon>
-            </Button>
-          )}
-        </View>
-      </KeyboardAvoidingView>
+              </>
+            )}
+            {exceeds && (
+              <XStack
+                gap="s4"
+                alignItems="center"
+                backgroundColor="interactiveBaseErrorSoftDefault"
+                borderRadius="r3"
+                paddingHorizontal="s4"
+                paddingVertical="s3_5"
+              >
+                <CircleX size={16} color="uiErrorSecondary" />
+                <Text caption2 color="uiErrorSecondary" flex={1}>
+                  {t("Insufficient balance. Try a different amount.")}
+                </Text>
+              </XStack>
+            )}
+            {coarse && !exceeds && (
+              <XStack
+                gap="s4"
+                alignItems="center"
+                backgroundColor="interactiveBaseWarningSoftDefault"
+                borderRadius="r3"
+                paddingHorizontal="s4"
+                paddingVertical="s3_5"
+              >
+                <TriangleAlert size={16} color="uiWarningSecondary" />
+                <Text caption2 color="uiWarningSecondary" flex={1}>
+                  {t("{{symbol}} can’t represent this amount. ${{amount}} will be sent.", {
+                    symbol: destination?.symbol,
+                    amount: Number(formatUnits(sentUSD, 18)).toLocaleString(language, {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2,
+                    }),
+                  })}
+                </Text>
+              </XStack>
+            )}
+            {unpriced && (
+              <XStack
+                gap="s4"
+                alignItems="center"
+                backgroundColor="interactiveBaseErrorSoftDefault"
+                borderRadius="r3"
+                paddingHorizontal="s4"
+                paddingVertical="s3_5"
+              >
+                <CircleX size={16} color="uiErrorSecondary" />
+                <Text caption2 color="uiErrorSecondary" flex={1}>
+                  {t("Price unavailable for {{symbol}}. Choose another asset to send.", {
+                    symbol: destination.symbol,
+                  })}
+                </Text>
+              </XStack>
+            )}
+            {unpricedPay && (
+              <XStack
+                gap="s4"
+                alignItems="center"
+                backgroundColor="interactiveBaseErrorSoftDefault"
+                borderRadius="r3"
+                paddingHorizontal="s4"
+                paddingVertical="s3_5"
+              >
+                <CircleX size={16} color="uiErrorSecondary" />
+                <Text caption2 color="uiErrorSecondary" flex={1}>
+                  {t("Price unavailable for {{symbol}}. Choose another asset to pay with.", { symbol: paySymbol })}
+                </Text>
+              </XStack>
+            )}
+            {blocked && (
+              <XStack
+                gap="s4"
+                alignItems="center"
+                backgroundColor="interactiveBaseErrorSoftDefault"
+                borderRadius="r3"
+                paddingHorizontal="s4"
+                paddingVertical="s3_5"
+              >
+                <CircleX size={16} color="uiErrorSecondary" />
+                <Text caption2 color="uiErrorSecondary" flex={1}>
+                  {failed
+                    ? t("Couldn't load asset details. Please try again.")
+                    : t("This asset is no longer available on {{network}}. Choose another asset to send.", {
+                        network: networkName,
+                      })}
+                </Text>
+              </XStack>
+            )}
+          </YStack>
+        </ScrollView>
+        {blocked && (
+          <Button
+            primary
+            loading={priceFailed ? expired.some(({ isFetching }) => isFetching) : isTokensError && isTokensFetching}
+            onPress={() => {
+              if (priceFailed) for (const { refetch } of expired) refetch().catch(reportError);
+              else if (isTokensError) refetchTokens().catch(reportError);
+              else router.dismissTo({ pathname: "/send-funds/asset", params: { receiver, ens, chainType, network } });
+            }}
+          >
+            <Button.Text>{failed ? t("Try again") : t("Change send asset")}</Button.Text>
+            <Button.Icon>
+              <ArrowRight size={20} />
+            </Button.Icon>
+          </Button>
+        )}
+        {!exceeds && !unpriced && !unpricedPay && !blocked && (
+          <Button
+            primary
+            loading={waiting}
+            disabled={destinationAmount <= 0n || fromAmount <= 0n || !pay || !destination || waiting}
+            onPress={() => {
+              if (routed && !swapSheetHidden) {
+                setSwapOpen(true);
+                return;
+              }
+              proceed();
+            }}
+          >
+            <Button.Text>
+              {destinationAmount <= 0n ? t("Enter amount") : pay ? t("Review") : t("Select an asset")}
+            </Button.Text>
+            <Button.Icon>
+              {destinationAmount > 0n && pay ? <ArrowRight size={20} /> : <ArrowUp size={20} />}
+            </Button.Icon>
+          </Button>
+        )}
+      </View>
       <PaySheet
         open={payOpen}
         assets={candidates}

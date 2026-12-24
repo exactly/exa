@@ -143,7 +143,7 @@ export default function EditRecipient() {
   const openField = openSelect ? fields.find((f) => f.path === openSelect) : undefined;
 
   return (
-    <SafeView fullScreen backgroundColor="backgroundMild">
+    <SafeView fullScreen backgroundColor="backgroundMild" keyboard>
       <View gap="s5" fullScreen padded>
         <XStack gap="s3_5" justifyContent="space-between" alignItems="center">
           <IconButton

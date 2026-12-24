@@ -58,7 +58,7 @@ export default function Calculator() {
   );
 
   return (
-    <SafeView fullScreen backgroundColor="backgroundSoft" paddingBottom="s0">
+    <SafeView fullScreen backgroundColor="backgroundSoft" paddingBottom="s0" keyboard>
       <View fullScreen backgroundColor="backgroundMild">
         <View position="absolute" top="s0" left="s0" right="s0" height="50%" backgroundColor="backgroundSoft" />
         <ScrollView

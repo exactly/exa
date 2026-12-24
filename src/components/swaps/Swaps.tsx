@@ -1192,7 +1192,7 @@ export default function Swaps() {
   useCover(focused && (isSwapping || isSwapSuccess || !!writeContractError));
   if (!isSwapping && !isSwapSuccess && !writeContractError)
     return (
-      <SafeView fullScreen backgroundColor="backgroundSoft">
+      <SafeView fullScreen backgroundColor="backgroundSoft" keyboard>
         <View
           padded
           flexDirection="row"

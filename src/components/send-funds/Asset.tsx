@@ -303,7 +303,7 @@ export default function AssetSelection() {
   if (typeof receiver !== "string" || !receiver) return <Redirect href="/send-funds/receiver" />;
 
   return (
-    <SafeView fullScreen paddingBottom="s0">
+    <SafeView fullScreen paddingBottom="s0" keyboard>
       <View gap="s4_5" fullScreen padded paddingBottom="s0">
         <XStack gap="s3_5" justifyContent="space-between" alignItems="center">
           <IconButton
