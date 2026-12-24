@@ -60,7 +60,6 @@ export default function networkOptions(account: Address | undefined, chainId: nu
               ]),
             lifi: tokens !== undefined,
             proposalManager: wallet.proposalManager.proposalManager,
-            received: Date.now(),
             timestamp: wallet.timestamp,
             balance: wallet.balance,
             ...(contracts && {

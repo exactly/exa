@@ -14,7 +14,6 @@ import useAccount from "./useAccount";
 import useMarkets from "./useMarkets";
 
 import type { Hex, Address as ViemAddress } from "@exactly/common/validation";
-import type { TokenAmount } from "@lifi/sdk";
 
 export type ProtocolAsset = {
   asset: Hex;
@@ -63,7 +62,6 @@ export default function usePortfolio(options?: {
     rateSnapshot,
     timestamp,
     balance,
-    received,
     isPending: isMarketsPending,
   } = useMarkets(undefined, network);
 
@@ -134,28 +132,39 @@ export default function usePortfolio(options?: {
   }, [markets, network]);
 
   const externalAssets = useMemo<ExternalAsset[]>(() => {
-    const tokens = balances?.[network] ?? [];
-    if (!markets || tokens.length === 0) return [];
-    const marketAddresses = new Set(markets.map(({ market }) => market.toLowerCase()));
+    if (!markets || !balances) return [];
+    const tokens = balances[network] ?? [];
     const weth = marketWETH(network);
-    const amounts = new Map<string, bigint>(
-      markets.flatMap(({ asset, balance: held, market }) => [
-        [asset.toLowerCase(), held] as const,
-        ...(market === weth && balance !== undefined ? [[zeroAddress, balance] as const] : []),
-      ]),
+    const held = markets.flatMap(
+      ({ asset, assetName, balance: amount, decimals, logoURI, market, symbol, usdPrice }) => {
+        const token = {
+          address: asset,
+          amount,
+          chainId: network,
+          decimals,
+          logoURI,
+          name: assetName,
+          priceUSD: formatUnits(usdPrice, 18),
+          symbol: symbol.slice(3),
+        };
+        return market === weth && balance !== undefined
+          ? [token, { ...token, address: zeroAddress, amount: balance, name: "ETH", symbol: "ETH" }]
+          : [token];
+      },
     );
-    return tokens
-      .filter((token) => !marketAddresses.has(token.address.toLowerCase()))
-      .flatMap((token) => {
-        const asset = toExternalAsset({
-          ...token,
-          amount:
-            (received !== undefined && token.at < received ? amounts.get(token.address.toLowerCase()) : undefined) ??
-            token.amount,
-        });
-        return asset ? [asset] : [];
-      });
-  }, [balance, balances, markets, network, received]);
+    const read = new Set(
+      [...markets.map(({ market }) => market), ...held.map(({ address }) => address)].map((address) =>
+        address.toLowerCase(),
+      ),
+    );
+    return [
+      ...held.map(({ amount, ...token }) => ({
+        ...(tokens.find(({ address }) => address.toLowerCase() === token.address.toLowerCase()) ?? token),
+        amount,
+      })),
+      ...tokens.filter(({ address }) => !read.has(address.toLowerCase())),
+    ].flatMap((token) => toExternalAsset(token) ?? []);
+  }, [balance, balances, markets, network]);
 
   const crossChainAssets = useMemo<ExternalAsset[]>(() => {
     if (!balances) return [];
@@ -242,7 +251,9 @@ function compareAssets(sortBy: "usdcFirst" | "usdValue" | undefined) {
   };
 }
 
-function toExternalAsset(token: TokenAmount): ExternalAsset | undefined {
+function toExternalAsset(
+  token: Omit<ExternalAsset, "address" | "type" | "usdValue"> & { address: string },
+): ExternalAsset | undefined {
   if (!token.amount) return undefined;
   const address = safeParse(Address, token.address);
   if (!address.success) return undefined;
