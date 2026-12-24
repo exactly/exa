@@ -1,5 +1,34 @@
 # @exactly/mobile
 
+## 1.2.99
+
+### Patch Changes
+
+- [#2832](https://github.com/exactly/exa/pull/2832) [`9d56248`](https://github.com/exactly/exa/commit/9d5624883bbeb2c934dfa8f06f9b4780d77dc559) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🐛 fix sheet swipes lost on busy app
+
+- [#2823](https://github.com/exactly/exa/pull/2823) [`a190c5f`](https://github.com/exactly/exa/commit/a190c5f0ddfdb9dab891977cb8699ac001aa96e9) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 💄 align amount and symbol
+
+- [#2836](https://github.com/exactly/exa/pull/2836) [`db04564`](https://github.com/exactly/exa/commit/db045648b5de27c6b0be3503cc0a677af11bfa5a) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🐛 fix sheets stuck after search field drag
+
+- [#2822](https://github.com/exactly/exa/pull/2822) [`1343f70`](https://github.com/exactly/exa/commit/1343f705f0bc53d7207c4bd0acda63478a3f5275) Thanks [@dieguezguille](https://github.com/dieguezguille)! - ⚡️ isolate tab bar renders
+
+- [#2822](https://github.com/exactly/exa/pull/2822) [`a9c0e66`](https://github.com/exactly/exa/commit/a9c0e6641120ab0fbcf3f40996ab3267d383df9d) Thanks [@dieguezguille](https://github.com/dieguezguille)! - ⚡️ speed up signing check in card sheets
+
+- [#2822](https://github.com/exactly/exa/pull/2822) [`2338676`](https://github.com/exactly/exa/commit/233867687551133741f83b59a4d9ff248a93f41b) Thanks [@dieguezguille](https://github.com/dieguezguille)! - ⚡️ throttle query cache saves
+
+- [#2833](https://github.com/exactly/exa/pull/2833) [`eb43b2f`](https://github.com/exactly/exa/commit/eb43b2f25903b5dafd6e9187829cd3e85df4d070) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🐛 retry expired android passkey requests
+
+- [#2823](https://github.com/exactly/exa/pull/2823) [`2ed186a`](https://github.com/exactly/exa/commit/2ed186aa4e82d8024cd0f1b8e279d84b7420bd31) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🐛 show last digit of comma amounts
+
+- [#2822](https://github.com/exactly/exa/pull/2822) [`985863e`](https://github.com/exactly/exa/commit/985863ebb64ff71282f3d536bcba4c866a304d19) Thanks [@dieguezguille](https://github.com/dieguezguille)! - ⚡️ skip home renders on tab switch
+
+- [#2839](https://github.com/exactly/exa/pull/2839) [`8cda242`](https://github.com/exactly/exa/commit/8cda242d3cb77bf0398e76f1b80bc495c79e2116) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🐛 stop animations before android reload
+
+- [#2837](https://github.com/exactly/exa/pull/2837) [`b2cf289`](https://github.com/exactly/exa/commit/b2cf28966275805245dec77b4b6d796d64756cfc) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🐛 keep form fields above keyboard
+
+- Updated dependencies [[`1493d1a`](https://github.com/exactly/exa/commit/1493d1af8791d5261ec89110b7cac5f2eae49eda), [`dc318e7`](https://github.com/exactly/exa/commit/dc318e73235592933a79a5e96d19dff84817674a), [`526f127`](https://github.com/exactly/exa/commit/526f1278b07625ba53ac0d49e1cc2ef070a98b6b)]:
+  - @exactly/server@0.31.0
+
 ## 1.2.98
 
 ### Patch Changes

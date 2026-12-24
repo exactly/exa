@@ -1,5 +1,17 @@
 # @exactly/server
 
+## 0.31.0
+
+### Minor Changes
+
+- [#2831](https://github.com/exactly/exa/pull/2831) [`526f127`](https://github.com/exactly/exa/commit/526f1278b07625ba53ac0d49e1cc2ef070a98b6b) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ✨ refund pay in every currency
+
+### Patch Changes
+
+- [#2831](https://github.com/exactly/exa/pull/2831) [`1493d1a`](https://github.com/exactly/exa/commit/1493d1af8791d5261ec89110b7cac5f2eae49eda) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🐛 fix pay in panama
+
+- [#2676](https://github.com/exactly/exa/pull/2676) [`dc318e7`](https://github.com/exactly/exa/commit/dc318e73235592933a79a5e96d19dff84817674a) Thanks [@patitonar](https://github.com/patitonar)! - 🐛 apply latest approved card limit
+
 ## 0.30.1
 
 ### Patch Changes
