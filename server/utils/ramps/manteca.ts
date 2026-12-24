@@ -1016,7 +1016,7 @@ export default function manteca(key: string, url: string) {
     });
   }
   async function refundPayment(userOpHash: string, address: Address, amount: bigint, currency: string) {
-    const user = refundCurrencies.includes(currency) && principal(payCountry(currency));
+    const user = principal(payCountry(currency));
     if (!user) throw new Error("not supported currency");
     const entity = entityOf(currency);
     const network = supportedChains[chain.id];
@@ -1898,17 +1898,12 @@ function principal(country: string) {
   return [...Principals].find(([, code]) => code === country)?.[0];
 }
 export const CompanyUser = custom<`Exactly-${string}`>((value) => typeof value === "string" && Principals.has(value));
-export const refundCurrencies: string[] = ["ARS", "BOB", "COP", "PEN", "PYG", "VES"];
 export function refundCurrency(
   sent: readonly { receiver: Address }[],
   settlements: Partial<Record<string, readonly Address[]>> | undefined,
-  paid?: string,
+  paid = "ARS",
 ) {
-  return refundCurrencies.find(
-    (currency) =>
-      (paid === undefined ? entityOf(currency) !== "CRYPTO_GLOBAL" : currency === paid) &&
-      sent.some(({ receiver }) => settlements?.[entityOf(currency)]?.includes(receiver)),
-  );
+  return sent.some(({ receiver }) => settlements?.[entityOf(paid)]?.includes(receiver)) ? paid : undefined;
 }
 
 export const QuoteResponse = object({ ticker: string(), timestamp: string(), buy: string(), sell: string() });

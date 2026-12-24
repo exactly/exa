@@ -82,7 +82,6 @@ import {
   offrampPrice,
   outflows,
   pay,
-  refundCurrencies,
   refundCurrency,
 } from "../utils/ramps/manteca";
 import revertFingerprint from "../utils/revertFingerprint";
@@ -411,6 +410,7 @@ export default function hook({
                     receiver: v.parse(Address, receiver),
                     assets: String(assets),
                   }));
+                  const receivers = Object.values(settlements ?? {}).flat();
                   if (!(args.success && code) && !settlements) continue;
                   const active = getActiveSpan();
                   const request = active && getRootSpan(active);
@@ -427,9 +427,7 @@ export default function hook({
                           "pay.latency": Date.now() - timestamp * 1000,
                           "pay.paid": String(
                             sent
-                              .filter(
-                                ({ receiver }) => settlements && Object.values(settlements).flat().includes(receiver),
-                              )
+                              .filter(({ receiver }) => receivers.includes(receiver))
                               .reduce((total, { assets }) => total + BigInt(assets), 0n),
                           ),
                         },
@@ -462,7 +460,7 @@ export default function hook({
                         const unresolved =
                           lock?.status === "rejected" &&
                           !currency &&
-                          refundCurrencies.some((paid) => refundCurrency(sent, settlements, paid));
+                          sent.some(({ receiver }) => receivers.includes(receiver));
                         span.setAttribute("pay.currency", currency);
                         if (args.success && code) {
                           queued = await checks
@@ -475,7 +473,7 @@ export default function hook({
                                   ...(lock.value && { payment: summarize(lock.value) }),
                                 }),
                                 ...(!unresolved &&
-                                  refundCurrencies.some((asset) => settlements?.[entityOf(asset)]) && {
+                                  receivers.length > 0 && {
                                     amount: String(
                                       sent
                                         .filter(({ receiver }) => refundable.includes(receiver))
@@ -483,9 +481,7 @@ export default function hook({
                                     ),
                                   }),
                                 ...(settlements && {
-                                  withdraws: sent.filter(({ receiver }) =>
-                                    Object.values(settlements).flat().includes(receiver),
-                                  ),
+                                  withdraws: sent.filter(({ receiver }) => receivers.includes(receiver)),
                                 }),
                                 code,
                                 timestamp,

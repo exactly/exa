@@ -5,7 +5,7 @@ import { rawTimeZones } from "@vvo/tzdb";
 import { parse, ValiError } from "valibot";
 import { hexToBigInt, padHex, parseUnits } from "viem";
 import { base, baseSepolia, optimism, optimismSepolia } from "viem/chains";
-import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { Address } from "@exactly/common/validation";
 
@@ -23,7 +23,6 @@ import createManteca, {
   payFailure,
   payStep,
   quoteExpiry,
-  refundCurrencies,
   refundCurrency,
   taxCountries,
   withLicenses,
@@ -4122,11 +4121,7 @@ describe("manteca utils", () => {
       expect(fetchSpy).not.toHaveBeenCalled();
     });
 
-    it("refunds through the user and entity of a mapped currency", async () => {
-      refundCurrencies.push("BRL");
-      onTestFinished(() => {
-        refundCurrencies.pop();
-      });
+    it("refunds through the user and entity of the currency", async () => {
       const fetchSpy = vi
         .spyOn(globalThis, "fetch")
         .mockResolvedValueOnce(mockFetchResponse(lock))
@@ -4155,7 +4150,9 @@ describe("manteca utils", () => {
 
     it.each([
       ["BOB", "Exactly-bolivia"],
+      ["CLP", "Exactly-chile"],
       ["COP", "Exactly-colombia"],
+      ["PAB", "Exactly-panama"],
       ["PEN", "Exactly-peru"],
       ["PYG", "Exactly-paraguay"],
       ["VES", "Exactly-venezuela"],
@@ -4178,10 +4175,10 @@ describe("manteca utils", () => {
       expect(captureException).not.toHaveBeenCalled();
     });
 
-    it("throws for a currency that is not refundable", async () => {
+    it("throws for a currency without a principal", async () => {
       const fetchSpy = vi.spyOn(globalThis, "fetch");
 
-      await expect(manteca.refundPayment(userOpHash, address, 2_449_218n, "BRL")).rejects.toThrow(
+      await expect(manteca.refundPayment(userOpHash, address, 2_449_218n, "EUR")).rejects.toThrow(
         "not supported currency",
       );
       expect(fetchSpy).not.toHaveBeenCalled();
@@ -4196,7 +4193,7 @@ describe("manteca utils", () => {
     it.each([
       ["the currency of the lock", [global], "VES", "VES"],
       ["the currency of a colombian lock", [global], "COP", "COP"],
-      ["a lock currency without refund", [global], "BRL", undefined],
+      ["the currency of a brazilian lock", [global], "BRL", "BRL"],
       ["a lock currency in another settlement", [argentina], "VES", undefined],
       ["argentina without lock", [argentina], undefined, "ARS"],
       ["a shared settlement without lock", [global], undefined, undefined],
