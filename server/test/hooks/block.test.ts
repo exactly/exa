@@ -23,6 +23,7 @@ import { eq, inArray, sql } from "drizzle-orm";
 import { testClient } from "hono/testing";
 import { Redis } from "ioredis";
 import { createHash, createHmac, randomUUID } from "node:crypto";
+import { setTimeout } from "node:timers/promises";
 import { inspect } from "node:util";
 import { v5 } from "uuid";
 import { object, optional, parse, string, ValiError, type InferOutput } from "valibot";
@@ -31,6 +32,7 @@ import {
   ContractFunctionRevertedError,
   createTestClient,
   createWalletClient,
+  decodeAbiParameters,
   decodeEventLog,
   encodeAbiParameters,
   encodeErrorResult,
@@ -1055,12 +1057,20 @@ describe("proposal", () => {
         queued(zrem.mock.calls.filter(([key]) => key === "proposals").map(([, message]) => message));
       const retries = nonces.flatMap((nonce) => [`${nonce}:0`, `${nonce}:1`, `${nonce}:2`]).toSorted();
 
-      await expect(
-        Promise.all([
-          waitForSuccessfulProposalExecutions(nonces, 66_666).then((receipts) => receipts.map(({ status }) => status)),
-          post(logs()).then(({ status }) => status),
-        ]),
-      ).resolves.toStrictEqual([proposals.map(() => "success"), 200]);
+      const requeued = (retry: number) =>
+        vi.waitUntil(() => {
+          const messages = queued(zadd.mock.calls.filter(([key]) => key === "proposals").map((call) => call[2]));
+          return nonces.every((nonce) => messages.includes(`${nonce}:${retry}`));
+        }, 26_666);
+      const executions = waitForSuccessfulProposalExecutions(nonces, 66_666).then((receipts) =>
+        receipts.map(({ status }) => status),
+      );
+      await expect(post(logs()).then(({ status }) => status)).resolves.toBe(200);
+      await requeued(1);
+      await anvilClient.mine({ blocks: 1, interval: 5 });
+      await requeued(2);
+      await anvilClient.mine({ blocks: 1, interval: 10 });
+      await expect(executions).resolves.toStrictEqual(proposals.map(() => "success"));
       await vi.waitUntil(() => removed().length === retries.length, 56_666);
 
       expect(queued(zadd.mock.calls.filter(([key]) => key === "proposals").map((call) => call[2]))).toStrictEqual(
@@ -1106,6 +1116,51 @@ describe("proposal", () => {
       ).toStrictEqual([]);
       await vi.waitUntil(notified, 26_666);
     }, 96_666);
+
+    it("retries proposals later when the pending proposals read fails on a lagging node", async () => {
+      sendPushNotificationMock.mockResolvedValue({});
+      vi.spyOn(ensClient, "getEnsName").mockResolvedValue(null);
+      const { getBlock, readContract } = publicClient;
+      let [failures, lagging] = [0, true];
+      vi.spyOn(publicClient, "getBlock").mockImplementation(async (parameters) => {
+        const block = await getBlock(parameters);
+        return failures ? { ...block, timestamp: BigInt(Math.floor(Date.now() / 1000)) - 20n } : block;
+      });
+      vi.spyOn(publicClient, "readContract").mockImplementation((parameters) => {
+        if (!lagging || parameters.functionName !== "pendingProposals" || parameters.args?.[0] !== bobAccount) {
+          return readContract(parameters);
+        }
+        failures += 1;
+        return Promise.reject(
+          new ContractFunctionExecutionError(
+            new HttpRequestError({ url: "http://localhost:8545", details: "rpc unavailable" }),
+            { abi: exaPreviewerAbi, args: [bobAccount], functionName: "pendingProposals" },
+          ),
+        );
+      });
+      const zadd = spyZadd();
+      const retried = (count: number) =>
+        zadd.mock.calls.filter(([key, , member]) => {
+          if (key !== "proposals") return false;
+          const { account, nonce, retryCount } = deserialize<{ account: string; nonce: bigint; retryCount: number }>(
+            member,
+          );
+          return account === bobAccount && retryCount === count && proposals.some(({ args }) => args.nonce === nonce);
+        }).length;
+
+      const executions = waitForSuccessfulProposalExecutions(proposals.map(({ args }) => args.nonce));
+      const response = await post(logs());
+      await vi.waitUntil(() => retried(1) === proposals.length, 26_666);
+      await setTimeout(1500);
+      expect(retried(2)).toBe(0);
+      lagging = false;
+      vi.setSystemTime(Date.now() + 5000);
+      const receipts = await executions;
+
+      expect(response.status).toBe(200);
+      expect(receipts.map(({ status }) => status)).toStrictEqual(proposals.map(() => "success"));
+      await vi.waitUntil(notified, 26_666);
+    });
 
     it("execute withdraws", async () => {
       const published = await listen(bobAccount);
@@ -1728,6 +1783,164 @@ describe("proposal", () => {
       await removals;
       await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length === 2, 26_666);
     });
+
+    it("waits for a lagging node to reach the unlock", async () => {
+      const unlock = proposals[0]?.args.unlock ?? 0n;
+      vi.setSystemTime(new Date(Number(unlock) * 1000));
+      const { getBlock } = publicClient;
+      const heads = vi
+        .spyOn(publicClient, "getBlock")
+        .mockImplementationOnce(async (parameters) => ({ ...(await getBlock(parameters)), timestamp: unlock - 1n }));
+      const estimate = vi.spyOn(publicClient, "estimateContractGas");
+      const exaSend = spyNotifiedExecutions();
+      const queue = spyProposalQueue();
+
+      const response = await post(logs());
+      await waitForQueueDrain(queue, proposals);
+      await waitForNotifiedExecutions(exaSend, proposals);
+
+      expect(response.status).toBe(200);
+      const caughtUp = heads.mock.invocationCallOrder[1] ?? Infinity;
+      const executions = estimate.mock.invocationCallOrder.filter(
+        (_, index) => estimate.mock.calls[index]?.[0].functionName === "executeProposal",
+      );
+      expect(executions.length).toBeGreaterThan(0);
+      expect(executions.every((order) => order > caughtUp)).toBe(true);
+      await expect(withdrawnAssets(proposals)).resolves.toStrictEqual(proposals.map(({ args }) => args.amount));
+      const captures = vi
+        .mocked(captureException)
+        .mock.calls.filter((call) =>
+          proposals.some(({ args }) => matchProposal(args.account, args.nonce).capture(call)),
+        );
+      expect(captures).not.toContainEqual([expect.anything(), expect.objectContaining({ level: "error" })]);
+      expect(captures).not.toContainEqual([
+        expect.anything(),
+        expect.objectContaining({ fingerprint: ["{{ default }}", "Timelocked"] }),
+      ]);
+    });
+
+    it("falls back to the clock when the node stalls", async () => {
+      const unlock = proposals[0]?.args.unlock ?? 0n;
+      vi.setSystemTime(new Date(Number((proposals.at(-1)?.args.unlock ?? 0n) + 10n) * 1000));
+      const { getBlock } = publicClient;
+      vi.spyOn(publicClient, "getBlock").mockImplementation(async (parameters) => ({
+        ...(await getBlock(parameters)),
+        timestamp: unlock - 1n,
+      }));
+      const exaSend = spyNotifiedExecutions();
+      const queue = spyProposalQueue();
+
+      const response = await post(logs());
+      await waitForQueueDrain(queue, proposals);
+      await waitForNotifiedExecutions(exaSend, proposals);
+
+      expect(response.status).toBe(200);
+      await expect(withdrawnAssets(proposals)).resolves.toStrictEqual(proposals.map(({ args }) => args.amount));
+    });
+
+    it("waits on the clock when the head lookup fails", async () => {
+      vi.setSystemTime(new Date(Number((proposals[0]?.args.unlock ?? 0n) + 9n) * 1000));
+      const heads = vi.spyOn(publicClient, "getBlock").mockRejectedValueOnce(new Error("node down"));
+      const estimate = vi.spyOn(publicClient, "estimateContractGas");
+      const exaSend = spyNotifiedExecutions();
+      const queue = spyProposalQueue();
+
+      const response = await post(logs());
+      await waitForQueueDrain(queue, proposals);
+      await waitForNotifiedExecutions(exaSend, proposals);
+
+      expect(response.status).toBe(200);
+      expect(heads.mock.settledResults[0]?.type).toBe("rejected");
+      const recovered = heads.mock.invocationCallOrder[1] ?? Infinity;
+      const executions = estimate.mock.invocationCallOrder.filter(
+        (_, index) => estimate.mock.calls[index]?.[0].functionName === "executeProposal",
+      );
+      expect(executions.length).toBeGreaterThan(0);
+      expect(executions.every((order) => order > recovered)).toBe(true);
+      await expect(withdrawnAssets(proposals)).resolves.toStrictEqual(proposals.map(({ args }) => args.amount));
+    });
+
+    it("executes past the clock deadline when the head lookup fails", async () => {
+      vi.setSystemTime(new Date(Number((proposals.at(-1)?.args.unlock ?? 0n) + 10n) * 1000));
+      vi.spyOn(publicClient, "getBlock").mockRejectedValue(new Error("node down"));
+      const exaSend = spyNotifiedExecutions();
+      const queue = spyProposalQueue();
+
+      const response = await post(logs());
+      await waitForQueueDrain(queue, proposals);
+      await waitForNotifiedExecutions(exaSend, proposals);
+
+      expect(response.status).toBe(200);
+      await expect(withdrawnAssets(proposals)).resolves.toStrictEqual(proposals.map(({ args }) => args.amount));
+    });
+
+    it("retries a timelocked execution from a lagging node", async () => {
+      const first = proposals[0]?.args.nonce;
+      vi.setSystemTime(new Date(Number(proposals[0]?.args.unlock ?? 0n) * 1000));
+      const { estimateContractGas } = publicClient;
+      let lagging = true;
+      vi.spyOn(publicClient, "estimateContractGas").mockImplementation((parameters) => {
+        if (!lagging || parameters.functionName !== "executeProposal" || parameters.args?.[0] !== first) {
+          return estimateContractGas(parameters);
+        }
+        lagging = false;
+        // eslint-disable-next-line @typescript-eslint/only-throw-error -- returns error
+        throw getContractError(
+          new RawContractError({ data: encodeErrorResult({ abi: proposalManagerAbi, errorName: "Timelocked" }) }),
+          { ...parameters, abi: proposalManagerAbi, args: [first] },
+        );
+      });
+      const exaSend = spyNotifiedExecutions();
+      const queue = spyProposalQueue();
+
+      const response = await post(logs());
+      await waitForQueueDrain(queue, proposals);
+      await waitForNotifiedExecutions(exaSend, proposals);
+
+      expect(response.status).toBe(200);
+      expect(lagging).toBe(false);
+      await expect(withdrawnAssets(proposals)).resolves.toStrictEqual(proposals.map(({ args }) => args.amount));
+      const captures = vi
+        .mocked(captureException)
+        .mock.calls.filter((call) =>
+          proposals.some(({ args }) => matchProposal(args.account, args.nonce).capture(call)),
+        );
+      expect(captures).not.toContainEqual([expect.anything(), expect.objectContaining({ level: "error" })]);
+      expect(captures).not.toContainEqual([
+        expect.anything(),
+        expect.objectContaining({ fingerprint: ["{{ default }}", "Timelocked"] }),
+      ]);
+    });
+    it("retries a timelocked execution when the head lookup fails", async () => {
+      const first = proposals[0]?.args.nonce;
+      vi.setSystemTime(new Date(Number(proposals[0]?.args.unlock ?? 0n) * 1000));
+      const { estimateContractGas } = publicClient;
+      const heads = vi.spyOn(publicClient, "getBlock");
+      let lagging = true;
+      vi.spyOn(publicClient, "estimateContractGas").mockImplementation((parameters) => {
+        if (!lagging || parameters.functionName !== "executeProposal" || parameters.args?.[0] !== first) {
+          return estimateContractGas(parameters);
+        }
+        lagging = false;
+        heads.mockRejectedValueOnce(new Error("node down"));
+        // eslint-disable-next-line @typescript-eslint/only-throw-error -- returns error
+        throw getContractError(
+          new RawContractError({ data: encodeErrorResult({ abi: proposalManagerAbi, errorName: "Timelocked" }) }),
+          { ...parameters, abi: proposalManagerAbi, args: [first] },
+        );
+      });
+      const exaSend = spyNotifiedExecutions();
+      const queue = spyProposalQueue();
+
+      const response = await post(logs());
+      await waitForQueueDrain(queue, proposals);
+      await waitForNotifiedExecutions(exaSend, proposals);
+
+      expect(response.status).toBe(200);
+      expect(lagging).toBe(false);
+      expect(heads.mock.settledResults.some(({ type }) => type === "rejected")).toBe(true);
+      await expect(withdrawnAssets(proposals)).resolves.toStrictEqual(proposals.map(({ args }) => args.amount));
+    });
   });
 
   describe("with a withdraw in the block", () => {
@@ -2060,6 +2273,7 @@ describe("proposal", () => {
       proposals = await getLogs([await proposeWithdraw(3_000_000n, deposit)]);
       proposal = proposals[0]!; // eslint-disable-line @typescript-eslint/no-non-null-assertion
       await anvilClient.mine({ blocks: 1, interval: deploy.proposalManager.delay[anvil.id] });
+      vi.useFakeTimers({ toFake: ["Date"], shouldAdvanceTime: true });
       vi.setSystemTime(new Date(Number(proposal.args.unlock + 10n) * 1000));
       sendPushNotificationMock.mockResolvedValue({});
       vi.spyOn(ensClient, "getEnsName").mockResolvedValue(null);
@@ -2853,7 +3067,7 @@ describe("proposal", () => {
       async (_, error) => {
         const getOfframp = vi.spyOn(manteca, "getOfframp");
         const { account, manager } = await releaseAccount();
-        getOfframp.mockResolvedValue({ ...live(), userExternalId: account.slice(2) });
+        getOfframp.mockImplementation(() => Promise.resolve({ ...live(), userExternalId: account.slice(2) }));
         const { readContract } = publicClient;
         let failed = false;
         vi.spyOn(publicClient, "readContract").mockImplementation((parameters) => {
@@ -2984,7 +3198,10 @@ describe("proposal", () => {
 
     it("retries a failed read and executes", async () => {
       const error = new Error("manteca down");
-      const getOfframp = vi.spyOn(manteca, "getOfframp").mockRejectedValueOnce(error).mockResolvedValue(live());
+      const getOfframp = vi
+        .spyOn(manteca, "getOfframp")
+        .mockRejectedValueOnce(error)
+        .mockImplementation(() => Promise.resolve(live()));
       const zadd = spyZadd();
       const executions = waitForSuccessfulProposalExecutions([proposal.args.nonce]);
 
@@ -3638,11 +3855,29 @@ describe("proposal", () => {
       expect(vi.mocked(captureException).mock.calls.filter((call) => match.capture(call))).toEqual([]);
     });
 
-    it("requeues Timelocked proposals without nonce skipping", async () => {
+    it.each([
+      { pending: true, lagging: true, name: "the pending unlock when the node lags" },
+      { pending: true, lagging: false, name: "the next block" },
+      { pending: false, lagging: false, name: "the next block without a pending proposal" },
+    ])("requeues Timelocked proposals at $name without nonce skipping", async ({ pending, lagging }) => {
       const setUser = await spyScopeSetUser();
       const proposal = proposals[0]!; // eslint-disable-line @typescript-eslint/no-non-null-assertion
       const match = matchProposal(proposal.args.account, proposal.args.nonce);
-      const { estimateContractGas } = publicClient;
+      const { estimateContractGas, getBlock: readBlock, readContract } = publicClient;
+      const getBlock = vi.spyOn(publicClient, "getBlock");
+      if (lagging) {
+        getBlock.mockImplementationOnce(readBlock).mockImplementationOnce(async (parameters) => ({
+          ...(await readBlock(parameters)),
+          timestamp: proposal.args.unlock - 1n,
+        }));
+      }
+      if (!pending) {
+        vi.spyOn(publicClient, "readContract").mockImplementation((parameters) =>
+          parameters.functionName === "pendingProposals" && parameters.args?.[0] === proposal.args.account
+            ? Promise.resolve([])
+            : readContract(parameters),
+        );
+      }
       const add: (key: string, score: number, member: string) => Promise<number> = redis.zadd.bind(redis);
       const zadd = vi.spyOn<{ zadd: typeof add }, "zadd">(Redis.prototype, "zadd");
       const removals = waitForRemovals([match]);
@@ -3706,13 +3941,13 @@ describe("proposal", () => {
         throw new Error("missing requeued proposal");
       }
       expect(await redis.zrem("proposals", queued[2])).toBe(1);
-      expect(payload.unlock).toBeGreaterThanOrEqual(proposal.args.unlock);
-      const proposalCaptureCalls = vi.mocked(captureException).mock.calls.filter((call) => match.capture(call));
-      expect(proposalCaptureCalls).toContainEqual([
-        expect.objectContaining({ name: "ContractFunctionExecutionError", functionName: "executeProposal" }),
-        expect.objectContaining({ level: "warning", fingerprint: ["{{ default }}", "Timelocked"] }),
-      ]);
+      const head = getBlock.mock.settledResults[1];
+      expect(payload.unlock).toBe(
+        lagging ? proposal.args.unlock : head?.type === "fulfilled" ? head.value.timestamp + 1n : undefined,
+      );
+      expect(vi.mocked(captureException).mock.calls.filter((call) => match.capture(call))).toStrictEqual([]);
       expect(exaSendSpy.mock.calls.some(([, call]) => call.functionName === "setProposalNonce")).toBe(false);
+      expect(getBlock).toHaveBeenCalledTimes(2);
       expect(setUser).toHaveBeenCalledWith({ id: bobAccount });
     });
 
@@ -12603,6 +12838,119 @@ function waitForProposalNonce(account: Address, nonce: bigint) {
 
 function waitForProposalRemovals(expected: { account: Address; nonce: bigint }[]) {
   return waitForRemovals(expected.map(({ account, nonce }) => matchProposal(account, nonce)));
+}
+
+async function withdrawnAssets(logs: { blockNumber: bigint }[]) {
+  const withdrawals = await publicClient.getContractEvents({
+    address: marketUSDCAddress,
+    abi: marketAbi,
+    eventName: "Withdraw",
+    args: { owner: bobAccount },
+    fromBlock: logs[0]?.blockNumber,
+  });
+  return withdrawals.map(({ args }) => args.assets);
+}
+
+function spyNotifiedExecutions() {
+  vi.spyOn(ensClient, "getEnsName").mockResolvedValue(null);
+  sendPushNotificationMock.mockResolvedValue({});
+  return vi.spyOn(keeper, "exaSend");
+}
+
+async function waitForNotifiedExecutions(
+  exaSend: ReturnType<typeof spyNotifiedExecutions>,
+  logs: { address: Address; args: { account: Address; amount: bigint; data: Hex; nonce: bigint } }[],
+) {
+  const expected = logs.map(({ address, args: { account, amount, data, nonce } }) => ({
+    account,
+    contents: t("{{amount}} {{symbol}} sent to {{recipient}}", {
+      amount: f(formatUnits(amount, 6)),
+      symbol: "USDC",
+      recipient: shortenHex(decodeAbiParameters([{ type: "address" }], data)[0]),
+    }),
+    key: v5(`https://exact.ly/proposal/${chain.id}/${getAddress(address)}/${account}/${nonce}`, v5.URL),
+  }));
+  const executed = () => {
+    const { calls, settledResults } = exaSend.mock;
+    return settledResults.filter(
+      (result, index) =>
+        calls[index]?.[1].functionName === "executeProposal" &&
+        result.type === "fulfilled" &&
+        result.value?.status === "success",
+    ).length;
+  };
+  await vi.waitUntil(
+    () =>
+      exaSend.mock.settledResults.every(({ type }) => type !== "incomplete") &&
+      expected.every(({ key }) => notifications(key).length > 0) &&
+      sendPushNotificationMock.mock.calls.length === executed(),
+    26_666,
+  );
+  for (const { account, contents, key } of expected) {
+    expect(notifications(key)).toStrictEqual([
+      [
+        {
+          userId: account,
+          headings: t("Withdraw completed"),
+          contents,
+          idempotencyKey: key,
+        },
+      ],
+    ]);
+  }
+}
+
+function notifications(key: string) {
+  return sendPushNotificationMock.mock.calls.filter(([{ idempotencyKey }]) => idempotencyKey === key);
+}
+
+function spyProposalQueue() {
+  return {
+    zadd: spyZadd(),
+    zrem: vi.spyOn<{ zrem: (key: string, member: string) => Promise<number> }, "zrem">(Redis.prototype, "zrem"),
+  };
+}
+
+function waitForQueueDrain(
+  { zadd, zrem }: ReturnType<typeof spyProposalQueue>,
+  logs: { address: Address; args: { account: Address; nonce: bigint } }[],
+) {
+  const last = logs.at(-1);
+  if (!last) throw new Error("missing proposals");
+  return vi.waitUntil(
+    () =>
+      publicClient
+        .readContract({
+          address: last.address,
+          abi: proposalManagerAbi,
+          functionName: "nonces",
+          args: [last.args.account],
+        })
+        .then((nonce) => {
+          if (nonce <= last.args.nonce) return false;
+          const removed = new Set(
+            zrem.mock.calls.flatMap(([key, member], index) => {
+              const result = zrem.mock.settledResults[index];
+              return key === "proposals" && result?.type === "fulfilled" && result.value === 1 ? [member] : [];
+            }),
+          );
+          return zadd.mock.calls.every(([key, , member], index) => {
+            if (key !== "proposals" || removed.has(member)) return true;
+            const result = zadd.mock.settledResults[index];
+            if (result?.type === "fulfilled" && result.value === 0) return true;
+            const payload = deserialize(member);
+            return !(
+              typeof payload === "object" &&
+              payload !== null &&
+              "account" in payload &&
+              payload.account === last.args.account &&
+              "nonce" in payload &&
+              logs.some(({ args }) => args.nonce === payload.nonce)
+            );
+          });
+        }),
+    { timeout: 26_666, interval: 200 },
+  );
 }
 
 function waitForRemovals(matches: { zrem(args: unknown[]): boolean }[]) {
