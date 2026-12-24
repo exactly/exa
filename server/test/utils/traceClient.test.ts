@@ -1,7 +1,8 @@
 import { padHex, zeroAddress, type Hex } from "viem";
+import { optimismSepolia } from "viem/chains";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { trace } from "../../utils/traceClient";
+import { trace, tracer } from "../../utils/traceClient";
 
 const request = vi.fn();
 const { traceCall } = trace({ request });
@@ -41,5 +42,11 @@ describe("trace call state overrides", () => {
     ).rejects.toStrictEqual(new Error("Hex is expected to be 66 hex long, but is 3 hex long."));
 
     expect(request).not.toHaveBeenCalled();
+  });
+});
+
+describe("tracer", () => {
+  it("throws for a chain without an alchemy rpc url", () => {
+    expect(() => tracer(optimismSepolia)).toThrow("missing alchemy rpc url");
   });
 });
