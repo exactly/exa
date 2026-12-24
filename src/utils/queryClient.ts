@@ -60,6 +60,8 @@ export function triage(error: unknown) {
     case "missing amount":
     case "no kyc":
     case "not started":
+    case "route in review":
+    case "route on hold":
       return "drop";
   }
 }

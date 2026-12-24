@@ -134,7 +134,7 @@ export function passkey({
 }
 
 export function ramp(
-  provider: "bridge" | "manteca",
+  provider: "bridge" | "manteca" | "panda",
   kind: "offramp" | "onramp",
   {
     account,
