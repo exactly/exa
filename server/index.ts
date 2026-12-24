@@ -16,7 +16,6 @@ import supervise, { own } from "./supervise";
 import createAlchemy from "./utils/alchemy";
 import { drain, listen } from "./utils/events";
 import createIntercom from "./utils/intercom";
-import createMaturity from "./utils/maturity";
 import createOnesignal from "./utils/onesignal";
 import createPanda from "./utils/panda";
 import createPax from "./utils/pax";
@@ -32,6 +31,7 @@ import createAllow from "./workers/allow/queue";
 import createCredit from "./workers/credit/queue";
 import createHook from "./workers/hook/queue";
 import createHookWorker from "./workers/hook/worker";
+import createMaturity from "./workers/maturity/worker";
 import createPay from "./workers/pay/queue";
 import createPayWorker from "./workers/pay/worker";
 import createPoke from "./workers/poke/queue";
@@ -145,7 +145,7 @@ const hooks = {
 };
 const workers = {
   hook: () => createHookWorker({ bullmq, database, panda }),
-  maturity: () => createMaturity(onesignal),
+  maturity: () => createMaturity({ bullmq, database, onesignal }),
   pay: () => createPayWorker({ bullmq, manteca }),
 };
 const disabled = new Set<string>(
