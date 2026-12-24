@@ -6317,7 +6317,7 @@ describe("ramp api", () => {
         expect(response.status).toBe(200);
         await expect(response.json()).resolves.toStrictEqual({ available: true, currencies: [ar, br, "PEN"] });
         expect(getPayCountries).toHaveBeenCalledOnce();
-        expect(getAccount).toHaveBeenCalledWith("ramp-other-kyc", "basic");
+        expect(getAccount).toHaveBeenCalledWith("ramp-other-kyc", "pay");
         expect(captureException).not.toHaveBeenCalled();
       });
 
@@ -6332,6 +6332,50 @@ describe("ramp api", () => {
 
         expect(response.status).toBe(200);
         await expect(response.json()).resolves.toStrictEqual({ available: false, currencies: [] });
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("asks for a document of an account verified without the current kyc fields", async () => {
+        const setAttributes = vi.fn<Span["setAttributes"]>();
+        vi.mocked(getActiveSpan).mockReturnValue({ setAttributes } as unknown as Span);
+        onTestFinished(() => {
+          vi.mocked(getActiveSpan).mockReset();
+        });
+        vi.spyOn(manteca, "getPayCountries").mockResolvedValueOnce(["AR"]);
+        const {
+          documents,
+          privacy__policy, // cspell:ignore privacy__policy
+          exa_card_tc,
+          economic_activity,
+          annual_salary,
+          expected_monthly_volume,
+          ...fields
+        } = basicAccount.attributes.fields;
+        const fetchSpy = vi
+          .spyOn(globalThis, "fetch")
+          .mockResolvedValueOnce(
+            Response.json({ data: [{ ...basicAccount, attributes: { ...basicAccount.attributes, fields } }] }),
+          );
+        const getDocument = vi.spyOn(persona, "getDocument");
+
+        const response = await appClient.pay.$get(
+          {},
+          { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Argentina/Buenos_Aires" } },
+        );
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual({ available: false, currencies: [], step: "document" });
+        expect(fetchSpy).toHaveBeenCalledExactlyOnceWith(
+          `${env.PERSONA_URL}/accounts?page[size]=1&filter[reference-id]=ramp-test`,
+          expect.objectContaining({ method: "GET" }),
+        );
+        expect(setAttributes).toHaveBeenCalledExactlyOnceWith({
+          "pay.available": false,
+          "pay.country": "AR",
+          "pay.currencies": "",
+          "pay.step": "document",
+        });
+        expect(getDocument).not.toHaveBeenCalled();
         expect(captureException).not.toHaveBeenCalled();
       });
     });
@@ -6493,6 +6537,51 @@ describe("ramp api", () => {
         expect(response.status).toBe(400);
         await expect(response.json()).resolves.toStrictEqual({ code: "no persona account" });
         expect(updateTaxId).not.toHaveBeenCalled();
+      });
+
+      it("keeps the same tax id with kyc on the other tenant", async () => {
+        await database.insert(credentials).values({
+          id: "ramp-tax-other-kyc",
+          publicKey: new Uint8Array(hexToBytes(owner)),
+          account: deriveAddress(factory, { x: padHex(privateKeyToAddress(padHex("0xca8d"))), y: zeroHash }),
+          factory,
+          otherPandaId: "ramp-tax-other-kyc",
+        });
+        vi.spyOn(manteca, "getPayCountries").mockResolvedValueOnce(["AR", "BR"]);
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(withTin(argentineLicense, "20-12345678-6"));
+        const updateTaxId = vi.spyOn(persona, "updateTaxId");
+
+        const response = await appClient.pay.tax.$post(
+          { json: { tin: "20123456786" } },
+          { headers: { "test-credential-id": "ramp-tax-other-kyc", "time-zone": "America/Argentina/Cordoba" } },
+        );
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual({ available: true, currencies: ["ARS", "BRL"] });
+        expect(updateTaxId).not.toHaveBeenCalled();
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("returns 400 without kyc", async () => {
+        await database.insert(credentials).values({
+          id: "ramp-tax-no-kyc",
+          publicKey: new Uint8Array(hexToBytes(owner)),
+          account: deriveAddress(factory, { x: padHex(privateKeyToAddress(padHex("0xca8a"))), y: zeroHash }),
+          factory,
+        });
+        vi.spyOn(manteca, "getPayCountries").mockResolvedValueOnce(["AR"]);
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(argentineLicense);
+        const updateTaxId = vi.spyOn(persona, "updateTaxId");
+
+        const response = await appClient.pay.tax.$post(
+          { json: { tin: "20-12345678-6" } },
+          { headers: { "test-credential-id": "ramp-tax-no-kyc", "time-zone": "America/Argentina/Buenos_Aires" } },
+        );
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "no persona account" });
+        expect(updateTaxId).not.toHaveBeenCalled();
+        expect(captureException).not.toHaveBeenCalled();
       });
 
       it("returns 400 for a business account", async () => {
@@ -6699,6 +6788,59 @@ describe("ramp api", () => {
         expect(response.status).toBe(400);
         await expect(response.json()).resolves.toStrictEqual({ code: "failed" });
         expect(createInquiry).not.toHaveBeenCalled();
+      });
+
+      it("creates the id class inquiry with kyc on the other tenant", async () => {
+        await database.insert(credentials).values({
+          id: "ramp-document-other-kyc",
+          publicKey: new Uint8Array(hexToBytes(owner)),
+          account: deriveAddress(factory, { x: padHex(privateKeyToAddress(padHex("0xca8e"))), y: zeroHash }),
+          factory,
+          otherPandaId: "ramp-document-other-kyc",
+        });
+        vi.spyOn(persona, "getLatestInquiry").mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined
+        vi.spyOn(persona, "createInquiry").mockResolvedValueOnce({
+          data: {
+            id: "inq_pay",
+            type: "inquiry",
+            attributes: { status: "created", "reference-id": "ramp-document-other-kyc" },
+          },
+        });
+        vi.spyOn(persona, "resumeInquiry").mockResolvedValueOnce({
+          data: { id: "inq_pay", type: "inquiry" },
+          meta: { "session-token": "token_pay" },
+        });
+
+        const response = await appClient.pay.document.$post(
+          {},
+          { headers: { ...headers, "test-credential-id": "ramp-document-other-kyc" } },
+        );
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual({ inquiryId: "inq_pay", sessionToken: "token_pay" });
+        expect(persona.createInquiry).toHaveBeenCalledExactlyOnceWith("ramp-document-other-kyc", PAY_TEMPLATE);
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("returns 400 without kyc", async () => {
+        await database.insert(credentials).values({
+          id: "ramp-document-no-kyc",
+          publicKey: new Uint8Array(hexToBytes(owner)),
+          account: deriveAddress(factory, { x: padHex(privateKeyToAddress(padHex("0xca8b"))), y: zeroHash }),
+          factory,
+        });
+        vi.spyOn(persona, "getLatestInquiry").mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined
+        const createInquiry = vi.spyOn(persona, "createInquiry");
+
+        const response = await appClient.pay.document.$post(
+          {},
+          { headers: { ...headers, "test-credential-id": "ramp-document-no-kyc" } },
+        );
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "not needed" });
+        expect(createInquiry).not.toHaveBeenCalled();
+        expect(captureException).not.toHaveBeenCalled();
       });
 
       it("returns 400 for a business account", async () => {
@@ -8656,6 +8798,62 @@ describe("ramp api", () => {
         );
         expect(setAttributes).toHaveBeenLastCalledWith({ "pay.exit": "no persona account" });
         expect(lockPayment).not.toHaveBeenCalled();
+      });
+
+      it("reads the documents of a user with kyc on the other tenant", async () => {
+        const setAttributes = vi.fn<Span["setAttributes"]>();
+        vi.mocked(getActiveSpan).mockReturnValue({ setAttributes } as unknown as Span);
+        onTestFinished(() => {
+          vi.mocked(getActiveSpan).mockReset();
+        });
+        await database.insert(credentials).values({
+          id: "ramp-pay-other-kyc",
+          publicKey: new Uint8Array(hexToBytes(owner)),
+          account: deriveAddress(factory, { x: padHex(privateKeyToAddress(padHex("0xca8f"))), y: zeroHash }),
+          factory,
+          otherPandaId: "ramp-pay-other-kyc",
+        });
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(licenseAccount("D1234567", "US"));
+        vi.spyOn(persona, "getDocument").mockImplementation(licenseDocument);
+        const lockPayment = vi.spyOn(manteca, "lockPayment");
+
+        const response = await appClient.pay.$post(
+          { json: { pay: "qr3" } },
+          { headers: { "test-credential-id": "ramp-pay-other-kyc", "time-zone": "America/Argentina/Buenos_Aires" } },
+        );
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "no document", country: "AR" });
+        expect(setAttributes).toHaveBeenLastCalledWith({ "pay.exit": "no document" });
+        expect(lockPayment).not.toHaveBeenCalled();
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("returns 400 without kyc", async () => {
+        const setAttributes = vi.fn<Span["setAttributes"]>();
+        vi.mocked(getActiveSpan).mockReturnValue({ setAttributes } as unknown as Span);
+        onTestFinished(() => {
+          vi.mocked(getActiveSpan).mockReset();
+        });
+        await database.insert(credentials).values({
+          id: "ramp-pay-no-kyc",
+          publicKey: new Uint8Array(hexToBytes(owner)),
+          account: deriveAddress(factory, { x: padHex(privateKeyToAddress(padHex("0xca8c"))), y: zeroHash }),
+          factory,
+        });
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
+        const lockPayment = vi.spyOn(manteca, "lockPayment");
+
+        const response = await appClient.pay.$post(
+          { json: { pay: "qr3" } },
+          { headers: { "test-credential-id": "ramp-pay-no-kyc", "time-zone": "America/Argentina/Buenos_Aires" } },
+        );
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "no persona account", country: "AR" });
+        expect(setAttributes).toHaveBeenLastCalledWith({ "pay.exit": "kyc" });
+        expect(lockPayment).not.toHaveBeenCalled();
+        expect(captureException).not.toHaveBeenCalled();
       });
 
       it("returns 400 with a persona account without kyc", async () => {

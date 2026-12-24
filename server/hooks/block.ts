@@ -440,12 +440,12 @@ export default function hook({
                         let queued = false;
                         let lock: PromiseSettledResult<Awaited<ReturnType<typeof manteca.getPaymentLock>>> | undefined;
                         let account:
-                          | PromiseSettledResult<Awaited<ReturnType<typeof persona.getAccount<"basic">>> | undefined>
+                          | PromiseSettledResult<Awaited<ReturnType<typeof persona.getAccount<"pay">>> | undefined>
                           | undefined;
                         if (args.success && code) {
                           [lock, account] = await Promise.allSettled([
                             manteca.getPaymentLock(code),
-                            settlements && persona.getAccount(credential.id, "basic"),
+                            settlements && persona.getAccount(credential.id, "pay"),
                           ]);
                         }
                         const currency = refundCurrency(
