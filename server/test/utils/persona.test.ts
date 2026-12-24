@@ -1,6 +1,6 @@
 import "../mocks/sentry";
 
-import { setContext } from "@sentry/core";
+import { captureEvent, setContext } from "@sentry/core";
 import { captureException } from "@sentry/node";
 import { Hono } from "hono";
 import { createHmac } from "node:crypto";
@@ -392,6 +392,10 @@ describe("evaluateAccount", () => {
     await expect(persona.evaluateAccount({ data: [] }, "invalid" as AccountScope)).rejects.toThrow(
       "unhandled account scope: invalid",
     );
+  });
+
+  it.each(["document", "pay"] as const)("throws for the %s scope", async (scope) => {
+    await expect(persona.evaluateAccount({ data: [] }, scope)).rejects.toThrow(`${scope} account scope not supported`);
   });
 
   describe("basic", () => {
@@ -1100,6 +1104,50 @@ describe("updateCardLimit", () => {
     expect(fetchSpy.mock.calls[1]?.[1]).toMatchObject({
       body: JSON.stringify({ data: { attributes: { fields: { card_limit_usd: 30_000 } } } }),
     });
+  });
+});
+
+describe("addDocument", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it.each([
+    ["without the field", {}],
+    ["with the field unset", { documents: { type: "array", value: null } }],
+  ])("adds the first document to an account %s", async (_, fields) => {
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(Response.json({ data: [{ id: "acct_123", type: "account", attributes: { fields } }] }))
+      .mockResolvedValueOnce(Response.json({ data: { id: "acct_123" } }));
+
+    await expect(
+      persona.addDocument("ref_123", {
+        id_class: { value: "id" },
+        id_number: { value: "30123456" },
+        id_issuing_country: { value: "AR" },
+        id_document_id: { value: "doc_id" },
+      }),
+    ).resolves.toStrictEqual({ data: { id: "acct_123" } });
+
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    expect(fetchSpy.mock.calls[1]?.[0]).toContain("/accounts/acct_123");
+    expect(fetchSpy.mock.calls[1]?.[1]).toMatchObject({
+      method: "PATCH",
+      body: JSON.stringify({
+        data: {
+          attributes: {
+            fields: {
+              documents: [
+                { id_class: "id", id_number: "30123456", id_issuing_country: "AR", id_document_id: "doc_id" },
+              ],
+            },
+          },
+        },
+      }),
+    });
+    expect(captureEvent).not.toHaveBeenCalled();
+    expect(captureException).not.toHaveBeenCalled();
   });
 });
 

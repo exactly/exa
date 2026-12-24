@@ -4781,7 +4781,7 @@ describe("pay", () => {
     );
     expect(getSettlements).toHaveBeenCalledOnce();
     expect(getPaymentLock).toHaveBeenCalledExactlyOnceWith(code);
-    expect(getAccount).toHaveBeenCalledExactlyOnceWith("block-pay-onchain", "basic");
+    expect(getAccount).toHaveBeenCalledExactlyOnceWith("block-pay-onchain", "pay");
     expect(getSettlement).not.toHaveBeenCalled();
     expect(enqueue).toHaveBeenCalledExactlyOnceWith(
       {
@@ -6051,7 +6051,7 @@ describe("pay", () => {
 
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toStrictEqual({});
-    expect(getAccount).toHaveBeenCalledExactlyOnceWith("block-pay", "basic");
+    expect(getAccount).toHaveBeenCalledExactlyOnceWith("block-pay", "pay");
     expect(getDocument.mock.calls).toStrictEqual(account === licenseAccount ? [["doc_dl"]] : []);
     expect(executePayment).not.toHaveBeenCalled();
     expectNotExecuted(spans(), details.cause, { "pay.code": code, "pay.userOpHash": userOpHash });
@@ -6500,7 +6500,7 @@ describe("pay", () => {
     expect(response.status).toBe(500);
     expect(getPaymentLock).toHaveBeenCalledTimes(2);
     expect(getAccount).toHaveBeenCalledTimes(2);
-    expect(getAccount).toHaveBeenCalledWith("block-pay-next", "basic");
+    expect(getAccount).toHaveBeenCalledWith("block-pay-next", "pay");
     expect(executePayment).toHaveBeenCalledExactlyOnceWith(nextCode, next.args.userOpHash);
     expect(core.captureException).not.toHaveBeenCalled();
     expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
@@ -6537,8 +6537,8 @@ describe("pay", () => {
     expect(response.status).toBe(500);
     expect(getPaymentLock.mock.calls).toStrictEqual([[code], [nextCode]]);
     expect(getAccount).toHaveBeenCalledTimes(2);
-    expect(getAccount).toHaveBeenCalledWith("block-pay-first-payer", "basic");
-    expect(getAccount).toHaveBeenCalledWith("block-pay-next-payer", "basic");
+    expect(getAccount).toHaveBeenCalledWith("block-pay-first-payer", "pay");
+    expect(getAccount).toHaveBeenCalledWith("block-pay-next-payer", "pay");
     expect(executePayment).toHaveBeenCalledExactlyOnceWith(nextCode, paid.args.userOpHash);
     expect(core.captureException).not.toHaveBeenCalled();
     expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
@@ -6613,7 +6613,7 @@ describe("pay", () => {
         },
       ]),
     );
-    await vi.waitFor(() => expect(getAccount).toHaveBeenCalledExactlyOnceWith("block-pay-persona", "basic"));
+    await vi.waitFor(() => expect(getAccount).toHaveBeenCalledExactlyOnceWith("block-pay-persona", "pay"));
     expect(executePayment).not.toHaveBeenCalled();
     read.resolve(lock);
     const response = await request;
@@ -6645,7 +6645,7 @@ describe("pay", () => {
 
     const { userOpHash: opHash, sender } = operation.args;
     expect(response.status).toBe(200);
-    expect(getAccount).toHaveBeenCalledExactlyOnceWith("block-pay-persona-failure", "basic");
+    expect(getAccount).toHaveBeenCalledExactlyOnceWith("block-pay-persona-failure", "pay");
     expect(executePayment).not.toHaveBeenCalled();
     expectNotExecuted(spans(), "lock", { "pay.code": code, "pay.userOpHash": opHash });
     expect(captureException).not.toHaveBeenCalled();
@@ -6669,7 +6669,7 @@ describe("pay", () => {
     const response = await appClient.index.$post(withLogs([payment]));
 
     expect(response.status).toBe(500);
-    expect(getAccount).toHaveBeenCalledExactlyOnceWith("block-pay", "basic");
+    expect(getAccount).toHaveBeenCalledExactlyOnceWith("block-pay", "pay");
     expect(executePayment).not.toHaveBeenCalled();
     expect(core.captureException).not.toHaveBeenCalled();
     expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
@@ -10774,6 +10774,7 @@ async function createPayer(id: string) {
     publicKey: new Uint8Array(hexToBytes(owner.address)),
     account,
     factory: exaAccountFactoryAddress,
+    pandaId: id,
   });
   await keeper.exaSend(
     { name: "create account", op: "exa.account" },

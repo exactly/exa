@@ -2126,7 +2126,7 @@ export const UploadIdentityFileResponse = object({ url: string() });
 
 export async function pay(
   ramp: ReturnType<typeof manteca>,
-  account: PromiseSettledResult<AccountOutput<"basic"> | undefined> | undefined,
+  account: PromiseSettledResult<AccountOutput<"pay"> | undefined> | undefined,
   {
     userOpHash,
     sender,

@@ -158,8 +158,8 @@ export default function route({
   sardine: ReturnType<typeof createSardine>;
   segment: ReturnType<typeof createSegment>;
 }) {
-  function getBasicAccount(credentialId: string) {
-    return persona.getAccount(credentialId, "basic").catch((error: unknown): undefined => {
+  function getPayAccount(credentialId: string) {
+    return persona.getAccount(credentialId, "pay").catch((error: unknown): undefined => {
       if (error instanceof ValiError && error.issues.every((issue: BaseIssue<unknown>) => isMissingOrNull(issue))) {
         return;
       }
@@ -990,7 +990,7 @@ Whether the authenticated user can pay where the device is, and the currencies t
           getActiveSpan()?.setAttributes({ "pay.available": false, "pay.country": country, "pay.exit": exit });
           return c.json(availability([], []), 200);
         }
-        const [live, account] = await Promise.allSettled([manteca.getPayCountries(), getBasicAccount(credentialId)]);
+        const [live, account] = await Promise.allSettled([manteca.getPayCountries(), getPayAccount(credentialId)]);
         if (live.status === "rejected") throw live.reason;
         if (account.status === "rejected") throw account.reason;
         const result = availability(
@@ -1003,6 +1003,7 @@ Whether the authenticated user can pay where the device is, and the currencies t
           "pay.available": result.available,
           "pay.country": country,
           "pay.currencies": result.currencies.join(","),
+          "pay.exit": account.value ? undefined : "no persona account",
           "pay.step": result.step,
         });
         return c.json(result, 200);
@@ -1014,7 +1015,7 @@ Whether the authenticated user can pay where the device is, and the currencies t
       describeRoute({
         summary: "Add pay tax id",
         description: `
-Add the tax id \`tin\` of the authenticated user, an Argentine CUIT or CUIL, as the user's pay sender, when pay availability returns \`cuit\` as \`step\`, or it returns \`400\` with \`not needed\`. The tax id must belong to an Argentine national id or driver license of the user, or it returns \`400\` with \`bad tax id\`. A user that already has another tax id gets \`400\` with \`tax id exists\`, and the tax id stays as it was. Send the IANA time zone of the device in the \`time-zone\` header. Returns the pay availability with the tax id.
+Add the tax id \`tin\` of the authenticated user, an Argentine CUIT or CUIL, as the user's pay sender, when pay availability returns \`cuit\` as \`step\`, or it returns \`400\` with \`not needed\`. The tax id must belong to an Argentine national id or driver license of the user, or it returns \`400\` with \`bad tax id\`. A user that already has another tax id gets \`400\` with \`tax id exists\`, and the tax id stays as it was. A user with no panda account on either deployment gets \`400\` with \`no persona account\`. Send the IANA time zone of the device in the \`time-zone\` header. Returns the pay availability with the tax id.
         `,
         tags: ["Pay"],
         security: [{ credentialAuth: [] }],
@@ -1058,10 +1059,10 @@ Add the tax id \`tin\` of the authenticated user, an Argentine CUIT or CUIL, as 
       async (c) => {
         const { credentialId } = c.req.valid("cookie");
         const { tin } = c.req.valid("json");
-        const reads = Promise.allSettled([manteca.getPayCountries(), getBasicAccount(credentialId)]);
+        const reads = Promise.allSettled([manteca.getPayCountries(), getPayAccount(credentialId)]);
         const credential = await database.query.credentials.findFirst({
           where: eq(credentials.id, credentialId),
-          columns: { account: true, salt: true },
+          columns: { account: true, salt: true, pandaId: true, otherPandaId: true },
         });
         if (!credential) return c.json({ code: "no credential" }, 400);
         setUser({ id: parse(Address, credential.account) });
@@ -1069,7 +1070,7 @@ Add the tax id \`tin\` of the authenticated user, an Argentine CUIT or CUIL, as 
         const [live, account] = await reads;
         if (live.status === "rejected") throw live.reason;
         if (account.status === "rejected") throw account.reason;
-        const personaAccount = account.value;
+        const personaAccount = credential.pandaId || credential.otherPandaId ? account.value : undefined;
         if (!personaAccount) return c.json({ code: "no persona account" }, 400);
         const zone = c.req.valid("header")?.["time-zone"];
         const existing = personaAccount.attributes.fields.tin?.value?.replaceAll(/\D/g, "");
@@ -1109,7 +1110,7 @@ Add the tax id \`tin\` of the authenticated user, an Argentine CUIT or CUIL, as 
       describeRoute({
         summary: "Add pay document",
         description: `
-Start or resume the persona inquiry where the authenticated user adds a national id or a passport, when pay availability returns \`document\` as \`step\`, or it returns \`400\` with \`not needed\`. Send the IANA time zone of the device in the \`time-zone\` header. Returns the inquiry to complete in \`inquiryId\` and \`sessionToken\`, or \`pending\` while the last one is in review or its document is still being added. When the user can't retry, it returns \`400\` with \`failed\`.
+Start or resume the persona inquiry where the authenticated user adds a national id or a passport, when pay availability returns \`document\` as \`step\`, or it returns \`400\` with \`not needed\`, as it does for a user with no panda account on either deployment. Send the IANA time zone of the device in the \`time-zone\` header. Returns the inquiry to complete in \`inquiryId\` and \`sessionToken\`, or \`pending\` while the last one is in review or its document is still being added. When the user can't retry, it returns \`400\` with \`failed\`.
         `,
         tags: ["Pay"],
         security: [{ credentialAuth: [] }],
@@ -1144,12 +1145,12 @@ Start or resume the persona inquiry where the authenticated user adds a national
         const { credentialId } = c.req.valid("cookie");
         const reads = Promise.allSettled([
           manteca.getPayCountries(),
-          getBasicAccount(credentialId),
+          getPayAccount(credentialId),
           persona.getLatestInquiry(credentialId, PAY_TEMPLATE),
         ]);
         const credential = await database.query.credentials.findFirst({
           where: eq(credentials.id, credentialId),
-          columns: { account: true, salt: true },
+          columns: { account: true, salt: true, pandaId: true, otherPandaId: true },
         });
         if (!credential) return c.json({ code: "no credential" }, 400);
         setUser({ id: parse(Address, credential.account) });
@@ -1158,10 +1159,11 @@ Start or resume the persona inquiry where the authenticated user adds a national
         if (live.status === "rejected") throw live.reason;
         if (account.status === "rejected") throw account.reason;
         if (latest.status === "rejected") throw latest.reason;
+        const personaAccount = credential.pandaId || credential.otherPandaId ? account.value : undefined;
         const { step } = availability(
           live.value,
-          await payDocuments(persona, live.value, account.value),
-          account.value,
+          await payDocuments(persona, live.value, personaAccount),
+          personaAccount,
           c.req.valid("header")?.["time-zone"],
         );
         if (step !== "document") return c.json({ code: "not needed" }, 400);
@@ -1814,7 +1816,7 @@ A lock to the same recipient for the same \`assetAmount\` in \`asset\` as a paym
         }
         const credential = await database.query.credentials.findFirst({
           where: eq(credentials.id, credentialId),
-          columns: { account: true, salt: true },
+          columns: { account: true, salt: true, pandaId: true, otherPandaId: true },
         });
         if (!credential) {
           activeSpan?.setAttributes({ "pay.exit": "no credential" });
@@ -1830,19 +1832,16 @@ A lock to the same recipient for the same \`assetAmount\` in \`asset\` as a paym
           activeSpan?.setAttributes({ "pay.exit": "not available" });
           return c.json({ code: "not available" }, 400);
         }
-        const [account, countries] = await Promise.allSettled([
-          getBasicAccount(credentialId),
-          manteca.getPayCountries(),
-        ]);
+        const [account, countries] = await Promise.allSettled([getPayAccount(credentialId), manteca.getPayCountries()]);
         if (countries.status === "rejected") throw countries.reason;
         if (!countries.value.includes(country)) {
           activeSpan?.setAttributes({ "pay.exit": "not available" });
           return c.json({ code: "not available" }, 400);
         }
         if (account.status === "rejected") throw account.reason;
-        const personaAccount = account.value;
+        const personaAccount = credential.pandaId || credential.otherPandaId ? account.value : undefined;
         if (!personaAccount) {
-          activeSpan?.setAttributes({ "pay.exit": "no persona account" });
+          activeSpan?.setAttributes({ "pay.exit": account.value ? "kyc" : "no persona account" });
           return c.json({ code: "no persona account", country }, 400);
         }
         const verified = payerDocuments(personaAccount);
