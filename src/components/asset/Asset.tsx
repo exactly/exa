@@ -38,6 +38,7 @@ import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import useAccount from "../../utils/useAccount";
 import useAllowlists from "../../utils/useAllowlists";
+import useBack from "../../utils/useBack";
 import useDeposits, { useNetworkMarkets } from "../../utils/useDeposits";
 import useInsets from "../../utils/useInsets";
 import usePortfolio from "../../utils/usePortfolio";
@@ -66,6 +67,7 @@ export default function Asset() {
     i18n: { language },
   } = useTranslation();
   const router = useRouter();
+  const back = useBack();
   const insets = useInsets();
   const navigation = useNavigation();
   const params = safeParse(Search, useLocalSearchParams());
@@ -152,7 +154,7 @@ export default function Asset() {
         : { ...defaultSwap, [side]: { external: wallet, token: selected } },
     );
     if (navigation.getState()?.routes.some(({ name }) => name === "swaps/index")) router.dismissTo("/swaps");
-    else router.push("/swaps");
+    else router.navigate("/swaps");
   }
   const priced =
     protocol && symbol ? { address, chainId, symbol, priceUSD: formatUnits(protocol.usdPrice, 18) } : entry;
@@ -163,11 +165,9 @@ export default function Asset() {
           icon={ArrowLeft}
           aria-label={t("Back")}
           onBack={() => {
-            if (router.canGoBack()) {
-              router.back();
-            } else {
+            back(() => {
               router.dismissTo("/(main)/(home)");
-            }
+            });
           }}
         />
         <IconButton
@@ -254,7 +254,7 @@ export default function Asset() {
                       setSetup(true);
                       return;
                     }
-                    router.push({
+                    router.navigate({
                       pathname: "/send-funds/receiver",
                       params: { asset: protocol?.market ?? address, fromChain: String(chainId) },
                     });

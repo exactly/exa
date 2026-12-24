@@ -22,6 +22,7 @@ import Loan from "../../utils/Loan";
 import reportError from "../../utils/reportError";
 import useAccount from "../../utils/useAccount";
 import useAsset from "../../utils/useAsset";
+import useBack from "../../utils/useBack";
 import useDraft from "../../utils/useDraft";
 import useInsets from "../../utils/useInsets";
 import useMarkets from "../../utils/useMarkets";
@@ -34,6 +35,7 @@ import View from "../shared/View";
 
 export default function Amount() {
   const router = useRouter();
+  const back = useBack();
   const insets = useInsets();
   const { address } = useAccount();
   const {
@@ -64,11 +66,9 @@ export default function Amount() {
           icon={ArrowLeft}
           aria-label={t("Back")}
           onBack={() => {
-            if (router.canGoBack()) {
-              router.back();
-              return;
-            }
-            router.replace("/loan");
+            back(() => {
+              router.replace("/loan");
+            });
           }}
         />
         <IconButton
@@ -156,7 +156,7 @@ export default function Amount() {
             )}
             <Button
               onPress={() => {
-                router.push({
+                router.navigate({
                   pathname: "/loan/installments",
                   params: { market, amount: String(amount) },
                 });

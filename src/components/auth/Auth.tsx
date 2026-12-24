@@ -260,7 +260,7 @@ export default function Auth() {
                   if (isOwnerAvailable) {
                     setSignUpModalOpen(true);
                   } else {
-                    router.push("/passkeys");
+                    router.navigate("/passkeys");
                   }
                 }}
               >
@@ -318,7 +318,7 @@ export default function Auth() {
               if (!method) return;
               if (method === "webauthn") {
                 setSignUpModalOpen(false);
-                router.push("/passkeys");
+                router.navigate("/passkeys");
                 return;
               }
               signIn({ method });

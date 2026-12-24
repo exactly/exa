@@ -18,6 +18,7 @@ import { presentArticle } from "../../utils/intercom";
 import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import { getKYCStatus, getRampProviders, origin } from "../../utils/server";
+import useBack from "../../utils/useBack";
 import useBusiness from "../../utils/useBusiness";
 import useInsets from "../../utils/useInsets";
 import useIsBusiness from "../../utils/useIsBusiness";
@@ -35,6 +36,7 @@ export default function SendFunds() {
   const business = useIsBusiness();
   const { type } = useLocalSearchParams();
   const router = useRouter();
+  const back = useBack();
   const insets = useInsets();
   const { t } = useTranslation();
 
@@ -143,8 +145,9 @@ export default function SendFunds() {
               aria-label={t("Back")}
               onBack={() => {
                 if (type === "fiat") {
-                  if (router.canGoBack()) router.back();
-                  else router.replace("/send-funds");
+                  back(() => {
+                    router.replace("/send-funds");
+                  });
                 } else {
                   router.dismissTo("/(main)/(home)");
                 }
@@ -173,14 +176,14 @@ export default function SendFunds() {
                   title={t("Digital assets")}
                   subtitle={t("USDC, ETH, stocks, and more")}
                   onPress={() => {
-                    router.push("/send-funds/receiver");
+                    router.navigate("/send-funds/receiver");
                   }}
                 />
                 {business && transfers !== "completed" && (
                   <Transfers
                     step={transfers}
                     onPress={() => {
-                      router.push("/business");
+                      router.navigate("/business");
                     }}
                   />
                 )}
@@ -194,6 +197,7 @@ export default function SendFunds() {
                       onPress={() => {
                         router.push(
                           isKYCApproved ? { pathname: "/send-funds", params: { type: "fiat" } } : "/send-funds/welcome",
+                          { dangerouslySingular: (_, params) => String(params.type) },
                         );
                       }}
                     />

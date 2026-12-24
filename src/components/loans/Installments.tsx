@@ -15,6 +15,7 @@ import { presentArticle } from "../../utils/intercom";
 import Loan from "../../utils/Loan";
 import reportError from "../../utils/reportError";
 import useAsset from "../../utils/useAsset";
+import useBack from "../../utils/useBack";
 import useInsets from "../../utils/useInsets";
 import IconButton from "../shared/IconButton";
 import InstallmentSelector from "../shared/InstallmentSelector";
@@ -25,6 +26,7 @@ import View from "../shared/View";
 
 export default function Installments() {
   const router = useRouter();
+  const back = useBack();
   const insets = useInsets();
   const { t } = useTranslation();
   const { market, amount, installments: count } = parse(Loan, useLocalSearchParams());
@@ -39,11 +41,9 @@ export default function Installments() {
           icon={ArrowLeft}
           aria-label={t("Back")}
           onBack={() => {
-            if (router.canGoBack()) {
-              router.back();
-              return;
-            }
-            router.replace({ pathname: "/loan/amount", params: { market, amount: String(amount) } });
+            back(() => {
+              router.replace({ pathname: "/loan/amount", params: { market, amount: String(amount) } });
+            });
           }}
         />
         <IconButton
@@ -88,7 +88,7 @@ export default function Installments() {
         {installments ? <LoanSummary market={market} amount={amount} installments={installments} /> : null}
         <Button
           onPress={() => {
-            router.push({
+            router.navigate({
               pathname: "/loan/maturity",
               params: { market, amount: String(amount), installments: String(installments) },
             });

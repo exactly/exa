@@ -17,6 +17,7 @@ import { presentArticle } from "../../utils/intercom";
 import { lifiTokensOptions, tokenCorrelation } from "../../utils/lifi";
 import reportError from "../../utils/reportError";
 import useAllowlists from "../../utils/useAllowlists";
+import useBack from "../../utils/useBack";
 import useInsets from "../../utils/useInsets";
 import useIsBusiness from "../../utils/useIsBusiness";
 import useMarkets from "../../utils/useMarkets";
@@ -31,6 +32,7 @@ import TokenSelectModal from "../swaps/SelectorModal";
 export default function Assets() {
   const business = useIsBusiness();
   const router = useRouter();
+  const back = useBack();
   const insets = useInsets();
   const { t } = useTranslation();
   const { markets, supportedAssets, isPending } = useMarkets();
@@ -81,11 +83,9 @@ export default function Assets() {
             icon={ArrowLeft}
             aria-label={t("Back")}
             onBack={() => {
-              if (router.canGoBack()) {
-                router.back();
-              } else {
+              back(() => {
                 router.replace("/add-funds");
-              }
+              });
             }}
           />
           <Text emphasized subHeadline primary>
@@ -127,7 +127,7 @@ export default function Assets() {
                         title={symbol}
                         subtitle={name}
                         onPress={() => {
-                          router.push({ pathname: "/add-funds/network", params: { asset: symbol } });
+                          router.navigate({ pathname: "/add-funds/network", params: { asset: symbol } });
                         }}
                       />
                     ))}
@@ -153,7 +153,7 @@ export default function Assets() {
                       title={token.symbol}
                       subtitle={token.name}
                       onPress={() => {
-                        router.push({ pathname: "/add-funds/network", params: { asset: token.symbol } });
+                        router.navigate({ pathname: "/add-funds/network", params: { asset: token.symbol } });
                       }}
                     />
                   ))}
@@ -175,7 +175,7 @@ export default function Assets() {
           title={t("Select asset")}
           onSelect={(token) => {
             setMoreShown(false);
-            router.push({ pathname: "/add-funds/network", params: { asset: token.symbol } });
+            router.navigate({ pathname: "/add-funds/network", params: { asset: token.symbol } });
           }}
           onClose={() => setMoreShown(false)}
         />

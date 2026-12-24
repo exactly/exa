@@ -136,10 +136,13 @@ export const lifiTokensOptions = queryOptions({
     }
     ensureConfig();
     const { tokens } = await getTokens({ chainTypes, orderBy: "volumeUSD24H" });
-    const allTokens = Object.values(tokens)
+    const listed = Object.values(tokens)
       .flat()
-      .filter((token) => token.verificationStatus !== "flagged")
-      .sort((a, b) => Number(b.address === exaAddress) - Number(a.address === exaAddress));
+      .filter((token) => token.verificationStatus !== "flagged");
+    const allTokens = [
+      ...listed.filter((token) => token.address === exaAddress),
+      ...listed.filter((token) => token.address !== exaAddress),
+    ];
     if (!allTokens.some((token) => token.chainId === (chain.id as typeof token.chainId))) {
       throw new Error("missing destination tokens");
     }

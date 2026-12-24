@@ -264,7 +264,7 @@ export default function BenefitsSection({
         onExaPress?.();
         return;
       case "accounts":
-        router.push(isKYCApproved ? { pathname: "/add-funds", params: { type: "fiat" } } : "/add-funds/welcome");
+        router.navigate(isKYCApproved ? { pathname: "/add-funds", params: { type: "fiat" } } : "/add-funds/welcome");
         return;
       case "stocks":
         onStocksPress?.();

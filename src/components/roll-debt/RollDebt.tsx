@@ -24,6 +24,7 @@ import { network } from "../../utils/networkOptions";
 import reportError from "../../utils/reportError";
 import useAccount from "../../utils/useAccount";
 import useAsset from "../../utils/useAsset";
+import useBack from "../../utils/useBack";
 import useInsets from "../../utils/useInsets";
 import useNetwork from "../../utils/useNetwork";
 import usePendingOperations from "../../utils/usePendingOperations";
@@ -43,6 +44,7 @@ export default function Pay() {
   const { address } = useAccount();
   const insets = useInsets();
   const router = useRouter();
+  const back = useBack();
   const chainId = useNetwork();
   const { marketUSDC, previewer } = network(chainId);
   const { market: exaUSDC, timestamp, isFetching } = useAsset(marketUSDC, chainId);
@@ -106,11 +108,9 @@ export default function Pay() {
               icon={ArrowLeft}
               aria-label={t("Back")}
               onBack={() => {
-                if (router.canGoBack()) {
-                  router.back();
-                } else {
+                back(() => {
                   router.dismissTo("/(main)/(home)");
-                }
+                });
               }}
             />
           </View>

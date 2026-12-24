@@ -55,6 +55,7 @@ import queryClient from "../../utils/queryClient";
 import reportError, { classifyError } from "../../utils/reportError";
 import { APIError, getPayment, lockPayment } from "../../utils/server";
 import useAccount from "../../utils/useAccount";
+import useBack from "../../utils/useBack";
 import useBeginKYC from "../../utils/useBeginKYC";
 import useCover from "../../utils/useCover";
 import useDraft from "../../utils/useDraft";
@@ -79,6 +80,7 @@ export default function Pay() {
     i18n: { language },
   } = useTranslation();
   const router = useRouter();
+  const back = useBack();
   const accessoryId = useId();
   const { qr } = useLocalSearchParams();
   const code = typeof qr === "string" ? qr : "";
@@ -722,7 +724,7 @@ export default function Pay() {
                 onSuccess(result) {
                   if (result.status === "cancel") return;
                   if (result.status === "blocked") {
-                    router.push("/(main)/getting-started");
+                    router.navigate("/(main)/getting-started");
                     return;
                   }
                   refresh().catch(reportError);
@@ -753,7 +755,7 @@ export default function Pay() {
               onPress={() => {
                 queryClient.invalidateQueries({ queryKey: ["ramp", "pay", "available"] }).catch(reportError);
                 settingUpRef.current = true;
-                router.push({ pathname: "/qr/setup", params: { resume: "1" } });
+                router.navigate({ pathname: "/qr/setup", params: { resume: "1" } });
               }}
             >
               <Button.Text>{pay.step === "cuit" ? t("Add CUIT or CUIL") : t("Add document")}</Button.Text>
@@ -979,8 +981,9 @@ export default function Pay() {
             icon={ArrowLeft}
             aria-label={t("Back")}
             onPress={() => {
-              if (router.canGoBack()) router.back();
-              else router.replace("/qr");
+              back(() => {
+                router.replace("/qr");
+              });
             }}
           />
           <IconButton icon={CircleHelp} aria-label={t("QR payments exchange rate")} onPress={showRates} />
@@ -1153,7 +1156,7 @@ export default function Pay() {
             onPress={() => {
               depositingRef.current = true;
               returnAfterFunding({ pathname: "/qr/pay", params: { qr: code } });
-              router.push("/add-funds");
+              router.navigate("/add-funds");
             }}
           >
             <Button.Text>{t("Add funds")}</Button.Text>

@@ -25,6 +25,7 @@ import { newMessage, presentArticle } from "../../utils/intercom";
 import queryClient, { type AuthMethod } from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import { getKYCStatus, getRampProviders, origin } from "../../utils/server";
+import useBack from "../../utils/useBack";
 import useBusiness from "../../utils/useBusiness";
 import useIsBusiness from "../../utils/useIsBusiness";
 import useKYC from "../../utils/useKYC";
@@ -44,6 +45,7 @@ export default function AddFunds() {
   const business = useIsBusiness();
   const { type } = useLocalSearchParams();
   const router = useRouter();
+  const back = useBack();
   const { t } = useTranslation();
   const { data: credential } = useQuery<Credential>({ queryKey: ["credential"] });
   const ownerAccount = credential && isAddress(credential.credentialId) ? credential.credentialId : undefined;
@@ -118,11 +120,9 @@ export default function AddFunds() {
               aria-label={t("Back")}
               onBack={() => {
                 if (type === "fiat") {
-                  if (router.canGoBack()) {
-                    router.back();
-                  } else {
+                  back(() => {
                     router.replace("/add-funds");
-                  }
+                  });
                 } else {
                   router.dismissTo(fundingExit("/(main)/(home)"));
                 }
@@ -153,7 +153,7 @@ export default function AddFunds() {
                       (ensName ? `${ensName} | ${shortenHex(ownerAccount, 4, 6)}` : shortenHex(ownerAccount, 4, 6))
                     }
                     onPress={() => {
-                      router.push("/add-funds/bridge");
+                      router.navigate("/add-funds/bridge");
                     }}
                   />
                 )}
@@ -162,14 +162,14 @@ export default function AddFunds() {
                   title={t("Digital assets")}
                   subtitle={t("USDC, ETH, stocks, and more")}
                   onPress={() => {
-                    router.push("/add-funds/assets");
+                    router.navigate("/add-funds/assets");
                   }}
                 />
                 {business && transfers !== "completed" && (
                   <Transfers
                     step={transfers}
                     onPress={() => {
-                      router.push("/business");
+                      router.navigate("/business");
                     }}
                   />
                 )}
@@ -183,6 +183,7 @@ export default function AddFunds() {
                       onPress={() => {
                         router.push(
                           isKYCApproved ? { pathname: "/add-funds", params: { type: "fiat" } } : "/add-funds/welcome",
+                          { dangerouslySingular: (_, params) => String(params.type) },
                         );
                       }}
                     />

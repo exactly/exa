@@ -101,7 +101,10 @@ export default function ExternalAssets({ assets }: { assets: PortfolioAsset[] })
                   return;
                 }
                 selectionAsync().catch(reportError);
-                router.push({ pathname: "/asset", params: { chainId: String(asset.chainId), address: asset.address } });
+                router.navigate({
+                  pathname: "/asset",
+                  params: { chainId: String(asset.chainId), address: asset.address },
+                });
               }}
             >
               <Trend chainId={asset.chainId} address={asset.address} symbol={asset.symbol} />

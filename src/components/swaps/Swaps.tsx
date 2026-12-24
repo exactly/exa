@@ -80,6 +80,7 @@ import queryClient, { APIError } from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import useAccount from "../../utils/useAccount";
 import useAllowlists, { chains as allowedChains } from "../../utils/useAllowlists";
+import useBack from "../../utils/useBack";
 import useBeginKYC from "../../utils/useBeginKYC";
 import { bundleId, fail, track } from "../../utils/useBridges";
 import useCover from "../../utils/useCover";
@@ -141,6 +142,7 @@ const liquidationRisk = (WAD * 105n) / 100n;
 const liquidationCaution = (WAD * 115n) / 100n;
 
 export default function Swaps() {
+  const back = useBack();
   const {
     t,
     i18n: { language },
@@ -1205,11 +1207,9 @@ export default function Swaps() {
             icon={ArrowLeft}
             aria-label={t("Back")}
             onBack={() => {
-              if (router.canGoBack()) {
-                router.back();
-              } else {
+              back(() => {
                 router.dismissTo("/(main)/(home)/defi");
-              }
+              });
             }}
           />
           <Text primary emphasized subHeadline>
@@ -1298,7 +1298,7 @@ export default function Swaps() {
                 beginKYC.mutate(undefined, {
                   onSuccess(result) {
                     if (result.status === "complete") router.dismissTo("/(main)/(home)");
-                    else if (result.status === "blocked") router.push("/(main)/getting-started");
+                    else if (result.status === "blocked") router.navigate("/(main)/getting-started");
                   },
                   onError(error) {
                     if (error instanceof APIError && error.text === "failed") {
@@ -1485,7 +1485,7 @@ export default function Swaps() {
                         token={priced.token}
                         onPress={() => {
                           Keyboard.dismiss();
-                          router.push({
+                          router.navigate({
                             pathname: "/asset",
                             params: {
                               chainId: String(priced.token.chainId),
@@ -1708,15 +1708,18 @@ export default function Swaps() {
       toAmount: resultToAmount,
       toToken: received,
     };
+    function onClose() {
+      back(() => {
+        router.dismissTo("/(main)/(home)");
+      });
+    }
     if (isSwapping || (isSwapSuccess && !delivered && !undelivered))
       return (
         <Pending
           {...properties}
           network={crossChain ? networkName : undefined}
           duration={resultRef.current.duration}
-          onClose={() => {
-            onClose();
-          }}
+          onClose={onClose}
         />
       );
     if (isSwapSuccess && !undelivered)
@@ -1735,27 +1738,10 @@ export default function Swaps() {
                   : undefined
           }
           hash={executionHash ?? receipt?.transactionHash}
-          onClose={() => {
-            onClose();
-          }}
+          onClose={onClose}
         />
       );
-    return (
-      <Failure
-        {...properties}
-        onClose={() => {
-          onClose();
-        }}
-      />
-    );
-  }
-}
-
-function onClose() {
-  if (router.canGoBack()) {
-    router.back();
-  } else {
-    router.dismissTo("/(main)/(home)");
+    return <Failure {...properties} onClose={onClose} />;
   }
 }
 

@@ -18,6 +18,7 @@ import errorToast from "../../utils/errorToast";
 import { newMessage, presentArticle } from "../../utils/intercom";
 import reportError from "../../utils/reportError";
 import useAccount from "../../utils/useAccount";
+import useBack from "../../utils/useBack";
 import useBeginKYC from "../../utils/useBeginKYC";
 import useKYC from "../../utils/useKYC";
 import useOnboardingSteps from "../../utils/useOnboardingSteps";
@@ -30,6 +31,7 @@ import View from "../shared/View";
 export default function GettingStarted() {
   const { t } = useTranslation();
   const router = useRouter();
+  const back = useBack();
   const { address: account } = useAccount();
   const { data: bytecode } = useBytecode({ address: account, chainId: chain.id, query: { enabled: !!account } });
   const { status: kyc, error, isFetched } = useKYC();
@@ -52,11 +54,9 @@ export default function GettingStarted() {
                 icon={ArrowLeft}
                 aria-label={t("Back")}
                 onBack={() => {
-                  if (router.canGoBack()) {
-                    router.back();
-                  } else {
+                  back(() => {
                     router.dismissTo("/(main)/(home)");
-                  }
+                  });
                 }}
               />
             </View>
@@ -226,7 +226,7 @@ function CurrentStep({
           disabled={beginning}
           onPress={() => {
             if (addFunds) {
-              router.push("/add-funds");
+              router.navigate("/add-funds");
               return;
             }
             beginKYC(undefined, {

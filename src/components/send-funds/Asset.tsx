@@ -31,6 +31,7 @@ import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import useAccount from "../../utils/useAccount";
 import useAllowlists from "../../utils/useAllowlists";
+import useBack from "../../utils/useBack";
 import useDeployments from "../../utils/useDeployments";
 import { useNetworkMarkets, useWithdrawableDeposits } from "../../utils/useDeposits";
 import useDestinations from "../../utils/useDestinations";
@@ -54,6 +55,7 @@ import View from "../shared/View";
 export default function AssetSelection() {
   const business = useIsBusiness();
   const router = useRouter();
+  const back = useBack();
   const insets = useInsets();
   const {
     t,
@@ -310,12 +312,12 @@ export default function AssetSelection() {
             icon={ArrowLeft}
             aria-label={t("Back")}
             onBack={() => {
-              if (router.canGoBack()) router.back();
-              else
+              back(() => {
                 router.replace({
                   pathname: "/send-funds/receiver",
                   params: typeof receiver === "string" ? { receiver, network } : {},
                 });
+              });
             }}
           />
           <Text emphasized subHeadline primary>
@@ -563,7 +565,7 @@ export default function AssetSelection() {
                           setUnsupported({ asset, chainName: chain.name });
                           return;
                         }
-                        router.push({
+                        router.navigate({
                           pathname: "/send-funds/amount",
                           params: {
                             receiver,
@@ -651,7 +653,7 @@ export default function AssetSelection() {
                       subtitle={token.name}
                       label={t("{{symbol}} on {{network}}", { symbol: token.symbol, network: chainName })}
                       onPress={() => {
-                        router.push({
+                        router.navigate({
                           pathname: "/send-funds/amount",
                           params: {
                             receiver,

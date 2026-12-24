@@ -20,6 +20,7 @@ import networkNames from "../../utils/networkNames";
 import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import useAllowlists from "../../utils/useAllowlists";
+import useBack from "../../utils/useBack";
 import { useNetworkMarkets } from "../../utils/useDeposits";
 import useInsets from "../../utils/useInsets";
 import useIsBusiness from "../../utils/useIsBusiness";
@@ -37,6 +38,7 @@ import type { CardDetails } from "../../utils/server";
 export default function Network() {
   const business = useIsBusiness();
   const router = useRouter();
+  const back = useBack();
   const insets = useInsets();
   const { t } = useTranslation();
   const { asset: assetParameter } = useLocalSearchParams();
@@ -105,7 +107,7 @@ export default function Network() {
   const settled = !isPending && [...cards].every((id) => id === chain.id || !loading.has(id));
   function navigate(chainId: number, symbol: string, variant?: "bridge" | "bridgeSwap" | "swap") {
     const target = variant === "bridge" ? { target: names } : {};
-    router.push({
+    router.navigate({
       pathname: "/add-funds/add-crypto",
       params:
         chainId === chain.id ? { asset, symbol, ...target } : { asset, chainId: String(chainId), symbol, ...target },
@@ -137,11 +139,9 @@ export default function Network() {
             icon={ArrowLeft}
             aria-label={t("Back")}
             onBack={() => {
-              if (router.canGoBack()) {
-                router.back();
-              } else {
+              back(() => {
                 router.replace("/add-funds/assets");
-              }
+              });
             }}
           />
           <Text emphasized subHeadline primary>

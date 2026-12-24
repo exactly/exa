@@ -15,6 +15,7 @@ import { Check } from "../../generated/icons/Check";
 import { bridgeMethods, isValidCurrency, fees as rampFees, type Currency } from "../../utils/currencies";
 import openBrowser from "../../utils/openBrowser";
 import reportError from "../../utils/reportError";
+import useBack from "../../utils/useBack";
 import useRampOnboarding from "../../utils/useRampOnboarding";
 import IconButton from "../shared/IconButton";
 import SafeView from "../shared/SafeView";
@@ -28,6 +29,7 @@ export default function Fees({ direction }: { direction: "offramp" | "onramp" })
     i18n: { language },
   } = useTranslation();
   const router = useRouter();
+  const back = useBack();
   const {
     currency: currencyParameter,
     network: networkParameter,
@@ -85,11 +87,9 @@ export default function Fees({ direction }: { direction: "offramp" | "onramp" })
               icon={ArrowLeft}
               aria-label={t("Back")}
               onBack={() => {
-                if (router.canGoBack()) {
-                  router.back();
-                } else {
+                back(() => {
                   router.dismissTo("/(main)/(home)");
-                }
+                });
               }}
             />
           </View>

@@ -237,6 +237,8 @@ init({
       },
     },
   ],
+  beforeBreadcrumb: (breadcrumb) =>
+    breadcrumb.category === "console" ? { ...breadcrumb, data: undefined } : breadcrumb,
   beforeSend: (event, hint) => {
     let androidPasskey = false;
     let knownInfo = false;
@@ -254,6 +256,16 @@ init({
       if (classification.androidPasskey) androidPasskey = true;
       event.fingerprint ??= classification.fingerprint;
     }
+    Object.assign(
+      event,
+      JSON.parse(JSON.stringify({ contexts: event.contexts, exception: event.exception }), (_, value: unknown) =>
+        typeof value === "string"
+          ? value.replaceAll(/^(.{1000}).+$/gm, "$1…")
+          : Array.isArray(value)
+            ? value.slice(0, 100)
+            : value,
+      ),
+    );
     if (knownWarning) event.level = "warning";
     else if (knownInfo) event.level = "info";
     if (revert && event.fingerprint) {

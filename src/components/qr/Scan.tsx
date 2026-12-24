@@ -10,6 +10,7 @@ import { useQuery } from "@tanstack/react-query";
 import RateSheet, { availabilityOptions, flag } from "./RateSheet";
 import { ChevronRight } from "../../generated/icons/ChevronRight";
 import scannedReceiver from "../../utils/scannedReceiver";
+import useBack from "../../utils/useBack";
 import useTimeZone from "../../utils/useTimeZone";
 import Scanner, { ScanError } from "../send-funds/Scanner";
 import Text from "../shared/Text";
@@ -17,6 +18,7 @@ import View from "../shared/View";
 
 export default function Scan() {
   const router = useRouter();
+  const back = useBack();
   const { t } = useTranslation();
   const [invalid, setInvalid] = useState(false);
   const [rates, setRates] = useState(false);
@@ -35,8 +37,9 @@ export default function Scan() {
       <Scanner
         paused={rates}
         onClose={() => {
-          if (router.canGoBack()) router.back();
-          else router.replace("/(main)/(home)");
+          back(() => {
+            router.replace("/(main)/(home)");
+          });
         }}
         onScan={(data) => {
           const scanned = scannedReceiver(data);
@@ -45,7 +48,7 @@ export default function Scan() {
             return true;
           }
           if (data.trim()) {
-            router.push({ pathname: "/qr/pay", params: { qr: data } });
+            router.navigate({ pathname: "/qr/pay", params: { qr: data } });
             return true;
           }
           setInvalid(true);
