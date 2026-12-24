@@ -1003,6 +1003,7 @@ Whether the authenticated user can pay where the device is, and the currencies t
           "pay.available": result.available,
           "pay.country": country,
           "pay.currencies": result.currencies.join(","),
+          "pay.exit": account.value ? undefined : "no persona account",
           "pay.step": result.step,
         });
         return c.json(result, 200);

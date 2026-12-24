@@ -6322,6 +6322,11 @@ describe("ramp api", () => {
       });
 
       it("is not available without a persona account", async () => {
+        const setAttributes = vi.fn<Span["setAttributes"]>();
+        vi.mocked(getActiveSpan).mockReturnValue({ setAttributes } as unknown as Span);
+        onTestFinished(() => {
+          vi.mocked(getActiveSpan).mockReset();
+        });
         vi.spyOn(manteca, "getPayCountries").mockResolvedValueOnce(["AR"]);
         vi.spyOn(persona, "getAccount").mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined
 
@@ -6332,6 +6337,13 @@ describe("ramp api", () => {
 
         expect(response.status).toBe(200);
         await expect(response.json()).resolves.toStrictEqual({ available: false, currencies: [] });
+        expect(setAttributes).toHaveBeenCalledExactlyOnceWith({
+          "pay.available": false,
+          "pay.country": "AR",
+          "pay.currencies": "",
+          "pay.exit": "no persona account",
+          "pay.step": undefined,
+        });
         expect(captureException).not.toHaveBeenCalled();
       });
 
