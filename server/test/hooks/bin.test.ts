@@ -87,6 +87,7 @@ beforeEach(() => {
   vi.doMock("../../hooks/manteca", () => ({ default: mocks.hook }));
   vi.doMock("../../hooks/panda", () => ({ default: mocks.hook }));
   vi.doMock("../../hooks/persona", () => ({ default: mocks.hook }));
+  vi.doMock("../../hooks/sponsor", () => ({ default: mocks.hook }));
   vi.doMock("../../supervise", async (importOriginal) => ({
     ...(await importOriginal<typeof Supervise>()),
     default: mocks.supervise,
@@ -124,7 +125,7 @@ describe("hook bin", () => {
       secrets: [
         "activity-alchemy-webhooks-key",
         "activity-postgres-url",
-        "activity-onesignal-api-key",
+        "activity-onesignal-api-keys",
         "redis-url",
         "activity-sardine-api-key",
         "sardine-api-url",
@@ -150,7 +151,7 @@ describe("hook bin", () => {
         "block-postgres-url",
         "block-manteca-api-key",
         "manteca-api-url",
-        "block-onesignal-api-key",
+        "block-onesignal-api-keys",
         "block-persona-api-key",
         "persona-api-url",
         "redis-url",
@@ -175,7 +176,7 @@ describe("hook bin", () => {
         "bridge-bridge-api-key",
         "bridge-api-url",
         "bridge-postgres-url",
-        "bridge-onesignal-api-key",
+        "bridge-onesignal-api-keys",
         "bridge-persona-api-key",
         "persona-api-url",
         "bridge-sardine-api-key",
@@ -204,7 +205,7 @@ describe("hook bin", () => {
         "manteca-manteca-api-key",
         "manteca-api-url",
         "manteca-webhooks-key",
-        "manteca-onesignal-api-key",
+        "manteca-onesignal-api-keys",
         "redis-url",
         "manteca-sardine-api-key",
         "sardine-api-url",
@@ -230,7 +231,7 @@ describe("hook bin", () => {
       name: "panda",
       secrets: [
         "panda-postgres-url",
-        "panda-onesignal-api-key",
+        "panda-onesignal-api-keys",
         "panda-panda-api-key",
         "panda-api-url",
         "panda-webhooks-key",
@@ -283,6 +284,13 @@ describe("hook bin", () => {
       name: "chat",
       secrets: ["redis-url", "chat-whatsapp-app-secret", "chat-whatsapp-verify-token"],
     },
+    {
+      accounts: [],
+      config: { database, signingKey: "sponsor-token" },
+      load: () => import("../../hooks/bin/sponsor"),
+      name: "sponsor",
+      secrets: ["sponsor-postgres-url", "sponsor-token"],
+    },
   ])(
     "resolves config before constructing and supervising the $name hook",
     async ({ accounts, config, load, name, secrets }) => {
@@ -297,7 +305,9 @@ describe("hook bin", () => {
       expect(new Set(mocks.secret.mock.calls.map(([, client]) => client)).size).toBe(1);
       expect(mocks.signer.mock.calls.map(([role]) => role)).toStrictEqual(accounts);
       const grants = modules.services[name as keyof typeof modules.services];
-      expect(new Set(secrets)).toStrictEqual(new Set(grants.secrets.filter((secret) => secret !== "sentry-dsn")));
+      expect(new Set(secrets)).toStrictEqual(
+        new Set(grants.secrets.filter((secret) => secret !== "sentry-dsn" && secret !== `${name}-onesignal-api-key`)),
+      );
       expect(new Set(accounts)).toStrictEqual(new Set(grants.signers));
       const response = await handle.app.request("/");
       expect(response.status).toBe(200);
@@ -359,6 +369,17 @@ describe("hook bin", () => {
     await handle.ready;
     await handle.close();
     expect(segment.close).toHaveBeenCalledOnce();
+  });
+
+  it("releases the database and secrets when the sponsor hook closes", async () => {
+    await import("../../hooks/bin/sponsor");
+    const handle = await mocks.supervise.mock.calls[0]?.[1];
+    if (!handle) throw new Error("missing sponsor hook");
+
+    await handle.close();
+
+    expect(database.$client.end).toHaveBeenCalledOnce();
+    expect(mocks.closeSecrets).toHaveBeenCalledOnce();
   });
 
   it("disconnects redis without waiting for the pay queue when the manteca hook closes before redis is ready", async () => {
