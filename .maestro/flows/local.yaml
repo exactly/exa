@@ -18,5 +18,6 @@ tags: [critical]
 - runFlow: ../subflows/accounts.yaml
 - runFlow: ../subflows/assertBenefits.yaml
 - runFlow: ../subflows/ach.yaml
+- runFlow: ../subflows/qr.yaml
 - runFlow: ../subflows/storeCoverage.yaml
 - runFlow: ../subflows/updates.yaml

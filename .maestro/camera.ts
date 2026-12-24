@@ -11,6 +11,10 @@ const noise = Uint8Array.from(
   () => (seed = (Math.imul(seed, 1_103_515_245) + 12_345) >>> 0) >>> 24,
 );
 
+const ramp = qr(
+  "00020101021143590015com.exactly.pay01369c1d4b0f-7d1a-4a2e-9b2b-0f3e7a5c1d2e5204597053030325802AR5910Exa Coffee6012Buenos Aires63044BF3",
+);
+
 mkdirSync("generated", { recursive: true });
 for (const [flow, pixels] of Object.entries({
   credit: noise,
@@ -19,9 +23,7 @@ for (const [flow, pixels] of Object.entries({
   pix: qr(
     "00020126330014br.gov.bcb.pix0111529982247255204000053039865406270.005802BR5911Test <&> Co6009SAO PAULO61080131010062070503exa6304BF26",
   ),
-  ramp: qr(
-    "00020101021143590015com.exactly.pay01369c1d4b0f-7d1a-4a2e-9b2b-0f3e7a5c1d2e5204597053030325802AR5910Exa Coffee6012Buenos Aires63044BF3",
-  ),
+  ramp,
   transfer: qr("ethereum:0x000000000000000000000000000000000000bEEF@31337"),
 })) {
   writeFileSync(
@@ -33,27 +35,32 @@ for (const [flow, pixels] of Object.entries({
     ]),
   );
 }
-writeFileSync(
-  "generated/passport.png",
-  Buffer.concat([
-    Buffer.from("89504e470d0a1a0a", "hex"), // cspell:ignore idat iend ihdr
-    chunk("IHDR", Buffer.from([...uint32(width), ...uint32(height), 8, 0, 0, 0, 0])),
-    chunk(
-      "IDAT",
-      deflateSync(
-        Buffer.concat(
-          Array.from({ length: height }, (_, y) => [Buffer.of(0), noise.subarray(y * width, (y + 1) * width)]).flat(),
+for (const [image, pixels] of Object.entries({ passport: noise, ramp })) {
+  writeFileSync(
+    `generated/${image}.png`,
+    Buffer.concat([
+      Buffer.from("89504e470d0a1a0a", "hex"), // cspell:ignore idat iend ihdr
+      chunk("IHDR", Buffer.from([...uint32(width), ...uint32(height), 8, 0, 0, 0, 0])),
+      chunk(
+        "IDAT",
+        deflateSync(
+          Buffer.concat(
+            Array.from({ length: height }, (_, y) => [
+              Buffer.of(0),
+              pixels.subarray(y * width, (y + 1) * width),
+            ]).flat(),
+          ),
         ),
       ),
-    ),
-    chunk("IEND", Buffer.alloc(0)),
-  ]),
-);
+      chunk("IEND", Buffer.alloc(0)),
+    ]),
+  );
+}
 
 function qr(code: string) {
   const { modules } = create(code);
-  const scale = Math.floor(height / (modules.size + 8));
-  const left = (width - modules.size * scale) >> 1;
+  const scale = Math.floor(540 / (modules.size + 8)); // HACK android emulator crops still images
+  const left = 160 + ((540 - modules.size * scale) >> 1);
   const top = (height - modules.size * scale) >> 1;
   return noise.map((value, index) => {
     const x = (index % width) - left;
