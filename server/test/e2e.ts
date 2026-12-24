@@ -181,7 +181,7 @@ describe("e2e", () => {
           address: marketUSDCAddress,
           abi: marketAbi,
           eventName: "Withdraw",
-          args: { receiver: pays.settlement },
+          args: { receiver: [pays.settlement, offramps.settlement] },
           pollingInterval: 100,
           strict: true,
           onError: console.error, // eslint-disable-line no-console -- e2e stack output
@@ -242,96 +242,6 @@ describe("e2e", () => {
           await job.promote();
         }
       }
-      const unwatchOfframps = publicClient.watchContractEvent({
-        address: marketUSDCAddress,
-        abi: marketAbi,
-        eventName: "Withdraw",
-        strict: true,
-        onLogs: (logs) => {
-          Promise.all(
-            logs.map(async ({ args, transactionHash }) => {
-              const amount = formatUnits(args.assets, 6);
-              const synthetic = [...offramps.synthetics.values()].find(
-                ({ details, stages, status }) =>
-                  status === "ACTIVE" &&
-                  details.depositAddress === getAddress(args.receiver) &&
-                  parseUnits(stages["2"].assetAmount, 6) === args.assets,
-              );
-              if (!synthetic) return;
-              const deposit = {
-                stageType: "DEPOSIT",
-                legalEntity: "CRYPTO_ARG",
-                asset: "USDC",
-                detectedAmount: amount,
-              };
-              if (synthetic.destination === offramps.rejected) {
-                Object.assign(synthetic, {
-                  status: "CANCELLED",
-                  stages: {
-                    "1": { ...deposit, depositIds: [`deposit-${transactionHash}`] },
-                    "2": synthetic.stages["2"],
-                    "4": {
-                      stageType: "REFUND",
-                      legalEntity: "CRYPTO_ARG",
-                      assetToRefund: "USDC",
-                      amountToRefund: amount,
-                      internalRefund: true,
-                    },
-                  },
-                });
-              } else {
-                const orderId = `order-${transactionHash}`;
-                offramps.orders.set(orderId, {
-                  id: orderId,
-                  userNumberId: synthetic.userNumberId,
-                  legalEntity: "CRYPTO_ARG",
-                  status: "COMPLETED",
-                  side: "SELL",
-                  asset: "USDC",
-                  assetAmount: amount,
-                  filledAmount: amount,
-                });
-                Object.assign(synthetic, {
-                  status: "COMPLETED",
-                  stages: {
-                    "1": { ...deposit, depositIds: [`deposit-${transactionHash}`] },
-                    "2": { ...synthetic.stages["2"], orderId },
-                    "3": {
-                      stageType: "WITHDRAW",
-                      legalEntity: "WALLET_ARG",
-                      asset: "ARS",
-                      amount: (Number(amount) * Number(synthetic.details.price)).toFixed(2),
-                      destination: { address: synthetic.destination, network: "BANK_TRANSFER" },
-                    },
-                  },
-                });
-              }
-              const body = JSON.stringify({
-                event: "SYNTHETIC_STATUS_UPDATE",
-                data: {
-                  id: synthetic.id,
-                  externalId: synthetic.externalId,
-                  status: synthetic.status,
-                  type: "RAMP_OPERATION",
-                  userExternalId: synthetic.userExternalId,
-                  stages: synthetic.stages,
-                },
-              });
-              const response = await app.request("/hooks/manteca", {
-                method: "POST",
-                headers: {
-                  "content-type": "application/json",
-                  "md-webhook-signature": crypto.createHmac("sha256", "manteca").update(body).digest("hex"),
-                },
-                body,
-              });
-              if (!response.ok) throw new Error(await response.text());
-            }),
-          ).catch((error: unknown) => {
-            console.error(error); // eslint-disable-line no-console -- e2e stack output
-          });
-        },
-      });
       async function sandboxRequest<T>(
         endpoint: `/${string}`,
         method: "GET" | "PATCH" | "POST" = "GET",
@@ -424,7 +334,6 @@ describe("e2e", () => {
               checks.close(),
               Promise.resolve().then(() => unwatch?.()),
               stop(),
-              Promise.resolve().then(unwatchOfframps),
               ...(https ? [new Promise((closed) => https.close(closed))] : []),
             ]).then(resolve, reject);
           };
@@ -1430,18 +1339,16 @@ const pays = vi.hoisted(() => ({
 const offramps = vi.hoisted(() => ({
   orders: new Map<string, unknown>(),
   rejected: "rechazo.exa", // cspell:ignore rechazo
+  settlement: "0x00000000000000000000000000000000000005e8" as Address,
   synthetics: new Map<
     string,
     {
-      destination: string;
-      details: { depositAddress: string; price: string };
-      expireAt: string;
       externalId: string;
       id: string;
-      stages: Record<string, unknown> & {
-        "2": { against: "ARS"; asset: "USDC"; assetAmount: string; price: string; side: "SELL"; stageType: "ORDER" };
-      };
-      status: "ACTIVE" | "CANCELLED" | "COMPLETED";
+      numberId: string;
+      stages: Record<string, unknown>;
+      status: "COMPLETED";
+      type: "RAMP_OPERATION";
       userExternalId: string;
       userNumberId: string;
     }
@@ -1491,8 +1398,12 @@ vi.mock("../utils/ramps/manteca", async (importOriginal: () => Promise<typeof ma
             : null,
         );
       }),
-      getSettlement: vi.fn().mockResolvedValue(settlement),
-      getSettlements: vi.fn().mockResolvedValue({ WALLET_ARG: [settlement] }),
+      getSettlement: vi
+        .fn()
+        .mockImplementation((_: string, entity?: string) =>
+          Promise.resolve(entity === "CRYPTO_ARG" ? offramps.settlement : settlement),
+        ),
+      getSettlements: vi.fn().mockResolvedValue({ WALLET_ARG: [settlement], CRYPTO_ARG: [offramps.settlement] }),
       getSynthetic: vi
         .fn()
         .mockImplementation((externalId: string) => Promise.resolve(payments.get(externalId) ?? null)),
@@ -1593,34 +1504,63 @@ vi.mock("../utils/ramps/manteca", async (importOriginal: () => Promise<typeof ma
       createOfframp: vi.fn().mockImplementation((offramp: InferInput<typeof original.Offramp>) => {
         const existing = synthetics.get(offramp.externalId);
         if (existing) return Promise.resolve(existing);
-        const price = "1400";
+        if (offramp.destination.address === offramps.rejected) {
+          return Promise.reject(new Error("invalid destination"));
+        }
+        const id = `synthetic-${crypto.randomUUID()}`;
+        const orderId = `order-${id}`;
+        orders.set(orderId, {
+          id: orderId,
+          userNumberId: offramp.userAnyId,
+          legalEntity: "CRYPTO_ARG",
+          status: "COMPLETED",
+          side: "SELL",
+          asset: "USDC",
+          assetAmount: offramp.assetAmount,
+          filledAmount: offramp.assetAmount,
+        });
         const synthetic = {
-          id: `synthetic-${crypto.randomUUID()}`,
+          id,
+          numberId: id,
           externalId: offramp.externalId,
           userExternalId: offramp.userAnyId,
           userNumberId: offramp.userAnyId,
-          status: "ACTIVE" as const,
-          expireAt: new Date(Date.now() + 30 * 60_000).toISOString(),
-          destination: offramp.destination.address,
-          details: { depositAddress: getAddress(slice(keccak256(toBytes(`manteca:${offramp.userAnyId}`)), 12)), price },
+          status: "COMPLETED" as const,
+          type: "RAMP_OPERATION" as const,
           stages: {
-            "2": {
-              stageType: "ORDER" as const,
-              side: "SELL" as const,
-              asset: "USDC" as const,
-              against: "ARS" as const,
+            "1": {
+              stageType: "ORDER",
+              legalEntity: "CRYPTO_ARG",
+              side: "SELL",
+              asset: "USDC",
+              against: offramp.against,
               assetAmount: offramp.assetAmount,
-              price,
+              orderId,
+            },
+            "2": {
+              stageType: "WITHDRAW",
+              legalEntity: "CRYPTO_ARG",
+              asset: offramp.against,
+              amount: (Number(offramp.assetAmount) * Number(rate)).toFixed(2),
+              destination: { address: offramp.destination.address, network: offramp.destination.network },
             },
           },
         };
-        for (const previous of synthetics.values()) {
-          if (previous.userNumberId === offramp.userAnyId && previous.status === "ACTIVE") {
-            Object.assign(previous, { status: "CANCELLED" });
-          }
-        }
         synthetics.set(offramp.externalId, synthetic);
+        setTimeout(1000)
+          .then(() => pays.notify("SYNTHETIC_STATUS_UPDATE", synthetic))
+          .catch((error: unknown) => {
+            console.error(error); // eslint-disable-line no-console -- e2e stack output
+          });
         return Promise.resolve(synthetic);
+      }),
+      createPriceLock: vi.fn().mockImplementation(() => {
+        pays.watch?.();
+        return Promise.resolve({
+          code: crypto.randomUUID(),
+          price: rate,
+          expireAt: new Date(Date.now() + 120_000).toISOString(),
+        });
       }),
       getDeposit: vi.fn().mockResolvedValue({ network: "OPTIMISM" }),
       getDestination: vi.fn().mockImplementation((destination: string) =>
@@ -1636,15 +1576,6 @@ vi.mock("../utils/ramps/manteca", async (importOriginal: () => Promise<typeof ma
       getOfframp: vi
         .fn()
         .mockImplementation((externalId: string) => Promise.resolve(synthetics.get(externalId) ?? null)),
-      getOfframps: vi
-        .fn()
-        .mockImplementation((userAnyId: string) =>
-          Promise.resolve(
-            [...synthetics.values()].filter(
-              ({ status, userExternalId }) => status === "ACTIVE" && userExternalId === userAnyId,
-            ),
-          ),
-        ),
       getOrder: vi.fn().mockImplementation((id: string) => Promise.resolve(orders.get(id))),
       getRampSynthetic: vi
         .fn()

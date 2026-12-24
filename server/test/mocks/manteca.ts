@@ -19,12 +19,15 @@ const mock = vi.hoisted(() => {
         current().acceptTermsAndConditions(...parameters),
       balances: (...parameters: Parameters<Manteca["balances"]>) => current().balances(...parameters),
       cashingOut: (...parameters: Parameters<Manteca["cashingOut"]>) => current().cashingOut(...parameters),
+      holdOn: (...parameters: Parameters<Manteca["holdOn"]>) => current().holdOn(...parameters),
       checkCredit: (...parameters: Parameters<Manteca["checkCredit"]>) => current().checkCredit(...parameters),
       convertBalanceToUsdc: (...parameters: Parameters<Manteca["convertBalanceToUsdc"]>) =>
         current().convertBalanceToUsdc(...parameters),
       convertFiat: (...parameters: Parameters<Manteca["convertFiat"]>) => current().convertFiat(...parameters),
       createOfframp: (...parameters: Parameters<Manteca["createOfframp"]>) => current().createOfframp(...parameters),
       createOrder: (...parameters: Parameters<Manteca["createOrder"]>) => current().createOrder(...parameters),
+      createPriceLock: (...parameters: Parameters<Manteca["createPriceLock"]>) =>
+        current().createPriceLock(...parameters),
       executePayment: (...parameters: Parameters<Manteca["executePayment"]>) => current().executePayment(...parameters),
       getDeposit: (...parameters: Parameters<Manteca["getDeposit"]>) => current().getDeposit(...parameters),
       getDepositDetails: (...parameters: Parameters<Manteca["getDepositDetails"]>) =>
@@ -36,7 +39,6 @@ const mock = vi.hoisted(() => {
       getOwner: (...parameters: Parameters<Manteca["getOwner"]>) => current().getOwner(...parameters),
       getPayCountries: (...parameters: Parameters<Manteca["getPayCountries"]>) =>
         current().getPayCountries(...parameters),
-      getOfframps: (...parameters: Parameters<Manteca["getOfframps"]>) => current().getOfframps(...parameters),
       getPaymentLock: (...parameters: Parameters<Manteca["getPaymentLock"]>) => current().getPaymentLock(...parameters),
       getProvider: (...parameters: Parameters<Manteca["getProvider"]>) => current().getProvider(...parameters),
       getOrder: (...parameters: Parameters<Manteca["getOrder"]>) => current().getOrder(...parameters),
