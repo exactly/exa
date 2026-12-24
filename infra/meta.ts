@@ -1,11 +1,26 @@
-import { iam, kms, logging, orgpolicy, projects, Provider, secretmanager, serviceaccount, storage } from "@pulumi/gcp";
+// cspell:ignore maxmemory memorystore noeviction serviceconsumermanagement servicedirectory
+import {
+  compute,
+  iam,
+  kms,
+  logging,
+  memorystore,
+  networkconnectivity,
+  orgpolicy,
+  projects,
+  Provider,
+  secretmanager,
+  serviceaccount,
+  storage,
+} from "@pulumi/gcp";
 import { automation, interpolate, runtime } from "@pulumi/pulumi";
 import { readdir } from "node:fs/promises";
 import process, { argv, stdout } from "node:process";
-import { array, object, optional, parse, picklist, string } from "valibot";
+import { array, boolean, object, optional, parse, picklist, pipe, regex, string, transform, union } from "valibot";
 
 import modules from "./utils/modules.ts";
 import rejectSecrets from "./utils/rejectSecrets.ts";
+import valkey from "./utils/valkey.ts";
 
 process.on("uncaughtException", (error) => {
   console.error(error.message); // eslint-disable-line no-console
@@ -49,10 +64,41 @@ const stacks = await Promise.all(
         services: Object.fromEntries(
           Object.entries(modules.services).filter(([key]) => !disabledModules.includes(key)),
         ),
+        valkey: parse(
+          optional(union([pipe(string(), regex(/^[a-z][\da-z-]*$/)), valkey])),
+          settings.config?.["exa:valkey"],
+        ),
+        valkeyStandby: parse(
+          optional(
+            union([
+              boolean(),
+              pipe(
+                picklist(["false", "true"]),
+                transform((value) => value === "true"),
+              ),
+            ]),
+            false,
+          ),
+          settings.config?.["exa:valkeyStandby"],
+        ),
         workers: Object.fromEntries(Object.entries(modules.workers).filter(([key]) => !disabledModules.includes(key))),
       };
     }),
 );
+for (const stack of stacks) {
+  if (typeof stack.valkey !== "string") continue;
+  const owner = stacks.find(({ name }) => name === stack.valkey);
+  if (!owner || typeof owner.valkey !== "object") throw new Error(`${stack.name} shares valkey of a stack without it`);
+  if (owner.project !== stack.project || owner.location !== stack.location) {
+    throw new Error(`${stack.name} shares valkey of ${owner.name} in another project or location`);
+  }
+  if (stack.valkeyStandby !== owner.valkeyStandby) {
+    throw new Error(`${stack.name} and ${owner.name} must switch valkey together`);
+  }
+  if (stacks.some((other) => other !== stack && other.valkey === owner.name)) {
+    throw new Error(`${owner.name} shares valkey with more than one stack`);
+  }
+}
 const target = stacks.find(({ name }) => name === argv[3]);
 if (!target) throw new Error(`unknown stack ${argv[3]}`);
 const selected = await automation.LocalWorkspace.selectStack(
@@ -72,6 +118,15 @@ const selected = await automation.LocalWorkspace.selectStack(
       const stateServices = ["iam", "iamcredentials", "sts", "storage"].map(
         (api) =>
           new projects.Service(`state-${api}`, { service: `${api}.googleapis.com` }, { provider: stateProvider }),
+      );
+      const valkeyApis = ["memorystore", "networkconnectivity", "serviceconsumermanagement"];
+      const valkeyServices = valkeyApis.map(
+        (api) =>
+          new projects.Service(
+            `billing-${api}`,
+            { disableOnDestroy: false, service: `${api}.googleapis.com` },
+            { provider: stateProvider },
+          ),
       );
       const stateBucket = new storage.Bucket(
         "state",
@@ -332,6 +387,7 @@ const selected = await automation.LocalWorkspace.selectStack(
           {
             permissions: [
               "iam.serviceAccounts.get",
+              "memorystore.instances.get",
               "monitoring.notificationChannels.get",
               "monitoring.notificationChannels.list",
             ],
@@ -457,6 +513,125 @@ const selected = await automation.LocalWorkspace.selectStack(
                 { protect: false, provider },
               );
             }
+          }
+          if (typeof stack.valkey === "string") {
+            const network = `projects/${project}/global/networks/${stack.name}-network`;
+            const directory = new projects.Service(
+              `${stack.name}-servicedirectory`,
+              { disableOnDestroy: false, service: "servicedirectory.googleapis.com" },
+              { protect: false, provider },
+            );
+            const attachments = memorystore
+              .getInstanceOutput(
+                { instanceId: `${stack.valkey}-valkey`, location: stack.location, project },
+                { dependsOn: valkeyServices, provider },
+              )
+              .apply(({ instanceId, pscAttachmentDetails }) => {
+                const primary = pscAttachmentDetails.find(({ connectionType }) =>
+                  ["CONNECTION_TYPE_PRIMARY", "CONNECTION_TYPE_DISCOVERY"].includes(connectionType),
+                );
+                if (!primary) throw new Error(`${instanceId} has no primary attachment`);
+                const reader = pscAttachmentDetails.find((detail) => detail !== primary);
+                if (!reader) throw new Error(`${instanceId} has no reader attachment`);
+                return { primary: primary.serviceAttachment, reader: reader.serviceAttachment };
+              });
+            new memorystore.InstanceDesiredUserCreatedEndpoints(
+              `${stack.name}-valkey`,
+              {
+                desiredUserCreatedEndpoints: [
+                  {
+                    connections: (["primary", "reader"] as const).map((kind) => {
+                      const endpoint = new compute.Address(
+                        `${stack.name}-valkey-${kind}`,
+                        {
+                          addressType: "INTERNAL",
+                          name: `${stack.name}-valkey-${kind}`,
+                          region: stack.location,
+                          subnetwork: `projects/${project}/regions/${stack.location}/subnetworks/${stack.name}-network`,
+                        },
+                        { protect: false, provider },
+                      );
+                      const rule = new compute.ForwardingRule(
+                        `${stack.name}-valkey-${kind}`,
+                        {
+                          ipAddress: endpoint.selfLink,
+                          loadBalancingScheme: "",
+                          name: `${stack.name}-valkey-${kind}`,
+                          network,
+                          region: stack.location,
+                          target: attachments[kind],
+                        },
+                        { dependsOn: directory, protect: false, provider },
+                      );
+                      return {
+                        pscConnection: {
+                          forwardingRule: rule.id,
+                          ipAddress: endpoint.address,
+                          network,
+                          projectId: project,
+                          pscConnectionId: rule.pscConnectionId,
+                          serviceAttachment: attachments[kind],
+                        },
+                      };
+                    }),
+                  },
+                ],
+                name: `${stack.valkey}-valkey`,
+                project,
+                region: stack.location,
+              },
+              { protect: false, provider },
+            );
+          } else if (stack.valkey) {
+            const apis = valkeyApis.map(
+              (api) =>
+                new projects.Service(
+                  `${stack.name}-${api}`,
+                  { disableOnDestroy: false, service: `${api}.googleapis.com` },
+                  { dependsOn: valkeyServices, provider },
+                ),
+            );
+            const network = `projects/${project}/global/networks/${stack.name}-network`;
+            new memorystore.Instance(
+              `${stack.name}-valkey`,
+              {
+                authorizationMode: "TOKEN_AUTH",
+                deletionProtectionEnabled: true,
+                desiredAutoCreatedEndpoints: [{ network, projectId: project }],
+                engineConfigs: { "maxmemory-policy": "noeviction" },
+                engineVersion: "VALKEY_9_0",
+                instanceId: `${stack.name}-valkey`,
+                location: stack.location,
+                maintenancePolicy: { weeklyMaintenanceWindows: [{ day: "SATURDAY", startTime: { hours: 7 } }] },
+                mode: "CLUSTER_DISABLED",
+                nodeType: stack.valkey.nodeType,
+                persistenceConfig: { aofConfig: { appendFsync: "EVERY_SEC" }, mode: "AOF" },
+                replicaCount: 0,
+                shardCount: 1,
+                transitEncryptionMode: "TRANSIT_ENCRYPTION_DISABLED",
+              },
+              {
+                dependsOn: [
+                  ...apis,
+                  new networkconnectivity.ServiceConnectionPolicy(
+                    `${stack.name}-memorystore`,
+                    {
+                      location: stack.location,
+                      name: `${stack.name}-memorystore`,
+                      network,
+                      pscConfig: {
+                        subnetworks: [
+                          `projects/${project}/regions/${stack.location}/subnetworks/${stack.name}-network`,
+                        ],
+                      },
+                      serviceClass: "gcp-memorystore",
+                    },
+                    { dependsOn: apis, provider },
+                  ),
+                ],
+                provider,
+              },
+            );
           }
           for (const [name, role] of [
             ["artifact-registry", "roles/artifactregistry.editor"],
