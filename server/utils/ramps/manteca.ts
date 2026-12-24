@@ -1873,7 +1873,7 @@ export async function payAvailability(
   { getPayCountries }: Pick<ReturnType<typeof manteca>, "getPayCountries">,
   persona: Pick<ReturnType<typeof createPersona>, "getAccount" | "getDocument">,
 ): Promise<InferOutput<typeof PayAvailability>> {
-  const [countries, account] = await Promise.all([getPayCountries(), getBasicAccount(credentialId, persona)]);
+  const [countries, account] = await Promise.all([getPayCountries(), getPayAccount(credentialId, persona)]);
   const stored = account?.attributes.fields.documents.value ?? [];
   const live = currenciesOf(countries);
   const documents = await withLicenses(
@@ -1887,11 +1887,11 @@ export async function payAvailability(
   return { available: false, currencies: payable, ...(step && { step }) };
 }
 
-export async function getBasicAccount(
+export async function getPayAccount(
   credentialId: string,
   persona: Pick<ReturnType<typeof createPersona>, "getAccount">,
 ) {
-  return persona.getAccount(credentialId, "basic").catch((error: unknown): undefined => {
+  return persona.getAccount(credentialId, "pay").catch((error: unknown): undefined => {
     if (error instanceof ValiError && error.issues.every((issue: BaseIssue<unknown>) => isMissingOrNull(issue))) {
       return;
     }
@@ -2160,7 +2160,7 @@ export const UploadIdentityFileResponse = object({ url: string() });
 
 export async function pay(
   ramp: ReturnType<typeof manteca>,
-  account: PromiseSettledResult<AccountOutput<"basic"> | undefined> | undefined,
+  account: PromiseSettledResult<AccountOutput<"pay"> | undefined> | undefined,
   {
     userOpHash,
     sender,

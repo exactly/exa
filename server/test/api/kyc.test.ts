@@ -2172,7 +2172,7 @@ describe("authenticated", () => {
         sessionToken: "fakeSession",
         type: "persona",
       });
-      expect(persona.getAccount).toHaveBeenCalledWith("bob", "basic");
+      expect(persona.getAccount).toHaveBeenCalledWith("bob", "pay");
       expect(persona.getLatestInquiry).toHaveBeenCalledWith("bob", PAY_TEMPLATE);
       expect(persona.createInquiry).toHaveBeenCalledExactlyOnceWith(
         "bob",

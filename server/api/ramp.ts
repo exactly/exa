@@ -97,7 +97,7 @@ import {
   decodeNonceKey,
   encodeNonceKey,
   findOperation,
-  getBasicAccount,
+  getPayAccount,
   isSender,
   licenseWins,
   offramp,
@@ -1026,18 +1026,18 @@ Whether the authenticated user can pay where the device is, and the currencies t
       vValidator("header", PayHeaders, validatorHook()),
       async (c) => {
         const { credentialId } = c.req.valid("cookie");
-        const reads = Promise.allSettled([
-          payAvailability(credentialId, c.req.valid("header")?.["time-zone"], manteca, persona),
-          persona.getLatestInquiry(credentialId, PAY_TEMPLATE),
-        ]);
         const credential = await database.query.credentials.findFirst({
           where: eq(credentials.id, credentialId),
-          columns: { account: true, salt: true },
+          columns: { account: true, salt: true, pandaId: true, otherPandaId: true },
         });
         if (!credential) return c.json({ code: "no credential" }, 400);
         setUser({ id: parse(Address, credential.account) });
         if (parse(Address, credential.salt) === business) return c.json({ code: "not supported" }, 400);
-        const [availability, latest] = await reads;
+        if (!credential.pandaId && !credential.otherPandaId) return c.json({ code: "not needed" }, 400);
+        const [availability, latest] = await Promise.allSettled([
+          payAvailability(credentialId, c.req.valid("header")?.["time-zone"], manteca, persona),
+          persona.getLatestInquiry(credentialId, PAY_TEMPLATE),
+        ]);
         if (availability.status === "rejected") throw availability.reason;
         if (latest.status === "rejected") throw latest.reason;
         if (!availability.value.step) return c.json({ code: "not needed" }, 400);
@@ -1586,7 +1586,7 @@ The response carries the \`address\` to withdraw exactly \`amount\` USDC to, the
       describeRoute({
         summary: "Lock payment",
         description: `
-Lock the payment to the merchant destination \`pay\` for the authenticated user, with a document of the user as sender. Send the IANA time zone of the device in the \`time-zone\` header. When pay isn't live in the country of that time zone, it returns \`400\` with \`not available\`. Older builds send no time zone: without the header, the device is taken to be in Argentina, as before. The sender is a national id of any country, then the CPF of a Brazilian driver license, then a passport of any country, then an Argentine driver license, whose number is the national id number, and an Argentine document pays in Argentina only as a national id or a driver license, and a Brazilian one can't pay in Brazil. The license is read only when its CPF would go before every other document, and a failed read leaves it out, unless no other document fits, where the request fails. The order follows the country of the time zone, and among documents of the class that goes first, one that also fits every country where pay is live goes first. When pay isn't live in the country of the currency of the destination either, it returns \`400\` with \`not available\` and that currency in \`asset\`. When that document doesn't fit the country of the currency of the destination, the sender is a document that fits both. A destination that states its currency is checked before the lock, where a Brazilian document, which manteca rejects in Brazil, returns \`400\` with \`payer rejected\` and that currency in \`asset\`. Without such a document, it returns \`400\` with \`no document\`, or with \`no persona account\` for a user that isn't verified, and the country of the time zone in \`country\`. When manteca rejects or blocks the sender, or locks with a sender that isn't that document, it returns \`400\` with \`payer rejected\`. Among documents of the same class, one issued in one of those countries goes first, then the newest.
+Lock the payment to the merchant destination \`pay\` for the authenticated user, with a document of the user as sender. Send the IANA time zone of the device in the \`time-zone\` header. A time zone of no country returns \`400\` with \`not available\`. Otherwise, a user that isn't verified gets \`400\` with \`no persona account\` and the country of that time zone in \`country\`, whether pay is live there or not, and for a verified user, when pay isn't live in that country, it returns \`400\` with \`not available\`. Older builds send no time zone: without the header, the device is taken to be in Argentina, as before. The sender is a national id of any country, then the CPF of a Brazilian driver license, then a passport of any country, then an Argentine driver license, whose number is the national id number, and an Argentine document pays in Argentina only as a national id or a driver license, and a Brazilian one can't pay in Brazil. The license is read only when its CPF would go before every other document, and a failed read leaves it out, unless no other document fits, where the request fails. The order follows the country of the time zone, and among documents of the class that goes first, one that also fits every country where pay is live goes first. When pay isn't live in the country of the currency of the destination either, it returns \`400\` with \`not available\` and that currency in \`asset\`. When that document doesn't fit the country of the currency of the destination, the sender is a document that fits both. A destination that states its currency is checked before the lock, where a Brazilian document, which manteca rejects in Brazil, returns \`400\` with \`payer rejected\` and that currency in \`asset\`. Without such a document, it returns \`400\` with \`no document\`, or with \`no persona account\` for a user that isn't verified, and the country of the time zone in \`country\`. When manteca rejects or blocks the sender, or locks with a sender that isn't that document, it returns \`400\` with \`payer rejected\`. Among documents of the same class, one issued in one of those countries goes first, then the newest.
 
 Send the \`amount\` in the currency of the destination when the destination has none. Without it, such a destination returns \`206\` with the recipient, the currency of the destination as \`asset\` and the price of one USDC in it as \`price\`, when manteca quotes it. A destination in a country where manteca has payments disabled, or in a currency manteca hasn't enabled for exa, returns \`400\` with \`unsupported currency\`. A destination whose amount the merchant hasn't entered yet returns \`400\` with \`missing amount\` until it does, and an expired one \`400\` with \`expired pay\`. A merchant manteca blocks returns \`400\` with \`merchant blocked\`, and an amount above manteca's maximum \`400\` with \`amount too high\`. When manteca can't decode destinations for a while, it returns \`503\` with \`pay unavailable\`, so the app can try again.
 
@@ -1690,7 +1690,7 @@ A lock to the same recipient for the same \`assetAmount\` in \`asset\` as a paym
         }
         const credential = await database.query.credentials.findFirst({
           where: eq(credentials.id, credentialId),
-          columns: { account: true, salt: true },
+          columns: { account: true, salt: true, pandaId: true, otherPandaId: true },
         });
         if (!credential) {
           activeSpan?.setAttributes({ "pay.exit": "no credential" });
@@ -1706,8 +1706,12 @@ A lock to the same recipient for the same \`assetAmount\` in \`asset\` as a paym
           activeSpan?.setAttributes({ "pay.exit": "not available" });
           return c.json({ code: "not available" }, 400);
         }
+        if (!credential.pandaId && !credential.otherPandaId) {
+          activeSpan?.setAttributes({ "pay.exit": "kyc" });
+          return c.json({ code: "no persona account", country }, 400);
+        }
         const [account, countries] = await Promise.allSettled([
-          getBasicAccount(credentialId, persona),
+          getPayAccount(credentialId, persona),
           manteca.getPayCountries(),
         ]);
         if (countries.status === "rejected") throw countries.reason;

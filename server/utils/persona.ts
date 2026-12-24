@@ -180,7 +180,8 @@ export default function persona(key: string, url: string) {
         return data[0] ? undefined : BUSINESS_TEMPLATE;
       }
       case "document":
-        throw new Error("document account scope not supported");
+      case "pay":
+        throw new Error(`${scope} account scope not supported`);
       case "cardLimit":
         return (await evaluateAccount(unknownAccount, "basic")) ?? CARD_LIMIT_TEMPLATE;
       case "basic": {
@@ -545,12 +546,21 @@ const BaseAccount = object({
   attributes: BaseAccountAttributes,
 });
 
+const Documents = nullish(object({ value: nullish(array(object({ value: IdentityDocument })), []) }), { value: [] });
+
 const DocumentAccount = object({
+  id: string(),
+  type: literal("account"),
+  attributes: object({ fields: object({ documents: Documents }) }),
+});
+
+const PayAccount = object({
   id: string(),
   type: literal("account"),
   attributes: object({
     fields: object({
-      documents: object({ value: array(object({ value: IdentityDocument })) }),
+      name: object({ value: object({ first: object({ value: string() }), last: object({ value: string() }) }) }),
+      documents: Documents,
     }),
   }),
 });
@@ -657,6 +667,7 @@ const accountScopeSchemas = {
   cardLimit: object({ data: array(CardLimitAccount) }),
   document: object({ data: array(DocumentAccount) }),
   manteca: object({ data: array(MantecaAccount) }),
+  pay: object({ data: array(PayAccount) }),
 } as const;
 
 export type AccountScope = keyof typeof accountScopeSchemas;
