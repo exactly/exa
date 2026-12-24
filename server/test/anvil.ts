@@ -60,7 +60,7 @@ async function start(dump = false) {
       codeSizeLimit: 69_000,
       blockBaseFeePerGas: 1n,
       chainId: id,
-      ...(state && { loadState: snapshot(index) }),
+      ...(state && { loadState: snapshot(index), maxPersistedStates: 1_000_000 }),
       ...(dump && { dumpState: snapshot(index), preserveHistoricalStates: true }),
       port: Number(new URL(rpcUrls.default.http[0]).port) + (dump ? 0 : 1),
     }),
@@ -319,6 +319,13 @@ async function start(dump = false) {
       ) {
         throw new Error("market not frozen");
       }
+      await Promise.all([
+        client.impersonateAccount({ address: bob }),
+        client.setBalance({ address: bob, value: 10n ** 18n }),
+      ]);
+      await $(shell)`forge script test/mocks/Bob.s.sol --sig anvil2()
+          --unlocked --rpc-url ${chain.rpcUrls.default.http[0]} --broadcast --skip-simulation --offline`;
+      await client.stopImpersonatingAccount({ address: bob });
     }),
   );
 

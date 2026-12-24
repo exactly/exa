@@ -13,6 +13,8 @@ import es from "i18n-iso-countries/langs/es.json";
 import pt from "i18n-iso-countries/langs/pt.json";
 import { titleCase } from "title-case";
 
+import chain from "@exactly/common/generated/chain";
+
 import ActivityIcon from "./ActivityIcon";
 import payState from "./payState";
 import isProcessing from "../../utils/isProcessing";
@@ -51,7 +53,7 @@ export default function ActivityItem({
     i18n: { language },
   } = useTranslation();
   const extra =
-    !declined && item.usdAmount > 0 && "markup" in item && item.markup
+    !declined && "markup" in item && item.markup && item.usdAmount > 0
       ? overcharge(item.usdAmount, item.markup, language)
       : undefined;
   return (
@@ -64,9 +66,7 @@ export default function ActivityItem({
       paddingBottom={isLast ? "s4" : "s3"}
       cursor="pointer"
       onPress={() => {
-        if (["card", "pay", "received", "sent", "repay", "panda"].includes(item.type)) {
-          router.push({ pathname: "/activity-details", params: { id: item.id } });
-        }
+        router.push({ pathname: "/activity-details", params: { id: item.id } });
       }}
       backgroundColor="backgroundMild"
       {...stackProps}
@@ -125,24 +125,26 @@ export default function ActivityItem({
                 format(item.timestamp, "yyyy-MM-dd")}
             </Text>
           </YStack>
-          {"usdAmount" in item ? (
+          {"usdAmount" in item || "amount" in item ? (
             <YStack gap="s2">
-              <XStack alignItems="center" justifyContent="flex-end">
-                <Text
-                  sensitive
-                  emphasized
-                  subHeadline
-                  textAlign="right"
-                  strikeThrough={item.type === "pay" ? refund : declined}
-                  color="uiNeutralPrimary"
-                >
-                  {`$${Math.abs(item.usdAmount).toLocaleString(language, {
-                    style: "decimal",
-                    minimumFractionDigits: 2,
-                    maximumFractionDigits: 2,
-                  })}`}
-                </Text>
-              </XStack>
+              {"usdAmount" in item && item.usdAmount !== undefined && (
+                <XStack alignItems="center" justifyContent="flex-end">
+                  <Text
+                    sensitive
+                    emphasized
+                    subHeadline
+                    textAlign="right"
+                    strikeThrough={item.type === "pay" ? refund : declined}
+                    color="uiNeutralPrimary"
+                  >
+                    {`$${Math.abs(item.usdAmount).toLocaleString(language, {
+                      style: "decimal",
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2,
+                    })}`}
+                  </Text>
+                </XStack>
+              )}
               {"amount" in item && item.amount ? (
                 <Text sensitive secondary caption textAlign="right">
                   {`${"currency" in item && item.currency ? item.currency : ""} ${Math.abs(item.amount).toLocaleString(language, { minimumFractionDigits: 2, maximumFractionDigits: item.type === "pay" || ("currency" in item && item.currency === "USDC") ? 2 : 8 })}`}
@@ -174,6 +176,21 @@ function getActivityTitle(item: Item, t: TFunction) {
       break;
     case "pay":
       title = item.merchant?.name ?? t("Payment");
+      break;
+    case "loan":
+      title = t("Loan");
+      break;
+    case "rollover":
+      title = t("Debt rollover");
+      break;
+    case "swap":
+      title = t("Swapped {{from}} for {{to}}", { from: item.from.currency, to: item.currency });
+      break;
+    case "liquidation":
+      title = t("Liquidation");
+      break;
+    case "bridge":
+      title = item.destinationChainId === chain.id ? t("Received from another network") : t("Sent to another network");
       break;
     default:
       title = undefined;
