@@ -24,6 +24,7 @@ import { CrossRepayData, IExaAccount, IMarket, ProposalType, RepayData, RollDebt
 import { IssuerChecker } from "../../src/IssuerChecker.sol";
 import { ProposalManager } from "../../src/ProposalManager.sol";
 
+import { LegacyExaAccountFactory } from "./LegacyExaAccountFactory.sol";
 import { MockSwapper } from "./MockSwapper.sol";
 
 contract BobScript is BaseScript {
@@ -86,7 +87,7 @@ contract BobScript is BaseScript {
     domainSeparator = issuerChecker.DOMAIN_SEPARATOR();
   }
 
-  function run() external returns (ExaPlugin release) {
+  function run() external returns (ExaPlugin release, ExaPlugin isolated) {
     address[] memory owners = new address[](1);
     owners[0] = bob;
 
@@ -191,15 +192,18 @@ contract BobScript is BaseScript {
     vm.broadcast(acct("admin"));
     proposalManager.grantRole(keccak256("COLLECTOR_ROLE"), address(0x5e8));
 
-    IssuerChecker checker = IssuerChecker(_deploy("IssuerChecker", broadcastArguments("IssuerChecker")));
-    string[] memory targets =
-      vm.split(vm.parseJsonString(deployment(_release("ProposalManager")), ".transactions[0].arguments[5]"), ",");
-    ProposalManager releaseProposalManager =
-      ProposalManager(_deploy("ProposalManager", 32 * (8 + targets.length), broadcastArguments("ProposalManager")));
-    _deploy("Refunder", abi.encode(admin, exaUSDC, checker, keeper));
-    _deploy("ExaPreviewer", abi.encode(protocol("Auditor"), exaUSDC, releaseProposalManager));
+    ProposalManager releaseProposalManager;
     Parameters memory parameters = abi.decode(broadcastArguments("ExaPlugin"), (Parameters));
-    parameters.issuerChecker = checker;
+    {
+      IssuerChecker checker = IssuerChecker(_deploy("IssuerChecker", broadcastArguments("IssuerChecker")));
+      string[] memory targets =
+        vm.split(vm.parseJsonString(deployment(_release("ProposalManager")), ".transactions[0].arguments[5]"), ",");
+      releaseProposalManager =
+        ProposalManager(_deploy("ProposalManager", 32 * (8 + targets.length), broadcastArguments("ProposalManager")));
+      _deploy("Refunder", abi.encode(admin, exaUSDC, checker, keeper));
+      _deploy("ExaPreviewer", abi.encode(protocol("Auditor"), exaUSDC, releaseProposalManager));
+      parameters.issuerChecker = checker;
+    }
     parameters.proposalManager = releaseProposalManager;
     release = ExaPlugin(payable(_deploy("ExaPlugin", abi.encode(parameters))));
 
@@ -219,7 +223,16 @@ contract BobScript is BaseScript {
     );
     releaseProposalManager.grantRole(keccak256("PROPOSER_ROLE"), address(release));
     release.allowPlugin(address(exaPlugin), true);
+    create3(
+      admin,
+      keccak256(abi.encode(exaPlugin.pluginMetadata().name, "legacy")),
+      abi.encodePacked(
+        type(LegacyExaAccountFactory).creationCode,
+        abi.encode(admin, factory.WEBAUTHN_OWNER_PLUGIN(), exaPlugin, factory.IMPL(), factory.ENTRYPOINT())
+      )
+    );
     vm.stopBroadcast();
+    isolated = _isolated(releaseProposalManager, abi.encode(parameters));
 
     UserOperation[] memory ops = new UserOperation[](5);
     ops[0] = _operation(0xabc, NO_LOCK, new Call[](0));
@@ -268,14 +281,49 @@ contract BobScript is BaseScript {
     op.signature = abi.encodePacked(uint8(0), r, s, v);
   }
 
+  function _isolated(ProposalManager releaseProposalManager, bytes memory parameters)
+    internal
+    returns (ExaPlugin isolated)
+  {
+    isolated = ExaPlugin(payable(_deploy("ExaPlugin", "isolated", parameters)));
+    vm.startBroadcast(admin);
+    ExaAccountFactory(
+      payable(create3(
+          admin,
+          keccak256(abi.encode(isolated.pluginMetadata().name, "isolated")),
+          abi.encodePacked(
+            type(ExaAccountFactory).creationCode,
+            abi.encode(admin, factory.WEBAUTHN_OWNER_PLUGIN(), isolated, factory.IMPL(), factory.ENTRYPOINT())
+          )
+        ))
+    )
+    .addStake{ value: 0.1 ether }(
+      1 days, 0.1 ether
+    );
+    releaseProposalManager.grantRole(keccak256("PROPOSER_ROLE"), address(isolated));
+    isolated.allowPlugin(address(exaPlugin), true);
+    vm.stopBroadcast();
+  }
+
   function _deploy(string memory name, bytes memory arguments) internal returns (address) {
-    return _deploy(name, arguments.length, arguments);
+    return _deploy(name, "1.0.0", arguments.length, arguments);
   }
 
   function _deploy(string memory name, uint256 length, bytes memory arguments) internal returns (address) {
+    return _deploy(name, "1.0.0", length, arguments);
+  }
+
+  function _deploy(string memory name, string memory salt, bytes memory arguments) internal returns (address) {
+    return _deploy(name, salt, arguments.length, arguments);
+  }
+
+  function _deploy(string memory name, string memory salt, uint256 length, bytes memory arguments)
+    internal
+    returns (address)
+  {
     bytes memory code = bytes.concat(initCode(_release(name), length), arguments);
     vm.broadcast(acct("deployer"));
-    return CREATE3_FACTORY.deploy(keccak256(abi.encode(name, "1.0.0")), code);
+    return CREATE3_FACTORY.deploy(keccak256(abi.encode(name, salt)), code);
   }
 
   function _release(string memory name) internal pure returns (string memory) {
