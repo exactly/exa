@@ -12,6 +12,7 @@ import {
   parseUnits,
   RpcRequestError,
   TimeoutError,
+  type Chain,
   type EIP1193RequestFn,
   type Hex,
   type Address as ViemAddress,
@@ -20,10 +21,11 @@ import { entryPoint06Abi, entryPoint06Address } from "viem/account-abstraction";
 
 import alchemyGasPolicyId from "@exactly/common/alchemyGasPolicyId";
 import { dataSuffix } from "@exactly/common/attribution";
-import chain, {
+import {
+  alchemyChains,
   auditorAbi,
+  chains,
   marketAbi,
-  marketUSDCAddress,
   upgradeableModularAccountAbi,
 } from "@exactly/common/generated/chain";
 import { LONGEST_ORIGIN, placeholderSignature, SPONSOR_SIGNATURE } from "@exactly/common/userOp";
@@ -31,17 +33,18 @@ import { Address, Hex as HexSchema } from "@exactly/common/validation";
 
 import { alchemyClient } from "./publicClient";
 
-export const network = {
-  client: alchemyClient(chain, { timeout: 5000, retryCount: 0 }),
-  bundler: alchemyClient(chain, { timeout: 5000, retryCount: 0 }),
-  stub: undefined as Hex | undefined,
-};
-
-export default function prepareUserOp(credentialId: string, account: ViemAddress, settlement: Promise<ViemAddress>) {
-  const { client } = network;
+export default function prepareUserOp(
+  credentialId: string,
+  account: ViemAddress,
+  chainId: number,
+  settlement: Promise<ViemAddress>,
+) {
+  const known = networks.get(chainId);
+  if (!known) throw new Error(`unknown network ${chainId}`);
+  const network = known;
+  const { client, market } = network;
   const request = network.bundler.request as unknown as EIP1193RequestFn<Schema>;
   const context = { policyId: alchemyGasPolicyId };
-  const chainId = numberToHex(chain.id);
   async function estimate(receiver: ViemAddress) {
     const operation = {
       sender: account,
@@ -59,7 +62,7 @@ export default function prepareUserOp(credentialId: string, account: ViemAddress
         Sponsorship,
         await request({
           method: "pm_getPaymasterStubData",
-          params: [{ ...operation, ...ZERO_GAS }, entryPoint06Address, chainId, context],
+          params: [{ ...operation, ...ZERO_GAS }, entryPoint06Address, numberToHex(chainId), context],
         }),
       ).paymasterAndData;
     network.stub = paymasterAndData;
@@ -100,60 +103,58 @@ export default function prepareUserOp(credentialId: string, account: ViemAddress
     settlement.then(estimate),
   ]);
   function deposits() {
+    return client.readContract({ address: market, abi: marketAbi, functionName: "maxWithdraw", args: [account] });
+  }
+  const prepared = Promise.allSettled([deposits()]);
+  let latest: ReturnType<typeof deposits> | undefined;
+
+  async function balance(again = false) {
+    const [withdrawable] = await prepared;
+    if (withdrawable.status === "fulfilled" && !again) return withdrawable.value;
+    if (withdrawable.status === "rejected" && stalled(withdrawable.reason)) throw withdrawable.reason;
+    latest ??= deposits();
+    return latest;
+  }
+
+  function nonce(key: Hex) {
     return client.readContract({
-      address: marketUSDCAddress,
-      abi: marketAbi,
-      functionName: "maxWithdraw",
-      args: [account],
+      address: entryPoint06Address,
+      abi: entryPoint06Abi,
+      functionName: "getNonce",
+      args: [account, BigInt(key)],
     });
   }
-  const balance = Promise.allSettled([deposits()]);
 
-  return async ({ amount, nonceKey, receiver }: { amount: string; nonceKey: Hex; receiver: ViemAddress }) => {
-    const assets = (parseUnits(amount, 8) + 99n) / 100n;
-    const [withdrawable] = await balance;
-    if (withdrawable.status === "rejected" && stalled(withdrawable.reason)) throw withdrawable.reason;
-    if ((withdrawable.status === "rejected" || withdrawable.value < assets) && (await deposits()) < assets) {
-      throw new Error("pay userOp insufficient");
-    }
+  async function build({ amount, nonceKey, receiver }: { amount: string; nonceKey: Hex; receiver: ViemAddress }) {
+    const assets = payAssets(amount);
     const calls = withdraw(assets, receiver);
-    const nonce = BigInt(nonceKey) << 64n;
-    const payable = Promise.allSettled([
-      client.readContract({
-        address: entryPoint06Address,
-        abi: entryPoint06Abi,
-        functionName: "getNonce",
-        args: [account, BigInt(nonceKey)],
-      }),
-      client.simulateContract({
+    const payable = client
+      .simulateContract({
         account: entryPoint06Address,
         address: account,
         abi: [...upgradeableModularAccountAbi, ...auditorAbi],
         functionName: "executeBatch",
         args: [calls],
         dataSuffix,
-      }),
-    ]).then(async ([sequence, simulation]) => {
-      if (sequence.status === "rejected") throw sequence.reason;
-      if (sequence.value !== nonce) throw new Error("pay userOp nonce used");
-      if (simulation.status === "fulfilled") return;
-      const error: unknown = simulation.reason;
-      if (error instanceof BaseError) {
-        const revert = error.walk((cause) => cause instanceof ContractFunctionRevertedError);
-        if (revert instanceof ContractFunctionRevertedError) {
-          throw new Error(
-            revert.data?.errorName === "InsufficientAccountLiquidity" || (await deposits().catch(() => assets)) < assets
-              ? "pay userOp insufficient"
-              : "pay userOp reverted",
-            { cause: error },
-          );
+      })
+      .catch(async (error: unknown) => {
+        if (error instanceof BaseError) {
+          const revert = error.walk((cause) => cause instanceof ContractFunctionRevertedError);
+          if (revert instanceof ContractFunctionRevertedError) {
+            throw new Error(
+              revert.data?.errorName === "InsufficientAccountLiquidity" ||
+                (await deposits().catch(() => assets)) < assets
+                ? "pay userOp insufficient"
+                : "pay userOp reverted",
+              { cause: error },
+            );
+          }
+          if (error.walk((cause) => cause instanceof ContractFunctionZeroDataError)) {
+            throw new Error("pay userOp undeployed", { cause: error });
+          }
         }
-        if (error.walk((cause) => cause instanceof ContractFunctionZeroDataError)) {
-          throw new Error("pay userOp undeployed", { cause: error });
-        }
-      }
-      throw error;
-    });
+        throw error;
+      });
     const [operation] = await Promise.all([
       costs
         .then(async ([fees, estimated]) => {
@@ -167,7 +168,7 @@ export default function prepareUserOp(credentialId: string, account: ViemAddress
           const draft = {
             ...(estimated.status === "fulfilled" ? estimated.value : await estimate(receiver)),
             sender: account,
-            nonce: numberToHex(nonce),
+            nonce: numberToHex(BigInt(nonceKey) << 64n),
             initCode: "0x" as Hex,
             callData: encode(calls),
             maxFeePerGas: numberToHex(((baseFee * 3n) / 2n + BigInt(priority)) * 2n),
@@ -177,7 +178,7 @@ export default function prepareUserOp(credentialId: string, account: ViemAddress
             Sponsorship,
             await request({
               method: "pm_getPaymasterData",
-              params: [{ ...draft, signature: SPONSOR_SIGNATURE }, entryPoint06Address, chainId, context],
+              params: [{ ...draft, signature: SPONSOR_SIGNATURE }, entryPoint06Address, numberToHex(chainId), context],
             }),
           );
           return parse(UserOp, { ...draft, paymasterAndData, signature: "0x" });
@@ -189,12 +190,14 @@ export default function prepareUserOp(credentialId: string, account: ViemAddress
       payable,
     ]);
     return operation;
-  };
+  }
+
+  return { balance, build, nonce };
 
   function withdraw(assets: bigint, receiver: ViemAddress) {
     return [
       {
-        target: marketUSDCAddress,
+        target: market,
         value: 0n,
         data: encodeFunctionData({ abi: marketAbi, functionName: "withdraw", args: [assets, receiver, account] }),
       },
@@ -210,6 +213,22 @@ export default function prepareUserOp(credentialId: string, account: ViemAddress
     return dataSuffix ? concatHex([callData, dataSuffix]) : callData;
   }
 }
+
+export function payAssets(amount: string) {
+  return (parseUnits(amount, 8) + 99n) / 100n;
+}
+
+export const networks = new Map(
+  [...chains].map(([id, { marketUSDC: market }]) => [
+    id,
+    {
+      client: alchemyClient(alchemyChains.get(id) as Chain, { timeout: 5000, retryCount: 0 }),
+      bundler: alchemyClient(alchemyChains.get(id) as Chain, { timeout: 5000, retryCount: 0 }),
+      market,
+      stub: undefined as Hex | undefined,
+    },
+  ]),
+);
 
 function stalled(error: unknown) {
   return error instanceof BaseError && !!error.walk((cause) => cause instanceof TimeoutError);

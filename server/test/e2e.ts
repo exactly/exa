@@ -57,10 +57,10 @@ import { privateKeyToAccount } from "viem/accounts";
 import { describe, expect, it, vi } from "vitest";
 
 import domain from "@exactly/common/domain";
-import chain, { marketAbi, marketUSDCAddress, usdcAddress } from "@exactly/common/generated/chain";
+import chain, { chains, marketAbi, marketUSDCAddress, usdcAddress } from "@exactly/common/generated/chain";
 import { PLATINUM_PRODUCT_ID } from "@exactly/common/panda";
 
-import { chains } from "./anvil";
+import { chains as anvils } from "./anvil";
 import lifi from "./lifi";
 import updates from "./updates";
 import database, { cards as cardsTable, credentials, transactions } from "../database";
@@ -78,7 +78,7 @@ import {
   PANDA_TEMPLATE,
   PAY_TEMPLATE,
 } from "../utils/persona";
-import publicClient from "../utils/publicClient";
+import publicClient, { clients } from "../utils/publicClient";
 import createSardine from "../utils/sardine";
 import createSegment from "../utils/segment";
 import ServiceError from "../utils/ServiceError";
@@ -181,28 +181,31 @@ describe("e2e", () => {
         const result = await response.text();
         if (!response.ok || ((JSON.parse(result) as { code?: string }).code ?? "ok") !== "ok") throw new Error(result);
       }
-      let unwatch: (() => void) | undefined;
+      let unwatch: ((() => void) | undefined)[] | undefined;
       pays.watch = () => {
-        unwatch ??= publicClient.watchContractEvent({
-          address: marketUSDCAddress,
-          abi: marketAbi,
-          eventName: "Withdraw",
-          args: { receiver: pays.settlement },
-          pollingInterval: 100,
-          strict: true,
-          onError: console.error, // eslint-disable-line no-console -- e2e stack output
-          onLogs: (logs) => {
-            for (const hash of new Set(logs.map(({ transactionHash }) => transactionHash))) {
-              collect(hash).catch((error: unknown) => {
-                console.error(error); // eslint-disable-line no-console -- e2e stack output
-              });
-            }
-          },
-        });
+        unwatch ??= [...chains.values()].map((network) =>
+          clients.get(network.id)?.watchContractEvent({
+            address: network.marketUSDC,
+            abi: marketAbi,
+            eventName: "Withdraw",
+            args: { receiver: pays.settlement },
+            pollingInterval: 100,
+            strict: true,
+            onError: console.error, // eslint-disable-line no-console -- e2e stack output
+            onLogs: (logs) => {
+              for (const hash of new Set(logs.map(({ transactionHash }) => transactionHash))) {
+                collect(network, hash).catch((error: unknown) => {
+                  console.error(error); // eslint-disable-line no-console -- e2e stack output
+                });
+              }
+            },
+          }),
+        );
       };
-      async function collect(hash: Hash) {
-        const receipt = await publicClient.getTransactionReceipt({ hash });
-        const { timestamp } = await publicClient.getBlock({ blockNumber: receipt.blockNumber });
+      async function collect({ id, marketUSDC }: { id: number; marketUSDC: Address }, hash: Hash) {
+        const client = clients.get(id)!; // eslint-disable-line @typescript-eslint/no-non-null-assertion -- both maps come from chains
+        const receipt = await client.getTransactionReceipt({ hash });
+        const { timestamp } = await client.getBlock({ blockNumber: receipt.blockNumber });
         const body = JSON.stringify({
           type: "GRAPHQL",
           event: {
@@ -211,7 +214,7 @@ describe("e2e", () => {
                 number: Number(receipt.blockNumber),
                 timestamp: Number(timestamp),
                 logs: parseEventLogs({ abi: marketAbi, eventName: "Withdraw", logs: receipt.logs })
-                  .filter(({ address }) => isAddressEqual(address, marketUSDCAddress))
+                  .filter(({ address }) => isAddressEqual(address, marketUSDC))
                   .map(({ address, data, topics }) => ({
                     topics,
                     data,
@@ -222,7 +225,7 @@ describe("e2e", () => {
             },
           },
         });
-        const response = await app.request(`/hooks/block?chain=${chain.id}`, {
+        const response = await app.request(`/hooks/block?chain=${id}`, {
           method: "POST",
           headers: {
             "content-type": "application/json",
@@ -428,7 +431,7 @@ describe("e2e", () => {
               Promise.allSettled(workers.map((worker) => worker.close())).then(() => bullmq.quit()),
               segment.close(),
               checks.close(),
-              Promise.resolve().then(() => unwatch?.()),
+              Promise.resolve().then(() => unwatch?.map((end) => end?.())),
               stop(),
               Promise.resolve().then(unwatchOfframps),
               ...(https ? [new Promise((closed) => https.close(closed))] : []),
@@ -557,7 +560,7 @@ describe("e2e", () => {
               : c.json({ code: "not refunded", returns }, 409);
           });
           app.get("/e2e/session", auth(authSecret), (c) => c.json(c.req.valid("cookie")));
-          app.route("/e2e/lifi", lifi(chains));
+          app.route("/e2e/lifi", lifi(anvils));
           app.route("/e2e/updates", updates(root));
           app.get("/e2e/credential", async (c) => {
             const credential = await database.query.credentials.findFirst({
@@ -1552,50 +1555,62 @@ vi.mock("../utils/ramps/manteca", async (importOriginal: () => Promise<typeof ma
           locks.set(code, locked);
           return locked;
         }),
-      refundPayment: vi.fn().mockImplementation(async (userOpHash: string, address: Address, amount: bigint) => {
-        const existing = refunds.get(userOpHash);
-        let refund = existing;
-        if (!refund) {
-          const { default: client } = await import("./anvilClient");
-          const minter = privateKeyToAccount(padHex("0xe2e"));
-          await client.setBalance({ address: minter.address, value: 10n ** 18n });
-          const { transactionHash } = await client.waitForTransactionReceipt({
-            hash: await client.writeContract({
-              account: minter,
-              address: usdcAddress,
-              abi: [
-                {
-                  type: "function",
-                  name: "mint",
-                  inputs: [{ type: "address" }, { type: "uint256" }],
-                  outputs: [],
-                  stateMutability: "nonpayable",
-                },
-              ],
-              functionName: "mint",
-              args: [address, amount],
-            }),
-          });
-          refund = {
-            id: `withdraw-${crypto.randomUUID()}`,
-            numberId: "1",
-            amount: formatUnits(amount, 6),
-            status: "EXECUTED" as const,
-            networkId: transactionHash,
-          };
-          refunds.set(userOpHash, refund);
-        }
-        if (!delivered.has(userOpHash)) {
-          await pays.notify("WITHDRAW_STATUS_UPDATE", {
-            ...refund,
-            externalId: `refund-${userOpHash}`,
-            asset: "USDC",
-            userExternalId: "Exactly-argentina",
-          });
-          delivered.add(userOpHash);
-        }
-        return { ...refund, created: !existing };
-      }),
+      refundPayment: vi
+        .fn()
+        .mockImplementation(
+          async (userOpHash: string, address: Address, amount: bigint, _: string, chainId: number) => {
+            const existing = refunds.get(userOpHash);
+            let refund = existing;
+            if (!refund) {
+              const network = chains.get(chainId);
+              if (!network) throw new Error("missing network");
+              const client = createTestClient({ chain: network, mode: "anvil", transport: http() })
+                .extend(publicActions)
+                .extend(walletActions);
+              const minter = privateKeyToAccount(padHex("0xe2e"));
+              await client.setBalance({ address: minter.address, value: 10n ** 18n });
+              const { transactionHash } = await client.waitForTransactionReceipt({
+                hash: await client.writeContract({
+                  account: minter,
+                  address: await client.readContract({
+                    address: network.marketUSDC,
+                    abi: marketAbi,
+                    functionName: "asset",
+                  }),
+                  abi: [
+                    {
+                      type: "function",
+                      name: "mint",
+                      inputs: [{ type: "address" }, { type: "uint256" }],
+                      outputs: [],
+                      stateMutability: "nonpayable",
+                    },
+                  ],
+                  functionName: "mint",
+                  args: [address, amount],
+                }),
+              });
+              refund = {
+                id: `withdraw-${crypto.randomUUID()}`,
+                numberId: "1",
+                amount: formatUnits(amount, 6),
+                status: "EXECUTED" as const,
+                networkId: transactionHash,
+              };
+              refunds.set(userOpHash, refund);
+            }
+            if (!delivered.has(userOpHash)) {
+              await pays.notify("WITHDRAW_STATUS_UPDATE", {
+                ...refund,
+                externalId: `refund-${userOpHash}`,
+                asset: "USDC",
+                userExternalId: "Exactly-argentina",
+              });
+              delivered.add(userOpHash);
+            }
+            return { ...refund, created: !existing };
+          },
+        ),
       topUp: vi.fn().mockImplementation((userOpHash: string, amount: bigint) => {
         topUps.set(userOpHash, {
           id: `topup-${userOpHash}`,
