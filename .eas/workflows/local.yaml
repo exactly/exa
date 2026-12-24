@@ -229,7 +229,7 @@ jobs:
       - id: simulator
         name: boot simulator # cspell:ignore assetsd assetsubscriptiond bootstatus callservicesd cloudd healthappd healthd intelligencetasksd knowledgeconstructiond mobileassetd modelcatalogd telephonyutilities triald udid
         run: |
-          udid=$(xcrun simctl create e2e "iPhone 17")
+          udid=$(xcrun simctl create e2e "iPhone SE (3rd generation)")
           dir="/private/var/tmp/com.apple.CoreSimulator.SimDevice.$udid"
           mkdir -p -m 700 "$dir"
           printf '<plist version="1.0"><dict>%s</dict></plist>' "$(printf '<key>com.apple.%s</key><true/>' PosterBoard assetsd assetsubscriptiond cloudd healthappd healthd intelligencetasksd knowledgeconstructiond mobileassetd modelcatalogd telephonyutilities.callservicesd triald)" > "$dir/disabled.plist"

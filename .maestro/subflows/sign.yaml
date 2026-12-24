@@ -9,5 +9,5 @@ appId: ${APP_ID ?? "app.exactly"}
 - runFlow:
     when: { true: "${maestro.platform != 'web' && method === 'webauthn'}" }
     commands:
-      - runFlow: { when: { platform: ios }, commands: [{ tapOn: Use Passkey }, matchBiometrics] }
+      - runFlow: { when: { platform: ios }, commands: [{ tapOn: "Use Passkey|Touch.ID to .*" }, matchBiometrics] }
       - runFlow: { when: { platform: android }, commands: [{ runFlow: userVerification.yaml }] }
