@@ -244,6 +244,7 @@ describe("hook bin", () => {
       accounts: [],
       config: {
         allow: queue,
+        credit: queue,
         database,
         panda,
         pax,
@@ -346,6 +347,7 @@ describe("hook bin", () => {
     expect(mocks.pax).not.toHaveBeenCalled();
     expect(mocks.hook).toHaveBeenCalledExactlyOnceWith({
       allow: queue,
+      credit: queue,
       database,
       panda,
       pax: undefined,

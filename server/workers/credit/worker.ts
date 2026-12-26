@@ -1,10 +1,18 @@
 import { captureException, withScope } from "@sentry/node";
 import { and, eq, inArray } from "drizzle-orm";
 import { v5 } from "uuid";
+import { zeroAddress } from "viem";
 
-import { isBase, marketUSDCAddress, previewerAbi, previewerAddress } from "@exactly/common/generated/chain";
+import {
+  auditorAbi,
+  auditorAddress,
+  isBase,
+  marketUSDCAddress,
+  previewerAbi,
+  previewerAddress,
+} from "@exactly/common/generated/chain";
 
-import { attempts, name, type Job } from "./job";
+import { attempts, floor, name, type Job } from "./job";
 import { cards, credentials } from "../../database/schema";
 import t from "../../i18n";
 import publicClient from "../../utils/publicClient";
@@ -54,22 +62,38 @@ export default function worker({
         }
         auto = true;
       }
+      const [[collateral, debt], credential] = auto
+        ? await Promise.all([
+            publicClient.readContract({
+              address: auditorAddress,
+              functionName: "accountLiquidity",
+              abi: auditorAbi,
+              args: [job.data.account, zeroAddress, 0n],
+            }),
+            database.query.credentials.findFirst({
+              where: eq(credentials.account, job.data.account),
+              columns: {},
+              with: {
+                cards: {
+                  columns: { id: true, mode: true },
+                  where: and(inArray(cards.status, ["ACTIVE", "FROZEN"]), eq(cards.tenant, isBase ? "BASE" : "OP")),
+                },
+              },
+            }),
+          ])
+        : [[0n, 0n], undefined];
+      auto &&= collateral - debt >= floor;
       span.setAttribute("exa.autoCredit", auto);
       if (auto) {
-        const credential = await database.query.credentials.findFirst({
-          where: eq(credentials.account, job.data.account),
-          columns: {},
-          with: {
-            cards: {
-              columns: { id: true, mode: true },
-              where: and(inArray(cards.status, ["ACTIVE", "FROZEN"]), eq(cards.tenant, isBase ? "BASE" : "OP")),
-            },
-          },
-        });
         const card = credential?.cards[0];
         span.setAttribute("exa.card", card?.id);
         if (card?.mode === 0) {
-          await database.update(cards).set({ mode: 1 }).where(eq(cards.id, card.id));
+          const updated = await database
+            .update(cards)
+            .set({ mode: 1 })
+            .where(and(eq(cards.id, card.id), eq(cards.mode, 0)))
+            .returning({ id: cards.id });
+          if (updated.length === 0) return;
           span.setAttribute("exa.mode", 1);
           await onesignal
             .sendPushNotification({
