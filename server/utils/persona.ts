@@ -125,24 +125,36 @@ export default function persona(key: string, url: string) {
     fields?: { "name-first": string; "name-last": string },
     idempotencyKey?: string,
   ) {
-    return request(
-      CreateInquiryResponse,
-      "/inquiries",
-      {
-        data: {
-          attributes: {
-            "inquiry-template-id": templateId,
-            "redirect-uri": `${redirectURI ?? appOrigin}/card`,
-            note: domain,
-            ...(fields && { fields }),
+    const create = () =>
+      request(
+        CreateInquiryResponse,
+        "/inquiries",
+        {
+          data: {
+            attributes: {
+              "inquiry-template-id": templateId,
+              "redirect-uri": `${redirectURI ?? appOrigin}/card`,
+              note: domain,
+              ...(fields && { fields }),
+            },
           },
+          meta: { "auto-create-account": true, "auto-create-account-reference-id": referenceId },
         },
-        meta: { "auto-create-account": true, "auto-create-account-reference-id": referenceId },
-      },
-      "POST",
-      10_000,
-      idempotencyKey === undefined ? {} : { "Idempotency-Key": idempotencyKey },
-    );
+        "POST",
+        10_000,
+        idempotencyKey === undefined ? {} : { "Idempotency-Key": idempotencyKey },
+      );
+    if (idempotencyKey === undefined) return create();
+    return create().catch(async (error: unknown) => {
+      if (!(error instanceof Error && error.name === "TimeoutError")) throw error;
+      const inquiry = await create().catch((retryError: unknown) => {
+        throw retryError instanceof ServiceError && (retryError.status === 400 || retryError.status >= 500)
+          ? error
+          : retryError;
+      });
+      captureException(error, { level: "warning", fingerprint: ["{{ default }}", "persona.retry"] });
+      return inquiry;
+    });
   }
   async function evaluateAccount(
     unknownAccount: InferOutput<typeof UnknownAccount>,
