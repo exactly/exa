@@ -101,6 +101,18 @@ const config = {
         if (typeof event.request.query_string === "string") {
           event.request.query_string = clean(event.request.query_string, to);
         }
+        const { cookies, headers } = event.request;
+        const secrets = [
+          cookies?.credential_id,
+          headers?.authorization,
+          headers?.sessionid,
+          headers?.["x-session-id"],
+        ].flatMap((secret) => (secret && secret.length > 10 ? [secret] : []));
+        if (cookies) event.request.cookies = redact(cookies, secrets);
+        if (headers) event.request.headers = redact(headers, secrets);
+        if (event.contexts?.validation && ["cookie", "header"].includes(String(event.contexts.validation.target))) {
+          event.contexts.validation = redact(event.contexts.validation, secrets);
+        }
         return event;
       },
     },
@@ -224,7 +236,8 @@ function omitAbi(object) {
  */
 function scrub(data, to = Object.values(data).some((value) => rampTo(value))) {
   for (const [key, value] of Object.entries(data)) {
-    if (typeof value === "string") data[key] = clean(value, to);
+    if (typeof value === "string")
+      data[key] = /cookie\.\s*credential_id$/.test(key) ? "[Filtered]" : redact(clean(value, to), []);
   }
 }
 
@@ -237,6 +250,29 @@ function clean(value, to) {
     .replaceAll(/(email=)[^&#]*/g, "$1[Filtered]")
     .replaceAll(/(withdraw-destination\/)[^/?#]*/g, "$1[Filtered]");
   return to ? filtered.replaceAll(/((?:^|[?&])(?:k|%6b)(?:e|%65)(?:y|%79)=)[^&#]*/gi, "$1[Filtered]") : filtered;
+}
+
+/**
+ * @template T
+ * @param {T} value
+ * @param {string[]} secrets
+ * @returns {T} the value with each secret filtered
+ */
+function redact(value, secrets) {
+  if (typeof value === "string") {
+    return /** @type {T} */ (
+      secrets.reduce(
+        (text, secret) => text.replaceAll(secret, "[Filtered]"),
+        value.replaceAll(/(credential_id=)[^;\s]*/g, "$1[Filtered]"),
+      )
+    );
+  }
+  if (Array.isArray(value))
+    return /** @type {T} */ (value.map((item) => /** @type {unknown} */ (redact(item, secrets))));
+  if (!plain(value)) return value;
+  return /** @type {T} */ (
+    Object.fromEntries(Object.entries(value).map(([key, item]) => [key, redact(item, secrets)]))
+  );
 }
 
 /** @param {unknown} value */

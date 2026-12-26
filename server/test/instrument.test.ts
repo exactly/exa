@@ -1,8 +1,10 @@
 import * as sentry from "@sentry/node";
 import { DrizzleQueryError } from "drizzle-orm";
+import { once } from "node:events";
+import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { ContractFunctionExecutionError, ContractFunctionRevertedError, erc20Abi, zeroAddress } from "viem";
-import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import config from "../instrument.cjs";
 import revertFingerprint from "../utils/revertFingerprint";
@@ -10,6 +12,7 @@ import ServiceError from "../utils/ServiceError";
 
 import type { Integration } from "@sentry/core";
 import type { ErrorEvent, EventHint } from "@sentry/node";
+import type { AddressInfo } from "node:net";
 
 const require = createRequire(import.meta.url);
 
@@ -55,6 +58,24 @@ describe("instrument", () => {
         "url.full": "https://bridge.test/customers?email=[Filtered]#top",
         "url.path": "/customers",
         "url.query": "?email=[Filtered]",
+      },
+    });
+  });
+
+  it("filters the session cookie out of spans with any separator", () => {
+    expect(
+      config.beforeSendSpan?.({
+        data: {
+          "http.request.header.cookie. credential_id": "secret",
+          "http.request.header.cookie.credential_id": "secret",
+          "http.request.header.cookie.other": "1;credential_id=secret;last=2",
+        },
+      } as never),
+    ).toStrictEqual({
+      data: {
+        "http.request.header.cookie. credential_id": "[Filtered]",
+        "http.request.header.cookie.credential_id": "[Filtered]",
+        "http.request.header.cookie.other": "1;credential_id=[Filtered];last=2",
       },
     });
   });
@@ -724,6 +745,146 @@ describe("instrument", () => {
         sdkProcessingMetadata,
         message: "log",
       });
+    });
+
+    it("filters only credentials from errors and traces", async () => {
+      const previous = sentry.getClient();
+      if (!previous) throw new Error("no client");
+      const items: string[] = [];
+      const client = new sentry.NodeClient({
+        ...previous.getOptions(),
+        dsn: "https://key@sentry.test/1",
+        transport: (options) =>
+          sentry.createTransport(options, ({ body: envelope }) => {
+            items.push(String(envelope));
+            return Promise.resolve({});
+          }),
+      });
+      client.init();
+      sentry.setCurrentClient(client);
+      const server = createServer((_, response) => {
+        sentry.captureException(new Error("boom"));
+        response.end();
+      }).listen(0);
+      onTestFinished(async () => {
+        sentry.setCurrentClient(previous);
+        server.close();
+        await client.close();
+      });
+      await once(server, "listening");
+      await sentry.startNewTrace(() =>
+        fetch(`http://localhost:${(server.address() as AddressInfo).port}/api/card`, {
+          headers: {
+            authorization: "Bearer secret-bearer",
+            cookie: "credential_id=secret-credential.sig%3D; other=kept",
+            "exa-test": "kept",
+            sessionid: "secret-session",
+            "x-session-id": "secret-challenge",
+          },
+        }),
+      );
+      await vi.waitFor(() => {
+        for (const type of ["event", "transaction"]) {
+          if (!items.some((item) => item.includes(`"type":"${type}"`))) throw new Error("not exported");
+        }
+      });
+
+      const reported = items.join("\n");
+
+      expect(reported).not.toMatch(/secret-(?:bearer|challenge|credential|session)/);
+      expect(reported.match(/"cookies":\{"credential_id":"\[Filtered\]","other":"kept"\}/g)).toHaveLength(2);
+      expect(reported.match(/"cookie":"credential_id=\[Filtered\]; other=kept"/g)).toHaveLength(2);
+      expect(reported.match(/"exa-test":"kept"/g)).toHaveLength(2);
+      expect(reported).toContain('"http.request.header.cookie.credential_id":"[Filtered]"');
+      expect(reported).toContain('"http.request.header.cookie.other":"kept"');
+    });
+
+    it.each(["cookie", "header"])("filters only credentials from failed %s validations", (target) => {
+      const cookies = { credential_id: "secret-credential.sig=", other: "kept" };
+      const headers = {
+        authorization: "Bearer secret-bearer",
+        cookie: "credential_id=secret-credential.sig%3D; other=kept",
+        referer: "https://exa.test/?email=kept",
+        sessionid: "secret-session",
+        "x-session-id": "secret-challenge",
+      };
+
+      expect(
+        process({
+          request: { cookies, headers },
+          contexts: {
+            other: { input: "secret-session" },
+            validation: {
+              success: false,
+              target,
+              issues: [
+                {
+                  received: '"secret-challenge"',
+                  requirement: Boolean,
+                  path: [{ input: headers, key: "x-session-id" }],
+                },
+                { received: "undefined", path: [{ input: cookies, key: "session_id" }] },
+              ],
+            },
+          },
+        }),
+      ).toStrictEqual({
+        request: {
+          cookies: { credential_id: "[Filtered]", other: "kept" },
+          headers: {
+            authorization: "[Filtered]",
+            cookie: "credential_id=[Filtered]; other=kept",
+            referer: "https://exa.test/?email=kept",
+            sessionid: "[Filtered]",
+            "x-session-id": "[Filtered]",
+          },
+        },
+        contexts: {
+          other: { input: "secret-session" },
+          validation: {
+            success: false,
+            target,
+            issues: [
+              {
+                received: '"[Filtered]"',
+                requirement: Boolean,
+                path: [
+                  {
+                    input: {
+                      authorization: "[Filtered]",
+                      cookie: "credential_id=[Filtered]; other=kept",
+                      referer: "https://exa.test/?email=kept",
+                      sessionid: "[Filtered]",
+                      "x-session-id": "[Filtered]",
+                    },
+                    key: "x-session-id",
+                  },
+                ],
+              },
+              {
+                received: "undefined",
+                path: [{ input: { credential_id: "[Filtered]", other: "kept" }, key: "session_id" }],
+              },
+            ],
+          },
+        },
+      });
+      expect(headers.sessionid).toBe("secret-session");
+    });
+
+    it("keeps failed body validations", () => {
+      const validation = { success: false, target: "json", issues: [{ path: [{ input: { key: "secret-session" } }] }] };
+
+      expect(
+        process({ request: { headers: { sessionid: "secret-session" } }, contexts: { validation } }).contexts
+          ?.validation,
+      ).toBe(validation);
+    });
+
+    it("keeps values too short to be credentials", () => {
+      const headers = { authorization: "a", "exa-test": "a a a" };
+
+      expect(process({ request: { headers } })).toStrictEqual({ request: { headers } });
     });
 
     it("filters the offramp key out of the request", () => {
