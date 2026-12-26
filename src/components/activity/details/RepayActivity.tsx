@@ -3,6 +3,8 @@ import { useTranslation } from "react-i18next";
 
 import { XStack, YStack } from "tamagui";
 
+import chain from "@exactly/common/generated/chain";
+
 import TransactionDetails from "./TransactionDetails";
 import AssetLogo from "../../shared/AssetLogo";
 import Text from "../../shared/Text";
@@ -35,7 +37,7 @@ export default function RepayActivity({ item }: { item: Extract<ActivityItem, { 
               &nbsp;
               {currency}
             </Text>
-            <AssetLogo symbol={currency} width={16} height={16} />
+            <AssetLogo symbol={currency} chainId={chain.id} width={16} height={16} />
           </XStack>
         </YStack>
       </YStack>

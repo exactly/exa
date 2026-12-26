@@ -1099,6 +1099,7 @@ export default function Bridge() {
         }
         symbol={bridgePreview.sourceToken.symbol}
         logoURI={bridgePreview.sourceToken.logoURI}
+        chainId={bridgePreview.sourceToken.chainId}
         amount={`${amount.toLocaleString(language, {
           maximumFractionDigits: Math.min(6, bridgePreview.sourceToken.decimals),
         })} ${bridgePreview.sourceToken.symbol}`}
@@ -1258,7 +1259,13 @@ export default function Bridge() {
                       <XStack gap="s3_5" alignItems="center" justifyContent="space-between" flex={1}>
                         <XStack gap="s3_5" alignItems="center" flex={1}>
                           <View width="s7" height="s7" position="relative">
-                            <AssetLogo symbol={receiveToken.symbol} uri={receiveToken.logoURI} width={40} height={40} />
+                            <AssetLogo
+                              symbol={receiveToken.symbol}
+                              uri={receiveToken.logoURI}
+                              chainId={receiveToken.chainId}
+                              width={40}
+                              height={40}
+                            />
                             <View
                               position="absolute"
                               bottom="s0"
@@ -1624,6 +1631,7 @@ function QuoteRow({ label, value }: { label: string; value: string }) {
 
 function ProcessingScreen({
   amount,
+  chainId,
   logoURI,
   onClose,
   status,
@@ -1632,6 +1640,7 @@ function ProcessingScreen({
   usdValue,
 }: {
   amount: string;
+  chainId: number;
   logoURI?: string;
   onClose: () => void;
   status: "error" | "pending" | "success";
@@ -1668,7 +1677,7 @@ function ProcessingScreen({
               </Text>
             </YStack>
             <XStack gap="s3" alignItems="center">
-              <AssetLogo symbol={symbol} uri={logoURI} width={32} height={32} />
+              <AssetLogo symbol={symbol} uri={logoURI} chainId={chainId} width={32} height={32} />
               <Text title primary color="uiNeutralPrimary">
                 {amount}
               </Text>

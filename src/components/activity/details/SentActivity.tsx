@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 
 import { XStack, YStack } from "tamagui";
 
+import chain from "@exactly/common/generated/chain";
 import shortenHex from "@exactly/common/shortenHex";
 
 import TransactionDetails from "./TransactionDetails";
@@ -41,7 +42,7 @@ export default function SentActivity({ item }: { item: Extract<ActivityItem, { t
               &nbsp;
               {currency}
             </Text>
-            <AssetLogo symbol={currency} width={16} height={16} />
+            <AssetLogo symbol={currency} chainId={chain.id} width={16} height={16} />
           </XStack>
         </YStack>
       </YStack>

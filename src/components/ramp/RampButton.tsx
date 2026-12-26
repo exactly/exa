@@ -74,7 +74,7 @@ export default function RampButton({
         disabled={offramp}
         icon={
           <View position="relative" width="s5" height="s5">
-            <AssetLogo symbol={currency} width={24} height={24} />
+            <AssetLogo symbol={currency} chainId={chain.id} width={24} height={24} />
             {network && network in networkLogos && (
               <View
                 position="absolute"

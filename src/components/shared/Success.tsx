@@ -105,7 +105,7 @@ export default function Success({
                     <Text title2 primary color="uiNeutralPrimary">
                       &nbsp;{currency}&nbsp;
                     </Text>
-                    {currency && <AssetLogo height={22} width={22} symbol={currency} />}
+                    {currency && <AssetLogo height={22} width={22} symbol={currency} chainId={chainId} />}
                   </XStack>
                 )}
               </YStack>

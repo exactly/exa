@@ -988,7 +988,7 @@ export default function Repay() {
                   {t("Pay with")}
                 </Text>
                 <XStack gap="s3" alignItems="center">
-                  <AssetLogo height={16} symbol={symbol} width={16} />
+                  <AssetLogo height={16} symbol={symbol} chainId={chainId} width={16} />
                   <Text primary emphasized headline textAlign="right">
                     {symbol}
                   </Text>
@@ -1001,7 +1001,7 @@ export default function Repay() {
                 </Text>
                 <YStack gap="s2">
                   <XStack alignItems="center" gap="s2">
-                    <AssetLogo height={16} symbol={symbol} width={16} />
+                    <AssetLogo height={16} symbol={symbol} chainId={chainId} width={16} />
                     {isFetchingAsset ? (
                       <Skeleton height={23} width={100} />
                     ) : (
@@ -1077,6 +1077,7 @@ export default function Repay() {
   if (isPending && displayValues.repayAssets)
     return (
       <Pending
+        chainId={chainId}
         maturity={maturity}
         timestamp={timestamp}
         amount={displayValues.amount}
@@ -1120,6 +1121,7 @@ export default function Repay() {
   if (writeError && displayValues.repayAssets)
     return (
       <Failure
+        chainId={chainId}
         maturity={maturity}
         timestamp={timestamp}
         amount={displayValues.amount}

@@ -162,7 +162,7 @@ export default function ReceivedActivity({
               &nbsp;
               {currency}
             </Text>
-            <AssetLogo symbol={currency} width={16} height={16} />
+            <AssetLogo symbol={currency} chainId={chain.id} width={16} height={16} />
           </XStack>
         </YStack>
       </YStack>

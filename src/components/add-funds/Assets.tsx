@@ -123,7 +123,7 @@ export default function Assets() {
                   : assets.map(({ symbol, name }) => (
                       <AddFundsOption
                         key={symbol}
-                        icon={<AssetLogo symbol={symbol} width={24} height={24} />}
+                        icon={<AssetLogo symbol={symbol} chainId={chain.id} width={24} height={24} />}
                         title={symbol}
                         subtitle={name}
                         onPress={() => {
@@ -149,7 +149,15 @@ export default function Assets() {
                   {visibleOthers.map((token) => (
                     <AddFundsOption
                       key={token.address}
-                      icon={<AssetLogo symbol={token.symbol} uri={token.logoURI} width={24} height={24} />}
+                      icon={
+                        <AssetLogo
+                          symbol={token.symbol}
+                          uri={token.logoURI}
+                          chainId={token.chainId}
+                          width={24}
+                          height={24}
+                        />
+                      }
                       title={token.symbol}
                       subtitle={token.name}
                       onPress={() => {

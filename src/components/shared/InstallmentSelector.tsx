@@ -127,7 +127,7 @@ function Installment({
         </Text>
       ) : (
         <XStack gap="s2" alignItems="center" justifyContent="flex-end" flex={1}>
-          <AssetLogo height={16} symbol={symbol} width={16} />
+          <AssetLogo height={16} symbol={symbol} chainId={chain.id} width={16} />
           <XStack>
             {hasInstallments &&
               (isInstallmentsPending || (isBorrow && isBorrowPending) ? (

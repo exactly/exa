@@ -2,6 +2,8 @@ import React from "react";
 
 import { getTokens, XStack, type XStackProps } from "tamagui";
 
+import chain from "@exactly/common/generated/chain";
+
 import AssetLogo from "./AssetLogo";
 import ChainLogo from "./ChainLogo";
 import View from "./View";
@@ -35,7 +37,7 @@ export default function Conversion({
       <ArrowRight size={24} color="uiNeutralSecondary" />
       <View position="relative">
         {target ? (
-          <AssetLogo symbol={target} width={48} height={48} />
+          <AssetLogo symbol={target} chainId={chain.id} width={48} height={48} />
         ) : (
           <XStack>
             {supportedAssets.map((collateral, index) => (
@@ -44,7 +46,7 @@ export default function Conversion({
                 marginRight={index < supportedAssets.length - 1 ? -getTokens().space.s4.val : 0}
                 zIndex={index}
               >
-                <AssetLogo symbol={collateral} width={48} height={48} />
+                <AssetLogo symbol={collateral} chainId={chain.id} width={48} height={48} />
               </XStack>
             ))}
           </XStack>

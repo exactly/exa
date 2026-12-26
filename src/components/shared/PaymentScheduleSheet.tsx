@@ -7,6 +7,7 @@ import { XStack, YStack } from "tamagui";
 
 import { parse } from "valibot";
 
+import chain from "@exactly/common/generated/chain";
 import { MATURITY_INTERVAL } from "@exactly/lib";
 
 import AssetLogo from "./AssetLogo";
@@ -62,7 +63,7 @@ export default function PaymentScheduleSheet({
                           <Text emphasized title3>
                             {index + 1}
                           </Text>
-                          <AssetLogo symbol={symbol} width={16} height={16} />
+                          <AssetLogo symbol={symbol} chainId={chain.id} width={16} height={16} />
                           <Text title3 color="uiNeutralPrimary">
                             {(Number(installmentsAmount) / 10 ** market.decimals).toLocaleString(language, {
                               minimumFractionDigits: 2,

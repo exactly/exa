@@ -76,7 +76,7 @@ export default function AssetMatchSheet({
               </View>
               <ArrowRight size={24} color="uiBrandSecondary" />
               <View position="relative">
-                <AssetLogo symbol={destinationSymbol} width={48} height={48} />
+                <AssetLogo symbol={destinationSymbol} chainId={destinationChainId} width={48} height={48} />
                 <View position="absolute" bottom={-4} right={-4}>
                   <ChainLogo chainId={destinationChainId} size={20} borderRadius="r_0" />
                 </View>

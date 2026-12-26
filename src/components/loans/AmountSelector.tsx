@@ -5,6 +5,8 @@ import { Separator, XStack, YStack } from "tamagui";
 
 import { formatUnits } from "viem";
 
+import chain from "@exactly/common/generated/chain";
+
 import parseAmount from "../../utils/parseAmount";
 import useAsset from "../../utils/useAsset";
 import AmountInput from "../shared/AmountInput";
@@ -51,6 +53,7 @@ export default function AmountSelector({
             height={60}
           >
             <AssetLogo
+              chainId={chain.id}
               symbol={selectedMarket?.symbol.slice(3) === "WETH" ? "ETH" : (selectedMarket?.symbol.slice(3) ?? "")}
               width={32}
               height={32}

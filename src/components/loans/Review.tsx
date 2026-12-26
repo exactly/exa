@@ -267,7 +267,7 @@ export default function Review() {
                   {receiver === address ? t("You receive") : t("You send")}
                 </Text>
                 <XStack alignItems="center" gap="s2">
-                  <AssetLogo height={16} symbol={symbol} width={16} />
+                  <AssetLogo height={16} symbol={symbol} chainId={chain.id} width={16} />
                   <Text title3 color="uiNeutralPrimary">
                     {(Number(amount) / 10 ** (assetMarket?.decimals ?? 6)).toLocaleString(language, {
                       minimumFractionDigits: 2,
@@ -287,7 +287,7 @@ export default function Review() {
                   })}
                 </Text>
                 <XStack alignItems="center" gap="s2">
-                  <AssetLogo height={16} symbol={symbol} width={16} />
+                  <AssetLogo height={16} symbol={symbol} chainId={chain.id} width={16} />
                   <Text title3 color="uiNeutralPrimary">
                     {(Number(feeAmount) / 10 ** (assetMarket?.decimals ?? 6)).toLocaleString(language, {
                       minimumFractionDigits: 2,
@@ -304,7 +304,7 @@ export default function Review() {
                   </Text>
                   <XStack alignItems="center" gap="s2">
                     <XStack alignItems="center" gap="s2">
-                      <AssetLogo height={16} symbol={symbol} width={16} />
+                      <AssetLogo height={16} symbol={symbol} chainId={chain.id} width={16} />
                       <Text title3 color="uiNeutralPrimary">
                         {(Number(installmentsAmount) / 10 ** (assetMarket?.decimals ?? 6)).toLocaleString(language, {
                           minimumFractionDigits: 2,
@@ -328,7 +328,7 @@ export default function Review() {
                     {t("Total")}
                   </Text>
                   <XStack alignItems="center" gap="s2">
-                    <AssetLogo height={16} symbol={symbol} width={16} />
+                    <AssetLogo height={16} symbol={symbol} chainId={chain.id} width={16} />
                     <Text title3 color="uiNeutralPrimary">
                       {(Number(totalAmount) / 10 ** (assetMarket?.decimals ?? 6)).toLocaleString(language, {
                         minimumFractionDigits: 2,
@@ -458,7 +458,7 @@ export default function Review() {
               {statusMessage}
             </Text>
             <XStack gap="s2" alignItems="center" justifyContent="center">
-              <AssetLogo height={32} symbol={symbol} width={32} />
+              <AssetLogo height={32} symbol={symbol} chainId={chain.id} width={32} />
               <Text primary fontSize={34}>
                 {(Number(totalAmount) / 10 ** (assetMarket?.decimals ?? 6)).toLocaleString(language, {
                   minimumFractionDigits: 2,

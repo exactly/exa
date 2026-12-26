@@ -14,6 +14,8 @@ import Text from "./Text";
 import { getTokenLogoURI } from "../../utils/assetLogos";
 import { lifiTokensOptions } from "../../utils/lifi";
 
+import type assetLogos from "../../utils/assetLogos";
+
 export default function AssetLogo({
   chainId = chain.id,
   height,
@@ -22,12 +24,10 @@ export default function AssetLogo({
   symbol,
   uri: defaultUri,
   width,
-}: {
-  chainId?: number;
+}: ({ chainId: number | undefined; symbol?: string } | { chainId?: number; symbol: keyof typeof assetLogos }) & {
   height: number;
   network?: boolean;
   recycling?: boolean;
-  symbol?: string;
   uri?: string;
   width: number;
 }) {

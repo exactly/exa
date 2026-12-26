@@ -175,6 +175,7 @@ export default function AddCrypto() {
               <XStack gap="s2">
                 <AssetChip
                   assets={assets}
+                  chainId={receiveChainId}
                   isPending={!isBridge && !asset && isPending}
                   onPress={isBridge || asset ? undefined : () => setSupportedAssetsShown(true)}
                 />
@@ -328,7 +329,7 @@ export default function AddCrypto() {
                         <Skeleton key={index} height={40} width={40} radius="round" />
                       ))
                     : supportedAssets.map((collateral) => (
-                        <AssetLogo key={collateral} symbol={collateral} width={40} height={40} />
+                        <AssetLogo key={collateral} symbol={collateral} chainId={chain.id} width={40} height={40} />
                       ))}
                 </XStack>
                 <Text subHeadline secondary>
@@ -371,7 +372,17 @@ export default function AddCrypto() {
   );
 }
 
-function AssetChip({ assets, isPending, onPress }: { assets: string[]; isPending: boolean; onPress?: () => void }) {
+function AssetChip({
+  assets,
+  chainId,
+  isPending,
+  onPress,
+}: {
+  assets: string[];
+  chainId?: number;
+  isPending: boolean;
+  onPress?: () => void;
+}) {
   const { t } = useTranslation();
   return (
     <YStack
@@ -396,7 +407,7 @@ function AssetChip({ assets, isPending, onPress }: { assets: string[]; isPending
           <Skeleton width={24} height={24} radius="round" />
         ) : assets.length === 1 ? (
           <>
-            <AssetLogo symbol={assets[0]} width={24} height={24} />
+            <AssetLogo symbol={assets[0]} chainId={chainId} width={24} height={24} />
             <Text emphasized title3 numberOfLines={1}>
               {assets[0]}
             </Text>
@@ -404,7 +415,7 @@ function AssetChip({ assets, isPending, onPress }: { assets: string[]; isPending
         ) : (
           assets.map((symbol, index) => (
             <XStack key={symbol} marginRight={index < assets.length - 1 ? -12 : 0} zIndex={index}>
-              <AssetLogo symbol={symbol} width={24} height={24} />
+              <AssetLogo symbol={symbol} chainId={chainId} width={24} height={24} />
             </XStack>
           ))
         )}

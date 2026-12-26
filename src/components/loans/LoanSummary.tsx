@@ -88,7 +88,7 @@ export default function LoanSummary({
           <Skeleton width={100} height={24} />
         ) : (
           <XStack alignItems="center" gap="s2">
-            <AssetLogo height={16} symbol={symbol} width={16} />
+            <AssetLogo height={16} symbol={symbol} chainId={chain.id} width={16} />
             <Text title3>
               {!isBorrow && split
                 ? (Number(split.installments.reduce((a, b) => a + b, 0n)) / 10 ** decimals).toLocaleString(language, {
