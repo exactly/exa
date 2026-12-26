@@ -6290,6 +6290,32 @@ describe("pay", () => {
     expect(enqueue).not.toHaveBeenCalled();
     expectNotExecuted(spans(), "reverted", { "pay.code": undefined, "pay.userOpHash": userOpHash });
     expect(core.captureException).not.toHaveBeenCalled();
+    await vi.waitFor(() =>
+      expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith({
+        userId: payer,
+        headings: t("Payment failed"),
+        contents: t("Your funds stayed in your account."),
+        data: { userOpHash },
+        idempotencyKey: v5(`https://exact.ly/pay/${userOpHash}/reverted`, v5.URL),
+      }),
+    );
+  });
+
+  it("reports the failed push of a failed user operation", async () => {
+    vi.spyOn(publicClient, "getTransactionReceipt").mockResolvedValueOnce(
+      transactionReceipt(hash, [
+        receiptLog({ receiver: settlement, owner: payer }),
+        operationLog({ sender: payer, nonce, success: false }),
+      ]),
+    );
+    vi.spyOn(manteca, "getSettlements").mockResolvedValue({ WALLET_ARG: [settlement] });
+    const error = new Error("onesignal down");
+    sendPushNotificationMock.mockRejectedValueOnce(error);
+
+    const response = await appClient.index.$post(withLogs([payment]));
+
+    expect(response.status).toBe(200);
+    await vi.waitFor(() => expect(captureException).toHaveBeenCalledExactlyOnceWith(error, { level: "error" }));
   });
 
   it("ignores a payment whose lock expired after the execute", async () => {
@@ -6766,7 +6792,7 @@ describe("pay", () => {
     let worker: ReturnType<typeof createPayWorker>;
 
     beforeAll(async () => {
-      worker = createPayWorker({ bullmq, manteca });
+      worker = createPayWorker({ bullmq, manteca, onesignal: createOnesignal("onesignal") });
       await worker.ready;
     });
 
@@ -8760,6 +8786,15 @@ describe("pay", () => {
         level: "warning",
         contexts: { refund: { account: payer, userOpHash: opHash } },
       });
+      await vi.waitFor(() =>
+        expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith({
+          userId: payer,
+          headings: t("Payment failed"),
+          contents: t("Your funds stayed in your account."),
+          data: { userOpHash: opHash },
+          idempotencyKey: v5(`https://exact.ly/pay/${opHash}/reverted`, v5.URL),
+        }),
+      );
     });
 
     it.each([
@@ -8897,6 +8932,33 @@ describe("pay", () => {
       await vi.waitFor(() => expect(getSynthetic.mock.calls).toStrictEqual([[opHash], [opHash]]));
       expect(refundPayment).not.toHaveBeenCalled();
       expect(captureException).not.toHaveBeenCalled();
+      await vi.waitFor(() =>
+        expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith({
+          userId: payer,
+          headings: t("Payment completed"),
+          contents: t("Your payment went through"),
+          data: { userOpHash: opHash },
+          idempotencyKey: v5(`https://exact.ly/pay/${opHash}/completed`, v5.URL),
+        }),
+      );
+    });
+
+    it("publishes a completed pay when its push fails", async () => {
+      vi.spyOn(manteca, "getPaymentLock").mockResolvedValue(null);
+      vi.spyOn(manteca, "getSynthetic").mockResolvedValue({ ...synthetic, status: "COMPLETED" });
+      const error = new Error("onesignal down");
+      sendPushNotificationMock.mockRejectedValueOnce(error);
+      const publish = vi.spyOn(bullmq, "publish");
+      await pay.enqueue({ account: payer, code: recorded, expireAt: null, timestamp, withdraws: [] }, opHash, 900_000);
+      await run();
+
+      await vi.waitFor(() =>
+        expect(publish).toHaveBeenCalledExactlyOnceWith(
+          "pay",
+          payEvent(payer, { userOpHash: opHash, id: synthetic.id, status: "COMPLETED" }),
+        ),
+      );
+      await vi.waitFor(() => expect(captureException).toHaveBeenCalledExactlyOnceWith(error, { level: "error" }));
     });
 
     it("checks again while the operation receipt is not found", async () => {
