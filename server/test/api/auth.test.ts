@@ -1,7 +1,7 @@
 import "../expect";
 
 import sardineCustomer from "../mocks/sardine";
-import { identify } from "../mocks/segment";
+import { identify, track } from "../mocks/segment";
 import "../mocks/sentry";
 
 import { captureException, getActiveSpan } from "@sentry/node";
@@ -1007,6 +1007,41 @@ describe("authentication", () => {
     });
     expect(credential?.source).toBe("12345");
     await expect(redis.exists("session:test-session")).resolves.toBe(0);
+  });
+
+  it.each([
+    ["9152", "9152"],
+    ["ref:e2e", "ref:e2e"],
+    ["a".repeat(32), null],
+    ["ref:", null],
+    ["", null],
+  ])("stores client-fid %j as source %j on siwe signup", async (fid, source) => {
+    vi.spyOn(publicClient.default, "verifySiweMessage").mockResolvedValue(true);
+    const id = own(parse(Address, slice(keccak256(toBytes(`auth:siwe-fid-${fid}`)), 12)));
+
+    const response = await appClient.index.$post(
+      { json: { method: "siwe", id, signature: "0xdeadbeef" } },
+      { headers: { cookie: "session_id=test-session", origin: consumer, "Client-Fid": fid } },
+    );
+
+    expect(response.status).toBe(200);
+    await expect(
+      database.query.credentials.findFirst({ where: eq(credentials.id, id), columns: { source: true } }),
+    ).resolves.toStrictEqual({ source });
+    expect(sardineCustomer).toHaveBeenCalledWith(
+      expect.objectContaining({
+        customer: expect.objectContaining({
+          tags: [
+            { name: "source", value: source ?? "EXA", type: "string" },
+            { name: "auth_method", value: "siwe", type: "string" },
+          ],
+        }) as unknown,
+      }),
+    );
+    expect(track).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ event: "AccountCreated", properties: { source, tenant: "personal" } }),
+    );
+    expect(captureException).not.toHaveBeenCalled();
   });
 
   it("omits an invalid signup ip from Sardine", async () => {
@@ -2303,6 +2338,40 @@ describe("registration", () => {
     });
     expect(credential?.source).toBe("12345");
     await expect(redis.exists("session:test-session")).resolves.toBe(0);
+  });
+
+  it.each([
+    ["309857", "309857"],
+    ["ref:e2e", "ref:e2e"],
+    ["a".repeat(32), null],
+  ])("stores client-fid %j as source %j on webauthn registration", async (fid, source) => {
+    const id = own(Buffer.from(`fid-${fid}`).toString("base64url"));
+    vi.spyOn(derive, "default").mockReturnValue(parse(Address, slice(keccak256(toBytes(`auth:${id}`)), 12)));
+
+    const response = await registrationAppClient.index.$post(
+      { json: registrationWebauthnAssertion({ id, rawId: id }) },
+      { headers: { cookie: "session_id=test-session", origin: consumer, "Client-Fid": fid } },
+    );
+
+    expect(response.status).toBe(200);
+    await expect(
+      database.query.credentials.findFirst({ where: eq(credentials.id, id), columns: { source: true } }),
+    ).resolves.toStrictEqual({ source });
+    expect(sardineCustomer).toHaveBeenCalledWith(
+      expect.objectContaining({
+        customer: expect.objectContaining({
+          tags: [
+            { name: "source", value: source ?? "EXA", type: "string" },
+            { name: "auth_method", value: "webauthn", type: "string" },
+            ...signupTags,
+          ],
+        }) as unknown,
+      }),
+    );
+    expect(track).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ event: "AccountCreated", properties: { source, tenant: "personal" } }),
+    );
+    expect(captureException).not.toHaveBeenCalled();
   });
 
   it.each([
