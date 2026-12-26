@@ -13,7 +13,7 @@ import pt from "i18n-iso-countries/langs/pt.json";
 import reportError from "../../utils/reportError";
 import { getPayAvailability, getPayQuotes } from "../../utils/server";
 import useTimeZone from "../../utils/useTimeZone";
-import ModalSheet from "../shared/ModalSheet";
+import ModalSheet, { Header, Inset, ScrollView } from "../shared/ModalSheet";
 import Skeleton from "../shared/Skeleton";
 import Text from "../shared/Text";
 
@@ -43,56 +43,59 @@ export default function RateSheet({ onClose, open }: { onClose: () => void; open
     refetchInterval: 30_000,
   });
   return (
-    <ModalSheet open={open} onClose={onClose}>
-      <YStack gap="s7" backgroundColor="backgroundSoft">
-        <YStack gap="s4" paddingTop="s5" paddingHorizontal="s5">
+    <ModalSheet open={open} onClose={onClose} scrollsUnderInset>
+      <YStack flexShrink={1} backgroundColor="backgroundSoft">
+        <Header paddingTop="s5" paddingHorizontal="s5" paddingBottom="s4">
           <Text emphasized headline>
             {t("QR payments exchange rate")}
           </Text>
-          <Text subHeadline secondary>
-            {t("Rates are an estimate. You'll see the current rate before you confirm the payment.")}
-          </Text>
-        </YStack>
-        <YStack paddingHorizontal="s5">
-          {loading && <RateRow currency="" name="" loading separated={false} />}
-          {currencies.map((currency, index) => (
-            <RateRow
-              key={currency}
-              currency={currency}
-              name={getName(currency.slice(0, 2), language.split("-")[0] ?? "en") ?? currency}
-              rate={quotes?.rates[currency]}
-              loading={isPending}
-              separated={index > 0}
-            />
-          ))}
-          {quotes && !isStale && currencies.some((currency) => Number(quotes.rates[currency]) > 0) && (
-            <Text caption secondary paddingTop="s4">
-              {t("Rates were updated in the last minute.")}
+        </Header>
+        <ScrollView>
+          <YStack paddingHorizontal="s5">
+            <Text subHeadline secondary paddingBottom="s7">
+              {t("Rates are an estimate. You'll see the current rate before you confirm the payment.")}
             </Text>
-          )}
-          {(isError || (!isPending && currencies.some((currency) => !(Number(quotes.rates[currency]) > 0)))) && (
-            <XStack justifyContent="space-between" alignItems="center" gap="s3" paddingTop="s4">
-              <Text caption secondary flex={1}>
-                {t("We can’t get a quote right now. Try again in a moment.")}
+            {loading && <RateRow currency="" name="" loading separated={false} />}
+            {currencies.map((currency, index) => (
+              <RateRow
+                key={currency}
+                currency={currency}
+                name={getName(currency.slice(0, 2), language.split("-")[0] ?? "en") ?? currency}
+                rate={quotes?.rates[currency]}
+                loading={isPending}
+                separated={index > 0}
+              />
+            ))}
+            {quotes && !isStale && currencies.some((currency) => Number(quotes.rates[currency]) > 0) && (
+              <Text caption secondary paddingTop="s4">
+                {t("Rates were updated in the last minute.")}
               </Text>
-              <Pressable
-                disabled={isFetching}
-                onPress={() => {
-                  refetch().catch(reportError);
-                }}
-              >
-                <Text emphasized footnote color="interactiveBaseBrandDefault">
-                  {t("Try again")}
+            )}
+            {(isError || (!isPending && currencies.some((currency) => !(Number(quotes.rates[currency]) > 0)))) && (
+              <XStack justifyContent="space-between" alignItems="center" gap="s3" paddingTop="s4">
+                <Text caption secondary flex={1}>
+                  {t("We can’t get a quote right now. Try again in a moment.")}
                 </Text>
-              </Pressable>
-            </XStack>
-          )}
-        </YStack>
+                <Pressable
+                  disabled={isFetching}
+                  onPress={() => {
+                    refetch().catch(reportError);
+                  }}
+                >
+                  <Text emphasized footnote color="interactiveBaseBrandDefault">
+                    {t("Try again")}
+                  </Text>
+                </Pressable>
+              </XStack>
+            )}
+          </YStack>
+        </ScrollView>
         <Pressable onPress={onClose}>
-          <Text emphasized footnote color="interactiveBaseBrandDefault" alignSelf="center">
+          <Text emphasized footnote color="interactiveBaseBrandDefault" alignSelf="center" paddingTop="s7">
             {t("Close")}
           </Text>
         </Pressable>
+        <Inset />
       </YStack>
     </ModalSheet>
   );

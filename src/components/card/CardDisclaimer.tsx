@@ -35,7 +35,7 @@ export default function CardDisclaimer({
         <View position="absolute" top="s5" right="s5" zIndex={100_000}>
           <IconButton icon={X} size={25} color="uiNeutralSecondary" aria-label={t("Close")} onPress={onClose} />
         </View>
-        <ScrollView maxHeight="web:100vh">
+        <ScrollView>
           <View fullScreen flex={1}>
             <YStack flex={1} paddingHorizontal="s4" paddingTop="s4" gap="s6">
               <YStack flex={1} justifyContent="center" gap="s4">

@@ -74,7 +74,7 @@ export default function ReceiveGuideSheet({
       }}
       scrollsUnderInset
     >
-      <ScrollView showsVerticalScrollIndicator={false} maxHeight="web:100vh">
+      <ScrollView showsVerticalScrollIndicator={false}>
         <SafeView backgroundColor="backgroundSoft" paddingHorizontal="s5" paddingTop="web:s7">
           <YStack gap="s5">
             <Text emphasized primary headline>

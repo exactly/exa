@@ -1,9 +1,11 @@
 import React from "react";
+import { useTranslation } from "react-i18next";
+
+import { YStack } from "tamagui";
 
 import AssetSelector from "../shared/AssetSelector";
-import ModalSheet from "../shared/ModalSheet";
-import SafeView from "../shared/SafeView";
-import View from "../shared/View";
+import ModalSheet, { Header, Inset, ScrollView } from "../shared/ModalSheet";
+import Text from "../shared/Text";
 
 import type { Address } from "@exactly/common/validation";
 
@@ -18,10 +20,16 @@ export default function AssetSelectionSheet({
   onClose: () => void;
   open: boolean;
 }) {
+  const { t } = useTranslation();
   return (
-    <ModalSheet open={open} onClose={onClose} backgroundColor="backgroundMild">
-      <SafeView paddingTop="s0" fullScreen>
-        <View padded paddingTop="s6" paddingBottom="s0" fullScreen flex={1}>
+    <ModalSheet open={open} onClose={onClose} backgroundColor="backgroundMild" scrollsUnderInset>
+      <YStack flexShrink={1} paddingHorizontal="s4">
+        <Header paddingTop="s7" paddingBottom="s4_5">
+          <Text emphasized subHeadline primary textAlign="center">
+            {t("Select an asset")}
+          </Text>
+        </Header>
+        <ScrollView showsVerticalScrollIndicator={false}>
           <AssetSelector
             chainId={chainId}
             sortBy="usdcFirst"
@@ -30,8 +38,9 @@ export default function AssetSelectionSheet({
               onClose();
             }}
           />
-        </View>
-      </SafeView>
+          <Inset />
+        </ScrollView>
+      </YStack>
     </ModalSheet>
   );
 }

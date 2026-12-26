@@ -67,7 +67,7 @@ export default function VisaSignatureSheet({ open, onClose }: { onClose: () => v
         <View position="absolute" top="s5" right="s5" zIndex={100_000}>
           <IconButton icon={X} size={25} color="uiNeutralSecondary" aria-label={t("Close")} onPress={close} />
         </View>
-        <ScrollView contentContainerStyle={scrollContentContainerStyle} maxHeight="web:100vh">
+        <ScrollView contentContainerStyle={scrollContentContainerStyle}>
           <YStack
             flex={1}
             paddingHorizontal="s5"

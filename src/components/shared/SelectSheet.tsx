@@ -85,6 +85,7 @@ function OptionList({
     <YStack
       gap="s3"
       flex={heightPercent ? 1 : undefined}
+      flexShrink={1}
       backgroundColor="backgroundSoft"
       paddingTop="s5"
       paddingHorizontal="s4"

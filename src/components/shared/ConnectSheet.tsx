@@ -4,7 +4,7 @@ import { YStack } from "tamagui";
 
 import { useQuery } from "@tanstack/react-query";
 
-import ModalSheet, { ScrollView } from "./ModalSheet";
+import ModalSheet, { Inset, ScrollView } from "./ModalSheet";
 import SafeView from "./SafeView";
 import Button from "./StyledButton";
 import Text from "./Text";
@@ -36,6 +36,7 @@ export default function ConnectSheet({
       onClose={() => {
         onClose();
       }}
+      scrollsUnderInset
     >
       <ScrollView>
         <SafeView backgroundColor="backgroundSoft" paddingHorizontal="s5" paddingTop="web:s5">
@@ -78,6 +79,7 @@ export default function ConnectSheet({
             </YStack>
           </YStack>
         </SafeView>
+        <Inset />
       </ScrollView>
     </ModalSheet>
   );
