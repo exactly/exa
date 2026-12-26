@@ -1149,7 +1149,13 @@ export default function Confirm() {
                           {receivedSymbol}
                         </Text>
                       </YStack>
-                      <AssetLogo uri={received.logoURI} symbol={received.symbol} width={40} height={40} />
+                      <AssetLogo
+                        uri={received.logoURI}
+                        symbol={received.symbol}
+                        width={40}
+                        height={40}
+                        chainId={destinationChain}
+                      />
                       <Text
                         primary
                         width="100%"
@@ -1613,7 +1619,13 @@ export default function Confirm() {
               <Text emphasized secondary subHeadline>
                 &nbsp;{receivedSymbol}&nbsp;
               </Text>
-              <AssetLogo height={16} uri={received?.logoURI} symbol={received?.symbol} width={16} />
+              <AssetLogo
+                height={16}
+                uri={received?.logoURI}
+                symbol={received?.symbol}
+                width={16}
+                chainId={destinationChain}
+              />
             </XStack>
             {routed && success && (
               <Text caption secondary textAlign="center">

@@ -17,6 +17,7 @@ import type { Hex } from "@exactly/common/validation";
 
 export default function Failure({
   amount,
+  chainId,
   repayAssets,
   currency,
   maturity,
@@ -25,6 +26,7 @@ export default function Failure({
   onClose,
 }: {
   amount: number;
+  chainId: number;
   currency?: string;
   maturity: bigint;
   onClose: () => void;
@@ -89,7 +91,7 @@ export default function Failure({
                 <Text title2 primary color="uiNeutralPrimary">
                   &nbsp;{currency}&nbsp;
                 </Text>
-                {currency && <AssetLogo height={22} width={22} symbol={currency} />}
+                {currency && <AssetLogo height={22} width={22} symbol={currency} chainId={chainId} />}
               </XStack>
             )}
           </YStack>
