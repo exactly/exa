@@ -58,14 +58,18 @@ export function startKYC(root: Span) {
         let camera = false;
         const onAbort = () => {
           client.destroy();
-          inquiry.setStatus({ code: 2, message: "cancelled" }).end();
+          inquiry.setStatus({ code: 2, message: signal.reason === expired ? "deadline_exceeded" : "cancelled" }).end();
           reject(new Error("persona inquiry aborted", { cause: signal.reason }));
         };
+        const timer = expire(controller);
         const client = new Client({
           inquiryId,
           sessionToken,
           environment: environment as "production" | "sandbox", // TODO implement environmentId
-          onReady: () => client.open(),
+          onReady: () => {
+            clearTimeout(timer);
+            client.open();
+          },
           onComplete: () => {
             signal.removeEventListener("abort", onAbort);
             globalThis.removeEventListener("pagehide", onPageHide);
@@ -206,11 +210,15 @@ function startScopedInquiry(
           client.destroy();
           reject(new Error("persona inquiry aborted", { cause: signal.reason }));
         };
+        const timer = expire(controller);
         const client = new Client({
           inquiryId,
           sessionToken,
           environment: environment as "production" | "sandbox",
-          onReady: () => client.open(),
+          onReady: () => {
+            clearTimeout(timer);
+            client.open();
+          },
           onComplete: () => {
             signal.removeEventListener("abort", onAbort);
             globalThis.removeEventListener("pagehide", onPageHide);
@@ -278,6 +286,10 @@ function startScopedInquiry(
   })()
     .catch((error: unknown) => {
       if (controller.signal.reason === unloaded) return { status: "cancel" } as const;
+      if (controller.signal.reason === expired) {
+        reportError(error);
+        return { status: "error" } as const;
+      }
       throw error;
     })
     .finally(() => {
@@ -286,6 +298,10 @@ function startScopedInquiry(
 
   current = { scope, controller, promise, tokens };
   return promise;
+}
+
+function expire(controller: AbortController) {
+  return setTimeout(() => controller.abort(expired), 60_000);
 }
 
 async function getRedirectURI() {
@@ -375,4 +391,5 @@ export function kycMutationOptions(): Pick<
   };
 }
 
+const expired = new Error("persona window timed out");
 const unloaded = new Error("page unloaded");

@@ -263,6 +263,91 @@ describe("createInquiry", () => {
     });
   });
 
+  it("retries a timeout once with the same idempotency key", async () => {
+    const timeout = new DOMException("timed out", "TimeoutError");
+    fetchSpy
+      .mockReset()
+      .mockRejectedValueOnce(timeout)
+      .mockResolvedValueOnce(Response.json({ data: inquiry }));
+
+    await expect(
+      persona.createInquiry("reference-id", "template-id", undefined, undefined, "attempt-key"),
+    ).resolves.toStrictEqual({ data: inquiry });
+
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    const [first, second] = fetchSpy.mock.calls;
+    expect(second?.[0]).toBe("https://persona.test/inquiries");
+    expect(second?.[1]?.body).toBe(first?.[1]?.body);
+    expect(second?.[1]?.headers).toStrictEqual(first?.[1]?.headers);
+    expect(second?.[1]?.headers).toHaveProperty("Idempotency-Key", "attempt-key");
+    expect(captureException).toHaveBeenCalledExactlyOnceWith(timeout, {
+      level: "warning",
+      fingerprint: ["{{ default }}", "persona.retry"],
+    });
+  });
+
+  it.each([400, 500])("throws the timeout when the retry gets %i", async (status) => {
+    const timeout = new DOMException("timed out", "TimeoutError");
+    fetchSpy.mockReset().mockRejectedValueOnce(timeout).mockResolvedValueOnce(new Response("unsettled", { status }));
+
+    await expect(
+      persona.createInquiry("reference-id", "template-id", undefined, undefined, "attempt-key"),
+    ).rejects.toBe(timeout);
+
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("throws the rejection of the retry", async () => {
+    fetchSpy
+      .mockReset()
+      .mockRejectedValueOnce(new DOMException("timed out", "TimeoutError"))
+      .mockResolvedValueOnce(new Response("unprocessable", { status: 422 }));
+
+    await expect(
+      persona.createInquiry("reference-id", "template-id", undefined, undefined, "attempt-key"),
+    ).rejects.toMatchObject({ name: "Persona422", status: 422 });
+
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("throws the second timeout", async () => {
+    const timeout = new DOMException("timed out again", "TimeoutError");
+    fetchSpy
+      .mockReset()
+      .mockRejectedValueOnce(new DOMException("timed out", "TimeoutError"))
+      .mockRejectedValueOnce(timeout);
+
+    await expect(
+      persona.createInquiry("reference-id", "template-id", undefined, undefined, "attempt-key"),
+    ).rejects.toBe(timeout);
+
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("does not retry other errors", async () => {
+    fetchSpy.mockReset().mockResolvedValueOnce(new Response("bad request", { status: 400 }));
+
+    await expect(
+      persona.createInquiry("reference-id", "template-id", undefined, undefined, "attempt-key"),
+    ).rejects.toMatchObject({ name: "Persona400", status: 400 });
+
+    expect(fetchSpy).toHaveBeenCalledOnce();
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("does not retry a timeout without an idempotency key", async () => {
+    const timeout = new DOMException("timed out", "TimeoutError");
+    fetchSpy.mockReset().mockRejectedValueOnce(timeout);
+
+    await expect(persona.createInquiry("reference-id", "template-id")).rejects.toBe(timeout);
+
+    expect(fetchSpy).toHaveBeenCalledOnce();
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
   it("sends the redirect uri and prefilled fields", async () => {
     await expect(
       persona.createInquiry("reference-id", "template-id", "https://example.com", {

@@ -728,6 +728,7 @@ export default function Pay() {
                   refresh().catch(reportError);
                 },
                 onError(error) {
+                  errorToast(error, t("Error verifying identity"), { duration: 1000 });
                   reportError(error);
                 },
               });
