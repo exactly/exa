@@ -313,7 +313,8 @@ export default function Home() {
                 !!bytecode &&
                 card === null &&
                 (applicationFetched || applicationFailures > 0) &&
-                !refusal(application) && (
+                !refusal(application) &&
+                application?.code !== "processing" && (
                   <InfoAlert
                     title={t("Your Exa Card is ready. Activate it to make your first purchase.")}
                     actionText={t("Activate Exa Card")}

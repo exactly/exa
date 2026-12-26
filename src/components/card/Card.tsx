@@ -127,6 +127,7 @@ export default function Card() {
     enabled: !business && isKYCApproved && cardDetails === null,
   });
   const refused = cardDetails === null ? refusal(cardApplication) : undefined;
+  const reviewing = cardDetails === null && cardApplication?.code === "processing";
   const { refetch: refetchPlugin } = useExaPlugin(chain.id);
 
   const { card: step, approved: companyApproved, locked, profile, requirement } = useBusiness();
@@ -158,6 +159,25 @@ export default function Card() {
   });
 
   const beginKYC = useBeginKYC();
+
+  async function offerCard(root?: Span) {
+    const latest = await startSpan({ name: "kyc.panda", op: "kyc.panda", parentSpan: root }, () =>
+      queryClient.fetchQuery<KYCStatus>({ queryKey: ["kyc", "panda"] }),
+    ).catch((error: unknown) => {
+      withActiveSpan(root ?? null, () => reportError(error));
+      return null;
+    });
+    if (refusal(latest)) {
+      root?.setAttribute("card.exit", "refused").setStatus({ code: 2, message: "failed_precondition" }).end();
+      setRefusedShown(true);
+      return;
+    }
+    if (latest?.code === "processing") {
+      root?.setAttribute("card.exit", "review").setStatus({ code: 2, message: "failed_precondition" }).end();
+      return;
+    }
+    setDisclaimerShown(true);
+  }
 
   const {
     mutateAsync: revealCard,
@@ -256,18 +276,7 @@ export default function Card() {
       const code = "code" in status ? status.code : undefined;
       root?.setAttribute("kyc.code", code);
       if (code === "ok" || code === "legacy kyc") {
-        const latest = await startSpan({ name: "kyc.panda", op: "kyc.panda", parentSpan: root }, () =>
-          queryClient.fetchQuery<KYCStatus>({ queryKey: ["kyc", "panda"] }),
-        ).catch((error: unknown) => {
-          withActiveSpan(root ?? null, () => reportError(error));
-          return null;
-        });
-        if (refusal(latest)) {
-          root?.setAttribute("card.exit", "refused").setStatus({ code: 2, message: "failed_precondition" }).end();
-          setRefusedShown(true);
-          return;
-        }
-        setDisclaimerShown(true);
+        await offerCard(root);
         return;
       }
       if (code !== "not started" && code !== "no kyc") {
@@ -276,32 +285,30 @@ export default function Card() {
         else router.navigate("/(main)/getting-started");
         return;
       }
-      beginKYC.mutate(root, {
-        onSuccess(result) {
-          if (result.status === "cancel") {
-            root?.setAttribute("card.exit", "kyc").setStatus({ code: 2, message: "cancelled" }).end();
-            return;
-          }
-          const after = "code" in result.kyc ? result.kyc.code : undefined;
-          root?.setAttribute("kyc.code", after);
-          if (result.status === "blocked") {
-            root?.setAttribute("card.exit", "kyc").setStatus({ code: 2, message: "failed_precondition" }).end();
-            if (after === "bad kyc") setVerificationFailureShown(true);
-            else router.navigate("/(main)/getting-started");
-            return;
-          }
-          if (after === "ok" || after === "legacy kyc") setDisclaimerShown(true);
-        },
-        onError(error) {
-          root?.setStatus({ code: 2, message: "internal_error" }).end();
-          errorToast(error, t("An error occurred. Please try again later."), { duration: 1000 });
-          withActiveSpan(root ?? null, () => reportError(error));
-        },
+      const result = await beginKYC.mutateAsync(root).catch((error: unknown) => {
+        root?.setStatus({ code: 2, message: "internal_error" }).end();
+        errorToast(error, t("An error occurred. Please try again later."), { duration: 1000 });
+        withActiveSpan(root ?? null, () => reportError(error));
       });
+      if (!result) return;
+      if (result.status === "cancel") {
+        root?.setAttribute("card.exit", "kyc").setStatus({ code: 2, message: "cancelled" }).end();
+        return;
+      }
+      const after = "code" in result.kyc ? result.kyc.code : undefined;
+      root?.setAttribute("kyc.code", after);
+      if (result.status === "blocked") {
+        root?.setAttribute("card.exit", "kyc").setStatus({ code: 2, message: "failed_precondition" }).end();
+        if (after === "bad kyc") setVerificationFailureShown(true);
+        else router.navigate("/(main)/getting-started");
+        return;
+      }
+      if (after === "ok" || after === "legacy kyc") await offerCard(root);
     },
   });
 
   const isRevealBusy = () =>
+    reviewing ||
     isRevealing ||
     queryClient.isMutating({ mutationKey: ["card", "reveal"] }) ||
     beginKYC.isPending ||
@@ -310,8 +317,9 @@ export default function Card() {
   useEffect(() => {
     if (activate !== "true" || isCardPending) return;
     router.setParams({ activate: undefined });
+    if (reviewing) return;
     revealCard().catch(reportError);
-  }, [activate, isCardPending, revealCard, router]);
+  }, [activate, isCardPending, revealCard, reviewing, router]);
 
   const {
     mutate: changeCardStatus,
@@ -350,7 +358,7 @@ export default function Card() {
       const state = queryClient.getQueryState<KYCStatus>(["kyc", "panda"]);
       const issuer = state?.status === "success" ? state.data : undefined;
       if (refusal(issuer)) return false;
-      return failureCount < 4 || issuer?.code === "processing" || issuer?.code === "ok";
+      return failureCount < 4 || issuer?.code === "ok";
     },
     retryDelay: (failureCount, error) => (error instanceof APIError ? failureCount * 5000 : 1000),
     mutationFn: async () => {
@@ -410,8 +418,12 @@ export default function Card() {
         return;
       }
       if (error.text === "kyc not approved") {
-        traceRef.current?.setAttribute("card.exit", "kyc").setStatus({ code: 2, message: "failed_precondition" }).end();
-        setRefusedShown(true);
+        const review = queryClient.getQueryData<KYCStatus>(["kyc", "panda"])?.code === "processing";
+        traceRef.current
+          ?.setAttribute("card.exit", review ? "review" : "kyc")
+          .setStatus({ code: 2, message: "failed_precondition" })
+          .end();
+        if (!review) setRefusedShown(true);
         return;
       }
       traceRef.current?.setStatus({ code: 2, message: "internal_error" }).end();
@@ -485,7 +497,7 @@ export default function Card() {
                       />
                     </AnimatedView>
                   )}
-                {!business && isKYCInReview && !cardDetails && (
+                {!business && (isKYCInReview || reviewing) && !cardDetails && (
                   <InfoAlert
                     variant="warning"
                     icon={ClockAlert}
@@ -560,7 +572,9 @@ export default function Card() {
                       alignItems="center"
                       paddingVertical="s4"
                       justifyContent="space-between"
-                      cursor="pointer"
+                      cursor={reviewing ? "default" : "pointer"}
+                      opacity={reviewing ? 0.5 : 1}
+                      aria-disabled={reviewing}
                       onPress={() => {
                         if (isRevealBusy()) return;
                         selectionAsync().catch(reportError);

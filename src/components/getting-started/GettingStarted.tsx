@@ -11,8 +11,10 @@ import { useBytecode } from "wagmi";
 import chain from "@exactly/common/generated/chain";
 
 import Step from "./Step";
+import documents from "../../assets/images/documents.webp";
 import { ArrowDownToLine } from "../../generated/icons/ArrowDownToLine";
 import { ArrowLeft } from "../../generated/icons/ArrowLeft";
+import { ArrowRight } from "../../generated/icons/ArrowRight";
 import { CreditCard } from "../../generated/icons/CreditCard";
 import { IdCard } from "../../generated/icons/IdCard";
 import errorToast from "../../utils/errorToast";
@@ -26,6 +28,7 @@ import useIsBusiness from "../../utils/useIsBusiness";
 import useKYC from "../../utils/useKYC";
 import useOnboardingSteps from "../../utils/useOnboardingSteps";
 import IconButton from "../shared/IconButton";
+import Image from "../shared/Image";
 import SafeView from "../shared/SafeView";
 import Button from "../shared/StyledButton";
 import Text from "../shared/Text";
@@ -98,6 +101,31 @@ export default function GettingStarted() {
                   {t("You can still add funds and send.")}
                 </Text>
               </YStack>
+            ) : done && card === null && application?.code === "processing" ? (
+              <>
+                <YStack flex={1} justifyContent="center" gap="s6">
+                  <Image source={documents} contentFit="contain" width="100%" aspectRatio={1} paddingHorizontal="s7" />
+                  <YStack gap="s4">
+                    <Text emphasized title textAlign="center" color="interactiveTextBrandDefault">
+                      {t("Verification in review")}
+                    </Text>
+                    <Text subHeadline color="uiNeutralSecondary" textAlign="center">
+                      {t("We’re reviewing the documents you submitted. This usually takes 2 to 3 business days.")}
+                    </Text>
+                  </YStack>
+                </YStack>
+                <Button
+                  primary
+                  onPress={() => {
+                    router.dismissTo("/(main)/(home)");
+                  }}
+                >
+                  <Button.Text>{t("Go home")}</Button.Text>
+                  <Button.Icon>
+                    <ArrowRight />
+                  </Button.Icon>
+                </Button>
+              </>
             ) : done ? (
               <>
                 <YStack flex={1} justifyContent="center" gap="s4">
