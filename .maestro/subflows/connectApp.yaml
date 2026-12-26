@@ -1,0 +1,27 @@
+appId: ${APP_ID ?? "app.exactly"}
+---
+- runScript:
+    file: ../dist/transferred.js
+    env: { asset: USDC, from: "${output.account}", to: "0x000000000000000000000000000000000000dEaD" }
+- launchApp: { appId: "https://app.localhost" }
+- tapOn: Open in Exa
+- assertVisible: Connect to Test app
+- runFlow: { file: scrollTo.yaml, env: { element: Connect } }
+- tapOn: Connect
+- assertTrue: '${http.post("http://localhost:3000/e2e/walletconnect/app", { body: JSON.stringify({ amount: "1", receiver: "0x000000000000000000000000000000000000dEaD" }) }).ok}'
+- assertVisible: Review the transaction
+- runFlow: { file: scrollTo.yaml, env: { element: Confirm } }
+- tapOn: { text: Confirm, enabled: true }
+- runFlow: sign.yaml
+- assertVisible: All done
+- tapOn: Done
+- assertTrue: '${JSON.parse(http.get("http://localhost:3000/e2e/walletconnect/app/status").body).status === 200}'
+- runScript:
+    file: ../dist/transferred.js
+    env:
+      asset: USDC
+      atLeast: "1"
+      from: "${output.account}"
+      fromBlock: "${output.nextBlock}"
+      to: "0x000000000000000000000000000000000000dEaD"
+- assertTrue: ${output.transferred === 1}

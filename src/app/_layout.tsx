@@ -227,6 +227,7 @@ init({
     },
   ],
   beforeSend: (event, hint) => {
+    if (event.request?.url) event.request.url = filterDestination(event.request.url);
     let androidPasskey = false;
     let knownInfo = false;
     let knownWarning = false;
@@ -261,6 +262,10 @@ init({
     }
     return event;
   },
+  beforeSendTransaction: (event) => {
+    if (event.request?.url) event.request.url = filterDestination(event.request.url);
+    return event;
+  },
   beforeSendSpan: (span) => ({
     ...span,
     description: span.description && filterDestination(span.description),
@@ -272,8 +277,16 @@ init({
     ),
   }),
   beforeBreadcrumb: (breadcrumb) =>
-    typeof breadcrumb.data?.url === "string"
-      ? { ...breadcrumb, data: { ...breadcrumb.data, url: filterDestination(breadcrumb.data.url) } }
+    breadcrumb.data
+      ? {
+          ...breadcrumb,
+          data: Object.fromEntries(
+            Object.entries(breadcrumb.data).map(([key, value]: [string, unknown]) => [
+              key,
+              typeof value === "string" ? filterDestination(value) : value,
+            ]),
+          ),
+        }
       : breadcrumb,
   spotlight: (__DEV__ || e2e) && (!local || !!process.env.EXPO_PUBLIC_SENTRY_DSN),
 });
@@ -476,8 +489,9 @@ function Navigator() {
   }, [router]);
   useEffect(() => {
     if (!href) return;
-    track(href);
-    page(href);
+    const visited = href.replace(/^\/wc\?.*/, "/wc");
+    track(visited);
+    page(visited);
   }, [href]);
   const [launched, setLaunched] = useState(false);
   const [entered, setEntered] = useState(false);
@@ -533,5 +547,5 @@ function Navigator() {
 }
 
 function filterDestination(value: string) {
-  return value.replaceAll(/([?&]key=)[^&#]*/g, "$1[Filtered]");
+  return value.replaceAll(/([?&](?:key|symKey|uri)=)[^&#]*/gi, "$1[Filtered]");
 }
