@@ -608,6 +608,36 @@ describe("e2e", () => {
               .returning({ id: cardsTable.id });
             return card && rest.length === 0 ? c.json({ code: "ok" }) : c.json({ code: "no single card" }, 500);
           });
+          app.post("/e2e/application/:status{manualReview|approved}", async (c) => {
+            const credential = await database.query.credentials.findFirst({
+              columns: { pandaId: true },
+              where: eq(credentials.id, await c.req.text()),
+            });
+            if (!credential?.pandaId) return c.json({ code: "no panda user" }, 404);
+            applications.set(credential.pandaId, c.req.param("status"));
+            const body = JSON.stringify({
+              id: crypto.randomUUID(),
+              resource: "user",
+              action: "updated",
+              body: {
+                applicationReason: "",
+                applicationStatus: c.req.param("status"),
+                firstName: "Test",
+                id: credential.pandaId,
+                isActive: true,
+                isTermsOfServiceAccepted: true,
+                lastName: "User",
+              },
+            });
+            return app.request("/hooks/panda", {
+              method: "POST",
+              headers: {
+                "content-type": "application/json",
+                signature: crypto.createHmac("sha256", "panda").update(body).digest("hex"),
+              },
+              body,
+            });
+          });
           app.post("/e2e/pay", async (c) => {
             const credential = await database.query.credentials.findFirst({
               columns: { id: true, account: true },
@@ -858,6 +888,8 @@ const sandbox = env.PERSONA_API_KEY !== "persona";
 
 const pandaSandbox = env.PANDA_API_KEY !== "panda";
 
+const applications = vi.hoisted(() => new Map<string, string>());
+
 const webhooks = vi.hoisted(() => new Map<string, unknown>());
 
 vi.mock("../utils/panda", async (importOriginal: () => Promise<typeof panda>) => {
@@ -962,7 +994,11 @@ vi.mock("../utils/panda", async (importOriginal: () => Promise<typeof panda>) =>
           requestSentAt: new Date().toISOString(),
         })),
       ),
-      getApplicationStatus: vi.fn().mockResolvedValue({ id: "pandaId", applicationStatus: "approved" }),
+      getApplicationStatus: vi
+        .fn()
+        .mockImplementation((id: string) =>
+          Promise.resolve({ id, applicationStatus: applications.get(id) ?? "approved" }),
+        ),
       setPIN: vi.fn().mockResolvedValue({}),
       updateCard: vi.fn().mockImplementation((update: { id: string }) => {
         const card = cards.get(update.id);
