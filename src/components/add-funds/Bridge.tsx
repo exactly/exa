@@ -11,7 +11,7 @@ import { ScrollView, Spinner, Square, XStack, YStack } from "tamagui";
 import { spanToTraceHeader, startNewTrace } from "@sentry/browser";
 import { startInactiveSpan, startSpan, type Span } from "@sentry/react-native";
 import { keepPreviousData, useQueries, useQuery } from "@tanstack/react-query";
-import { switchChain } from "@wagmi/core";
+import { disconnect, switchChain } from "@wagmi/core";
 import { is, literal, object } from "valibot";
 import {
   BaseError,
@@ -71,7 +71,7 @@ import networkOptions from "../../utils/networkOptions";
 import openBrowser from "../../utils/openBrowser";
 import parseAmount from "../../utils/parseAmount";
 import { display, format } from "../../utils/precision";
-import queryClient from "../../utils/queryClient";
+import queryClient, { type AuthMethod } from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import useAccount from "../../utils/useAccount";
 import useAllowlists from "../../utils/useAllowlists";
@@ -86,6 +86,7 @@ import useSingleMutation from "../../utils/useSingleMutation";
 import exaConfig from "../../utils/wagmi/exa";
 import ownerConfig from "../../utils/wagmi/owner";
 import useEstimateContractGas from "../../utils/wagmi/useEstimateContractGas";
+import { connectWallet } from "../../utils/wallet";
 import AnimatedView from "../shared/AnimatedView";
 import Animation from "../shared/Animation";
 import AssetLogo from "../shared/AssetLogo";
@@ -184,6 +185,7 @@ export default function Bridge() {
   const isExaSender = params.sender === "exa";
   const senderConfig = isExaSender ? exaConfig : ownerConfig;
   const { address: senderAddress } = useAccount({ config: senderConfig });
+  const { data: method } = useQuery<AuthMethod>({ queryKey: ["method"] });
   const { data: senderEnsName } = useEnsName({
     config: ownerConfig,
     chainId: mainnet.id,
@@ -258,13 +260,22 @@ export default function Bridge() {
         : undefined,
     [balances, lifiChains, lifiTokens, isTokensPending, protocolSymbols.length],
   );
-  const [streamed, setStreamed] = useState(false);
-  if (!streamed && !!balances && !isBalancesFetching) setStreamed(true);
+  const [streamedSender, setStreamedSender] = useState<string>();
+  const streamed = !!senderAddress && streamedSender === senderAddress;
+  if (!streamed && !!balances && !isBalancesFetching) setStreamedSender(senderAddress);
   async function refresh() {
     if (!senderAddress) return;
     await refetchTokens();
     if (isChainsError) await refetchChains();
     await Promise.all([refetchBalances(), queryClient.refetchQueries({ queryKey: ["network"], type: "active" })]);
+  }
+  function switchWallet() {
+    disconnect(ownerConfig)
+      .then(connectWallet)
+      .then((connected) => {
+        if (!connected) router.back();
+      })
+      .catch(reportError);
   }
   const sameChainBalances = balances?.[chain.id];
 
@@ -311,8 +322,7 @@ export default function Bridge() {
     const asset = defaultAsset ?? assetGroups[0]?.assets[0];
     if (group && asset) return { chain: group.chain.id, address: asset.token.address };
   }, [assetGroups, selectedSource, streamed, isBalancesError, bridge, isChainsError]);
-  const isSourcesPending =
-    (!bridge || (!!selectedSource && !source && !streamed)) && !isBalancesError && !isChainsError;
+  const isSourcesPending = (!bridge || (!source && !streamed)) && !isBalancesError && !isChainsError;
   const entry =
     requested.source?.chain === source?.chain && requested.source?.address === source?.address.toLowerCase()
       ? requested
@@ -1042,7 +1052,7 @@ export default function Bridge() {
     },
   });
 
-  const isLoadingAssets = isSourcesPending && !bridge;
+  const isLoadingAssets = isSourcesPending && (!bridge || assetGroups.length === 0);
   const isTransferSimulationPending = transferSimulationEnabled && isSimulatingTransfer;
   const isBridgeQuoteLoading = bridgeQuoteEnabled && isBridgeQuoteFetching;
 
@@ -1162,37 +1172,54 @@ export default function Bridge() {
           >
             <View padded>
               <YStack gap="s5">
-                {isLoadingAssets && (
+                {(isLoadingAssets || assetGroups.length === 0) && (
                   <View
                     borderWidth={1}
-                    borderColor="borderNeutralSoft"
-                    backgroundColor="backgroundSoft"
+                    borderColor={isLoadingAssets ? "borderNeutralSoft" : "borderWarningStrong"}
+                    backgroundColor={isLoadingAssets ? "backgroundSoft" : "interactiveBaseWarningSoftDefault"}
                     borderRadius="r3"
                     padding="s4"
                     gap="s3"
                   >
-                    <Skeleton height={20} width="60%" />
-                    <Skeleton height={16} width="80%" />
-                    <Skeleton height={48} width="100%" radius={12} />
-                  </View>
-                )}
-                {!isLoadingAssets && assetGroups.length === 0 && (
-                  <View
-                    borderWidth={1}
-                    borderColor="borderWarningStrong"
-                    backgroundColor="interactiveBaseWarningSoftDefault"
-                    borderRadius="r3"
-                    padding="s4"
-                    gap="s3"
-                  >
-                    <Text emphasized callout color="interactiveOnBaseWarningSoft">
-                      {t("No external assets detected")}
-                    </Text>
-                    <Text footnote color="interactiveOnBaseWarningSoft">
-                      {t("Top up an external wallet supported by LI.FI to unlock bridging into {{chain}}.", {
-                        chain: chain.name,
-                      })}
-                    </Text>
+                    {isLoadingAssets ? (
+                      <>
+                        <Skeleton height={20} width="60%" />
+                        <Skeleton height={16} width="80%" />
+                        <Skeleton height={48} width="100%" radius={12} />
+                      </>
+                    ) : (
+                      <>
+                        <Text emphasized callout color="interactiveOnBaseWarningSoft">
+                          {t("No external assets detected")}
+                        </Text>
+                        <Text footnote color="interactiveOnBaseWarningSoft">
+                          {t("Top up an external wallet supported by LI.FI to unlock bridging into {{chain}}.", {
+                            chain: chain.name,
+                          })}
+                        </Text>
+                      </>
+                    )}
+                    {assetGroups.length === 0 && !isExaSender && method !== "siwe" && (
+                      <Text
+                        role="button"
+                        tabIndex={0}
+                        alignSelf="flex-start"
+                        cursor="pointer"
+                        opacity="press:0.7"
+                        emphasized
+                        footnote
+                        color="interactiveTextBrandDefault"
+                        hitSlop={16}
+                        onPress={switchWallet}
+                        onKeyDown={(event) => {
+                          if (event.key !== "Enter" && event.key !== " ") return;
+                          event.preventDefault();
+                          switchWallet();
+                        }}
+                      >
+                        {t("Choose another wallet")}
+                      </Text>
+                    )}
                   </View>
                 )}
                 {assetGroups.length > 0 && (

@@ -10,9 +10,13 @@ import queryClient, { migrateContacts } from "./queryClient";
 import reportError from "./reportError";
 import { reset as resetSegment } from "./segment";
 import exaConfig from "./wagmi/exa";
+import ownerConfig from "./wagmi/owner";
+import { want } from "./wagmi/walletConnect";
+import { quit } from "./wallet";
 
-export default async function logout() {
+export default async function logout({ keep = false } = {}) {
   cancelKYC();
+  quit();
   migrateContacts(getConnection(exaConfig).address);
   await Promise.all([queryClient.cancelQueries(), logoutIntercom()]);
   clearClipboard().catch(reportError);
@@ -26,5 +30,11 @@ export default async function logout() {
   queryClient.removeQueries({ queryKey: ["user", "name"] });
   await queryClient.resetQueries({ queryKey: ["credential"] });
   queryClient.unmount();
+  const { connector } = getConnection(ownerConfig);
+  if (!keep) {
+    queryClient.removeQueries({ queryKey: ["wallet", "app"] });
+    if (connector?.id === "walletConnect") await disconnect(ownerConfig, { connector }).catch(reportError);
+    want(false);
+  }
   await disconnect(exaConfig);
 }

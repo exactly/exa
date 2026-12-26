@@ -62,6 +62,10 @@ module.exports = function config() {
           return existsSync(filePath) ? { type: "sourceFile", filePath } : resolution;
         }
         if (platform !== "web" && moduleName === "node:worker_threads") return { type: "empty" };
+        if (moduleName === "@reown/appkit/core") return { type: "empty" }; // cspell:ignore reown appkit
+        if (moduleName === "@walletconnect/environment") {
+          return context.resolveRequest(context, "@walletconnect/environment/dist/esm/index.js", platform);
+        }
         if (moduleName === "nitro-core") {
           return context.resolveRequest(
             { ...context, isESMImport: false, unstable_conditionNames: [], unstable_conditionsByPlatform: {} },

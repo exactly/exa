@@ -16,6 +16,8 @@ import {
   type GetProps,
 } from "tamagui";
 
+import { useQuery } from "@tanstack/react-query";
+
 import queryClient from "../../utils/queryClient";
 import useCover from "../../utils/useCover";
 import useInsets from "../../utils/useInsets";
@@ -47,7 +49,9 @@ export default function ModalSheet({
     () => queued && !!queryClient.getQueryData<number>(["sheets"]),
     () => false,
   );
-  const shown = open && !waiting;
+  const { data: lock } = useQuery<number>({ queryKey: ["lock"] });
+  const [shown, setShown] = useState(false);
+  if (shown !== (open && !waiting) && (shown || !lock)) setShown(!shown);
   useLayoutEffect(() => {
     if (Platform.OS === "web" || !shown) return;
     Keyboard.dismiss();
@@ -174,7 +178,7 @@ function Handle({ offset, onClose }: { offset: number; onClose: () => void }) {
 }
 
 const motion = { type: "timing", duration: 300, easing: Easing.bezier(0.32, 0.72, 0, 1) } as const;
-const RequestCloseContext = createContext<(() => void) | undefined>(undefined);
+export const RequestCloseContext = createContext<(() => void) | undefined>(undefined);
 
 function subscribe(listener: () => void) {
   return queryClient.getQueryCache().subscribe(({ query }: { query: Query }) => {
@@ -182,7 +186,7 @@ function subscribe(listener: () => void) {
   });
 }
 
-function SheetWindow({ children }: { children: React.ReactNode }) {
+export function SheetWindow({ children }: { children: React.ReactNode }) {
   const content = <GestureHandlerRootView collapsable={false}>{children}</GestureHandlerRootView>;
   if (Platform.OS === "ios") {
     return <FullWindowOverlay>{content}</FullWindowOverlay>;
@@ -286,7 +290,7 @@ export function Scroll({ children }: { children: React.ReactNode }) {
   const { height } = useWindowDimensions();
   const { top } = useInsets();
   return (
-    <ScrollView alwaysBounceVertical={false} maxHeight={height - top}>
+    <ScrollView alwaysBounceVertical={false} keyboardShouldPersistTaps="handled" maxHeight={height - top}>
       {children}
       <Inset />
     </ScrollView>

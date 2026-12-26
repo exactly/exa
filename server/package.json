@@ -109,6 +109,7 @@
     "@vitest/coverage-v8": "^5.0.5",
     "@vitest/ui": "^5.0.5",
     "@wagmi/core": "catalog:",
+    "@walletconnect/sign-client": "2.21.8",
     "any-ascii": "^0.3.3",
     "drizzle-kit": "^0.31.10",
     "embedded-postgres": "^18.3.0-beta.16",
@@ -129,7 +130,8 @@
     "vite": "^8.3.4",
     "vitest": "^5.0.5",
     "wait-on": "^9.0.4",
-    "webauthn-owner-plugin": "exactly/webauthn-owner-plugin#9c0c38b"
+    "webauthn-owner-plugin": "exactly/webauthn-owner-plugin#9c0c38b",
+    "zxing-wasm": "^3.0.1"
   },
   "nx": {
     "projectType": "application",

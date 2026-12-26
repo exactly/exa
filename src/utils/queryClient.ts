@@ -167,6 +167,7 @@ const dehydrateOptions = {
       "deposits",
       "ens",
       "funding",
+      "lock",
       "offramp",
       "prices",
       "send",
@@ -178,6 +179,7 @@ const dehydrateOptions = {
     !(queryKey[0] === "card" && queryKey[1] !== "details") &&
     !(queryKey[0] === "kyc" && queryKey[1] !== "status") &&
     !(queryKey[0] === "onesignal" && queryKey[1] === "prompt") &&
+    !(queryKey[0] === "wallet" && (queryKey[1] === "handoff" || queryKey[2])) &&
     !(queryKey[0] === "lifi" && queryKey[1] !== "balances") &&
     !(
       queryKey[0] === "ramp" &&
@@ -257,6 +259,7 @@ queryClient.setQueryDefaults(["credential"], {
 });
 queryClient.setQueryDefaults(["deeplink"], { staleTime: Infinity, gcTime: isServer ? Infinity : 30 * 60_000 });
 queryClient.setQueryDefaults(["draft"], { gcTime: isServer ? Infinity : 30 * 60_000 });
+queryClient.setQueryDefaults(["lock"], { gcTime: Infinity, queryFn: skipToken });
 queryClient.setQueryDefaults(["offramp"], { gcTime: isServer ? Infinity : 30 * 60_000, queryFn: skipToken });
 queryClient.setQueryDefaults(["getBytecode"], { staleTime: (query) => (query.state.data ? Infinity : 0) });
 queryClient.setQueryDefaults(["funding"], { staleTime: Infinity, gcTime: Infinity, queryFn: skipToken });
@@ -287,6 +290,7 @@ queryClient.setQueryDefaults(["settings", "alertShown"], {
   gcTime: Infinity,
   queryFn: () => queryClient.getQueryData(["settings", "alertShown"]),
 });
+queryClient.setQueryDefaults(["settings", "lock"], { gcTime: Infinity, queryFn: skipToken });
 queryClient.setQueryDefaults(["settings", "installments"], {
   initialData: 1,
   retry: false,

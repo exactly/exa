@@ -1,33 +1,64 @@
 import React from "react";
 import { useTranslation } from "react-i18next";
-import { Alert, Pressable } from "react-native";
+import { Alert, Platform, Pressable } from "react-native";
 
 import { setStringAsync } from "expo-clipboard";
+import { authenticateAsync, getEnrolledLevelAsync, SecurityLevel } from "expo-local-authentication";
 import { useRouter } from "expo-router";
 
-import { ScrollView, Separator, XStack } from "tamagui";
+import { ScrollView, Separator, XStack, YStack } from "tamagui";
+
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { disconnect } from "@wagmi/core";
+import { useConnection } from "wagmi";
+
+import shortenHex from "@exactly/common/shortenHex";
 
 import { ArrowLeft } from "../../generated/icons/ArrowLeft";
 import { Check } from "../../generated/icons/Check";
 import { Headset } from "../../generated/icons/Headset";
+import { Lock } from "../../generated/icons/Lock";
 import { LogOut } from "../../generated/icons/LogOut";
 import { SendHorizontal } from "../../generated/icons/SendHorizontal";
+import { Wallet } from "../../generated/icons/Wallet";
 import release from "../../generated/release";
-import { useSubmitCoverage } from "../../utils/e2e";
+import e2e, { useSubmitCoverage } from "../../utils/e2e";
 import { present } from "../../utils/intercom";
 import logout from "../../utils/logout";
-import queryClient from "../../utils/queryClient";
+import queryClient, { type AuthMethod } from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
-import { reload, settle } from "../../utils/update";
+import { reload, settle, visit } from "../../utils/update";
+import ownerConfig from "../../utils/wagmi/owner";
 import IconButton from "../shared/IconButton";
 import SafeView from "../shared/SafeView";
+import Switch from "../shared/Switch";
 import Text from "../shared/Text";
 import View from "../shared/View";
 
 export default function Settings() {
   const router = useRouter();
   const { t } = useTranslation();
+  const { address: wallet } = useConnection({ config: ownerConfig });
+  const { data: method } = useQuery<AuthMethod>({ queryKey: ["method"] });
   const { mutate: submitCoverage, isSuccess: coverageSuccess, isError: coverageError } = useSubmitCoverage();
+  const { data: setting = !e2e } = useQuery<boolean>({ queryKey: ["settings", "lock"] });
+  const { data: secure = true } = useQuery({
+    queryKey: ["lock", "secure"],
+    queryFn: async () => (await getEnrolledLevelAsync()) !== SecurityLevel.NONE,
+  });
+  const { mutate: toggle, isPending } = useMutation({
+    mutationFn: async () => {
+      if (setting) {
+        const { success } = await authenticateAsync({
+          promptMessage: t("Turn off app lock"),
+          cancelLabel: t("Cancel"),
+          requireConfirmation: false,
+        }).finally(visit({ lock: true }));
+        if (!success) return;
+      }
+      queryClient.setQueryData(["settings", "lock"], !setting);
+    },
+  });
   return (
     <SafeView fullScreen tab>
       <View fullScreen padded gap="s5">
@@ -52,6 +83,36 @@ export default function Settings() {
         <ScrollView flex={1}>
           <View gap="s4_5">
             <View borderRadius="r3" borderWidth={1} borderColor="borderNeutralSoft">
+              {Platform.OS !== "web" && (
+                <XStack
+                  gap="s3"
+                  alignItems="center"
+                  padding="s4"
+                  role="switch"
+                  aria-label={t("App lock")}
+                  aria-checked={secure && setting}
+                  aria-disabled={!secure}
+                  opacity={secure ? "1 press:0.7" : 0.5}
+                  onPress={() => {
+                    if (secure && !isPending) toggle();
+                  }}
+                >
+                  <Lock color="backgroundBrand" />
+                  <YStack flex={1} gap="s1">
+                    <Text subHeadline color="uiNeutralPrimary">
+                      {t("App lock")}
+                    </Text>
+                    <Text footnote color="uiNeutralSecondary">
+                      {secure
+                        ? t("Use your phone’s screen lock to open Exa")
+                        : t("Set up a screen lock on your phone first")}
+                    </Text>
+                  </YStack>
+                  <Switch checked={secure && setting}>
+                    <Switch.Thumb />
+                  </Switch>
+                </XStack>
+              )}
               <Separator borderColor="borderNeutralSoft" />
               <Pressable
                 onPress={() => {
@@ -68,6 +129,38 @@ export default function Settings() {
                 </XStack>
               </Pressable>
               <Separator borderColor="borderNeutralSoft" />
+              {wallet && (
+                <>
+                  <XStack justifyContent="space-between" alignItems="center" padding="s4" gap="s3">
+                    <Wallet color="backgroundBrand" />
+                    <YStack flex={1}>
+                      <Text subHeadline color="uiNeutralPrimary">
+                        {t("Connected wallet")}
+                      </Text>
+                      <Text caption color="uiNeutralSecondary">
+                        {shortenHex(wallet, 4, 6)}
+                      </Text>
+                    </YStack>
+                    {method !== "siwe" && (
+                      <Text
+                        role="button"
+                        cursor="pointer"
+                        opacity="press:0.7"
+                        emphasized
+                        footnote
+                        color="interactiveTextBrandDefault"
+                        hitSlop={20}
+                        onPress={() => {
+                          disconnect(ownerConfig).catch(reportError);
+                        }}
+                      >
+                        {t("Disconnect")}
+                      </Text>
+                    )}
+                  </XStack>
+                  <Separator borderColor="borderNeutralSoft" />
+                </>
+              )}
               <Pressable
                 onPress={() => {
                   const idle = queryClient.isMutating() === 0;

@@ -93,6 +93,7 @@ import {
   UnknownRpcError,
   UnsupportedChainIdError,
   UnsupportedProviderMethodError,
+  UserRejectedRequestError,
   withRetry,
   withTimeout,
   zeroAddress,
@@ -149,8 +150,10 @@ import publicClient from "./publicClient";
 import queryClient, { type AuthMethod } from "./queryClient";
 import reportError, { classifyError } from "./reportError";
 import { identify } from "./segment";
+import { visit } from "./update";
 import ownerConfig from "./wagmi/owner";
 import waitForCalls, { TX_MAGIC_ID, UO_MAGIC_ID } from "./waitForCalls";
+import { connectWallet } from "./wallet";
 
 import type { Credential } from "@exactly/common/validation";
 import type { Token } from "@lifi/sdk";
@@ -162,14 +165,23 @@ export default async function createAccountClient({ credentialId, factory, x, y,
   login(accountAddress);
   identify(accountAddress);
   const transport = custom(publicClient);
+  async function ownerConnection() {
+    if (!getConnection(ownerConfig).address && !(await connectWallet())) {
+      throw new UserRejectedRequestError(new Error("wallet connection cancelled"));
+    }
+    const connection = getConnection(ownerConfig);
+    if (connection.address?.toLowerCase() !== credentialId.toLowerCase()) {
+      throw new UserRejectedRequestError(new Error("wallet changed"));
+    }
+    return connection;
+  }
   async function signUserOperationHash(uoHash: Hex, chainId = chain.id) {
     if (isSiwe()) {
-      const { chainId: current, connector } = getConnection(ownerConfig);
-      const code = current !== chainId && (await ownerCode(chainId).catch(() => undefined));
+      const { chainId: current, connector } = await ownerConnection();
       const switched =
         current !== undefined &&
-        !!code &&
-        !code.startsWith(DELEGATION_PREFIX) &&
+        current !== chainId &&
+        (await isContractOwner(chainId)) &&
         (await switchChain(ownerConfig, { chainId, connector }).then(
           () => true,
           (error: unknown) => {
@@ -190,7 +202,7 @@ export default async function createAccountClient({ credentialId, factory, x, y,
       challenge: bufferToBase64URLString(hexToBytes(hashMessage({ raw: uoHash }), { size: 32 }).buffer as ArrayBuffer),
       allowCredentials: [{ id: credentialId, type: "public-key" }],
       userVerification: "preferred",
-    });
+    }).finally(visit());
     if (!credential) throw new Error("no credential");
     const response: AuthenticatorAssertionResponseJSON = credential.response;
     const clientDataJSON = new TextDecoder().decode(base64URLStringToBuffer(response.clientDataJSON));
@@ -497,6 +509,7 @@ export default async function createAccountClient({ credentialId, factory, x, y,
               id?: string;
             };
             if (from && from !== accountAddress) throw new Error("bad account");
+            if (isSiwe()) await ownerConnection();
             const targetChainId = chainId ? hexToNumber(chainId) : chain.id;
             const suffix = isHex(capabilities?.dataSuffix?.value) ? capabilities.dataSuffix.value : dataSuffix;
             const nonceKey = isHex(capabilities?.nonceKey) ? hexToBigInt(capabilities.nonceKey) : undefined;
@@ -816,6 +829,11 @@ function sponsorPolicy(targetChain: Chain) {
   return targetChain.testnet ? "dc767b7d-9ce8-4512-ba67-ebe2cf7a1577" : "cb9db554-658f-46eb-ae73-8bff8ed2556b";
 }
 
+export async function isContractOwner(chainId: number) {
+  const code = await ownerCode(chainId).catch(() => undefined);
+  return !!code && !code.startsWith(DELEGATION_PREFIX);
+}
+
 async function ownerCode(chainId: number, staleTime?: number) {
   const { address } = getConnection(ownerConfig);
   if (!address) return;
@@ -1009,9 +1027,12 @@ type OwnerCalls = SendCallsParameters<
 export async function sendOwnerCalls(parameters: OwnerCalls & { experimental_fallback: true }): Promise<{ id: string }>;
 export async function sendOwnerCalls(parameters: OwnerCalls): Promise<undefined | { id: string }>;
 export async function sendOwnerCalls({ chainId = chain.id, experimental_fallback, ...parameters }: OwnerCalls) {
-  if (getConnection(ownerConfig).chainId !== chainId) await switchChain(ownerConfig, { chainId });
-  const { connector } = getConnection(ownerConfig);
+  const { chainId: current, connector } = getConnection(ownerConfig);
+  if (connector?.id === "walletConnect" && !experimental_fallback) return;
+  if (current !== chainId) await switchChain(ownerConfig, { chainId });
   const key = `${connector?.uid}:${chainId}`;
+  if (connector?.id === "walletConnect")
+    unsupported.set(key, new MethodNotFoundRpcError(new Error("wallet_sendCalls")));
   try {
     const remembered = unsupported.get(key);
     if (remembered) throw remembered;

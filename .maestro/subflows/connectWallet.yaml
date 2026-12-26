@@ -1,0 +1,22 @@
+appId: ${APP_ID ?? "app.exactly"}
+---
+- evalScript: ${output.wallet = JSON.parse(http.get("http://localhost:3000/e2e/walletconnect/wallet").body).address}
+- runScript: { file: ../dist/mint.js, env: { asset: ETH, to: "${output.wallet}", amount: "0.1" } }
+- runScript: { file: ../dist/mint.js, env: { asset: USDC, to: "${output.wallet}", amount: "10000" } }
+- tapOn: Deposit
+- tapOn: From your wallet
+- assertVisible: Scan this code with your wallet app.
+- assertVisible: { text: Copy link, enabled: true }
+- takeScreenshot: wallet
+- assertTrue: '${http.post("http://localhost:3000/e2e/walletconnect/wallet", { body: "" }).ok}'
+- tapOn: { text: "0", index: 0 }
+- inputText: "10"
+- hideKeyboard
+- tapOn: { text: Transfer USDC, enabled: true }
+- assertVisible: Add funds request sent
+- runScript:
+    file: ../dist/transferred.js
+    env: { asset: USDC, atLeast: "10", from: "${output.wallet}", fromBlock: "0", to: "${output.account}" }
+- assertTrue: ${output.transferred === 10}
+- runFlow: { file: tapAria.yaml, env: { aria: Close } }
+- runFlow: { file: tapAria.yaml, env: { aria: Home } }

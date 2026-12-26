@@ -25,6 +25,7 @@ import earnArrow from "../../assets/images/earn-arrow.webp";
 import { Headset } from "../../generated/icons/Headset";
 import { LogIn } from "../../generated/icons/LogIn";
 import { UserPlus } from "../../generated/icons/UserPlus";
+import { Wallet } from "../../generated/icons/Wallet";
 import { loginUnidentified, present } from "../../utils/intercom";
 import reportError from "../../utils/reportError";
 import { origin } from "../../utils/server";
@@ -290,6 +291,21 @@ export default function Auth() {
                 </Button>
               )}
             </View>
+            {!embeddingContext && (
+              <Button
+                transparent
+                disabled={loading}
+                alignItems="center"
+                onPress={() => {
+                  signIn({ method: "siwe", wallet: true });
+                }}
+              >
+                <Button.Text>{t("Continue with a wallet")}</Button.Text>
+                <Button.Icon>
+                  <Wallet />
+                </Button.Icon>
+              </Button>
+            )}
           </View>
         </View>
       </View>

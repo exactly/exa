@@ -72,4 +72,5 @@ env:
 - runFlow: { file: ../subflows/repay.yaml, env: { external: USDT } }
 - runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Home } }
 - scrollUntilVisible: { element: "Good (morning|afternoon|evening)!", direction: UP }
+- runFlow: ../subflows/connectWallet.yaml
 - runFlow: ../subflows/storeCoverage.yaml
