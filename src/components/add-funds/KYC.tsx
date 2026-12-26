@@ -148,7 +148,7 @@ export default function KYC() {
       }
       if (result.status !== "complete") {
         root.setStatus({ code: 2, message: "internal_error" }).end();
-        fail();
+        if (!abortRef.current?.signal.aborted) fail();
         return;
       }
       queryClient.removeQueries({ queryKey: ["ramp", "kyc-tokens", provider, directionKey] });
