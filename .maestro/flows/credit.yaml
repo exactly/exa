@@ -10,8 +10,12 @@ env:
     file: ../subflows/mint.yaml
     env: { asset: ETH, to: "${output.account}", amount: "0.1" }
 - runFlow: ../subflows/verifyIdentity.yaml
+- assertTrue: '${http.post("http://localhost:3000/e2e/application/manualReview", { body: output.credential }).ok}'
 - runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Card } }
-- tapOn: Card details
+- assertVisible: We’re reviewing your documents. Your card will be ready once your identity is verified.
+- assertVisible: { text: Card details, enabled: false }
+- assertTrue: '${http.post("http://localhost:3000/e2e/application/approved", { body: output.credential }).ok}'
+- tapOn: { text: Card details, enabled: true }
 - assertVisible: Activate your new Exa Card
 - waitForAnimationToEnd
 - runFlow: { file: ../subflows/scrollTo.yaml, env: { element: Accept and enable card } }
