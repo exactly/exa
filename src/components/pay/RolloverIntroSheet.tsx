@@ -64,7 +64,7 @@ export default function RolloverIntroSheet({
 
   return (
     <ModalSheet open={open} onClose={close} backgroundColor="backgroundMild" scrollsUnderInset>
-      <ScrollView maxHeight="web:100vh">
+      <ScrollView>
         <YStack backgroundColor="backgroundSoft" paddingTop="s5">
           <View aspectRatio={2} justifyContent="center" alignItems="center">
             <View width="100%" height="100%" style={StyleSheet.absoluteFill}>

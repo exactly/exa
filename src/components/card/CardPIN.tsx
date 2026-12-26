@@ -37,7 +37,7 @@ export default function CardPIN({
   return (
     <ModalSheet open={open} onClose={onClose} backgroundColor="backgroundMild" scrollsUnderInset>
       <SafeView paddingTop="s0" fullScreen>
-        <ScrollView maxHeight="web:100vh">
+        <ScrollView>
           <View fullScreen flex={1}>
             <View flex={1} padded paddingBottom="s0">
               <YStack gap="s4_5">

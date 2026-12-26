@@ -79,7 +79,7 @@ export default function PaySheet({
   }
   return (
     <ModalSheet open={open} onClose={close} scrollsUnderInset>
-      <YStack gap="s4_5" backgroundColor="backgroundSoft" paddingTop="s7" paddingHorizontal="s4">
+      <YStack flexShrink={1} gap="s4_5" backgroundColor="backgroundSoft" paddingTop="s7" paddingHorizontal="s4">
         <Text emphasized subHeadline primary textAlign="center">
           {t("Pay with")}
         </Text>

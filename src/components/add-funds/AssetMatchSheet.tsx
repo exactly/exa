@@ -45,7 +45,7 @@ export default function AssetMatchSheet({
     lifiChains?.find((c) => c.id === id)?.name ?? (protocols.get(id) ?? chain).name;
   return (
     <ModalSheet open={open} onClose={onClose} scrollsUnderInset>
-      <ScrollView showsVerticalScrollIndicator={false} maxHeight="web:100vh">
+      <ScrollView showsVerticalScrollIndicator={false}>
         <SafeView backgroundColor="backgroundSoft" paddingHorizontal="s5" paddingTop="web:s7">
           <YStack gap="s5">
             <XStack gap="s3" alignItems="center">

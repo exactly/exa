@@ -117,6 +117,7 @@ export default function InstallmentsSheet({
                   defaultIndex={Math.min(Math.floor((Math.max(mode, 1) - 1) / perPage), pages.length - 1)}
                   loop={false}
                   overscrollEnabled={false}
+                  onConfigurePanGesture={(gesture) => gesture.activeOffsetX([-10, 10]).failOffsetY([-5, 5])}
                   renderItem={({ item: page }) => (
                     <XStack gap={GAP}>
                       {page.map((installment) => {

@@ -103,8 +103,10 @@ export default function ModalSheet({
             borderTopRightRadius="r6"
             overflow="hidden"
           >
-            <SheetContext value>{children}</SheetContext>
-            {!scrollsUnderInset && <Inset />}
+            <SheetContext value>
+              {heightPercent || scrollsUnderInset ? children : <Scroll>{children}</Scroll>}
+            </SheetContext>
+            {!!heightPercent && !scrollsUnderInset && <Inset />}
             {dismissible && <Handle offset={offset} onClose={onClose} />}
           </View>
         </Sheet.Container>
@@ -255,6 +257,8 @@ export function ScrollView({
   onContentSizeChange,
   ...properties
 }: GetProps<typeof TamaguiScrollView>) {
+  const dimensions = useWindowDimensions();
+  const { top } = useInsets();
   const sizesRef = useRef({ viewport: 0, content: 0 });
   const [overflows, setOverflows] = useState(false);
   const scrollable = overflows || keyboardDismissMode === "on-drag";
@@ -265,6 +269,7 @@ export function ScrollView({
   };
   return (
     <TamaguiScrollView
+      maxHeight={dimensions.height - top}
       scrollEnabled={scrollable}
       {...touch}
       {...properties}
@@ -283,10 +288,8 @@ export function ScrollView({
 }
 
 export function Scroll({ children }: { children: React.ReactNode }) {
-  const { height } = useWindowDimensions();
-  const { top } = useInsets();
   return (
-    <ScrollView alwaysBounceVertical={false} maxHeight={height - top}>
+    <ScrollView alwaysBounceVertical={false}>
       {children}
       <Inset />
     </ScrollView>

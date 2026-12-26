@@ -30,7 +30,7 @@ export default function ManualRepaymentSheet({
   return (
     <ModalSheet key={open ? "open" : "closed"} open={open} onClose={onClose} scrollsUnderInset>
       <SafeView paddingTop="s0" fullScreen backgroundColor="backgroundSoft">
-        <ScrollView maxHeight="web:100vh">
+        <ScrollView>
           <View fullScreen flex={1}>
             <YStack flex={1} paddingHorizontal="s5" paddingTop="s5" gap="s4">
               <YStack flex={1} gap="s5">

@@ -39,7 +39,7 @@ export default function PaymentScheduleSheet({
   }, [market]);
   return (
     <ModalSheet open={open} onClose={onClose} scrollsUnderInset>
-      <ScrollView maxHeight="web:100vh">
+      <ScrollView>
         <SafeView backgroundColor="backgroundSoft" paddingHorizontal="s5" paddingTop="web:s7">
           <YStack gap="s7">
             <YStack gap="s5">
