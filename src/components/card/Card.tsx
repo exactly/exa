@@ -42,7 +42,7 @@ import reportError from "../../utils/reportError";
 import {
   APIError,
   createCard,
-  isOffboarded,
+  isUnavailable,
   setCardStatus,
   type CardActivity,
   type CardDetails as CardDetailsData,
@@ -159,7 +159,7 @@ export default function Card() {
     mutationKey: ["card", "reveal"],
     mutationFn: async function handleReveal() {
       if (queryClient.isMutating({ mutationKey: ["card", "create"] })) return;
-      if (isOffboarded(cardError)) {
+      if (isUnavailable(cardError)) {
         setUnavailableShown(true);
         return;
       }
@@ -172,10 +172,10 @@ export default function Card() {
           () => refetchCard(),
         );
         root
-          ?.setAttribute("card.exit", isOffboarded(error) ? "offboarded" : data ? "existing" : "business")
+          ?.setAttribute("card.exit", isUnavailable(error) ? "offboarded" : data ? "existing" : "business")
           .setStatus(data ? { code: 1 } : { code: 2, message: isSuccess ? "failed_precondition" : "internal_error" })
           .end();
-        if (isOffboarded(error)) setUnavailableShown(true);
+        if (isUnavailable(error)) setUnavailableShown(true);
         else if (data) queryClient.setQueryData(["card-details-open"], true);
         else if (isSuccess) router.navigate("/business");
         else errorToast(error, t("An error occurred. Please try again later."), { duration: 1000 });
@@ -220,8 +220,8 @@ export default function Card() {
           root?.setStatus({ code: 2, message: "cancelled" }).end();
           return;
         }
-        if (isOffboarded(error)) {
-          root?.setAttribute("card.exit", "offboarded").setStatus({ code: 2, message: "failed_precondition" }).end();
+        if (error instanceof APIError && isUnavailable(error)) {
+          root?.setAttribute("card.exit", error.text).setStatus({ code: 2, message: "failed_precondition" }).end();
           setUnavailableShown(true);
           return;
         }
@@ -317,7 +317,7 @@ export default function Card() {
       error.code !== 409 &&
       error.code !== 504 &&
       error.text !== "already created" &&
-      !isOffboarded(error),
+      !isUnavailable(error),
     retryDelay: (failureCount, error) => (error instanceof APIError ? failureCount * 5000 : 1000),
     mutationFn: async () => {
       if (!credential) return;
@@ -348,7 +348,7 @@ export default function Card() {
         await queryClient.setQueryData(["card-details-open"], true);
         return;
       }
-      if (isOffboarded(error)) {
+      if (isUnavailable(error)) {
         traceRef.current
           ?.setAttribute("card.exit", "offboarded")
           .setStatus({ code: 2, message: "failed_precondition" })
@@ -564,7 +564,7 @@ export default function Card() {
                           cursor="pointer"
                           onPress={() => {
                             selectionAsync().catch(reportError);
-                            if (isOffboarded(cardError)) {
+                            if (isUnavailable(cardError)) {
                               setUnavailableShown(true);
                               return;
                             }
@@ -674,7 +674,7 @@ export default function Card() {
           onClose={() => {
             queryClient.setQueryData(["card-details-open"], false);
           }}
-          onOffboarded={() => {
+          onUnavailable={() => {
             queryClient.setQueryData(["card-details-open"], false);
             setUnavailableShown(true);
           }}
@@ -696,7 +696,7 @@ export default function Card() {
           onClose={() => {
             setDisplayPIN(false);
           }}
-          onOffboarded={() => {
+          onUnavailable={() => {
             setDisplayPIN(false);
             setUnavailableShown(true);
           }}

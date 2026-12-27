@@ -7,7 +7,7 @@ import { XStack, YStack } from "tamagui";
 import { useQuery } from "@tanstack/react-query";
 
 import reportError from "../../utils/reportError";
-import { isOffboarded } from "../../utils/server";
+import { isUnavailable } from "../../utils/server";
 import useConceal from "../../utils/useConceal";
 import ModalSheet, { Inset, ScrollView } from "../shared/ModalSheet";
 import SafeView from "../shared/SafeView";
@@ -21,18 +21,24 @@ import type { CardWithPIN } from "../../utils/server";
 export default function CardPIN({
   open,
   onClose,
-  onOffboarded,
+  onUnavailable,
 }: {
   onClose: () => void;
-  onOffboarded: () => void;
+  onUnavailable: () => void;
   open: boolean;
 }) {
   const { t } = useTranslation();
-  const { data: card, isPending, error, refetch } = useQuery<CardWithPIN>({ queryKey: ["card", "pin"], enabled: open });
-  const offboarded = open && isOffboarded(error);
+  const {
+    data: card,
+    isPending,
+    isFetching,
+    error,
+    refetch,
+  } = useQuery<CardWithPIN>({ queryKey: ["card", "pin"], enabled: open });
+  const unavailable = isUnavailable(error);
   useEffect(() => {
-    if (offboarded) onOffboarded();
-  }, [offboarded, onOffboarded]);
+    if (open && unavailable && !isFetching) onUnavailable();
+  }, [open, unavailable, isFetching, onUnavailable]);
   useConceal(open, onClose);
   return (
     <ModalSheet open={open} onClose={onClose} backgroundColor="backgroundMild" scrollsUnderInset>
@@ -49,8 +55,8 @@ export default function CardPIN({
                     {t("Your card’s PIN may be required to confirm transactions and ensure security.")}
                   </Text>
                 </YStack>
-                <Skeleton show={isPending} disableExitAnimation>
-                  <View aria-hidden={isPending}>
+                <Skeleton show={isPending || unavailable} disableExitAnimation>
+                  <View aria-hidden={isPending || unavailable}>
                     <Countdown
                       pin={card?.details.pin}
                       error={error}

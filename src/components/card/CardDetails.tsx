@@ -21,7 +21,7 @@ import { Copy } from "../../generated/icons/Copy";
 import { copy } from "../../utils/clipboard";
 import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
-import { isOffboarded } from "../../utils/server";
+import { isUnavailable } from "../../utils/server";
 import useConceal from "../../utils/useConceal";
 import IconButton from "../shared/IconButton";
 import ModalSheet, { Inset, ScrollView } from "../shared/ModalSheet";
@@ -35,25 +35,25 @@ import type { CardDetails as CardDetailsData, CardSecrets } from "../../utils/se
 export default function CardDetails({
   open,
   onClose,
-  onOffboarded,
+  onUnavailable,
 }: {
   onClose: () => void;
-  onOffboarded: () => void;
+  onUnavailable: () => void;
   open: boolean;
 }) {
   const theme = useThemeName();
   const { t } = useTranslation();
   const { data: alertShown } = useQuery({ queryKey: ["settings", "alertShown"] });
   const { data: details } = useQuery<CardDetailsData>({ queryKey: ["card", "details"] });
-  const { data, isPending, error } = useQuery<CardSecrets>({
+  const { data, isPending, isFetching, error } = useQuery<CardSecrets>({
     queryKey: ["card", "secrets", details?.cardId],
     enabled: open,
     staleTime: (query) => (query.state.data ? Infinity : 0),
   });
-  const offboarded = open && isOffboarded(error);
+  const unavailable = open && isUnavailable(error);
   useEffect(() => {
-    if (offboarded) onOffboarded();
-  }, [offboarded, onOffboarded]);
+    if (unavailable && !isFetching) onUnavailable();
+  }, [unavailable, isFetching, onUnavailable]);
   useConceal(open, onClose);
   const card = isPending ? { ...placeholder, ...details } : data;
   const corporate = card?.productId === CLASSIC_PRODUCT_ID;

@@ -273,13 +273,13 @@ async function traceRequest<T>(
   }
 }
 
-export function isOffboarded(error: unknown) {
-  return error instanceof APIError && error.text === "offboarded";
+export function isUnavailable(error: unknown) {
+  return error instanceof APIError && (error.text === "offboarded" || error.text === "card not active");
 }
 
-function retryUnlessOffboarded(failureCount: number, error: unknown) {
+function retryUnlessUnavailable(failureCount: number, error: unknown) {
   return (
-    !isOffboarded(error) &&
+    !isUnavailable(error) &&
     !(error instanceof Error && error.message === "UserCancelled") &&
     failureCount < 3 &&
     onlineManager.isOnline()
@@ -305,9 +305,9 @@ async function getCard(sessionid?: string) {
 }
 queryClient.setQueryDefaults(["card", "details"], {
   queryFn: () => getCard(),
-  retry: retryUnlessOffboarded,
+  retry: retryUnlessUnavailable,
   meta: {
-    dropError: isOffboarded,
+    dropError: isUnavailable,
     events: ["card"],
     persist: (card: Card) => ({
       cardId: card.cardId,
@@ -337,8 +337,8 @@ async function getSecrets() {
 }
 queryClient.setQueryDefaults(["card", "secrets"], {
   queryFn: getSecrets,
-  retry: retryUnlessOffboarded,
-  meta: { dropError: isOffboarded },
+  retry: retryUnlessUnavailable,
+  meta: { dropError: isUnavailable },
 });
 export type CardSecrets = Awaited<ReturnType<typeof getSecrets>>;
 
@@ -356,8 +356,8 @@ async function getPIN() {
 }
 queryClient.setQueryDefaults(["card", "pin"], {
   queryFn: getPIN,
-  retry: retryUnlessOffboarded,
-  meta: { dropError: isOffboarded },
+  retry: retryUnlessUnavailable,
+  meta: { dropError: isUnavailable },
 });
 export type CardWithPIN = Awaited<ReturnType<typeof getPIN>>;
 

@@ -37,7 +37,7 @@ import { refreshNetworks } from "../../utils/networkOptions";
 import { isPromoActive, PROMO } from "../../utils/promo";
 import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
-import { cardModeMutationOptions, isOffboarded } from "../../utils/server";
+import { cardModeMutationOptions, isUnavailable } from "../../utils/server";
 import { check } from "../../utils/update";
 import useAccount from "../../utils/useAccount";
 import useBeginKYC from "../../utils/useBeginKYC";
@@ -333,7 +333,7 @@ export default function Home() {
                       setCreditLimitSheetOpen(true);
                     }}
                     onDetailsPress={() => {
-                      if (isOffboarded(cardError)) {
+                      if (isUnavailable(cardError)) {
                         setUnavailableShown(true);
                         return;
                       }
@@ -343,7 +343,7 @@ export default function Home() {
                       }
                       refetchCard()
                         .then(({ data, error }) => {
-                          if (isOffboarded(error)) {
+                          if (isUnavailable(error)) {
                             setUnavailableShown(true);
                             return;
                           }
@@ -401,7 +401,7 @@ export default function Home() {
             onClose={() => {
               setCardDetailsOpen(false);
             }}
-            onOffboarded={() => {
+            onUnavailable={() => {
               setCardDetailsOpen(false);
               setUnavailableShown(true);
             }}
