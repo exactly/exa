@@ -1,0 +1,9 @@
+appId: ${APP_ID ?? "app.exactly"}
+---
+- assertTrue: '${http.post("http://localhost:3000/e2e/lock", { body: output.credential }).ok}'
+- runFlow: { file: tapAria.yaml, env: { aria: Card } }
+- runFlow: { file: scrollTo.yaml, env: { element: View PIN number, center: true } }
+- tapOn: View PIN number
+- assertVisible: Your Exa Card is unavailable
+- tapOn: { point: "50%,5%" }
+- runFlow: { file: tapAria.yaml, env: { aria: Home } }

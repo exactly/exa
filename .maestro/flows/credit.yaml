@@ -33,4 +33,5 @@ env:
 - runFlow: ../subflows/dustInstallments.yaml
 - runFlow: ../subflows/credit.yaml
 - runFlow: ../subflows/assertHistory.yaml
+- runFlow: ../subflows/lockedCard.yaml
 - runFlow: ../subflows/storeCoverage.yaml

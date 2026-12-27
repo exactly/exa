@@ -591,6 +591,15 @@ describe("e2e", () => {
             }
             return c.json({ code: "no download" }, 404);
           });
+          app.post("/e2e/lock", async (c) => {
+            const [card, ...rest] = await database
+              .select({ id: cardsTable.id })
+              .from(cardsTable)
+              .where(and(eq(cardsTable.credentialId, await c.req.text()), eq(cardsTable.status, "ACTIVE")));
+            if (!card || rest.length > 0) return c.json({ code: "no single card" }, 404);
+            await panda.updateCard({ id: card.id, status: "locked" });
+            return c.json({ code: "ok" });
+          });
           app.post("/e2e/platinum", async (c) => {
             const [card, ...rest] = await database
               .update(cardsTable)
@@ -905,7 +914,20 @@ vi.mock("../utils/panda", async (importOriginal: () => Promise<typeof panda>) =>
         .mockImplementation((cardId: string) =>
           Promise.resolve({ processorCardId: `proc_${cardId}`, timeBasedSecret: `secret_${cardId}` }),
         ),
-      getSecrets: vi.fn().mockImplementation((_cardId: string, sessionId: string) => {
+      getSecrets: vi.fn().mockImplementation((cardId: string, sessionId: string) => {
+        if (cards.get(cardId)?.status !== "active") {
+          return Promise.reject(
+            new ServiceError(
+              "Panda",
+              400,
+              JSON.stringify({
+                message: "Cannot retrieve details for a non-active card",
+                error: "BadRequestError",
+                statusCode: 400,
+              }),
+            ),
+          );
+        }
         const privateKey = env.PANDA_E2E_PRIVATE_KEY;
         if (!privateKey) throw new Error("PANDA_E2E_PRIVATE_KEY not set");
         const encryptedSecret = Buffer.from(sessionId, "base64");
