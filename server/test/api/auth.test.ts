@@ -6,13 +6,14 @@ import "../mocks/sentry";
 
 import { captureException, getActiveSpan } from "@sentry/node";
 import { verifyAuthenticationResponse, verifyRegistrationResponse } from "@simplewebauthn/server";
-import { decodeCredentialPublicKey } from "@simplewebauthn/server/helpers";
+import { decodeCredentialPublicKey, isoCBOR } from "@simplewebauthn/server/helpers";
 import { DrizzleQueryError, eq } from "drizzle-orm";
 import { hc } from "hono/client";
 import { testClient } from "hono/testing";
 import { parseSigned } from "hono/utils/cookie";
 import { decodeJwt, decodeProtectedHeader, jwtVerify } from "jose";
 import assert from "node:assert";
+import { createHash } from "node:crypto";
 import { env } from "node:process";
 import { nonEmpty, object, parse, pipe, string, type InferOutput } from "valibot";
 import { getAddress, hexToBytes, keccak256, padHex, slice, toBytes, verifyMessage, zeroAddress, zeroHash } from "viem";
@@ -1952,6 +1953,76 @@ describe("registration", () => {
     expect(await secondResponse.json()).toEqual(expect.objectContaining({ code: "no registration" }));
   });
 
+  it.each(["android-key", "apple", "fido-u2f", "packed"])("ignores %s attestation certificates", async (fmt) => {
+    const { verifyRegistrationResponse: verify } =
+      await vi.importActual<typeof SimpleWebAuthn>("@simplewebauthn/server");
+    vi.mocked(verifyRegistrationResponse).mockImplementationOnce(verify);
+    const fetch = vi.spyOn(globalThis, "fetch");
+    onTestFinished(() => fetch.mockRestore());
+    const challenge = Buffer.from("test-challenge").toString("base64url");
+    await redis.set("session:test-session", challenge);
+    const rawId = Buffer.from(`attestation:${fmt}`);
+    const id = own(rawId.toString("base64url"));
+    const authData = Buffer.concat([
+      createHash("sha256").update(domain).digest(),
+      Buffer.from([0x5d]),
+      Buffer.alloc(20),
+      Buffer.from([0, rawId.length]),
+      rawId,
+      isoCBOR.encode(
+        new Map<number, number | Uint8Array>([
+          [1, 2],
+          [3, -7],
+          [-1, 1],
+          [-2, Buffer.from("6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296", "hex")],
+          [-3, Buffer.from("4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5", "hex")],
+        ]),
+      ),
+    ]);
+    const attestation = (format: string, statement: Map<string, number | Uint8Array | Uint8Array[]>) =>
+      Buffer.from(
+        isoCBOR.encode(
+          new Map<string, string | typeof statement | Uint8Array>([
+            ["fmt", format],
+            ["attStmt", statement],
+            ["authData", authData],
+          ]),
+        ),
+      ).toString("base64url");
+
+    const response = await postRegistrationWebauthn({
+      id,
+      rawId: id,
+      response: {
+        clientDataJSON: Buffer.from(
+          JSON.stringify({ type: "webauthn.create", challenge, origin: origins[0] }),
+        ).toString("base64url"),
+        attestationObject: attestation(
+          fmt,
+          new Map<string, number | Uint8Array | Uint8Array[]>([
+            ["alg", -7],
+            ["sig", new Uint8Array(1)],
+            ["x5c", [certificate, certificate]],
+          ]),
+        ),
+      },
+    });
+
+    expect(fetch).not.toHaveBeenCalledWith("http://crl.invalid/");
+    expect(response.status).toBe(200);
+    expect(verifyRegistrationResponse).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        response: expect.objectContaining({
+          response: expect.objectContaining({ attestationObject: attestation("none", new Map()) }) as unknown,
+        }) as unknown,
+      }),
+    );
+    expect(captureException).not.toHaveBeenCalled();
+    await expect(database.query.credentials.findFirst({ where: eq(credentials.id, id) })).resolves.toMatchObject({
+      id,
+    });
+  });
+
   it("consumes challenge after bad registration to prevent replay", async () => {
     vi.mocked(verifyRegistrationResponse).mockResolvedValueOnce({
       verified: false,
@@ -2637,6 +2708,11 @@ describe("registration", () => {
   });
 });
 
+const certificate = Buffer.from(
+  "MIIBmDCCAT6gAwIBAgIUWxrpoUw+dhjAtIrNd6Gg4acJ8zowCgYIKoZIzj0EAwIwDzENMAsGA1UEAwwEdGVzdDAgFw0yNjEyMjcxMzA1MDJaGA8yMTI2MTIwMzEzMDUwMlowDzENMAsGA1UEAwwEdGVzdDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABP1MKpHxdVAMaApftAx9YcSWL9MMgqFwTY/bjIakGY6PDAi8g66w1q3QmqM2XVHS1eDGvmPgJgXw+TtCT/PsWdqjdjB0MB0GA1UdDgQWBBRp98YY+TTtC3V9uKupPYjmvmWfEjAfBgNVHSMEGDAWgBRp98YY+TTtC3V9uKupPYjmvmWfEjAkBgNVHR8EHTAbMBmgF6AVhhNodHRwOi8vY3JsLmludmFsaWQvMAwGA1UdEwEB/wQCMAAwCgYIKoZIzj0EAwIDSAAwRQIhAPYgW95x8kAIrZ+HosbYpy4Slszp2fFJYNVi/nmUYm5DAiAE2KacJ1t3AmPEkXSrFZ9lWd7ZhLcCEu4vVaPwvuLprA==", // cspell:disable-line
+  "base64",
+);
+
 const passkeyTags = [
   { name: "passkey_backed_up", value: "true", type: "string" },
   { name: "passkey_device_type", value: "multiDevice", type: "string" },
@@ -2756,7 +2832,11 @@ function registrationWebauthnAssertion(
   const base: RegistrationWebauthnAssertion = {
     id: "dGVzdC1jcmVkLWlk2",
     rawId: "dGVzdC1jcmVkLWlk2",
-    response: { clientDataJSON: "dGVzdA", attestationObject: "dGVzdA", transports: ["internal"] },
+    response: {
+      clientDataJSON: "dGVzdA",
+      attestationObject: "o2NmbXRkbm9uZWdhdHRTdG10oGhhdXRoRGF0YUR0ZXN0", // cspell:disable-line
+      transports: ["internal"],
+    },
     clientExtensionResults: {},
     type: "public-key",
   };

@@ -6,7 +6,7 @@ import {
   type VerifiedRegistrationResponse,
   type WebAuthnCredential,
 } from "@simplewebauthn/server";
-import { cose } from "@simplewebauthn/server/helpers";
+import { cose, decodeAttestationObject, isoCBOR } from "@simplewebauthn/server/helpers";
 import { DrizzleQueryError } from "drizzle-orm";
 import { Hono } from "hono";
 import { setCookie } from "hono/cookie";
@@ -446,6 +446,20 @@ export default function route({
                     ...attestation,
                     response: {
                       ...attestation.response,
+                      attestationObject: Buffer.from(
+                        isoCBOR.encode(
+                          new Map<string, Map<string, never> | string | Uint8Array>([
+                            ["fmt", "none"],
+                            ["attStmt", new Map<string, never>()],
+                            [
+                              "authData",
+                              decodeAttestationObject(
+                                Buffer.from(attestation.response.attestationObject, "base64url"),
+                              ).get("authData"),
+                            ],
+                          ]),
+                        ),
+                      ).toString("base64url"),
                       transports:
                         (attestation.response.transports as AuthenticatorTransportFuture[] | undefined) ?? undefined,
                     },

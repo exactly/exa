@@ -35,6 +35,7 @@
     "bullmq",
     "byscore",
     "bytea",
+    "cbor",
     "certificatemanager",
     "chainid",
     "chainlink",
