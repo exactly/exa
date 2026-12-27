@@ -193,6 +193,7 @@ function classify({ code, endpoint, message, name, reason, revert, rpc, status }
     bundleCancelled ||
     message === "invalid operation" ||
     message === "Error connecting to Web Authentication service." ||
+    message === "An unknown error occurred while talking to the credential manager." ||
     message === "wallet reconnection timeout";
   const hostObject = message !== undefined && missingHostObject.test(message);
   const bundle =

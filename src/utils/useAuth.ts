@@ -175,9 +175,11 @@ function handleError(
             ? "pending"
             : error.message === "Error connecting to Web Authentication service."
               ? "unavailable"
-              : lock === SecurityLevel.NONE
-                ? "lock"
-                : undefined
+              : error.message === "An unknown error occurred while talking to the credential manager."
+                ? "manager"
+                : lock === SecurityLevel.NONE
+                  ? "lock"
+                  : undefined
       : undefined;
   if (passkey) {
     if (!auth) reportError(error, passkey === "lock" ? { level: "warning" } : undefined);
@@ -237,6 +239,7 @@ export type SignInIssue =
   | "biometrics"
   | "domain"
   | "lock"
+  | "manager"
   | "passkey"
   | "pending"
   | "stolen"

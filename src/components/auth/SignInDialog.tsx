@@ -141,6 +141,31 @@ export default function SignInDialog({
           }}
         />
       );
+    case "manager":
+      return (
+        <ErrorDialog
+          open={open}
+          title={t("We couldn’t use your password manager")}
+          description={t(
+            "Exa keeps your passkey in a password manager, like Google Password Manager or 1Password. Make sure one is set up and unlocked on this device, then try again. If it keeps happening, update your browser and Google Play services.",
+          )}
+          action={{
+            icon: <RefreshCw />,
+            label: t("Try again"),
+            onPress: () => {
+              onClose();
+              onRetry();
+            },
+          }}
+          onClose={onClose}
+          onContact={() => {
+            onClose();
+            loginUnidentified()
+              .then(() => newMessage(t("I can’t create or use my passkey. My password manager didn’t work.")))
+              .catch(reportError);
+          }}
+        />
+      );
     case "unavailable":
       return (
         <ErrorDialog
