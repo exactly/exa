@@ -1,5 +1,11 @@
 # @exactly/server
 
+## 0.31.1
+
+### Patch Changes
+
+- [`ce09aec`](https://github.com/exactly/exa/commit/ce09aece7dabc77f1e0384137a1629bef0754abb) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🦺 ignore passkey attestation statements
+
 ## 0.31.0
 
 ### Minor Changes
