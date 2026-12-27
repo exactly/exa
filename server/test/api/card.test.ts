@@ -932,6 +932,91 @@ describe("authenticated", () => {
     });
   });
 
+  it.each([
+    { status: "locked" as const, suffix: "f3" },
+    { status: "notActivated" as const, suffix: "f4" },
+  ])("returns 403 card not active without waiting for secrets of a $status card", async ({ status, suffix }) => {
+    const credentialId = `get-secrets-${status}`;
+    const cardId = `00000000-0000-4000-8000-0000000000${suffix}`;
+    await database.insert(credentials).values({
+      id: credentialId,
+      publicKey: new Uint8Array(),
+      account: padHex(`0x40${suffix}`, { size: 20 }),
+      factory: exaAccountFactoryAddress,
+      pandaId: credentialId,
+    });
+    await database
+      .insert(cards)
+      .values({ id: cardId, credentialId, tenant: "OP", lastFour: "9993", productId: SIGNATURE_PRODUCT_ID });
+
+    vi.spyOn(panda, "getCard").mockResolvedValueOnce({ ...cardTemplate, id: cardId, status });
+    vi.spyOn(panda, "getUser").mockResolvedValueOnce(userTemplate);
+    const getSecrets = vi
+      .spyOn(panda, "getSecrets")
+      .mockRejectedValueOnce(
+        new ServiceError(
+          "Panda",
+          400,
+          '{"message":"Cannot retrieve details for a non-active card","error":"BadRequestError","statusCode":400}',
+          "BadRequestError",
+          "Cannot retrieve details for a non-active card",
+        ),
+      );
+    vi.spyOn(panda, "getPIN").mockReturnValueOnce(new Promise(() => undefined));
+
+    const response = await appClient.index.$get(
+      { header: { sessionid: "fakeSession" } },
+      { headers: { "test-credential-id": credentialId } },
+    );
+
+    expect(response.status).toBe(403);
+    await expect(response.json()).resolves.toStrictEqual({ code: "card not active" });
+    await expect(
+      database.query.cards.findFirst({ columns: { status: true }, where: eq(cards.id, cardId) }),
+    ).resolves.toStrictEqual({ status: "ACTIVE" });
+    expect(getSecrets).toHaveBeenCalledExactlyOnceWith(cardId, "fakeSession");
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("returns a locked card without secrets when no session id is sent", async () => {
+    const credentialId = "get-locked";
+    const cardId = "00000000-0000-4000-8000-0000000000f5";
+    await database.insert(credentials).values({
+      id: credentialId,
+      publicKey: new Uint8Array(),
+      account: padHex("0x40f5", { size: 20 }),
+      factory: exaAccountFactoryAddress,
+      pandaId: credentialId,
+    });
+    await database
+      .insert(cards)
+      .values({ id: cardId, credentialId, tenant: "OP", lastFour: "9990", productId: SIGNATURE_PRODUCT_ID });
+
+    vi.spyOn(panda, "getCard").mockResolvedValueOnce({ ...cardTemplate, id: cardId, status: "locked" });
+    vi.spyOn(panda, "getUser").mockResolvedValueOnce(userTemplate);
+    const getSecrets = vi.spyOn(panda, "getSecrets");
+    const getPIN = vi.spyOn(panda, "getPIN");
+
+    const response = await appClient.index.$get({ header: {} }, { headers: { "test-credential-id": credentialId } });
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({
+      cardId,
+      displayName: "First Last",
+      expirationMonth: "9",
+      expirationYear: "2029",
+      lastFour: "9990",
+      limit: { amount: 5000, frequency: "per24HourPeriod" },
+      mode: 0,
+      productId: SIGNATURE_PRODUCT_ID,
+      provider: "panda",
+      status: "ACTIVE",
+    });
+    expect(getSecrets).not.toHaveBeenCalled();
+    expect(getPIN).not.toHaveBeenCalled();
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
   it("throws when panda user is forbidden on get with empty body", async () => {
     vi.spyOn(panda, "getSecrets").mockResolvedValueOnce(panTemplate);
     vi.spyOn(panda, "getPIN").mockResolvedValueOnce(pinTemplate);

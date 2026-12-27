@@ -308,7 +308,11 @@ function decrypt(base64Secret: string, base64Iv: string, secretKey: string): str
             content: {
               "application/json": {
                 schema: resolver(
-                  union([object({ code: literal("no panda") }), object({ code: literal("offboarded") })]),
+                  union([
+                    object({ code: literal("no panda") }),
+                    object({ code: literal("offboarded") }),
+                    object({ code: literal("card not active") }),
+                  ]),
                 ),
               },
             },
@@ -441,6 +445,7 @@ function decrypt(base64Secret: string, base64Iv: string, secretKey: string): str
           }
           const { expirationMonth, expirationYear, limit, user } = card;
           if (user instanceof ServiceError && user.status === 404) return c.json({ code: "offboarded" }, 403);
+          if (sessionid && card.status !== "active") return c.json({ code: "card not active" }, 403);
           const [result] = await settled;
           if (result.status === "rejected") throw result.reason;
           const [pan, pin, challenge, provisioning] = result.value;
