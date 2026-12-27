@@ -145,6 +145,7 @@ describe("webhook", () => {
     let id = "";
 
     beforeEach(async () => {
+      vi.mocked(captureException).mockClear();
       vi.mocked(resolve4).mockResolvedValue(["93.184.216.34"]);
       vi.mocked(resolve6).mockResolvedValue([]);
       cookie = integratorHeaders.get("cookie") ?? "";
@@ -285,6 +286,30 @@ describe("webhook", () => {
         });
       });
 
+      it.each(["constructor", "prototype"])("rejects %s as name", async (name) => {
+        const path = await appClient[":name?"].$post(
+          { param: { name }, json: { url: "https://test.com" } },
+          { headers: { cookie } },
+        );
+        expect(path.status).toBe(400);
+        await expect(path.json()).resolves.toStrictEqual({ code: "invalid name" });
+
+        const body = await appClient[":name?"].$post(
+          { param: { name: undefined }, json: { name, url: "https://test.com" } },
+          { headers: { cookie } },
+        );
+        expect(body.status).toBe(400);
+        await expect(body.json()).resolves.toStrictEqual({ code: "bad request" });
+
+        expect(captureException).toHaveBeenCalledTimes(2);
+        expect(captureException).toHaveBeenNthCalledWith(1, ...rejection("invalid name", { name }));
+        expect(captureException).toHaveBeenNthCalledWith(
+          2,
+          ...rejection("bad request", { name, url: "https://test.com" }),
+        );
+        await expect(database.query.sources.findFirst({ where: eq(sources.id, id) })).resolves.toBeUndefined();
+      });
+
       it("rejects a name that is already taken", async () => {
         await seedWebhook();
         const response = await appClient[":name?"].$post(
@@ -348,6 +373,14 @@ describe("webhook", () => {
       it("rejects an invalid name", async () => {
         const response = await appClient[":name?"].$get({ param: { name: "BadName" } }, { headers: { cookie } });
         expect(response.status).toBe(400);
+      });
+
+      it.each(["constructor", "prototype"])("rejects %s as name", async (name) => {
+        await seedWebhook();
+        const response = await appClient[":name?"].$get({ param: { name } }, { headers: { cookie } });
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "invalid name" });
+        expect(captureException).toHaveBeenCalledExactlyOnceWith(...rejection("invalid name", { name }));
       });
     });
 
@@ -516,6 +549,23 @@ describe("webhook", () => {
         expect(response.status).toBe(400);
       });
 
+      it.each(["constructor", "prototype"])("rejects %s as name", async (name) => {
+        await seedWebhook();
+        const response = await appClient[":name"].$patch(
+          { param: { name }, json: { url: "https://new.com" } },
+          { headers: { cookie } },
+        );
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "invalid name" });
+        expect(captureException).toHaveBeenCalledExactlyOnceWith(...rejection("invalid name", { name }));
+
+        const source = await database.query.sources.findFirst({ where: eq(sources.id, id) });
+        expect(source?.config).toStrictEqual({
+          type: "integrator",
+          webhooks: { test: { url: "https://test.com", secret: expect.any(String) } }, // eslint-disable-line @typescript-eslint/no-unsafe-assignment
+        });
+      });
+
       it("rejects a url that resolves to a private address", async () => {
         await seedWebhook();
         vi.mocked(resolve4).mockResolvedValueOnce(["10.0.0.1"]);
@@ -572,6 +622,20 @@ describe("webhook", () => {
       it("rejects an invalid name", async () => {
         const response = await appClient[":name"].$delete({ param: { name: "BadName" } }, { headers: { cookie } });
         expect(response.status).toBe(400);
+      });
+
+      it.each(["constructor", "prototype"])("rejects %s as name", async (name) => {
+        await seedWebhook();
+        const response = await appClient[":name"].$delete({ param: { name } }, { headers: { cookie } });
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "invalid name" });
+        expect(captureException).toHaveBeenCalledExactlyOnceWith(...rejection("invalid name", { name }));
+
+        const source = await database.query.sources.findFirst({ where: eq(sources.id, id) });
+        expect(source?.config).toStrictEqual({
+          type: "integrator",
+          webhooks: { test: { url: "https://test.com", secret: expect.any(String) } }, // eslint-disable-line @typescript-eslint/no-unsafe-assignment
+        });
       });
     });
 
@@ -784,3 +848,19 @@ describe("webhook", () => {
     });
   });
 });
+
+function rejection(code: string, output: { name: string; url?: string }) {
+  return [
+    new Error(code),
+    {
+      fingerprint: ["{{ default }}", code],
+      contexts: {
+        validation: expect.objectContaining({
+          success: false,
+          output,
+          flatten: { nested: { name: ["invalid name"] } },
+        }) as unknown,
+      },
+    },
+  ] as const;
+}

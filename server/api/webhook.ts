@@ -32,7 +32,7 @@ import type { Org } from "../middleware/org";
 import type createBetterAuth from "../utils/auth";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 
-const slug = /^[a-z0-9-]{1,64}$/;
+const slug = /^(?!(?:constructor|prototype)$)[a-z0-9-]{1,64}$/;
 
 const BaseWebhook = object({
   url: pipe(string(), url()),
