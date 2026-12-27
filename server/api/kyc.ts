@@ -1004,7 +1004,10 @@ The admin should add a member using [addMember method](https://www.better-auth.c
         const payload = c.req.valid("json");
         const { message, signature, walletAddress: address } = payload.verify;
 
-        if (!(await verifyMessage({ address, message, signature }))) {
+        try {
+          if (!(await verifyMessage({ address, message, signature }))) return c.json({ code: "no permission" }, 403);
+        } catch (error) {
+          captureException(error, { level: "warning", fingerprint: ["bad-kyc-signature"] });
           return c.json({ code: "no permission" }, 403);
         }
         const account = await database.query.walletAddresses.findFirst({
