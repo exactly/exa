@@ -1,5 +1,11 @@
 # @exactly/server
 
+## 0.32.1
+
+### Patch Changes
+
+- [#2845](https://github.com/exactly/exa/pull/2845) [`e02d901`](https://github.com/exactly/exa/commit/e02d901e409ee28ed9b3795a7d66b5b02990c1d7) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🐛 retry inquiry creation after timeout
+
 ## 0.32.0
 
 ### Minor Changes

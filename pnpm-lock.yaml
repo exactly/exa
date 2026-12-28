@@ -375,7 +375,7 @@ importers:
         specifier: ^0.1.0
         version: 0.1.0
       '@exactly/server':
-        specifier: workspace:^0.32.0
+        specifier: workspace:^0.32.1
         version: link:server
       '@expo/metro-runtime':
         specifier: ~55.0.6
@@ -1208,7 +1208,7 @@ importers:
         specifier: workspace:^0.1.5
         version: link:../common
       '@exactly/infra':
-        specifier: workspace:^0.7.0
+        specifier: workspace:^0.7.1
         version: link:../infra
       '@exactly/plugin':
         specifier: workspace:^1.1.0

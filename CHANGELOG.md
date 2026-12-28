@@ -1,5 +1,18 @@
 # @exactly/mobile
 
+## 1.2.101
+
+### Patch Changes
+
+- [#2826](https://github.com/exactly/exa/pull/2826) [`a4ee839`](https://github.com/exactly/exa/commit/a4ee8396a9db7ff9b7984ec470e101d866618529) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🚸 show arrival prompt only for new funds
+
+- [#2845](https://github.com/exactly/exa/pull/2845) [`f01232f`](https://github.com/exactly/exa/commit/f01232fd8bf18cef74b1cd329c4348d09297655c) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🐛 end hung verification windows
+
+- [#2853](https://github.com/exactly/exa/pull/2853) [`49a8b66`](https://github.com/exactly/exa/commit/49a8b66341e6622453bc79cb3a2964d658162a76) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🐛 scroll sheets taller than screen
+
+- Updated dependencies [[`e02d901`](https://github.com/exactly/exa/commit/e02d901e409ee28ed9b3795a7d66b5b02990c1d7)]:
+  - @exactly/server@0.32.1
+
 ## 1.2.100
 
 ### Patch Changes

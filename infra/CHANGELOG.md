@@ -1,5 +1,13 @@
 # @exactly/infra
 
+## 0.7.1
+
+### Patch Changes
+
+- [#2862](https://github.com/exactly/exa/pull/2862) [`9f6bcca`](https://github.com/exactly/exa/commit/9f6bcca567799413596ba81c87f1299df2b55363) Thanks [@nfmelendez](https://github.com/nfmelendez)! - 🧱 switch sandbox and base sepolia to gcp valkey
+
+- [#2862](https://github.com/exactly/exa/pull/2862) [`ebfb3d9`](https://github.com/exactly/exa/commit/ebfb3d95ddb6d01de211289278fe53c98c56797d) Thanks [@nfmelendez](https://github.com/nfmelendez)! - 🧱 switch production and base to gcp valkey
+
 ## 0.7.0
 
 ### Minor Changes
