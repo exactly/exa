@@ -1,9 +1,9 @@
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Redirect, useLocalSearchParams, useRouter } from "expo-router";
 
-import { getTokens, ScrollView, XStack, YStack } from "tamagui";
+import { getTokens, ScrollView, XStack, YStack, type TamaguiElement } from "tamagui";
 
 import { useQuery } from "@tanstack/react-query";
 
@@ -36,7 +36,7 @@ import reportError from "../../utils/reportError";
 import useAsset from "../../utils/useAsset";
 import useDraft from "../../utils/useDraft";
 import MantecaDisclaimer from "../add-funds/MantecaDisclaimer";
-import AmountInput from "../shared/AmountInput";
+import AmountField from "../shared/AmountField";
 import AssetLogo from "../shared/AssetLogo";
 import Countdown from "../shared/Countdown";
 import IconButton from "../shared/IconButton";
@@ -51,6 +51,7 @@ export default function OfframpAmount() {
     i18n: { language },
   } = useTranslation();
   const router = useRouter();
+  const inputRef = useRef<TamaguiElement>(null);
   const { currency: currencyParameter, amount: amountParameter } = useLocalSearchParams();
   const currency = offrampCurrency(currencyParameter);
   const restored = useDraft(
@@ -72,9 +73,6 @@ export default function OfframpAmount() {
     queryKey: ["offramp", "attempt", currency, destination, String(fiat)],
     initialData: () => (same && parseAmount(restored.amount) === fiat ? restored.attempt : undefined),
   });
-  const [room, setRoom] = useState(0);
-  const [digits, setDigits] = useState(0);
-  const [unit, setUnit] = useState(0);
   const order = useRetainedOrder(attempt?.order);
   const shownRate = order ? parseAmount(order.price, 18) : rate;
   const usdc = order ? BigInt(order.amount) : usdcFor(fiat, rate);
@@ -87,8 +85,6 @@ export default function OfframpAmount() {
 
   const entered = fiat > 0n;
   const amountColor = hasError ? "uiErrorSecondary" : entered ? "uiNeutralPrimary" : "uiNeutralPlaceholder";
-  const amountSize =
-    room && digits ? Math.min(56, Math.max(20, Math.floor((probe * room * 0.9) / (digits + unit)))) : 56;
   const until = order ? order.expireAt - reach : quoteError ? undefined : refreshAt;
 
   return (
@@ -118,67 +114,53 @@ export default function OfframpAmount() {
           />
         </XStack>
 
-        <ScrollView
-          flex={1}
-          contentContainerStyle={{ flexGrow: 1 }}
-          onLayout={({ nativeEvent }) => {
-            setRoom(nativeEvent.layout.width);
-          }}
-        >
+        <ScrollView flex={1} contentContainerStyle={{ flexGrow: 1 }}>
           <YStack flex={1} gap="s6" justifyContent="center" alignItems="center">
-            <Text
-              aria-hidden
-              position="absolute"
-              opacity={0}
-              fontSize={probe}
-              numberOfLines={1}
-              onLayout={({ nativeEvent }) => {
-                setDigits(nativeEvent.layout.width);
-              }}
-            >
-              {amount || "0"}
-            </Text>
-            <Text
-              aria-hidden
-              position="absolute"
-              opacity={0}
-              fontSize={probe}
-              numberOfLines={1}
-              onLayout={({ nativeEvent }) => {
-                setUnit(nativeEvent.layout.width);
-              }}
-            >
-              {`${currency} `}
-            </Text>
-            <XStack alignItems="center" justifyContent="center" gap="s3" maxWidth="100%">
-              <Text fontSize={amountSize} lineHeight="64px" color={amountColor} flexShrink={0}>
-                {currency}
-              </Text>
-              <AmountInput
-                aria-label={t("Amount")}
-                placeholder="0"
-                value={amount}
-                decimals={2}
-                onChangeText={setAmount}
-                fontSize={amountSize}
-                height="s9"
-                paddingVertical="s0"
-                paddingHorizontal="s0"
-                borderWidth={0}
-                backgroundColor="transparent"
-                textAlign="left"
-                color={amountColor}
-                placeholderTextColor="uiNeutralPlaceholder"
-                width={(digits * amountSize) / probe + 2}
-                maxWidth="100%"
-              />
-            </XStack>
+            <AmountField
+              ref={inputRef}
+              aria-label={t("Amount")}
+              symbol={currency}
+              gap="s3"
+              value={amount}
+              decimals={2}
+              onChangeText={setAmount}
+              color={amountColor}
+            />
             <XStack gap="s3" alignItems="center">
               <AssetLogo symbol="USDC" width={getTokens().iconSize.md.val} height={getTokens().iconSize.md.val} />
               <Text title3 color={hasError ? "uiErrorSecondary" : "uiNeutralSecondary"}>
                 {`${format(usdc, language)} USDC`}
               </Text>
             </XStack>
+            <YStack
+              alignSelf="stretch"
+              gap="s3_5"
+              padding="s4"
+              borderRadius="r3"
+              backgroundColor="backgroundStrong"
+              shadowColor="backgroundStrong"
+              shadowOpacity={0.6}
+              shadowRadius="s4"
+              shadowOffset={{ width: 0, height: 6 }}
+            >
+              <XStack gap="s2" alignItems="center">
+                <Text emphasized subHeadline primary flex={1}>
+                  {t("From")}
+                </Text>
+                <AssetLogo symbol="USDC" width={getTokens().space.s4.val} height={getTokens().space.s4.val} />
+                <Text emphasized subHeadline primary>
+                  USDC
+                </Text>
+              </XStack>
+              <XStack gap="s3_5" alignItems="center">
+                <Text caption primary flex={1}>
+                  {t("Available")}
+                </Text>
+                <Text caption color={insufficient ? "uiErrorSecondary" : "uiNeutralPrimary"}>
+                  {`${format(available, language)} USDC`}
+                </Text>
+              </XStack>
+            </YStack>
           </YStack>
         </ScrollView>
 
@@ -247,7 +229,5 @@ export default function OfframpAmount() {
     </SafeView>
   );
 }
-
-const probe = 12;
 
 type AmountDraft = { amount: string; attempt?: OfframpAttempt; currency: string; destination: string };
