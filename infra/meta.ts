@@ -601,7 +601,7 @@ const selected = await automation.LocalWorkspace.selectStack(
               ? new projects.Service(
                   `${stack.name}-servicedirectory`,
                   { disableOnDestroy: false, service: "servicedirectory.googleapis.com" },
-                  { protect: false, provider },
+                  { provider },
                 )
               : undefined;
           if (typeof stack.databases === "string") {
@@ -609,7 +609,7 @@ const selected = await automation.LocalWorkspace.selectStack(
             const zones = new projects.Service(
               `${stack.name}-dns`,
               { disableOnDestroy: false, service: "dns.googleapis.com" },
-              { dependsOn: billingServices, protect: false, provider },
+              { dependsOn: billingServices, provider },
             );
             for (const kind of ["database"] as const) {
               const instance = sql.getDatabaseInstanceOutput(
@@ -637,7 +637,7 @@ const selected = await automation.LocalWorkspace.selectStack(
                   region: stack.location,
                   subnetwork: `projects/${project}/regions/${stack.location}/subnetworks/${stack.name}-network`,
                 },
-                { protect: false, provider },
+                { provider },
               );
               new compute.ForwardingRule(
                 `${stack.name}-${kind}`,
@@ -649,7 +649,7 @@ const selected = await automation.LocalWorkspace.selectStack(
                   region: stack.location,
                   target: instance.pscServiceAttachmentLink,
                 },
-                { dependsOn: directory, protect: false, provider },
+                { dependsOn: directory, provider },
               );
               new dns.RecordSet(
                 `${stack.name}-${kind}`,
@@ -662,14 +662,14 @@ const selected = await automation.LocalWorkspace.selectStack(
                       privateVisibilityConfig: { networks: [{ networkUrl: network }] },
                       visibility: "private",
                     },
-                    { dependsOn: zones, protect: false, provider },
+                    { dependsOn: zones, provider },
                   ).name,
                   name: host,
                   rrdatas: [endpoint.address],
                   ttl: 300,
                   type: "A",
                 },
-                { protect: false, provider },
+                { provider },
               );
               for (const { account, id, [kind]: roles } of users) {
                 if (!roles) continue;
@@ -819,7 +819,7 @@ const selected = await automation.LocalWorkspace.selectStack(
                           region: stack.location,
                           subnetwork: `projects/${project}/regions/${stack.location}/subnetworks/${stack.name}-network`,
                         },
-                        { protect: false, provider },
+                        { provider },
                       );
                       const rule = new compute.ForwardingRule(
                         `${stack.name}-valkey-${kind}`,
@@ -831,7 +831,7 @@ const selected = await automation.LocalWorkspace.selectStack(
                           region: stack.location,
                           target: attachments[kind],
                         },
-                        { dependsOn: directory, protect: false, provider },
+                        { dependsOn: directory, provider },
                       );
                       return {
                         pscConnection: {
@@ -850,7 +850,7 @@ const selected = await automation.LocalWorkspace.selectStack(
                 project,
                 region: stack.location,
               },
-              { protect: false, provider },
+              { provider },
             );
           } else if (stack.valkey) {
             const apis = valkeyApis.map(
