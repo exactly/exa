@@ -48,6 +48,7 @@
     "@intercom/intercom-react-native": "^11.2.1",
     "@intercom/messenger-js-sdk": "^0.0.20",
     "@lifi/sdk": "3.7.7",
+    "@meawallet/react-native-mpp": "^2.5.1",
     "@peculiar/asn1-ecc": "^2.6.1",
     "@peculiar/asn1-schema": "^2.6.0",
     "@peculiar/webcrypto": "^1.5.0",
@@ -198,6 +199,13 @@
   },
   "packageManager": "pnpm@12.16.1",
   "expo": {
+    "autolinking": {
+      "ios": {
+        "exclude": [
+          "@meawallet/react-native-mpp"
+        ]
+      }
+    },
     "doctor": {
       "reactNativeDirectoryCheck": {
         "enabled": true
