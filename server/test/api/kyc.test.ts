@@ -12,7 +12,7 @@ import crypto from "node:crypto";
 import { env } from "node:process";
 import { v5 } from "uuid";
 import { nonEmpty, parse, pipe, string } from "valibot";
-import { getAddress, padHex, sha256 } from "viem";
+import { getAddress, padHex, sha256, zeroAddress } from "viem";
 import { mnemonicToAccount } from "viem/accounts";
 import { mainnet, moonbeamDev } from "viem/chains";
 import { createSiweMessage, generateSiweNonce } from "viem/siwe";
@@ -38,10 +38,12 @@ import createPersona, {
   MANTECA_TEMPLATE_WITH_ID_CLASS,
   PANDA_BUSINESS_CHECKBOX_TEMPLATE,
   PANDA_TEMPLATE,
+  PAY_TEMPLATE,
   type Inquiry,
   type UnknownAccountOutput,
 } from "../../utils/persona";
 import publicClient from "../../utils/publicClient";
+import createManteca from "../../utils/ramps/manteca";
 import redis from "../../utils/redis";
 import createSegment from "../../utils/segment";
 import ServiceError from "../../utils/ServiceError";
@@ -60,10 +62,15 @@ const persona = createPersona(
   parse(pipe(string(), nonEmpty()), env.PERSONA_API_KEY),
   parse(pipe(string(), nonEmpty()), env.PERSONA_URL),
 );
+const manteca = createManteca(
+  parse(pipe(string(), nonEmpty()), env.MANTECA_API_KEY),
+  parse(pipe(string(), nonEmpty()), env.MANTECA_API_URL),
+);
 const app = route({
   auth: authenticate(""),
   business: true,
   database,
+  manteca,
   panda,
   persona,
   redis,
@@ -2130,6 +2137,198 @@ describe("authenticated", () => {
     });
   });
 
+  describe("pay scope", () => {
+    const headers = { "test-credential-id": "bob", "time-zone": "America/Argentina/Buenos_Aires" };
+
+    beforeEach(async () => {
+      await database.update(credentials).set({ pandaId: "pandaId" }).where(eq(credentials.id, "bob"));
+      vi.spyOn(manteca, "getPayCountries").mockResolvedValue(["AR", "BR"]);
+      vi.spyOn(persona, "getAccount").mockResolvedValue(payAccount("pp", "AR"));
+      vi.spyOn(persona, "getLatestInquiry").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
+    });
+
+    afterEach(async () => {
+      await database
+        .update(credentials)
+        .set({ otherPandaId: null, salt: zeroAddress })
+        .where(eq(credentials.id, "bob"));
+    });
+
+    it("starts the inquiry of a user without a document that pays there", async () => {
+      vi.spyOn(persona, "createInquiry").mockResolvedValueOnce(inquiry);
+      vi.spyOn(persona, "resumeInquiry").mockResolvedValueOnce(resumeTemplate);
+
+      const status = await appClient.index.$get({ query: { scope: "pay" } }, { headers });
+      const response = await appClient.index.$post(
+        { json: { scope: "pay", redirectURI: "https://exa.app" } },
+        { headers },
+      );
+
+      expect(status.status).toBe(400);
+      await expect(status.json()).resolves.toStrictEqual({ code: "not started" });
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toStrictEqual({
+        inquiryId: "test-id",
+        sessionToken: "fakeSession",
+        type: "persona",
+      });
+      expect(persona.getAccount).toHaveBeenCalledWith("bob", "basic");
+      expect(persona.getLatestInquiry).toHaveBeenCalledWith("bob", PAY_TEMPLATE);
+      expect(persona.createInquiry).toHaveBeenCalledExactlyOnceWith(
+        "bob",
+        PAY_TEMPLATE,
+        "https://exa.app",
+        undefined,
+        `bob:${PAY_TEMPLATE}:initial:0`,
+      );
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it.each(["created", "pending", "expired"] as const)("resumes a %s inquiry", async (status) => {
+      vi.spyOn(persona, "getLatestInquiry").mockResolvedValue(payInquiry(status));
+      const createInquiry = vi.spyOn(persona, "createInquiry");
+      const resumeInquiry = vi.spyOn(persona, "resumeInquiry").mockResolvedValueOnce(resumeTemplate);
+
+      expect(await payAnswers(headers)).toStrictEqual([
+        [400, { code: "not started" }],
+        [200, { inquiryId: "inq_pay", sessionToken: "fakeSession", type: "persona" }],
+      ]);
+      expect(resumeInquiry).toHaveBeenCalledExactlyOnceWith("inq_pay");
+      expect(createInquiry).not.toHaveBeenCalled();
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["a failed one can be retried", payInquiry("failed")],
+      ["the document of an approved one doesn't pay there", payInquiry("approved")],
+    ])("starts another inquiry when %s", async (_, latest) => {
+      vi.spyOn(persona, "getLatestInquiry").mockResolvedValue(latest);
+      vi.spyOn(persona, "getFailedInquiries").mockResolvedValue([payInquiry("failed")]);
+      vi.spyOn(persona, "createInquiry").mockResolvedValueOnce(inquiry);
+      vi.spyOn(persona, "resumeInquiry").mockResolvedValueOnce(resumeTemplate);
+
+      expect(await payAnswers(headers)).toStrictEqual([
+        [400, { code: "not started" }],
+        [200, { inquiryId: "test-id", sessionToken: "fakeSession", type: "persona" }],
+      ]);
+      expect(persona.createInquiry).toHaveBeenCalledExactlyOnceWith(
+        "bob",
+        PAY_TEMPLATE,
+        undefined,
+        undefined,
+        `bob:${PAY_TEMPLATE}:inq_pay:0`,
+      );
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["a document already pays there", payAccount("id", "AR"), undefined, "ok", "already approved"],
+      ["an argentine license already pays there", payAccount("dl", "AR"), undefined, "ok", "already approved"],
+      ["there is no persona account", undefined, undefined, "not supported", "not supported"],
+      ["the inquiry is completed", undefined, payInquiry("completed"), "processing", "processing"],
+      ["the inquiry is in review", undefined, payInquiry("needs_review"), "processing", "processing"],
+      [
+        "the approved document is still being added",
+        undefined,
+        payInquiry("approved", new Date().toISOString()),
+        "processing",
+        "processing",
+      ],
+      ["the inquiry is declined", undefined, payInquiry("declined"), "bad kyc", "failed"],
+      ["too many inquiries failed", undefined, payInquiry("failed"), "bad kyc", "failed"],
+    ] as const)("starts nothing when %s", async (reason, account, latest, status, code) => {
+      if (account) vi.spyOn(persona, "getAccount").mockResolvedValue(account);
+      if (reason === "there is no persona account") vi.spyOn(persona, "getAccount").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
+      vi.spyOn(persona, "getLatestInquiry").mockResolvedValue(latest);
+      vi.spyOn(persona, "getFailedInquiries").mockResolvedValue([
+        payInquiry("failed"),
+        payInquiry("failed"),
+        payInquiry("failed"),
+      ]);
+
+      const createInquiry = vi.spyOn(persona, "createInquiry");
+      const resumeInquiry = vi.spyOn(persona, "resumeInquiry");
+
+      expect(await payAnswers(headers)).toStrictEqual([
+        [status === "ok" ? 200 : 400, { code: status }],
+        [400, { code }],
+      ]);
+      expect(createInquiry).not.toHaveBeenCalled();
+      expect(resumeInquiry).not.toHaveBeenCalled();
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["only brazilian documents in brazil", "America/Sao_Paulo"],
+      ["pay isn't live there", "America/Montevideo"],
+      ["no time zone", undefined],
+      ["an unknown time zone", "Mars/Olympus"],
+    ])("doesn't support %s", async (_, zone) => {
+      vi.spyOn(persona, "getAccount").mockResolvedValue(payAccount("id", "BR"));
+
+      expect(await payAnswers({ "test-credential-id": "bob", ...(zone && { "time-zone": zone }) })).toStrictEqual([
+        [400, { code: "not supported" }],
+        [400, { code: "not supported" }],
+      ]);
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("needs kyc and calls no provider", async () => {
+      await database.update(credentials).set({ pandaId: null }).where(eq(credentials.id, "bob"));
+
+      expect(await payAnswers(headers)).toStrictEqual([
+        [400, { code: "no kyc" }],
+        [400, { code: "not started" }],
+      ]);
+
+      expect(manteca.getPayCountries).not.toHaveBeenCalled();
+      expect(persona.getAccount).not.toHaveBeenCalled();
+      expect(persona.getLatestInquiry).not.toHaveBeenCalled();
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("counts kyc on the other tenant", async () => {
+      await database
+        .update(credentials)
+        .set({ pandaId: null, otherPandaId: "otherPandaId" })
+        .where(eq(credentials.id, "bob"));
+
+      const response = await appClient.index.$get({ query: { scope: "pay" } }, { headers });
+
+      expect(response.status).toBe(400);
+      await expect(response.json()).resolves.toStrictEqual({ code: "not started" });
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("doesn't support a business account", async () => {
+      await database.update(credentials).set({ salt: business }).where(eq(credentials.id, "bob"));
+
+      expect(await payAnswers(headers)).toStrictEqual([
+        [400, { code: "not supported" }],
+        [400, { code: "not supported" }],
+      ]);
+      expect(persona.getAccount).not.toHaveBeenCalled();
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["countries", () => vi.spyOn(manteca, "getPayCountries").mockRejectedValue(new Error("down"))],
+      ["account", () => vi.spyOn(persona, "getAccount").mockRejectedValue(new Error("down"))],
+      ["inquiry", () => vi.spyOn(persona, "getLatestInquiry").mockRejectedValue(new Error("down"))],
+    ])("fails when the %s read fails", async (_, fail) => {
+      fail();
+      const createInquiry = vi.spyOn(persona, "createInquiry");
+
+      const responses = await Promise.all([
+        appClient.index.$get({ query: { scope: "pay" } }, { headers }),
+        appClient.index.$post({ json: { scope: "pay" } }, { headers }),
+      ]);
+
+      expect(responses.map(({ status }) => status)).toStrictEqual([500, 500]);
+      expect(createInquiry).not.toHaveBeenCalled();
+    });
+  });
+
   describe("panda-business scope", () => {
     const businessId = "bob-panda-business";
     const businessAccount = parse(Address, padHex("0xb0e", { size: 20 }));
@@ -2342,6 +2541,7 @@ describe("authenticated", () => {
             auth: authenticate(""),
             business: false,
             database,
+            manteca,
             panda,
             persona,
             redis,
@@ -5001,3 +5201,84 @@ const inquiry = {
     },
   },
 } as const;
+
+function payAccount(idClass: string, issuer: string) {
+  return {
+    id: "act_pay",
+    type: "account" as const,
+    attributes: {
+      "country-code": issuer,
+      "email-address": "jane@example.com",
+      "name-first": "Jane",
+      "name-middle": null,
+      "name-last": "Doe",
+      "address-street-1": "123 Main St",
+      "address-street-2": null,
+      "address-city": "Buenos Aires",
+      "address-subdivision": "CABA", // cspell:ignore CABA
+      "address-postal-code": "1000",
+      "social-security-number": null,
+      "phone-number": "+5491123456789",
+      birthdate: "1990-01-01",
+      fields: {
+        name: { value: { first: { value: "Jane" }, middle: { value: null }, last: { value: "Doe" } } },
+        address: {
+          value: {
+            street_1: { value: "123 Main St" },
+            street_2: { value: null },
+            city: { value: "Buenos Aires" },
+            subdivision: { value: "CABA" },
+            postal_code: { value: "1000" },
+            country_code: { value: issuer },
+          },
+        },
+        birthdate: { value: "1990-01-01" },
+        phone_number: { value: "+5491123456789" },
+        email_address: { value: "jane@example.com" },
+        selfie_photo: { value: { filename: "selfie.jpg", url: "https://example.com/selfie.jpg" } },
+        rain_e_sign_consent: { value: true },
+        exa_card_tc: { value: true },
+        privacy__policy: { value: true },
+        account_opening_disclosure: { value: null },
+        economic_activity: { value: "Developer" },
+        annual_salary: { value: "50000" },
+        expected_monthly_volume: { value: "1000" },
+        accurate_info_confirmation: { value: true },
+        non_unauthorized_solicitation: { value: true },
+        non_illegal_activities_2: { value: "No" as const },
+        documents: {
+          value: [
+            {
+              value: {
+                id_class: { value: idClass },
+                id_number: { value: "12345678" },
+                id_issuing_country: { value: issuer },
+                id_document_id: { value: "doc_pay" },
+              },
+            },
+          ],
+        },
+      },
+    },
+  };
+}
+
+function payInquiry(status: v.InferOutput<typeof Inquiry>["attributes"]["status"], decisionedAt?: string) {
+  return {
+    id: "inq_pay",
+    type: "inquiry" as const,
+    attributes: { "reference-id": "bob", status, "decisioned-at": decisionedAt },
+  };
+}
+
+function payAnswers(headers: { "test-credential-id": string; "time-zone"?: string }) {
+  return Promise.all(
+    [
+      appClient.index.$get({ query: { scope: "pay" } }, { headers }),
+      appClient.index.$post({ json: { scope: "pay" } }, { headers }),
+    ].map(async (request) => {
+      const response = await request;
+      return [response.status, await response.json()];
+    }),
+  );
+}

@@ -55,9 +55,11 @@ import {
   CRYPTOMATE_TEMPLATE,
   PANDA_BUSINESS_CHECKBOX_TEMPLATE,
   PANDA_TEMPLATE,
+  PAY_TEMPLATE,
   syncing,
 } from "../utils/persona";
 import publicClient from "../utils/publicClient";
+import { payAvailability, TimeZone } from "../utils/ramps/manteca";
 import { tenant } from "../utils/segment";
 import ServiceError from "../utils/ServiceError";
 import vValidator from "../utils/validator";
@@ -67,6 +69,7 @@ import type * as schema from "../database/schema";
 import type { Auth } from "../middleware/auth";
 import type createPanda from "../utils/panda";
 import type createPersona from "../utils/persona";
+import type createManteca from "../utils/ramps/manteca";
 import type createSegment from "../utils/segment";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import type { Redis } from "ioredis";
@@ -119,6 +122,7 @@ export default function route({
   auth,
   business,
   database,
+  manteca,
   panda,
   persona,
   redis,
@@ -127,13 +131,14 @@ export default function route({
   auth: Auth;
   business: boolean;
   database: NodePgDatabase<typeof schema>;
+  manteca: ReturnType<typeof createManteca>;
   panda: ReturnType<typeof createPanda>;
   persona: ReturnType<typeof createPersona>;
   redis: Redis;
   segment: ReturnType<typeof createSegment>;
 }) {
   const Scope = pipe(
-    picklist(["basic", "bridge", "business", "cardLimit", "manteca", "panda-business"]),
+    picklist(["basic", "bridge", "business", "cardLimit", "manteca", "panda-business", "pay"]),
     check((scope) => business || !isBusinessScope(scope), "business disabled"),
   );
   return new Hono()
@@ -148,6 +153,8 @@ Get the verification status of the authenticated user for \`scope\`, \`basic\` b
 With \`countryCode=true\`, the \`User-Country\` header carries the country of the user when it is known.
 
 The \`panda-business\` scope returns the state of the company application, and \`processing\` while it is in review.
+
+The \`pay\` scope is the document that pays where the device is. Send the IANA time zone of the device in the \`time-zone\` header. It answers \`ok\` when the user already has one, \`not started\` when the user can add one, \`processing\` while it is in review, \`bad kyc\` when it was declined or failed too many times, \`no kyc\` before the user's kyc is approved, and \`not supported\` for a business account or where the user can't add one.
 
 The \`business\` and \`panda-business\` scopes need a business account, and answer \`not supported\` otherwise.
         `,
@@ -209,13 +216,21 @@ The \`business\` and \`panda-business\` scopes need a business account, and answ
         }),
         validatorHook(),
       ),
-      vValidator("header", optional(object({ "accept-language": Language })), validatorHook()),
+      vValidator("header", optional(object({ "accept-language": Language, "time-zone": TimeZone })), validatorHook()),
       async (c) => {
         const scope = c.req.valid("query").scope ?? "basic";
 
         const { credentialId } = c.req.valid("cookie");
         const credential = await database.query.credentials.findFirst({
-          columns: { id: true, account: true, pandaId: true, factory: true, publicKey: true, salt: true },
+          columns: {
+            id: true,
+            account: true,
+            pandaId: true,
+            otherPandaId: true,
+            factory: true,
+            publicKey: true,
+            salt: true,
+          },
           where: eq(credentials.id, credentialId),
         });
         if (!credential) return c.json({ code: "no credential" }, 500);
@@ -307,6 +322,11 @@ The \`business\` and \`panda-business\` scopes need a business account, and answ
             default:
               throw new Error("unknown inquiry status");
           }
+        }
+
+        if (scope === "pay") {
+          const { code } = await payStatus(credential, c.req.valid("header")?.["time-zone"], manteca, persona);
+          return code === "ok" ? c.json({ code }, 200) : c.json({ code }, 400);
         }
 
         if (scope === "basic" && credential.pandaId) {
@@ -407,6 +427,8 @@ Start or resume the verification of the authenticated user for \`scope\`, \`basi
 
 Returns the persona inquiry to complete, with its session token. The \`panda-business\` scope submits the company application and returns its state, or the next persona inquiry once the application is approved.
 
+The \`pay\` scope adds a national id or a passport that pays where the device is. Send the IANA time zone of the device in the \`time-zone\` header. It answers \`already approved\` when the user already has one, \`processing\` while it is in review, \`failed\` when it was declined or failed too many times, \`not started\` before the user's kyc is approved, and \`not supported\` for a business account or where the user can't add one.
+
 The \`business\` and \`panda-business\` scopes need a business account, and answer \`not supported\` otherwise.
         `,
         tags: ["KYC"],
@@ -463,7 +485,11 @@ The \`business\` and \`panda-business\` scopes need a business account, and answ
           },
         },
       }),
-      vValidator("header", optional(clientIP({ "accept-language": Language })), validatorHook({ debug })),
+      vValidator(
+        "header",
+        optional(clientIP({ "accept-language": Language, "time-zone": TimeZone })),
+        validatorHook({ debug }),
+      ),
       vValidator(
         "json",
         object({
@@ -478,7 +504,7 @@ The \`business\` and \`panda-business\` scopes need a business account, and answ
         const scope = payload.scope ?? "basic";
         const redirectURI = payload.redirectURI;
         const credential = await database.query.credentials.findFirst({
-          columns: { id: true, account: true, pandaId: true, salt: true, source: true },
+          columns: { id: true, account: true, pandaId: true, otherPandaId: true, salt: true, source: true },
           where: eq(credentials.id, credentialId),
         });
         if (!credential) return c.json({ code: "no credential" }, 500);
@@ -718,9 +744,26 @@ The \`business\` and \`panda-business\` scopes need a business account, and answ
           }
         }
 
-        let inquiryTemplateId: Awaited<ReturnType<(typeof persona)["getPendingInquiryTemplate"]>>;
+        const pay =
+          scope === "pay"
+            ? await payStatus(credential, c.req.valid("header")?.["time-zone"], manteca, persona)
+            : undefined;
+        switch (pay?.code) {
+          case "ok":
+            return c.json({ code: "already approved" }, 400);
+          case "no kyc":
+            return c.json({ code: "not started" }, 400);
+          case "bad kyc":
+            return c.json({ code: "failed" }, 400);
+          case "processing":
+          case "not supported":
+            return c.json({ code: pay.code }, 400);
+        }
+
+        let inquiryTemplateId: Awaited<ReturnType<(typeof persona)["getPendingInquiryTemplate"]>> | typeof PAY_TEMPLATE;
         try {
-          inquiryTemplateId = await persona.getPendingInquiryTemplate(credentialId, scope);
+          inquiryTemplateId =
+            scope === "pay" ? PAY_TEMPLATE : await persona.getPendingInquiryTemplate(credentialId, scope);
         } catch (error: unknown) {
           if (error instanceof Error && error.message === "not supported") {
             return c.json({ code: "not supported" }, 400);
@@ -734,12 +777,13 @@ The \`business\` and \`panda-business\` scopes need a business account, and answ
           return c.json({ code: "already approved" }, 400);
         }
 
-        const inquiry = await persona.getInquiry(credentialId, inquiryTemplateId);
+        const inquiry = pay ? pay.inquiry : await persona.getInquiry(credentialId, inquiryTemplateId);
         if (
           !inquiry ||
+          (pay && inquiry.attributes.status === "approved") ||
           (inquiry.attributes.status === "failed" &&
             scope !== "business" &&
-            (await canRetry(credentialId, inquiryTemplateId, persona)))
+            (pay ?? (await canRetry(credentialId, inquiryTemplateId, persona))))
         ) {
           const attempt = `${credentialId}:${inquiryTemplateId}:${inquiry?.id ?? "initial"}`;
           const key = `kyc:inquiry:${attempt}`;
@@ -1190,6 +1234,33 @@ async function isLegacy(
 
     return legacyKYC?.attributes.status === "approved" && !inquiry;
   });
+}
+
+async function payStatus(
+  {
+    id,
+    otherPandaId,
+    pandaId,
+    salt,
+  }: Pick<typeof credentials.$inferSelect, "id" | "otherPandaId" | "pandaId" | "salt">,
+  country: string | undefined,
+  manteca: Pick<ReturnType<typeof createManteca>, "getPayCountries">,
+  persona: ReturnType<typeof createPersona>,
+) {
+  if (tenant(salt) === "business") return { code: "not supported" as const };
+  if (!pandaId && !otherPandaId) return { code: "no kyc" as const };
+  const [{ available, step }, inquiry] = await Promise.all([
+    payAvailability(id, country, manteca, persona),
+    persona.getLatestInquiry(id, PAY_TEMPLATE),
+  ]);
+  if (available) return { code: "ok" as const };
+  if (!step) return { code: "not supported" as const };
+  const status = inquiry?.attributes.status;
+  if (status === "completed" || status === "needs_review" || syncing(inquiry)) return { code: "processing" as const };
+  if (status === "declined" || (status === "failed" && !(await canRetry(id, PAY_TEMPLATE, persona)))) {
+    return { code: "bad kyc" as const };
+  }
+  return { code: "not started" as const, inquiry };
 }
 
 export async function canRetry(credentialId: string, templateId: string, persona: ReturnType<typeof createPersona>) {

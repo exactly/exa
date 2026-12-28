@@ -943,7 +943,7 @@ Returns \`pending\` while a verification is in review. When the provider needs m
       describeRoute({
         summary: "Get pay availability",
         description: `
-Whether the authenticated user can pay where the device is, and the currencies the user can pay in. A user with no panda account on either deployment, because kyc isn't approved and no application was submitted, can't pay yet, and gets that answer without the server calling any provider. Send the IANA time zone of the device in the \`time-zone\` header. \`currencies\` lists the currencies of the countries where pay is live and where the user has a document that can pay, as the lock takes it. Pay is available when the country of that time zone is the country of one of them. When it isn't, but pay is live there and the user can get a document that pays there, \`step\` is \`document\`: add a national id or a passport through \`POST /ramp/pay/document\`. A user with only Brazilian documents in Brazil gets no step.
+Whether the authenticated user can pay where the device is, and the currencies the user can pay in. A user with no panda account on either deployment, because kyc isn't approved and no application was submitted, can't pay yet, and gets that answer without the server calling any provider. Send the IANA time zone of the device in the \`time-zone\` header. \`currencies\` lists the currencies of the countries where pay is live and where the user has a document that can pay, as the lock takes it. Pay is available when the country of that time zone is the country of one of them. When it isn't, but pay is live there and the user can get a document that pays there, \`step\` is \`document\`: add a national id or a passport through \`POST /kyc\` with \`pay\` as \`scope\`. A user with only Brazilian documents in Brazil gets no step.
         `,
         tags: ["Pay"],
         security: [{ credentialAuth: [] }],
@@ -996,12 +996,7 @@ Whether the authenticated user can pay where the device is, and the currencies t
       "/pay/document",
       auth,
       describeRoute({
-        summary: "Add pay document",
-        description: `
-Start or resume the persona inquiry where the authenticated user adds a national id or a passport, when pay availability returns \`document\` as \`step\`, or it returns \`400\` with \`not needed\`. Send the IANA time zone of the device in the \`time-zone\` header. Returns the inquiry to complete in \`inquiryId\` and \`sessionToken\`, or \`pending\` while the last one is in review or its document is still being added. When the user can't retry, it returns \`400\` with \`failed\`.
-        `,
-        tags: ["Pay"],
-        security: [{ credentialAuth: [] }],
+        hide: true,
         responses: {
           200: {
             description: "Pay document inquiry",
