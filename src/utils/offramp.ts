@@ -61,7 +61,7 @@ export function useOfframpHolder(destination: string, currency: OfframpCurrency 
   };
 }
 
-export function useCashOutDestination(restored?: string) {
+export function useOfframpDestination(restored?: string) {
   const { data } = useQuery<string>({ queryKey: ["offramp", "destination"], initialData: restored });
   return data ?? "";
 }

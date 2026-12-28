@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Redirect, useIsFocused, useLocalSearchParams, useRouter } from "expo-router";
@@ -33,7 +33,7 @@ import {
   isDestination,
   offrampCurrency,
   usdcFor,
-  useCashOutDestination,
+  useOfframpDestination,
   useOfframpHolder,
   useOfframpQuote,
   useReach,
@@ -60,7 +60,7 @@ import Button from "../shared/StyledButton";
 import Text from "../shared/Text";
 import View from "../shared/View";
 
-export default function CashOutReview() {
+export default function OfframpReview() {
   const {
     t,
     i18n: { language },
@@ -70,7 +70,7 @@ export default function CashOutReview() {
   const currency = offrampCurrency(currencyParameter);
   const amountString = typeof amountParameter === "string" ? amountParameter : "0";
   const restored = useDraft(
-    "send-funds/cash-out-review",
+    "send-funds/offramp-review",
     (): ReviewDraft => ({
       currency: currency ?? "",
       destination: destinationString,
@@ -78,7 +78,7 @@ export default function CashOutReview() {
       attempt: queryClient.getQueryData<OfframpAttempt>(attemptKey),
     }),
   );
-  const destinationString = useCashOutDestination(restored?.destination);
+  const destinationString = useOfframpDestination(restored?.destination);
   const {
     name: holderName,
     legalId: legalIdString,
@@ -88,7 +88,6 @@ export default function CashOutReview() {
   } = useOfframpHolder(destinationString, currency);
   const nameString = holderName ?? "";
   const fiat = parseAmount(amountString);
-  const ready = !!currency && isDestination(destinationString, currency) && fiat > 0n;
 
   const { rate, minimum, error: quoteError, retry: retryQuote } = useOfframpQuote(currency);
   const usdc = usdcFor(fiat, rate);
@@ -104,12 +103,14 @@ export default function CashOutReview() {
         : undefined) ?? { id: crypto.randomUUID() },
   });
   const { id } = attempt;
-  const stored = attempt.order && { ...attempt.order, amount: BigInt(attempt.order.amount) };
   const retained = useRetainedOrder(attempt.order);
   const reach = useReach();
   const [live, setLive] = useState(false);
   const [changed, setChanged] = useState(false);
-  const order = live ? stored : undefined;
+  const order = useMemo(
+    () => (live && attempt.order ? { ...attempt.order, amount: BigInt(attempt.order.amount) } : undefined),
+    [live, attempt.order],
+  );
   const held = live || !retained ? undefined : { ...retained, amount: BigInt(retained.amount) };
   const sentRef = useRef(false);
   const start = useMutation({
@@ -193,8 +194,8 @@ export default function CashOutReview() {
   });
 
   const expiredOrder = transfer.error?.message === "order expired";
-  const lapsed = expiredOrder || ((transfer.isError || !!simulationError) && !submitted && !retained);
-  const kept = lapsed ? undefined : (order ?? held);
+  const kept =
+    expiredOrder || ((transfer.isError || !!simulationError) && !submitted && !retained) ? undefined : (order ?? held);
   const dryAmount = kept?.amount ?? usdc;
   const { available, markets } = useAsset(marketUSDCAddress);
   const insufficient = !!markets && dryAmount > available;
@@ -248,11 +249,17 @@ export default function CashOutReview() {
     if (!focused || dryRunError || blocked) retryRef.current = false;
   }, [focused, dryRunError, blocked]);
 
-  if (!ready || (refused && !order && !held && !submitted)) return <Redirect href="/send-funds" />;
+  if (
+    !currency ||
+    !isDestination(destinationString, currency) ||
+    fiat <= 0n ||
+    (refused && !order && !held && !submitted)
+  )
+    return <Redirect href="/send-funds" />;
 
   function changeAmount() {
     if (router.canGoBack()) router.back();
-    else router.replace({ pathname: "/send-funds/cash-out-amount", params: { currency, amount: amountString } });
+    else router.replace({ pathname: "/send-funds/offramp-amount", params: { currency, amount: amountString } });
   }
 
   const code: string | undefined = start.error instanceof APIError ? start.error.text : undefined;

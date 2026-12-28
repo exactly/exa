@@ -82,9 +82,8 @@ export default function Destination() {
 
   if (!currency) return <Redirect href="/send-funds" />;
 
-  const code = lookup.error instanceof APIError ? lookup.error.text : undefined;
   const error = lookup.isError
-    ? code === "invalid key"
+    ? lookup.error instanceof APIError && lookup.error.text === "invalid key"
       ? copy[currency].notFound
       : t("Couldn't search this account. Please try again.")
     : destination && !valid
@@ -94,7 +93,7 @@ export default function Destination() {
   function choose(chosen: string) {
     setFound(undefined);
     queryClient.setQueryData(["offramp", "destination"], chosen);
-    router.push({ pathname: "/send-funds/cash-out-amount", params: { currency } });
+    router.push({ pathname: "/send-funds/offramp-amount", params: { currency } });
   }
 
   return (

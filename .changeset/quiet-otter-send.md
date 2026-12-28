@@ -2,4 +2,4 @@
 "@exactly/mobile": patch
 ---
 
-✨ cash out fiat through manteca
+✨ offramp fiat through manteca
