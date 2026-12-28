@@ -6035,50 +6035,20 @@ describe("ramp api", () => {
           "document",
         ],
         [
-          "argentina with a brazilian license and a cpf as tax id",
-          "America/Argentina/Buenos_Aires",
-          licenseAccount("529.982.247-26", "BR", "52998224725"),
-          false,
-          [],
-          "document",
-        ],
-        [
-          "brazil with a brazilian license and a cpf as tax id",
-          "America/Sao_Paulo",
-          licenseAccount("529.982.247-26", "BR", "52998224725"),
-          false,
-          [],
-        ],
-        [
-          "argentina with only an argentine passport and a cuit as tax id",
+          "argentina with an argentine license",
           "America/Argentina/Cordoba",
-          withTin(passportAccount, "20-12345678-6"),
-          false,
-          [br],
-          "document",
-        ],
-        [
-          "argentina with an argentine license and its cuit as tax id",
-          "America/Argentina/Cordoba",
-          withTin(argentineLicense, "20-12345678-6"),
+          licenseAccount("12.345.678", "AR"),
           true,
           [ar, br],
         ],
+        ["brazil with an argentine license", "America/Sao_Paulo", licenseAccount("12345678", "AR"), true, [ar, br]],
         [
-          "argentina with only an argentine passport and a cpf as tax id",
-          "America/Argentina/Cordoba",
-          withTin(passportAccount, "52998224725"),
-          false,
-          [br],
-          "document",
-        ],
-        [
-          "argentina with an argentine license",
+          "argentina with an argentine license without a national id number",
           "America/Argentina/Buenos_Aires",
-          licenseAccount("30123456", "AR"),
+          licenseAccount("1234567890", "AR"),
           false,
           [],
-          "cuit",
+          "document",
         ],
         [
           "argentina with a foreign license",
@@ -6333,182 +6303,6 @@ describe("ramp api", () => {
         expect(response.status).toBe(200);
         await expect(response.json()).resolves.toStrictEqual({ available: false, currencies: [] });
         expect(captureException).not.toHaveBeenCalled();
-      });
-    });
-
-    describe("tax", () => {
-      it("returns 400 for no credential", async () => {
-        const updateTaxId = vi.spyOn(persona, "updateTaxId");
-
-        const response = await appClient.pay.tax.$post(
-          { json: { tin: "20-12345678-6" } },
-          { headers: { "test-credential-id": "non-existent", "time-zone": "America/Argentina/Cordoba" } },
-        );
-
-        expect(response.status).toBe(400);
-        await expect(response.json()).resolves.toStrictEqual({ code: "no credential" });
-        expect(updateTaxId).not.toHaveBeenCalled();
-      });
-
-      it("adds a cuit of an argentine payer", async () => {
-        vi.spyOn(manteca, "getPayCountries").mockResolvedValueOnce(["AR", "BR"]);
-        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(argentineLicense);
-        const updateTaxId = vi
-          .spyOn(persona, "updateTaxId")
-          .mockResolvedValueOnce({ id: "act_pay", attributes: { fields: { tin: { value: "20123456786" } } } });
-
-        const response = await appClient.pay.tax.$post(
-          { json: { tin: "20-12345678-6" } },
-          { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Argentina/Cordoba" } },
-        );
-
-        expect(response.status).toBe(200);
-        await expect(response.json()).resolves.toStrictEqual({ available: true, currencies: ["ARS", "BRL"] });
-        expect(updateTaxId).toHaveBeenCalledExactlyOnceWith("act_pay", "20123456786");
-        expect(captureException).not.toHaveBeenCalled();
-      });
-
-      it("keeps the same tax id", async () => {
-        vi.spyOn(manteca, "getPayCountries").mockResolvedValueOnce(["AR", "BR"]);
-        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(withTin(argentineLicense, "20-12345678-6"));
-        const updateTaxId = vi.spyOn(persona, "updateTaxId");
-
-        const response = await appClient.pay.tax.$post(
-          { json: { tin: "20123456786" } },
-          { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Argentina/Cordoba" } },
-        );
-
-        expect(response.status).toBe(200);
-        await expect(response.json()).resolves.toStrictEqual({ available: true, currencies: ["ARS", "BRL"] });
-        expect(updateTaxId).not.toHaveBeenCalled();
-      });
-
-      it("returns 400 when the user has another tax id", async () => {
-        vi.spyOn(manteca, "getPayCountries").mockResolvedValueOnce(["AR", "BR"]);
-        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(withTin(argentineLicense, "27-30123456-8"));
-        const updateTaxId = vi.spyOn(persona, "updateTaxId");
-
-        const response = await appClient.pay.tax.$post(
-          { json: { tin: "20-12345678-6" } },
-          { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Argentina/Cordoba" } },
-        );
-
-        expect(response.status).toBe(400);
-        await expect(response.json()).resolves.toStrictEqual({ code: "tax id exists" });
-        expect(updateTaxId).not.toHaveBeenCalled();
-      });
-
-      it("fails before the write when the account read fails", async () => {
-        vi.spyOn(manteca, "getPayCountries").mockResolvedValueOnce(["AR", "BR"]);
-        vi.spyOn(persona, "getAccount").mockRejectedValueOnce(new Error("persona down"));
-        const updateTaxId = vi.spyOn(persona, "updateTaxId");
-
-        const response = await appClient.pay.tax.$post(
-          { json: { tin: "20-12345678-6" } },
-          { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Argentina/Cordoba" } },
-        );
-
-        expect(response.status).toBe(500);
-        expect(updateTaxId).not.toHaveBeenCalled();
-      });
-
-      it("fails before the write when a license read fails", async () => {
-        vi.spyOn(manteca, "getPayCountries").mockResolvedValueOnce(["AR", "BR"]);
-        vi.spyOn(persona, "getAccount").mockResolvedValueOnce({
-          ...argentineLicense,
-          attributes: {
-            ...argentineLicense.attributes,
-            fields: {
-              ...argentineLicense.attributes.fields,
-              documents: {
-                value: [
-                  ...argentineLicense.attributes.fields.documents.value,
-                  ...licenseAccount("cnh").attributes.fields.documents.value,
-                ],
-              },
-            },
-          },
-        });
-        vi.spyOn(persona, "getDocument").mockRejectedValueOnce(new Error("persona down"));
-        const updateTaxId = vi.spyOn(persona, "updateTaxId");
-
-        const response = await appClient.pay.tax.$post(
-          { json: { tin: "20-12345678-6" } },
-          { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Argentina/Cordoba" } },
-        );
-
-        expect(response.status).toBe(500);
-        expect(updateTaxId).not.toHaveBeenCalled();
-      });
-
-      it("fails before the write when the countries read fails", async () => {
-        vi.spyOn(manteca, "getPayCountries").mockRejectedValueOnce(new Error("manteca down"));
-        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(argentineLicense);
-        const updateTaxId = vi.spyOn(persona, "updateTaxId");
-
-        const response = await appClient.pay.tax.$post(
-          { json: { tin: "20-12345678-6" } },
-          { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Argentina/Cordoba" } },
-        );
-
-        expect(response.status).toBe(500);
-        expect(updateTaxId).not.toHaveBeenCalled();
-      });
-
-      it.each([
-        ["a wrong check digit", argentineLicense, "20-12345678-5", "bad tax id"],
-        ["a cuit with remainder one", argentineLicense, "20-12345693-9", "bad tax id"],
-        ["a cuit of another document", argentineLicense, "27-30123456-8", "bad tax id"],
-        ["a cpf", argentineLicense, "529.982.247-25", "bad tax id"],
-        ["a short number", argentineLicense, "2012345678", "bad tax id"],
-        ["an argentine passport", passportAccount, "20-12345678-6", "not needed"],
-        ["a brazilian license", licenseAccount("529.982.247-26"), "20-12345678-6", "not needed"],
-        ["a document that pays", basicAccount, "20-30123456-1", "not needed"],
-      ])("returns 400 for %s", async (_, personaAccount, tin, expected) => {
-        vi.spyOn(manteca, "getPayCountries").mockResolvedValueOnce(["AR", "BR"]);
-        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(personaAccount);
-        vi.spyOn(persona, "getDocument").mockImplementation(licenseDocument);
-        const updateTaxId = vi.spyOn(persona, "updateTaxId");
-
-        const response = await appClient.pay.tax.$post(
-          { json: { tin } },
-          { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Argentina/Buenos_Aires" } },
-        );
-
-        expect(response.status).toBe(400);
-        await expect(response.json()).resolves.toStrictEqual({ code: expected });
-        expect(updateTaxId).not.toHaveBeenCalled();
-      });
-
-      it("returns 400 without a persona account", async () => {
-        vi.spyOn(manteca, "getPayCountries").mockResolvedValueOnce(["AR"]);
-        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined
-        const updateTaxId = vi.spyOn(persona, "updateTaxId");
-
-        const response = await appClient.pay.tax.$post(
-          { json: { tin: "20-12345678-6" } },
-          { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Argentina/Buenos_Aires" } },
-        );
-
-        expect(response.status).toBe(400);
-        await expect(response.json()).resolves.toStrictEqual({ code: "no persona account" });
-        expect(updateTaxId).not.toHaveBeenCalled();
-      });
-
-      it("returns 400 for a business account", async () => {
-        await setBridgeCredential({ salt: business });
-        vi.spyOn(manteca, "getPayCountries").mockResolvedValueOnce(["AR"]);
-        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(passportAccount);
-        const updateTaxId = vi.spyOn(persona, "updateTaxId");
-
-        const response = await appClient.pay.tax.$post(
-          { json: { tin: "20-12345678-6" } },
-          { headers: { "test-credential-id": "ramp-bridge", "time-zone": "America/Argentina/Buenos_Aires" } },
-        );
-
-        expect(response.status).toBe(400);
-        await expect(response.json()).resolves.toStrictEqual({ code: "not supported" });
-        expect(updateTaxId).not.toHaveBeenCalled();
       });
     });
 
@@ -7576,8 +7370,8 @@ describe("ramp api", () => {
         expect(captureException).not.toHaveBeenCalled();
       });
 
-      it("locks in argentina with the cuit added as tax id as sender", async () => {
-        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(withTin(argentineLicense, "20-12345678-6"));
+      it("locks in argentina with an argentine license as sender", async () => {
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(argentineLicense);
         const lockPayment = vi.spyOn(manteca, "lockPayment").mockResolvedValueOnce({ ...lock, code: undefined });
 
         const response = await appClient.pay.$post(
@@ -7589,7 +7383,7 @@ describe("ramp api", () => {
         expect(lockPayment).toHaveBeenCalledExactlyOnceWith({
           paymentDestination: "qr3",
           against: "USDC",
-          sender: { legalIdNationality: "AR", legalId: "20123456786", name: "Jane", surname: "Doe" },
+          sender: { legalIdNationality: "AR", legalId: "12345678", name: "Jane", surname: "Doe" },
         });
         expect(captureException).not.toHaveBeenCalled();
       });
@@ -7999,23 +7793,18 @@ describe("ramp api", () => {
         expect(captureException).not.toHaveBeenCalled();
       });
 
-      it("locks a pix in brazil with the passport of an argentine with a tax id", async () => {
+      it("locks a pix in brazil with the passport of an argentine with a license", async () => {
         vi.spyOn(manteca, "getPayCountries").mockResolvedValue(["AR", "BR"]);
-        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(
-          withTin(
-            {
-              ...basicAccount,
-              attributes: {
-                ...basicAccount.attributes,
-                fields: {
-                  ...basicAccount.attributes.fields,
-                  documents: { value: [passport, ...argentineLicense.attributes.fields.documents.value] },
-                },
-              },
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce({
+          ...basicAccount,
+          attributes: {
+            ...basicAccount.attributes,
+            fields: {
+              ...basicAccount.attributes.fields,
+              documents: { value: [passport, ...argentineLicense.attributes.fields.documents.value] },
             },
-            "20-12345678-6",
-          ),
-        );
+          },
+        });
         const lockPayment = vi
           .spyOn(manteca, "lockPayment")
           .mockResolvedValueOnce({ ...lock, code: undefined, paymentAsset: "BRL" });
@@ -10728,8 +10517,8 @@ const foreignAccount = {
   },
 };
 
-function licenseAccount(number: string, issuer = "BR", tin?: string) {
-  const account = {
+function licenseAccount(number: string, issuer = "BR") {
+  return {
     ...basicAccount,
     attributes: {
       ...basicAccount.attributes,
@@ -10750,7 +10539,6 @@ function licenseAccount(number: string, issuer = "BR", tin?: string) {
       },
     },
   };
-  return tin === undefined ? account : withTin(account, tin);
 }
 
 const argentineLicense = licenseAccount("12.345.678", "AR");
@@ -10766,13 +10554,6 @@ function licenseDocument(id: string) {
       "document-number": id === "doc_cnh" ? "529.982.247-25" : undefined,
     },
   });
-}
-
-function withTin<T extends typeof basicAccount>(account: T, tin: string) {
-  return {
-    ...account,
-    attributes: { ...account.attributes, fields: { ...account.attributes.fields, tin: { value: tin } } },
-  };
 }
 
 function noDocumentCapture(inquiry: { id?: string; idClass?: string; status?: string }, documented = false) {

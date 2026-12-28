@@ -1,5 +1,5 @@
 import { captureException, getActiveSpan, logger, SPAN_STATUS_ERROR } from "@sentry/core";
-import { rawTimeZones } from "@vvo/tzdb";
+import { getCountryCode, rawTimeZones } from "@vvo/tzdb";
 import { countries as world } from "countries-list";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
@@ -1769,11 +1769,11 @@ export function payDocument(
 ) {
   const fits = (value: InferOutput<typeof IdentityDocument>, group: readonly string[]) =>
     value.id_issuing_country.value === "AR"
-      ? payClass(value) === "id" || payClass(value) === "tin" || !group.includes("AR")
+      ? payClass(value) === "id" || payClass(value) === "dl" || !group.includes("AR")
       : value.id_issuing_country.value !== "BR" || !group.includes("BR");
   const required = typeof countries === "string" ? [countries] : countries;
   const accepted = documents.map(({ value }) => value).filter((value) => fits(value, required));
-  const document = ["id", "cpf", ...(required.includes("AR") ? ["tin", "pp"] : ["pp", "tin"])]
+  const document = ["id", "cpf", "pp", "dl"]
     .map((idClass) => {
       const ofClass = accepted.filter((value) => payClass(value) === idClass);
       const shared = ofClass.filter((value) => fits(value, live));
@@ -1786,7 +1786,13 @@ export function payDocument(
       );
     })
     .find((found) => found !== undefined);
-  return document && { legalId: document.id_number.value, legalIdNationality: document.id_issuing_country.value };
+  return (
+    document && {
+      legalId:
+        payClass(document) === "dl" ? document.id_number.value.replaceAll(/[.\s]/g, "") : document.id_number.value,
+      legalIdNationality: document.id_issuing_country.value,
+    }
+  );
 }
 
 export function payClass({
@@ -1795,62 +1801,26 @@ export function payClass({
   id_issuing_country: { value: issuer },
 }: InferOutput<typeof IdentityDocument>) {
   if (idClass === "id" || idClass === "pp") return idClass;
-  if ((idClass === "cpf" || idClass === "tin") && taxCountries(number).includes(issuer)) return idClass;
+  if (idClass === "cpf" && issuer === "BR" && isCPF(number)) return idClass;
+  if (idClass === "dl" && issuer === "AR" && /^(?!0+$)\d{7,8}$/.test(number.replaceAll(/[.\s]/g, ""))) return idClass;
 }
 
-export function taxCountries(value: string) {
+export function isCPF(value: string) {
   const digits = value.replaceAll(/[\s./-]/g, "");
-  if (!/^\d{11}$/.test(digits) || /^(\d)\1{10}$/.test(digits)) return [];
-  const weighted = (weights: number[]) =>
-    weights.reduce((total, weight, index) => total + weight * Number(digits[index]), 0);
-  const cpf = [9, 10].every(
-    (length) =>
-      ((weighted(Array.from({ length }, (_, index) => length + 1 - index)) * 10) % 11) % 10 === Number(digits[length]),
-  );
-  const remainder = weighted([5, 4, 3, 2, 7, 6, 5, 4, 3, 2]) % 11;
-  const cuit =
-    ["20", "23", "24", "27"].includes(digits.slice(0, 2)) &&
-    remainder !== 1 &&
-    (11 - remainder) % 11 === Number(digits[10]);
-  return [...(cpf ? ["BR"] : []), ...(cuit ? ["AR"] : [])];
-}
-
-export function payerDocuments(account?: {
-  attributes: {
-    fields: {
-      documents: { value: readonly { value: InferOutput<typeof IdentityDocument> }[] };
-      tin?: { value?: null | string };
-    };
-  };
-}) {
-  const documents = account?.attributes.fields.documents.value ?? [];
-  const tin = account?.attributes.fields.tin?.value?.replaceAll(/\D/g, "");
-  if (!tin) return documents;
-  return [
-    ...documents,
-    ...taxCountries(tin)
-      .filter((country) => country === "AR" && argentineNumbers(documents).includes(tin.slice(2, 10)))
-      .map((country) => ({
-        value: {
-          id_class: { value: "tin" },
-          id_number: { value: tin },
-          id_issuing_country: { value: country },
-          id_document_id: { value: "tin" },
-        },
-      })),
-  ];
-}
-
-function argentineNumbers(documents: readonly { value: InferOutput<typeof IdentityDocument> }[]) {
-  return documents
-    .map(({ value }) => value)
-    .filter(
-      ({ id_class: { value: idClass }, id_issuing_country: { value: issuer }, id_number: { value: number } }) =>
-        issuer === "AR" && (idClass === "id" || idClass === "dl") && /^[\d.\s]+$/.test(number),
+  return (
+    /^(?!(\d)\1{10}$)\d{11}$/.test(digits) &&
+    [9, 10].every(
+      (length) =>
+        ((Array.from({ length }, (_, index) => length + 1 - index).reduce(
+          (total, weight, index) => total + weight * Number(digits[index]),
+          0,
+        ) *
+          10) %
+          11) %
+          10 ===
+        Number(digits[length]),
     )
-    .map(({ id_number: { value } }) => value.replaceAll(/\D/g, ""))
-    .filter((digits) => /^\d{7,8}$/.test(digits) && !/^0+$/.test(digits))
-    .map((digits) => digits.padStart(8, "0"));
+  );
 }
 
 export async function withLicenses(
@@ -1870,8 +1840,7 @@ export function licenseWins(
   const probes = documents
     .filter(({ value }) => value.id_class.value === "dl" && value.id_issuing_country.value === "BR")
     .map(({ value }) => ({ value: { ...value, id_class: { value: "cpf" }, id_number: { value: "11144477735" } } }));
-  const verified = documents.filter(({ value }) => value.id_class.value !== "tin");
-  return groups.some((countries) => payDocument([...verified, ...probes], countries)?.legalId === "11144477735");
+  return groups.some((countries) => payDocument([...documents, ...probes], countries)?.legalId === "11144477735");
 }
 
 export async function licenseDocuments(
@@ -1884,7 +1853,7 @@ export async function licenseDocuments(
       .map(async ({ value }) => {
         const { attributes } = await persona.getDocument(value.id_document_id.value);
         const number = attributes["document-number"]?.replaceAll(/\D/g, "");
-        return number && taxCountries(number).includes("BR")
+        return number && isCPF(number)
           ? [{ value: { ...value, id_class: { value: "cpf" }, id_number: { value: number } } }]
           : [];
       }),
@@ -1892,18 +1861,59 @@ export async function licenseDocuments(
   return licenses.flat();
 }
 
-export function payStep(
-  documents: readonly { value: InferOutput<typeof IdentityDocument> }[],
-  country: string,
-  tin?: null | string,
-) {
+export function payStep(documents: readonly { value: InferOutput<typeof IdentityDocument> }[], country: string) {
   if (payDocument(documents, country)) return;
   const issuers = new Set(documents.map(({ value }) => value.id_issuing_country.value));
-  if (!tin && argentineNumbers(documents).length > 0) return "cuit";
   if (country !== "BR" || issuers.size === 0 || [...issuers].some((issuer) => issuer !== "BR")) return "document";
 }
 
+export async function payAvailability(
+  credentialId: string,
+  country: string | undefined,
+  { getPayCountries }: Pick<ReturnType<typeof manteca>, "getPayCountries">,
+  persona: Pick<ReturnType<typeof createPersona>, "getAccount" | "getDocument">,
+): Promise<InferOutput<typeof PayAvailability>> {
+  const [countries, account] = await Promise.all([getPayCountries(), getBasicAccount(credentialId, persona)]);
+  const stored = account?.attributes.fields.documents.value ?? [];
+  const live = currenciesOf(countries);
+  const documents = await withLicenses(
+    persona,
+    stored,
+    ...live.map((currency) => [payCountry(currency)]).filter((group) => !payDocument(stored, group)),
+  );
+  const payable = live.filter((currency) => !!payDocument(documents, payCountry(currency)));
+  if (payable.some((currency) => payCountry(currency) === country)) return { available: true, currencies: payable };
+  const step = country && countries.includes(country) && account ? payStep(documents, country) : undefined;
+  return { available: false, currencies: payable, ...(step && { step }) };
+}
+
+export async function getBasicAccount(
+  credentialId: string,
+  persona: Pick<ReturnType<typeof createPersona>, "getAccount">,
+) {
+  return persona.getAccount(credentialId, "basic").catch((error: unknown): undefined => {
+    if (error instanceof ValiError && error.issues.every((issue: BaseIssue<unknown>) => isMissingOrNull(issue))) {
+      return;
+    }
+    throw error;
+  });
+}
+
 export const payCurrencies = pipe(string(), regex(/^[A-Z]{3}$/));
+
+export const PayAvailability = object({
+  available: boolean(),
+  currencies: array(payCurrencies),
+  step: optional(literal("document")),
+});
+
+export const TimeZone = optional(
+  pipe(
+    string(),
+    transform((zone) => getCountryCode(zone) ?? ""),
+  ),
+);
+
 const localDollars = new Map(
   Object.entries(world).flatMap(([country, { currency: tenders }]) =>
     tenders.includes("USD")
@@ -2241,7 +2251,7 @@ export async function pay(
   if (account?.status === "rejected") throw account.reason;
   const personaAccount = account?.value;
   const { sender: payer } = lock;
-  const documents = payerDocuments(personaAccount);
+  const documents = personaAccount?.attributes.fields.documents.value ?? [];
   const paidBy = (lockSender: NonNullable<typeof payer>, list: typeof documents) =>
     list.some(
       ({ value }) =>
@@ -2423,7 +2433,7 @@ function unpriced(error: unknown) {
 }
 
 function legalId(value: string) {
-  return value.toLowerCase().replaceAll(/[.-]/g, "");
+  return value.toLowerCase().replaceAll(/[\s.-]/g, "");
 }
 
 const nonceKeyPrefix = stringToHex("exa", { size: 8 });

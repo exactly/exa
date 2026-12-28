@@ -5860,8 +5860,8 @@ describe("pay", () => {
   it.each([
     ["their passport", "block-pay-passport", passportAccount, "AAA123456", "ARGENTINA"],
     [
-      "the cuit they added as tax id",
-      "block-pay-tin",
+      "the number of their argentine license",
+      "block-pay-argentine-license",
       {
         ...passportAccount,
         attributes: {
@@ -5881,11 +5881,10 @@ describe("pay", () => {
                 },
               ],
             },
-            tin: { value: "20123456786" },
           },
         },
       },
-      "20-12345678-6",
+      "12.345.678",
       "ARGENTINA",
     ],
     ["the cpf of their brazilian license", "block-pay-license", licenseAccount, "529.982.247-25", "BRAZIL"],
@@ -5991,7 +5990,7 @@ describe("pay", () => {
     ],
     ["a payer without national id", passportAccount, lock, { cause: "payer", persona: "act_pay" }],
     [
-      "a payer whose matching document is a driver license",
+      "a payer whose matching document is a foreign driver license",
       {
         ...basicAccount,
         attributes: {
@@ -6004,7 +6003,7 @@ describe("pay", () => {
                   value: {
                     id_class: { value: "dl" },
                     id_number: { value: "30123456" },
-                    id_issuing_country: { value: "AR" },
+                    id_issuing_country: { value: "UY" },
                     id_document_id: { value: "doc_dl" },
                   },
                 },
@@ -6017,33 +6016,36 @@ describe("pay", () => {
       { cause: "payer", persona: "act_pay" },
     ],
     [
-      "a payer whose matching tax id is of a country that issued no document",
-      {
-        ...passportAccount,
-        attributes: {
-          ...passportAccount.attributes,
-          fields: { ...passportAccount.attributes.fields, tin: { value: "52998224725" } },
-        },
-      },
-      { ...lock, sender: { ...lock.sender, legalId: "529.982.247-25" } },
-      { cause: "payer", persona: "act_pay" },
-    ],
-    [
-      "a payer whose matching tax id belongs to no document of theirs",
-      {
-        ...passportAccount,
-        attributes: {
-          ...passportAccount.attributes,
-          fields: { ...passportAccount.attributes.fields, tin: { value: "20123456786" } },
-        },
-      },
-      { ...lock, sender: { ...lock.sender, legalId: "20-12345678-6" } },
-      { cause: "payer", persona: "act_pay" },
-    ],
-    [
       "a payer whose lock sender is the number of their brazilian license",
       licenseAccount,
       { ...lock, sender: { ...lock.sender, legalId: "11122233396" } },
+      { cause: "payer", persona: "act_pay" },
+    ],
+    [
+      "a payer whose lock sender is the tax id they added to their argentine license",
+      {
+        ...passportAccount,
+        attributes: {
+          ...passportAccount.attributes,
+          fields: {
+            ...passportAccount.attributes.fields,
+            documents: {
+              value: [
+                {
+                  value: {
+                    id_class: { value: "dl" },
+                    id_number: { value: "12345678" },
+                    id_issuing_country: { value: "AR" },
+                    id_document_id: { value: "doc_dl" },
+                  },
+                },
+              ],
+            },
+            tin: { value: "20123456786" },
+          },
+        },
+      },
+      { ...lock, sender: { ...lock.sender, legalId: "20-12345678-6" } },
       { cause: "payer", persona: "act_pay" },
     ],
     ["a payer without persona account", undefined, lock, { cause: "payer" }],

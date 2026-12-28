@@ -76,7 +76,6 @@ export default function persona(key: string, url: string) {
     resumeInquiry,
     searchAccounts,
     updateCardLimit,
-    updateTaxId,
   };
 
   async function addDocument(referenceId: string, identityDocument: InferOutput<typeof IdentityDocument>) {
@@ -428,22 +427,6 @@ export default function persona(key: string, url: string) {
     );
     return data;
   }
-  async function updateTaxId(accountId: string, tin: string) {
-    const { data } = await request(
-      object({
-        data: object({
-          id: string(),
-          attributes: object({ fields: object({ tin: object({ value: nullish(string()) }) }) }),
-        }),
-      }),
-      `/accounts/${accountId}`,
-      { data: { attributes: { fields: { tin } } } },
-      "PATCH",
-      10_000,
-    );
-    if (data.attributes.fields.tin.value !== tin) throw new Error("tax id not stored");
-    return data;
-  }
   async function updateCardLimit(referenceId: string, limitUsd: number) {
     const account = await getAccount(referenceId, "cardLimit");
     if (!account) throw new Error("account not found");
@@ -537,7 +520,6 @@ const AccountBasicFields = object({
       }),
     ),
   }),
-  tin: optional(object({ value: nullish(string()) })),
 });
 
 const BaseAccountAttributes = object({
