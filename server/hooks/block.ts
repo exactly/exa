@@ -87,7 +87,7 @@ import {
 import revertFingerprint from "../utils/revertFingerprint";
 import validatorHook from "../utils/validatorHook";
 import createWallet from "../utils/wallet";
-import { checkDelay, describe, getPayment, summarize } from "../workers/pay/job";
+import { checkDelay, describe, getPayment, summarize } from "../workers/ramp/job";
 
 import type * as schema from "../database/schema";
 import type createAlchemy from "../utils/alchemy";
@@ -95,7 +95,7 @@ import type createOnesignal from "../utils/onesignal";
 import type createPersona from "../utils/persona";
 import type createManteca from "../utils/ramps/manteca";
 import type createSegment from "../utils/segment";
-import type createPay from "../workers/pay/queue";
+import type createRamp from "../workers/ramp/queue";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import type { Redis } from "ioredis";
 
@@ -118,7 +118,7 @@ export default function hook({
   alchemy: ReturnType<typeof createAlchemy>;
   blockKey?: string;
   chainId?: number;
-  checks: ReturnType<typeof createPay>;
+  checks: ReturnType<typeof createRamp>;
   database: NodePgDatabase<typeof schema>;
   executor: LocalAccount;
   manteca: ReturnType<typeof createManteca>;

@@ -13,7 +13,7 @@ import createManteca from "../../utils/ramps/manteca";
 import secret from "../../utils/secret";
 import createSegment from "../../utils/segment";
 import { signer } from "../../utils/wallet";
-import createPay from "../../workers/pay/queue";
+import createRamp from "../../workers/ramp/queue";
 import block from "../block";
 
 const kms = new KeyManagementServiceClient();
@@ -35,7 +35,7 @@ supervise(
     secret("redis-url", secrets).then((url) => new Redis(url)),
     secret("block-segment-write-key", secrets).then((key) => createSegment(key)),
   ]).then(([alchemy, database, executor, manteca, onesignal, persona, redis, segment]) => {
-    const pay = createPay(redis);
+    const pay = createRamp(redis);
     const hook = block({
       alchemy,
       database,

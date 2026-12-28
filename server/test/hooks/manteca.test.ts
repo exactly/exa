@@ -53,12 +53,12 @@ import redis from "../../utils/redis";
 import createSardine from "../../utils/sardine";
 import createSegment from "../../utils/segment";
 import ServiceError from "../../utils/ServiceError";
-import createPay from "../../workers/pay/queue";
+import createRamp from "../../workers/ramp/queue";
 import listen from "../events";
 
 const provider = { key: "manteca", url: "https://manteca.test" };
 const manteca = createManteca(provider.key, provider.url);
-const pay = createPay(redis);
+const pay = createRamp(redis);
 const mantecaHook = createMantecaHook({
   database,
   manteca,
@@ -1546,7 +1546,7 @@ describe("manteca hook", () => {
       const blocked = redis.duplicate();
       const key = `manteca-test:${randomUUID()}`;
       const held = blocked.blpop(key, 0); // cspell:ignore blpop
-      const queue = createPay(blocked);
+      const queue = createRamp(blocked);
       const blockedApp = testClient(
         createMantecaHook({
           database,

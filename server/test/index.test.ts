@@ -17,11 +17,11 @@ const hooks = {
   panda: vi.fn<() => Hook>(),
   persona: vi.fn<() => Hook>(),
 };
-const workers = { hook: vi.fn<() => Worker>(), maturity: vi.fn<() => Worker>(), pay: vi.fn<() => Worker>() };
+const workers = { hook: vi.fn<() => Worker>(), maturity: vi.fn<() => Worker>(), ramp: vi.fn<() => Worker>() };
 const closers = {
   hook: vi.fn<() => Promise<void>>(),
   maturity: vi.fn<() => Promise<void>>(),
-  pay: vi.fn<() => Promise<void>>(),
+  ramp: vi.fn<() => Promise<void>>(),
 };
 const mocks = {
   api: vi.fn<(config: { business: boolean }) => Hook>(),
@@ -46,7 +46,7 @@ beforeEach(() => {
     });
     vi.doMock(`../hooks/${name}`, () => ({ default: create }));
   }
-  for (const name of ["hook", "maturity", "pay"] as const) {
+  for (const name of ["hook", "maturity", "ramp"] as const) {
     closers[name].mockReset().mockResolvedValue();
     workers[name].mockReset().mockReturnValue({ close: closers[name], ready: Promise.resolve() });
   }
@@ -62,34 +62,38 @@ beforeEach(() => {
   }));
   vi.doMock("../workers/hook/worker", () => ({ default: workers.hook }));
   vi.doMock("../workers/maturity/worker", () => ({ default: workers.maturity }));
-  vi.doMock("../workers/pay/worker", () => ({ default: workers.pay }));
+  vi.doMock("../workers/ramp/worker", () => ({ default: workers.ramp }));
 });
 
 describe("server", () => {
   it.each([
     {
       disabled: undefined,
-      enabled: ["api", "web", "activity", "block", "bridge", "manteca", "panda", "persona", "hook", "maturity", "pay"],
+      enabled: ["api", "web", "activity", "block", "bridge", "manteca", "panda", "persona", "hook", "maturity", "ramp"],
     },
     {
       disabled: "",
-      enabled: ["api", "web", "activity", "block", "bridge", "manteca", "panda", "persona", "hook", "maturity", "pay"],
+      enabled: ["api", "web", "activity", "block", "bridge", "manteca", "panda", "persona", "hook", "maturity", "ramp"],
     },
     {
-      disabled: "activity,maturity,hook,pay",
+      disabled: "activity,maturity,hook,ramp",
       enabled: ["api", "web", "block", "bridge", "manteca", "panda", "persona"],
     },
     {
+      disabled: "pay",
+      enabled: ["api", "web", "activity", "block", "bridge", "manteca", "panda", "persona", "hook", "maturity"],
+    },
+    {
       disabled: "api",
-      enabled: ["web", "activity", "block", "bridge", "manteca", "panda", "persona", "hook", "maturity", "pay"],
+      enabled: ["web", "activity", "block", "bridge", "manteca", "panda", "persona", "hook", "maturity", "ramp"],
     },
     {
       disabled: "web",
-      enabled: ["api", "activity", "block", "bridge", "manteca", "panda", "persona", "hook", "maturity", "pay"],
+      enabled: ["api", "activity", "block", "bridge", "manteca", "panda", "persona", "hook", "maturity", "ramp"],
     },
     {
       disabled: "api,web",
-      enabled: ["activity", "block", "bridge", "manteca", "panda", "persona", "hook", "maturity", "pay"],
+      enabled: ["activity", "block", "bridge", "manteca", "panda", "persona", "hook", "maturity", "ramp"],
     },
   ])("starts only enabled modules when disabling $disabled", async ({ disabled, enabled }) => {
     if (disabled !== undefined) vi.stubEnv("DISABLED_MODULES", disabled);

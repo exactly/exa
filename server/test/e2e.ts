@@ -85,8 +85,8 @@ import ServiceError from "../utils/ServiceError";
 import allowWorker from "../workers/allow/worker";
 import creditWorker from "../workers/credit/worker";
 import hookWorker from "../workers/hook/worker";
-import createPay from "../workers/pay/queue";
 import pokeWorker from "../workers/poke/worker";
+import createRamp from "../workers/ramp/queue";
 import refundWorker from "../workers/refund/worker";
 import subscribeWorker from "../workers/subscribe/worker";
 import { connect } from "../workers/worker";
@@ -116,7 +116,7 @@ describe("e2e", () => {
       const panda = createPanda({ key: "panda", url: "https://panda.test" });
       const sardine = createSardine("sardine", "https://sardine.test");
       const segment = createSegment("segment");
-      const checks = createPay(bullmq);
+      const checks = createRamp(bullmq);
       const workers = [
         allowWorker({ allower: privateKeyToAccount(padHex("0xa11")), bullmq, database }),
         creditWorker({ bullmq, database, onesignal }),

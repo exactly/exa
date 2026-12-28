@@ -130,9 +130,9 @@ import createSardine from "../../utils/sardine";
 import createSegment from "../../utils/segment";
 import ServiceError from "../../utils/ServiceError";
 import wallet from "../../utils/wallet";
-import { attempts, type Job as Check } from "../../workers/pay/job";
-import createPay from "../../workers/pay/queue";
-import createPayWorker from "../../workers/pay/worker";
+import { attempts, type Job as Check } from "../../workers/ramp/job";
+import createRamp from "../../workers/ramp/queue";
+import createRampWorker from "../../workers/ramp/worker";
 import anvilClient from "../anvilClient";
 import listen, { flush } from "../events";
 import { finished, tip } from "../redis";
@@ -151,9 +151,9 @@ const bobAccount = deriveAddress(exaAccountFactoryAddress, { x: padHex(bob.accou
 const manteca = createManteca("manteca", "https://manteca.test");
 const persona = createPersona("persona", "https://persona.test");
 const settlement = parse(validation.Address, padHex("0x5e7", { size: 20 }));
-const pay = createPay(redis);
-const checks = new Queue<Check, void, "pay">("pay", { connection: bullmq });
-const results = new QueueEvents("pay", { connection: bullmq, lastEventId: await tip(bullmq, checks) });
+const pay = createRamp(redis);
+const checks = new Queue<Check, void, "ramp">("ramp", { connection: bullmq });
+const results = new QueueEvents("ramp", { connection: bullmq, lastEventId: await tip(bullmq, checks) });
 const defaults = {
   alchemy: createAlchemy("webhooks"),
   database,
@@ -6765,10 +6765,10 @@ describe("pay", () => {
     };
     const { request } = publicClient;
     let opHash: Hash;
-    let worker: ReturnType<typeof createPayWorker>;
+    let worker: ReturnType<typeof createRampWorker>;
 
     beforeAll(async () => {
-      worker = createPayWorker({ bullmq, manteca });
+      worker = createRampWorker({ bullmq, manteca });
       await worker.ready;
     });
 
@@ -6881,7 +6881,7 @@ describe("pay", () => {
         );
         const execution = spans.find(({ description }) => description === "pay execute");
         const publish = spans.find(({ op }) => op === "queue.publish");
-        const check = spans.find(({ description }) => description === "pay worker");
+        const check = spans.find(({ description }) => description === "ramp worker");
         expect(root).toMatchObject({
           span_id: traceId.slice(16),
           parent_span_id: undefined,
@@ -7483,7 +7483,7 @@ describe("pay", () => {
         {
           level: "error",
           contexts: { refund: { account: payer, userOpHash: opHash, attempts: 1 } },
-          tags: { queue: "pay", userOpHash: opHash },
+          tags: { queue: "ramp", userOpHash: opHash },
         },
       );
     });
@@ -7902,7 +7902,7 @@ describe("pay", () => {
       expect(captureException).toHaveBeenCalledExactlyOnceWith(blocked, {
         level: "error",
         contexts: { refund: { account: payer, userOpHash: opHash, attempts } },
-        tags: { queue: "pay", userOpHash: opHash },
+        tags: { queue: "ramp", userOpHash: opHash },
       });
     });
 
@@ -8601,7 +8601,7 @@ describe("pay", () => {
             contexts: {
               refund: { account: payer, userOpHash: opHash, attempts: 1, refunded: undefined, toppedUp: false },
             },
-            tags: { queue: "pay", userOpHash: opHash },
+            tags: { queue: "ramp", userOpHash: opHash },
           },
         ],
       ]);
@@ -8732,7 +8732,7 @@ describe("pay", () => {
           {
             level: "error",
             contexts: { refund: { account: payer, userOpHash: opHash, attempts, refunded: undefined, toppedUp: true } },
-            tags: { queue: "pay", userOpHash: opHash },
+            tags: { queue: "ramp", userOpHash: opHash },
           },
         ],
       ]);
@@ -8960,7 +8960,7 @@ describe("pay", () => {
           {
             level: "error",
             contexts: { refund: { account: payer, userOpHash: opHash, attempts: 1 } },
-            tags: { queue: "pay", userOpHash: opHash },
+            tags: { queue: "ramp", userOpHash: opHash },
           },
         );
       },
@@ -9000,7 +9000,7 @@ describe("pay", () => {
           {
             level: "error",
             contexts: { refund: { account: payer, userOpHash: opHash, attempts: 1, refunded: true, toppedUp: false } },
-            tags: { queue: "pay", userOpHash: opHash },
+            tags: { queue: "ramp", userOpHash: opHash },
           },
         ],
       ]);
@@ -9037,7 +9037,7 @@ describe("pay", () => {
           {
             level: "error",
             contexts: { refund: { account: payer, userOpHash: opHash, attempts: 1, refunded: true, toppedUp: false } },
-            tags: { queue: "pay", userOpHash: opHash },
+            tags: { queue: "ramp", userOpHash: opHash },
           },
         ],
       ]);
@@ -9988,7 +9988,7 @@ describe("pay", () => {
         {
           level: "error",
           contexts: { refund: { account: payer, userOpHash: opHash, attempts: 1, refunded } },
-          tags: { queue: "pay", userOpHash: opHash },
+          tags: { queue: "ramp", userOpHash: opHash },
         },
       );
     });
@@ -10022,7 +10022,7 @@ describe("pay", () => {
       expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
         level: "error",
         contexts: { refund: { account: payer, userOpHash: opHash, attempts } },
-        tags: { queue: "pay", userOpHash: opHash },
+        tags: { queue: "ramp", userOpHash: opHash },
       });
       expect(setScopeUser).toHaveBeenCalledExactlyOnceWith({ id: payer });
     });
@@ -10046,7 +10046,7 @@ describe("pay", () => {
             toppedUp: undefined,
           },
         },
-        tags: { queue: "pay", userOpHash: undefined },
+        tags: { queue: "ramp", userOpHash: undefined },
       });
       expect(setScopeUser).not.toHaveBeenCalled();
     });
@@ -10513,7 +10513,7 @@ describe("pay", () => {
           contexts: {
             refund: { account: payer, userOpHash: opHash, attempts: 1, refunded: true, toppedUp: undefined },
           },
-          tags: { queue: "pay", userOpHash: opHash },
+          tags: { queue: "ramp", userOpHash: opHash },
         },
       );
     });
@@ -10574,7 +10574,7 @@ describe("pay", () => {
             contexts: {
               refund: { account: payer, userOpHash: opHash, attempts: 1, refunded: true, toppedUp: undefined },
             },
-            tags: { queue: "pay", userOpHash: opHash },
+            tags: { queue: "ramp", userOpHash: opHash },
           },
         ],
       ]);

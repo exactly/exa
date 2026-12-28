@@ -13,7 +13,7 @@ supervise(
   name,
   Promise.all([
     secret("redis-url", secrets).then((url) => connect(url)),
-    Promise.all([secret("pay-manteca-api-key", secrets), secret("manteca-api-url", secrets)]).then(([key, url]) =>
+    Promise.all([secret("ramp-manteca-api-key", secrets), secret("manteca-api-url", secrets)]).then(([key, url]) =>
       createManteca(key, url),
     ),
   ]).then(([bullmq, manteca]) =>

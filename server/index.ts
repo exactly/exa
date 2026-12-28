@@ -30,9 +30,9 @@ import createCredit from "./workers/credit/queue";
 import createHook from "./workers/hook/queue";
 import createHookWorker from "./workers/hook/worker";
 import createMaturity from "./workers/maturity/worker";
-import createPay from "./workers/pay/queue";
-import createPayWorker from "./workers/pay/worker";
 import createPoke from "./workers/poke/queue";
+import createRamp from "./workers/ramp/queue";
+import createRampWorker from "./workers/ramp/worker";
 import createRefund from "./workers/refund/queue";
 import createSubscribe from "./workers/subscribe/queue";
 
@@ -59,7 +59,7 @@ const persona = createPersona(
 const allow = createAllow(redis);
 const credit = createCredit(redis);
 const poke = createPoke(redis);
-const pay = createPay(redis);
+const pay = createRamp(redis);
 const refund = createRefund(redis);
 const webhook = createHook(redis);
 const sardine = createSardine(
@@ -135,13 +135,13 @@ const hooks = {
 const workers = {
   hook: () => createHookWorker({ bullmq, database, panda }),
   maturity: () => createMaturity({ bullmq, database, onesignal }),
-  pay: () => createPayWorker({ bullmq, manteca }),
+  ramp: () => createRampWorker({ bullmq, manteca }),
 };
 const disabled = new Set<string>(
   parse(
     pipe(
       optional(string(), ""),
-      transform((value) => value.split(",").filter(Boolean)),
+      transform((value) => value.split(",").flatMap((name) => (name === "pay" ? ["ramp"] : name ? [name] : []))),
       array(
         picklist([...Object.keys(hooks), ...Object.keys(workers), "api", "business", "pax", "web"], "unknown module"),
       ),

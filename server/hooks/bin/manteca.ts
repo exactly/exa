@@ -10,7 +10,7 @@ import createManteca from "../../utils/ramps/manteca";
 import createSardine from "../../utils/sardine";
 import secret from "../../utils/secret";
 import createSegment from "../../utils/segment";
-import createPay from "../../workers/pay/queue";
+import createRamp from "../../workers/ramp/queue";
 import manteca from "../manteca";
 
 const secrets = new SecretManagerServiceClient();
@@ -26,7 +26,7 @@ supervise(
     secret("manteca-onesignal-api-key", secrets).then((key) => createOnesignal(key)),
     secret("redis-url", secrets)
       .then((url) => new Redis(url))
-      .then((redis) => [redis, createPay(redis)] as const),
+      .then((redis) => [redis, createRamp(redis)] as const),
     Promise.all([secret("manteca-sardine-api-key", secrets), secret("sardine-api-url", secrets)]).then(([key, url]) =>
       createSardine(key, url),
     ),

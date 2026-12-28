@@ -84,7 +84,7 @@ import createSardine, { session } from "../../utils/sardine";
 import createSegment from "../../utils/segment";
 import ServiceError from "../../utils/ServiceError";
 import prepareUserOp from "../../utils/userOp";
-import createPay from "../../workers/pay/queue";
+import createRamp from "../../workers/ramp/queue";
 import anvilClient from "../anvilClient";
 
 import type * as UserOpModule from "../../utils/userOp";
@@ -115,7 +115,7 @@ const persona = createPersona(
   parse(pipe(string(), nonEmpty()), env.PERSONA_URL),
 );
 
-const pay = createPay(redis);
+const pay = createRamp(redis);
 const app = route({
   auth: authenticate(""),
   bridge,

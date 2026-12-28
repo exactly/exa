@@ -14,7 +14,7 @@ import {
 
 import { Address, Hash } from "@exactly/common/validation";
 
-import { Payment } from "../workers/pay/job";
+import { Payment } from "../workers/ramp/job";
 
 import type { Redis } from "ioredis";
 

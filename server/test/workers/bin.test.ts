@@ -32,7 +32,7 @@ const mocks = {
   manteca: vi.fn<(key: string, url: string) => object>(),
   onesignal: vi.fn<(key: string) => object>(),
   panda: vi.fn<(config: { key: string; url: string }) => object>(),
-  pay: vi.fn<(config: { bullmq: object; manteca: object }) => Handle>(),
+  ramp: vi.fn<(config: { bullmq: object; manteca: object }) => Handle>(),
   quit: vi.fn<() => Promise<void>>(),
   poke: vi.fn<
     (config: { bullmq: object; onesignal: object; poker: typeof poker; segment: typeof segment }) => Handle
@@ -73,7 +73,7 @@ beforeEach(() => {
   mocks.manteca.mockReset().mockReturnValue(manteca);
   mocks.onesignal.mockReset().mockReturnValue(onesignal);
   mocks.panda.mockReset().mockReturnValue(panda);
-  mocks.pay.mockReset().mockReturnValue({ close: mocks.close, ready: Promise.resolve() });
+  mocks.ramp.mockReset().mockReturnValue({ close: mocks.close, ready: Promise.resolve() });
   mocks.quit.mockReset().mockResolvedValue();
   mocks.poke.mockReset().mockReturnValue({ close: mocks.close, ready: Promise.resolve() });
   mocks.chat.mockReset().mockReturnValue({ close: mocks.close, ready: Promise.resolve() });
@@ -123,7 +123,7 @@ beforeEach(() => {
     ...(await importOriginal<object>()),
     default: mocks.manteca,
   }));
-  vi.doMock("../../workers/pay/worker", () => ({ default: mocks.pay }));
+  vi.doMock("../../workers/ramp/worker", () => ({ default: mocks.ramp }));
   vi.doMock("../../workers/poke/worker", () => ({ default: mocks.poke }));
   vi.doMock("../../workers/refund/worker", () => ({ default: mocks.refund }));
   vi.doMock("../../workers/subscribe/worker", () => ({ default: mocks.subscribe }));
@@ -332,24 +332,24 @@ describe("bin", () => {
     expect(mocks.hook).not.toHaveBeenCalled();
   });
 
-  it("resolves pay private config before constructing and supervising its worker", async () => {
-    await import("../../workers/pay/bin");
+  it("resolves ramp private config before constructing and supervising its worker", async () => {
+    await import("../../workers/ramp/bin");
 
     const created = mocks.supervise.mock.calls[0]?.[1];
     if (!created) throw new Error("missing worker");
-    expect(mocks.supervise).toHaveBeenCalledExactlyOnceWith("pay", created);
+    expect(mocks.supervise).toHaveBeenCalledExactlyOnceWith("ramp", created);
     const handle = await created;
     expect(mocks.secret.mock.calls.map(([secret]) => secret)).toStrictEqual([
       "redis-url",
-      "pay-manteca-api-key",
+      "ramp-manteca-api-key",
       "manteca-api-url",
     ]);
     expect(new Set(mocks.secret.mock.calls.map(([secret]) => secret))).toStrictEqual(
-      new Set(modules.workers.pay.secrets.filter((secret) => secret !== "sentry-dsn")),
+      new Set(modules.workers.ramp.secrets.filter((secret) => secret !== "sentry-dsn")),
     );
     expect(new Set(mocks.secret.mock.calls.map(([, secrets]) => secrets)).size).toBe(1);
-    expect(mocks.manteca).toHaveBeenCalledExactlyOnceWith("pay-manteca-api-key", "manteca-api-url");
-    expect(mocks.pay).toHaveBeenCalledExactlyOnceWith({
+    expect(mocks.manteca).toHaveBeenCalledExactlyOnceWith("ramp-manteca-api-key", "manteca-api-url");
+    expect(mocks.ramp).toHaveBeenCalledExactlyOnceWith({
       bullmq: expect.objectContaining({ redisUrl: "redis-url", options: { maxRetriesPerRequest: null } }) as object,
       manteca,
     });

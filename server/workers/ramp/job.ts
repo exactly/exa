@@ -22,7 +22,7 @@ import type { PaymentLockResponse, SyntheticResponse, WithdrawResponse } from ".
 import type { Address, Hash } from "@exactly/common/validation";
 import type { Job as BullJob } from "bullmq";
 
-export const name = "pay";
+export const name = "ramp";
 export const attempts = 7 * 24 * 6;
 export const checkDelay = 15 * 60;
 

@@ -21,7 +21,7 @@ import createSegment from "../utils/segment";
 import createWalletExtension from "../utils/walletExtension";
 import createCredit from "../workers/credit/queue";
 import createMaturity from "../workers/maturity/worker";
-import createPay from "../workers/pay/queue";
+import createRamp from "../workers/ramp/queue";
 import createSubscribe from "../workers/subscribe/queue";
 import { connect } from "../workers/worker";
 
@@ -33,7 +33,7 @@ supervise(
   Promise.all([
     redisUrl.then((url) => {
       const redis = new Redis(url);
-      return [redis, createCredit(redis), createPay(redis), createSubscribe(redis)] as const;
+      return [redis, createCredit(redis), createRamp(redis), createSubscribe(redis)] as const;
     }),
     secret("api-auth-secret", secrets),
     Promise.all([secret("api-bridge-api-key", secrets), secret("bridge-api-url", secrets)]).then(([key, url]) =>

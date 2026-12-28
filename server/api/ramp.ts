@@ -123,7 +123,7 @@ import ServiceError from "../utils/ServiceError";
 import prepareUserOp, { UserOp } from "../utils/userOp";
 import vValidator from "../utils/validator";
 import validatorHook from "../utils/validatorHook";
-import { checkDelay, getPayment, PayCompleted, Payment } from "../workers/pay/job";
+import { checkDelay, getPayment, PayCompleted, Payment } from "../workers/ramp/job";
 
 import type * as schema from "../database/schema";
 import type { Auth } from "../middleware/auth";
@@ -133,7 +133,7 @@ import type createManteca from "../utils/ramps/manteca";
 import type { OfframpSynthetic } from "../utils/ramps/manteca";
 import type createSardine from "../utils/sardine";
 import type createSegment from "../utils/segment";
-import type createPay from "../workers/pay/queue";
+import type createRamp from "../workers/ramp/queue";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import type { Redis } from "ioredis";
 
@@ -152,7 +152,7 @@ export default function route({
   bridge: ReturnType<typeof createBridge>;
   database: NodePgDatabase<typeof schema>;
   manteca: ReturnType<typeof createManteca>;
-  pay: ReturnType<typeof createPay>;
+  pay: ReturnType<typeof createRamp>;
   persona: ReturnType<typeof createPersona>;
   redis: Redis;
   sardine: ReturnType<typeof createSardine>;

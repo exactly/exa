@@ -11,11 +11,17 @@ export default function queue(redis: Redis) {
     removeOnFail: { age: 8 * 24 * 60 * 60 },
     stackTraceLimit: 1,
   });
+  const legacy = createQueue<Job>("pay", attempts, redis);
   return {
-    close: () => instance.close(),
+    async close() {
+      await Promise.all([instance.close(), legacy.close()]);
+    },
     ready: () => instance.ready(),
     enqueue: (data: Omit<Job, "sentryBaggage" | "sentryTrace">, id: string, delay: number) =>
       instance.enqueue(data, id, { delay }),
-    getJob: (id: string) => instance.getJob(id) as Promise<BullMQ.Job<Job> | undefined>,
+    getJob: (id: string) =>
+      Promise.all([instance.getJob(id), legacy.getJob(id)]).then(
+        ([job, drained]) => (job ?? drained) as BullMQ.Job<Job> | undefined,
+      ),
   };
 }

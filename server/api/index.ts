@@ -42,7 +42,7 @@ import type createSardine from "../utils/sardine";
 import type createSegment from "../utils/segment";
 import type createWalletExtension from "../utils/walletExtension";
 import type createCredit from "../workers/credit/queue";
-import type createPay from "../workers/pay/queue";
+import type createRamp from "../workers/ramp/queue";
 import type createSubscribe from "../workers/subscribe/queue";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import type { Env, Schema } from "hono";
@@ -76,7 +76,7 @@ export default function api({
   manteca: ReturnType<typeof createManteca>;
   panda: ReturnType<typeof createPanda>;
   pax?: ReturnType<typeof createPax>;
-  pay: ReturnType<typeof createPay>;
+  pay: ReturnType<typeof createRamp>;
   persona: ReturnType<typeof createPersona>;
   redis: Redis;
   sardine: ReturnType<typeof createSardine>;

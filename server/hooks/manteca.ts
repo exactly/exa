@@ -91,14 +91,14 @@ import { tenant } from "../utils/segment";
 import ServiceError from "../utils/ServiceError";
 import validatorHook from "../utils/validatorHook";
 import verifySignature from "../utils/verifySignature";
-import { describe, getPayment, refunding, type Job } from "../workers/pay/job";
+import { describe, getPayment, refunding, type Job } from "../workers/ramp/job";
 
 import type * as schema from "../database/schema";
 import type createOnesignal from "../utils/onesignal";
 import type createManteca from "../utils/ramps/manteca";
 import type createSardine from "../utils/sardine";
 import type createSegment from "../utils/segment";
-import type createPay from "../workers/pay/queue";
+import type createRamp from "../workers/ramp/queue";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import type { Redis } from "ioredis";
 
@@ -365,7 +365,7 @@ export default function hook({
   manteca: ReturnType<typeof createManteca>;
   mantecaWebhookKey: string;
   onesignal: ReturnType<typeof createOnesignal>;
-  pay: ReturnType<typeof createPay>;
+  pay: ReturnType<typeof createRamp>;
   redis: Redis;
   sardine: ReturnType<typeof createSardine>;
   segment: ReturnType<typeof createSegment>;

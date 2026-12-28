@@ -72,7 +72,9 @@ export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: Re
       .finally(() => publishing.delete(sent));
     publishing.add(sent);
   }
-  const created = createWorker<Job, unknown, "completed" | "manual" | "mismatch" | "refunded" | "reverted" | "unpaid">({
+  const options: Parameters<
+    typeof createWorker<Job, unknown, "completed" | "manual" | "mismatch" | "refunded" | "reverted" | "unpaid">
+  >[0] = {
     attempts,
     bullmq,
     completed(job, result) {
@@ -468,8 +470,14 @@ export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: Re
         return Date.now() - timestamp * 1000 > 7 * 24 * 60 * 60_000;
       }
     },
-  });
-  return own(created, () => Promise.allSettled(publishing));
+  };
+  const created = createWorker(options);
+  const legacy = createWorker({ ...options, name: "pay" });
+  return own(
+    created,
+    () => legacy.close(),
+    () => Promise.allSettled(publishing),
+  );
 }
 
 const stuck = 8 * 60 * 60_000;
