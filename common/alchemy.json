@@ -377,7 +377,8 @@
   },
   "36900": {
     "network": "ADI_MAINNET",
-    "slug": "adi-mainnet"
+    "slug": "adi-mainnet",
+    "webhooks": true
   },
   "37111": {
     "network": "LENS_SEPOLIA",
@@ -489,7 +490,8 @@
   "99999": {
     "network": "ADI_TESTNET",
     "slug": "adi-testnet",
-    "testnet": true
+    "testnet": true,
+    "webhooks": true
   },
   "202601": {
     "network": "RONIN_SAIGON",
