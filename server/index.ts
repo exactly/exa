@@ -141,7 +141,7 @@ const disabled = new Set<string>(
   parse(
     pipe(
       optional(string(), ""),
-      transform((value) => value.split(",").flatMap((name) => (name === "pay" ? ["ramp"] : name ? [name] : []))),
+      transform((value) => value.split(",").filter(Boolean)),
       array(
         picklist([...Object.keys(hooks), ...Object.keys(workers), "api", "business", "pax", "web"], "unknown module"),
       ),

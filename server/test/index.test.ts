@@ -80,10 +80,6 @@ describe("server", () => {
       enabled: ["api", "web", "block", "bridge", "manteca", "panda", "persona"],
     },
     {
-      disabled: "pay",
-      enabled: ["api", "web", "activity", "block", "bridge", "manteca", "panda", "persona", "hook", "maturity"],
-    },
-    {
       disabled: "api",
       enabled: ["web", "activity", "block", "bridge", "manteca", "panda", "persona", "hook", "maturity", "ramp"],
     },

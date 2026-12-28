@@ -1,1 +1,0 @@
-../common/AGENTS.md
