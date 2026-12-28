@@ -671,7 +671,7 @@ const selected = await automation.LocalWorkspace.selectStack(
                 },
                 { protect: false, provider },
               );
-              for (const { id, [kind]: roles } of users) {
+              for (const { account, id, [kind]: roles } of users) {
                 if (!roles) continue;
                 new sql.User(
                   `${id}-${kind}`,
@@ -682,7 +682,7 @@ const selected = await automation.LocalWorkspace.selectStack(
                     name: `${id}@${project}.iam`,
                     type: "CLOUD_IAM_SERVICE_ACCOUNT",
                   },
-                  { protect: false, provider },
+                  { dependsOn: account, protect: false, provider },
                 );
               }
             }
@@ -749,7 +749,7 @@ const selected = await automation.LocalWorkspace.selectStack(
                 { instance: instance.name, name: database },
                 { provider },
               );
-              for (const { id, [kind]: roles } of users) {
+              for (const { account, id, [kind]: roles } of users) {
                 if (!roles) continue;
                 new sql.User(
                   `${id}-${kind}`,
@@ -760,7 +760,7 @@ const selected = await automation.LocalWorkspace.selectStack(
                     name: `${id}@${project}.iam`,
                     type: "CLOUD_IAM_SERVICE_ACCOUNT",
                   },
-                  { protect: false, provider },
+                  { dependsOn: account, protect: false, provider },
                 );
               }
             }
