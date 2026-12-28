@@ -15,6 +15,7 @@ import { useBytecode } from "wagmi";
 
 import chain from "@exactly/common/generated/chain";
 
+import AddToWallet from "./AddToWallet";
 import CardDetails from "./CardDetails";
 import CardDisclaimer from "./CardDisclaimer";
 import CardFreezeSheet from "./CardFreezeSheet";
@@ -564,6 +565,9 @@ export default function Card() {
                       revealCard().catch(reportError);
                     }}
                   />
+                  {!business && cardDetails?.lastFour && cardDetails.displayName && displayStatus === "ACTIVE" && (
+                    <AddToWallet displayName={cardDetails.displayName} lastFour={cardDetails.lastFour} />
+                  )}
                   <YStack
                     borderRadius="r3"
                     borderWidth={1}

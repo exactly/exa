@@ -260,6 +260,13 @@ configurations.configureEach {
   }
 }
 
+project(":expo").plugins.withId("com.android.library") {
+  project(":expo").dependencies {
+    implementation "com.meawallet:mpp-prod:2.2.1"
+    implementation("com.google.android.gms:play-services-tapandpay") { version { strictly "18.10.0" } }
+  }
+}
+
 androidComponents {
   onVariants(selector().all()) { variant ->
     variant.instrumentation.transformClassesWith(OneSignalFlush, InstrumentationScope.ALL) {}
@@ -312,6 +319,7 @@ androidComponents {
           const fileRef = rootObject.getFrameworksGroup().createFile({
             path: "../node_modules/@meawallet/react-native-mpp/ios/Frameworks/prod/MeaPushProvisioning.xcframework", // cspell:ignore xcframework
           });
+          app.getFrameworksBuildPhase().ensureFile({ fileRef });
           wallet.getFrameworksBuildPhase().ensureFile({ fileRef });
           const embed = c.modResults.createModel({
             isa: "PBXCopyFilesBuildPhase",
@@ -330,7 +338,7 @@ androidComponents {
   experiments: {
     reactCompiler: true,
     typedRoutes: true,
-    inlineModules: { watchedDirectories: ["app-intents", "app-lock"] },
+    inlineModules: { watchedDirectories: ["app-intents", "app-lock", "wallet"] },
   },
   extra: { eas: { projectId: "06bc0158-d23b-430b-a7e8-802df03c450b" } },
   updates: {
