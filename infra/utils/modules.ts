@@ -143,6 +143,10 @@ export default define({
       shared: ["redis-url"],
       signers: ["poker"],
     },
+    ramp: {
+      secrets: ["manteca-api-key", "onesignal-api-key", "postgres-url"],
+      shared: ["manteca-api-url", "redis-url"],
+    },
     refund: {
       secrets: ["panda-api-key", "onesignal-api-key", "postgres-url", "sardine-api-key", "segment-write-key"],
       shared: ["panda-api-url", "redis-url", "sardine-api-url"],
