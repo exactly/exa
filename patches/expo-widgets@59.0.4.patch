@@ -1,0 +1,774 @@
+diff --git a/android/src/main/java/expo/modules/widgets/ExpoWidgetEmittableTree.kt b/android/src/main/java/expo/modules/widgets/ExpoWidgetEmittableTree.kt
+index 2122f9d44a9f33c4e9632ac96e227c17d9ebf998..98b17f638f24e0186bf2d4cd75e4337ad395c89f 100644
+--- a/android/src/main/java/expo/modules/widgets/ExpoWidgetEmittableTree.kt
++++ b/android/src/main/java/expo/modules/widgets/ExpoWidgetEmittableTree.kt
+@@ -61,9 +61,11 @@ import expo.modules.ui.convertibles.HorizontalArrangementDefault
+ import expo.modules.ui.convertibles.VerticalAlignment
+ import expo.modules.ui.convertibles.VerticalArrangementDefault
+ import androidx.compose.ui.graphics.Color
++import androidx.glance.BackgroundModifier
+ import androidx.glance.Emittable
+ import androidx.glance.EmittableButton
+ import androidx.glance.EmittableImage
++import androidx.glance.EmittableWithChildren
+ import androidx.glance.ImageProvider
+ import androidx.glance.TintColorFilterParams
+ import androidx.glance.GlanceModifier
+@@ -80,6 +82,7 @@ import androidx.glance.appwidget.ProgressIndicatorDefaults
+ import androidx.glance.appwidget.RadioButtonDefaults
+ import androidx.glance.appwidget.SwitchDefaults
+ import androidx.glance.background
++import androidx.glance.color.DayNightColorProvider
+ import androidx.glance.layout.Alignment
+ import androidx.glance.layout.ContentScale
+ import androidx.glance.layout.EmittableBox
+@@ -105,6 +108,7 @@ import androidx.glance.text.TextDecoration
+ import androidx.glance.text.TextDefaults
+ import androidx.glance.text.TextStyle
+ import androidx.glance.unit.ColorProvider
++import androidx.glance.unit.FixedColorProvider
+ import androidx.glance.appwidget.lazy.EmittableLazyColumn
+ import androidx.glance.appwidget.lazy.EmittableLazyListItem
+ import androidx.glance.appwidget.lazy.ReservedItemIdRangeEnd
+@@ -133,6 +137,39 @@ internal fun ReadableMap.toPeekRoot(context: Context, source: InteractionSource,
+ 
+ internal fun createErrorRoot(message: String): Emittable = createErrorText(message)
+ 
++// Adds the colors of the dark drawing to the light one, so the system changes them with the theme and the app does not need
++// to run. Both drawings must have the same structure.
++internal fun Emittable.addNightColors(night: Emittable) {
++  val backgrounds = night.modifier.foldIn(emptyList<ColorProvider>()) { result, element ->
++    if (element is BackgroundModifier.Color) result + element.colorProvider else result
++  }.iterator()
++  modifier = modifier.foldIn<GlanceModifier>(GlanceModifier) { result, element ->
++    if (element is BackgroundModifier.Color && backgrounds.hasNext()) {
++      result.background(element.colorProvider.withNight(backgrounds.next()))
++    } else {
++      result.then(element)
++    }
++  }
++  if (this is EmittableText && night is EmittableText) {
++    val day = style
++    val dark = night.style
++    if (day != null && dark != null) style = day.copy(color = day.color.withNight(dark.color))
++  }
++  if (this is EmittableImage && night is EmittableImage) {
++    val day = colorFilterParams as? TintColorFilterParams
++    val dark = night.colorFilterParams as? TintColorFilterParams
++    if (day != null && dark != null) colorFilterParams = TintColorFilterParams(day.colorProvider.withNight(dark.colorProvider))
++  }
++  if (this is EmittableWithChildren && night is EmittableWithChildren) {
++    children.zip(night.children).forEach { (child, dark) -> child.addNightColors(dark) }
++  }
++}
++
++private fun ColorProvider.withNight(night: ColorProvider): ColorProvider {
++  if (this !is FixedColorProvider || night !is FixedColorProvider || color == night.color) return this
++  return DayNightColorProvider(color, night.color)
++}
++
+ private fun createErrorText(message: String): EmittableText {
+   return EmittableText().also {
+     it.text = message
+diff --git a/android/src/main/java/expo/modules/widgets/ExpoWidgetsAppWidgetProvider.kt b/android/src/main/java/expo/modules/widgets/ExpoWidgetsAppWidgetProvider.kt
+index 84c025ff457c29bbdcf6c3f4752cfd5e2238d28c..6881b1573d720edbd7626ca91402129394aba0a9 100644
+--- a/android/src/main/java/expo/modules/widgets/ExpoWidgetsAppWidgetProvider.kt
++++ b/android/src/main/java/expo/modules/widgets/ExpoWidgetsAppWidgetProvider.kt
+@@ -1,12 +1,13 @@
+ package expo.modules.widgets
+ 
++import android.appwidget.AppWidgetManager
+ import android.content.Context
+ import android.content.Intent
+ import androidx.glance.appwidget.GlanceAppWidgetReceiver
+ import io.github.expo.peek.emittables.PeekEmittableAppWidget
+ 
+ open class ExpoWidgetsAppWidgetProvider(
+-  widgetName: String
++  private val widgetName: String
+ ) : GlanceAppWidgetReceiver() {
+   override val glanceAppWidget: PeekEmittableAppWidget = ExpoWidgetsPeekWidget(widgetName)
+ 
+@@ -14,10 +15,16 @@ open class ExpoWidgetsAppWidgetProvider(
+     if (intent.action == WIDGET_INTERACTION_ACTION) {
+       val source = intent.getStringExtra(WIDGET_INTERACTION_SOURCE_EXTRA) ?: return
+       val target = intent.getStringExtra(WIDGET_INTERACTION_TARGET_EXTRA) ?: return
+-      WidgetsInteraction.handle(context.applicationContext, source, target)
++      WidgetsInteraction.handle(context.applicationContext, source, target, goAsync())
+       return
+     }
+ 
+     super.onReceive(context, intent)
++
++    // Glance keeps its last drawing while its session runs, so a new language or date needs a drawing of its own.
++    if (intent.action == Intent.ACTION_LOCALE_CHANGED || intent.action == AppWidgetManager.ACTION_APPWIDGET_UPDATE) {
++      WidgetsUpdater.reload(context, widgetName)
++      WidgetRefreshWorker.enqueue(context, widgetName)
++    }
+   }
+ }
+diff --git a/android/src/main/java/expo/modules/widgets/ExpoWidgetsPeekWidget.kt b/android/src/main/java/expo/modules/widgets/ExpoWidgetsPeekWidget.kt
+index 654a0511c4c7b360f87f92f88a9b17b8dd551191..69f00a23b6d7c05a4ada7985578c4eb8e334741e 100644
+--- a/android/src/main/java/expo/modules/widgets/ExpoWidgetsPeekWidget.kt
++++ b/android/src/main/java/expo/modules/widgets/ExpoWidgetsPeekWidget.kt
+@@ -26,8 +26,11 @@ internal class ExpoWidgetsPeekWidget(
+       ?: return createErrorRoot("No layout found for $widgetName")
+     val props = WidgetsLayoutRegistry.props(appContext, widgetName)
+     val environment = getWidgetEnvironment(appContext, size)
+-    val node = evaluateLayout(appContext, layout, props, environment)
++    val (light, dark) = listOf("light", "dark").map { colorScheme ->
++      evaluateLayout(appContext, layout, props, environment + ("colorScheme" to colorScheme))
++        .toPeekRoot(appContext, InteractionSource.Widget(widgetName), size)
++    }
+ 
+-    return node.toPeekRoot(appContext, InteractionSource.Widget(widgetName), size)
++    return light.also { it.addNightColors(dark) }
+   }
+ }
+diff --git a/android/src/main/java/expo/modules/widgets/WidgetInteractionAction.kt b/android/src/main/java/expo/modules/widgets/WidgetInteractionAction.kt
+index 7bb4cd5cf07cafeac045d7a58f65ba9ce01566ba..ca94ac7f42d7ffb2432884af007b5e677a619484 100644
+--- a/android/src/main/java/expo/modules/widgets/WidgetInteractionAction.kt
++++ b/android/src/main/java/expo/modules/widgets/WidgetInteractionAction.kt
+@@ -1,12 +1,34 @@
+ package expo.modules.widgets
+ 
++import android.app.KeyguardManager
++import android.content.BroadcastReceiver
+ import android.content.Context
+ import android.content.Intent
+ import android.net.Uri
++import android.os.SystemClock
++import android.webkit.CookieManager
+ import androidx.glance.action.Action
+ import androidx.glance.appwidget.action.actionSendBroadcast
+ import androidx.glance.appwidget.action.actionStartActivity
++import com.facebook.react.modules.network.OkHttpClientProvider
+ import expo.modules.widgets.notifications.ExpoWidgetsNotificationReceiver
++import kotlinx.coroutines.CoroutineName
++import kotlinx.coroutines.CoroutineScope
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.SupervisorJob
++import kotlinx.coroutines.async
++import kotlinx.coroutines.launch
++import kotlinx.coroutines.sync.Mutex
++import kotlinx.coroutines.sync.withLock
++import kotlinx.coroutines.withTimeoutOrNull
++import okhttp3.MediaType.Companion.toMediaType
++import okhttp3.Request
++import okhttp3.RequestBody.Companion.toRequestBody
++import org.json.JSONObject
++import java.io.IOException
++import java.net.ConnectException
++import java.net.UnknownHostException
++import java.util.concurrent.TimeUnit
+ 
+ internal const val WIDGET_INTERACTION_ACTION = "expo.modules.widgets.ACTION_WIDGET_INTERACTION"
+ internal const val NOTIFICATION_INTERACTION_ACTION = "expo.modules.widgets.ACTION_NOTIFICATION_INTERACTION"
+@@ -60,17 +82,92 @@ internal fun openUrlAction(url: String): Action {
+ }
+ 
+ internal object WidgetsInteraction {
+-  fun handle(context: Context, source: String, target: String) {
++  private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob() + CoroutineName("expo.widgets.InteractionScope"))
++  // One press after the other, so each one starts from the props that the last one left.
++  private val mutex = Mutex()
++  // Android closes the app when a broadcast takes 10 seconds, the start of the app included.
++  private const val LIMIT = 6_000L
++
++  fun handle(context: Context, source: String, target: String, pending: BroadcastReceiver.PendingResult) {
++    val deadline = SystemClock.elapsedRealtime() + LIMIT
++    scope.launch {
++      try {
++        mutex.withLock { press(context, source, target, deadline) }
++      } finally {
++        pending.finish()
++      }
++    }
++  }
++
++  // Adds the props if the widget still has the key, which it loses when the user signs out.
++  suspend fun merge(context: Context, source: String, key: String, props: Map<String, Any?>) {
++    mutex.withLock {
++      val current = WidgetsLayoutRegistry.props(context, source).orEmpty()
++      if (current[key] == null) return
++      WidgetsStorage.set(context, "__expo_widgets_${source}_props", current + props)
++    }
++    WidgetsUpdater.reload(context, source)
++  }
++
++  private suspend fun press(context: Context, source: String, target: String, deadline: Long) {
+     val layout = WidgetsLayoutRegistry.layout(context, source) ?: return
+     val props = WidgetsLayoutRegistry.props(context, source)
+     val environment = getWidgetEnvironment(context) + ("target" to target)
+     val updatedProps = evaluateWidgetButtonPress(context, layout, props, environment)
++    val request = updatedProps?.get("request") as? Map<*, *>
++    if (request != null && context.getSystemService(KeyguardManager::class.java).isDeviceLocked) return
+ 
+     if (updatedProps != null) {
+-      WidgetsStorage.set(context, "__expo_widgets_${source}_props", props.orEmpty() + updatedProps)
++      WidgetsStorage.set(context, "__expo_widgets_${source}_props", props.orEmpty() + (updatedProps - "request"))
+     }
+ 
+     WidgetsEvents.sendUserInteraction(source, target)
+     WidgetsUpdater.reload(context, source)
++
++    if (request == null) return
++    // On its own, so a slow read delays neither this press nor the next one.
++    scope.launch { WidgetRefreshWorker.force(context, source) }
++    val result = scope.async { runCatching { send(request, deadline) } }
++    val answer = (withTimeoutOrNull(deadline - SystemClock.elapsedRealtime()) { result.await() }
++      ?: Result.success(request["lost"])).getOrDefault(request["failed"]) as? Map<*, *> ?: return
++    val current = WidgetsLayoutRegistry.props(context, source).orEmpty()
++    if (current["api"] == null) return
++    WidgetsStorage.set(context, "__expo_widgets_${source}_props", current + answer.mapKeys { it.key.toString() })
++    WidgetsUpdater.reload(context, source)
++  }
++
++  // Calls the app's server with the app's cookies, and returns the props that its answer sets. The requests must be safe
++  // to repeat: one that got no answer goes again if there is time, and if the outcome stays unknown, the `lost` props say so.
++  private fun send(request: Map<*, *>, deadline: Long): Any? {
++    val url = request["url"] as String
++    val cookie = CookieManager.getInstance().getCookie(url) ?: return request["denied"]
++    val call = Request.Builder()
++      .url(url)
++      .header("Cookie", cookie)
++      .method(
++        request["method"] as String,
++        JSONObject(request["body"] as Map<*, *>).toString().toRequestBody("application/json".toMediaType())
++      )
++      .build()
++    var sent = false
++    for (attempt in 1..2) {
++      val left = deadline - SystemClock.elapsedRealtime()
++      if (left <= 0) break
++      try {
++        val client = OkHttpClientProvider.getOkHttpClient().newBuilder().callTimeout(left, TimeUnit.MILLISECONDS).build()
++        return client.newCall(call).execute().use { response ->
++          val code = runCatching { JSONObject(response.body!!.string()).optString("code") }.getOrDefault("")
++          when {
++            response.isSuccessful || (request["accept"] as? List<*>).orEmpty().contains(code) -> request["done"]
++            response.code == 401 -> request["denied"]
++            response.code >= 500 -> request["lost"]
++            else -> request["failed"]
++          }
++        }
++      } catch (error: IOException) {
++        if (error !is UnknownHostException && error !is ConnectException) sent = true
++      }
++    }
++    return request[if (sent) "lost" else "failed"]
+   }
+ }
+diff --git a/android/src/main/java/expo/modules/widgets/WidgetObject.kt b/android/src/main/java/expo/modules/widgets/WidgetObject.kt
+index 881ad3b1afaedcc3a6df829adfce51d3a1a35b7a..2383213b0bbe3e31a6e12bd9efc4bf1285d812a9 100644
+--- a/android/src/main/java/expo/modules/widgets/WidgetObject.kt
++++ b/android/src/main/java/expo/modules/widgets/WidgetObject.kt
+@@ -1,6 +1,10 @@
+ package expo.modules.widgets
+ 
++import android.app.AlarmManager
++import android.app.PendingIntent
++import android.appwidget.AppWidgetManager
+ import android.content.Context
++import android.content.Intent
+ import expo.modules.kotlin.sharedobjects.SharedObject
+ 
+ internal class WidgetObject(
+@@ -22,8 +26,32 @@ internal class WidgetObject(
+     WidgetsUpdater.reload(context, name)
+   }
+ 
++  // Shows the props of the first entry, and draws them again at the date of the last one, up to 10 minutes late: a closer
++  // date needs a permission.
++  fun updateTimeline(entries: List<Map<String, Any?>>) {
++    @Suppress("UNCHECKED_CAST")
++    updateSnapshot(entries.first()["props"] as Map<String, Any?>)
++    if (entries.size < 2) return
++    val component = widgetProviderComponentName(context, name)
++    val intent = Intent(AppWidgetManager.ACTION_APPWIDGET_UPDATE)
++      .setComponent(component)
++      .putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, AppWidgetManager.getInstance(context).getAppWidgetIds(component))
++    context.getSystemService(AlarmManager::class.java).setWindow(
++      AlarmManager.RTC,
++      (entries.last()["timestamp"] as Number).toLong(),
++      10 * 60_000L,
++      PendingIntent.getBroadcast(context, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
++    )
++  }
++
++  fun getTimeline(): List<Map<String, Any?>> {
++    val props = WidgetsStorage.getDictionary(context, "__expo_widgets_${name}_props") ?: return emptyList()
++    return listOf(mapOf("timestamp" to 0, "props" to props))
++  }
++
+   fun updateSnapshot(props: Map<String, Any?>) {
+     WidgetsStorage.set(context, "__expo_widgets_${name}_props", props)
+     reload()
++    WidgetRefreshWorker.enqueue(context, name)
+   }
+ }
+diff --git a/android/src/main/java/expo/modules/widgets/WidgetRefreshWorker.kt b/android/src/main/java/expo/modules/widgets/WidgetRefreshWorker.kt
+new file mode 100644
+index 0000000000000000000000000000000000000000..1982314399cc67b453aa0399ef212fc563948835
+--- /dev/null
++++ b/android/src/main/java/expo/modules/widgets/WidgetRefreshWorker.kt
+@@ -0,0 +1,75 @@
++package expo.modules.widgets
++
++import android.content.Context
++import androidx.work.BackoffPolicy
++import androidx.work.Constraints
++import androidx.work.CoroutineWorker
++import androidx.work.ExistingWorkPolicy
++import androidx.work.NetworkType
++import androidx.work.OneTimeWorkRequestBuilder
++import androidx.work.WorkManager
++import androidx.work.WorkerParameters
++import androidx.work.workDataOf
++import com.facebook.react.modules.network.OkHttpClientProvider
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.withContext
++import okhttp3.MediaType.Companion.toMediaType
++import okhttp3.Request
++import okhttp3.RequestBody.Companion.toRequestBody
++import java.util.concurrent.TimeUnit
++
++// Sends the request in the `refresh` prop with the app closed, and leaves its answer in the `answer` prop for the layout.
++internal class WidgetRefreshWorker(context: Context, parameters: WorkerParameters) : CoroutineWorker(context, parameters) {
++  override suspend fun doWork(): Result {
++    val name = inputData.getString(NAME) ?: return Result.failure()
++    val refresh = dueRefresh(applicationContext, name) ?: return Result.success()
++    val added = read(refresh)
++    if (added == null && runAttemptCount < 2) return Result.retry()
++    // A failure leaves its time too, so the next update of the system does not start this again at once.
++    WidgetsInteraction.merge(applicationContext, name, "refresh", added ?: mapOf("failed" to System.currentTimeMillis()))
++    return Result.success()
++  }
++
++  companion object {
++    private const val NAME = "name"
++
++    fun enqueue(context: Context, name: String) {
++      if (dueRefresh(context, name) == null) return
++      WorkManager.getInstance(context).enqueueUniqueWork(
++        "expo.widgets.refresh.$name",
++        ExistingWorkPolicy.KEEP,
++        OneTimeWorkRequestBuilder<WidgetRefreshWorker>()
++          .setInputData(workDataOf(NAME to name))
++          .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
++          .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
++          .build()
++      )
++    }
++
++    // Reads now, due or not. A failure changes nothing, because the next due one tries again.
++    suspend fun force(context: Context, name: String) {
++      val refresh = activeRefresh(WidgetsLayoutRegistry.props(context, name)) ?: return
++      WidgetsInteraction.merge(context, name, "refresh", read(refresh) ?: return)
++    }
++
++    private suspend fun read(refresh: Map<*, *>): Map<String, Any?>? = withContext(Dispatchers.IO) {
++      val call = Request.Builder()
++        .url(refresh["url"] as String)
++        .post((refresh["body"] as String).toRequestBody("application/json".toMediaType()))
++        .build()
++      runCatching {
++        OkHttpClientProvider.getOkHttpClient().newCall(call).execute().use { if (it.isSuccessful) it.body!!.string() else null }
++      }.getOrNull()?.let { mapOf("answer" to it, "refreshed" to System.currentTimeMillis()) }
++    }
++
++    private fun activeRefresh(props: Map<String, Any?>?): Map<*, *>? =
++      (props?.get("refresh") as? Map<*, *>)?.takeIf { (it["until"] as Number).toLong() > System.currentTimeMillis() }
++
++    private fun dueRefresh(context: Context, name: String): Map<*, *>? {
++      val props = WidgetsLayoutRegistry.props(context, name)
++      val refresh = activeRefresh(props) ?: return null
++      val last = listOf("refreshed", "failed").maxOf { (props?.get(it) as? Number)?.toLong() ?: 0L }
++      return refresh.takeIf { last + (it["every"] as Number).toLong() <= System.currentTimeMillis() }
++    }
++  }
++}
+diff --git a/android/src/main/java/expo/modules/widgets/WidgetsModule.kt b/android/src/main/java/expo/modules/widgets/WidgetsModule.kt
+index 05d6a9c3a3e0f2692ab8f38947441b5293120dad..2d34315a9a0b6b9778fbffce6e443eb5e5600763 100644
+--- a/android/src/main/java/expo/modules/widgets/WidgetsModule.kt
++++ b/android/src/main/java/expo/modules/widgets/WidgetsModule.kt
+@@ -57,6 +57,14 @@ class WidgetsModule : Module() {
+         widget.reload()
+       }
+ 
++      Function("updateTimeline") { widget: WidgetObject, entries: List<Map<String, Any?>> ->
++        widget.updateTimeline(entries)
++      }
++
++      Function("getTimeline") { widget: WidgetObject ->
++        widget.getTimeline()
++      }
++
+       Function("updateSnapshot") { widget: WidgetObject, props: Map<String, Any?> ->
+         widget.updateSnapshot(props)
+       }
+diff --git a/build/Widgets.js b/build/Widgets.js
+index 1e315ba7dfce900ea5c8e9490284a0c03c9aedd3..2f5bc20914f98c5c10e5c3cfb67828be9c02ec60 100644
+--- a/build/Widgets.js
++++ b/build/Widgets.js
+@@ -17,9 +17,6 @@ import ExpoWidgetsModule from './ExpoWidgets';
+    * @param entries Timeline entries, each specifying a date and the props to display at that time.
+    * @platform ios
+    */ updateTimeline(entries) {
+-        if (Platform.OS === 'android') {
+-            return;
+-        }
+         this.nativeWidgetObject.updateTimeline(entries.map((entry)=>({
+                 timestamp: entry.date.getTime(),
+                 props: entry.props
+diff --git a/ios/WidgetObject.swift b/ios/WidgetObject.swift
+index 41506785247f9a6ed907244c06fb05609f9c048d..b506b610ac126618bdc5b73bd6d785a45e8190ee 100644
+--- a/ios/WidgetObject.swift
++++ b/ios/WidgetObject.swift
+@@ -21,6 +21,7 @@ final class WidgetObject: SharedObject {
+     if WidgetsStorage.getString(forKey: "__expo_widgets_\(name)_layout") == nil {
+       throw UpdatedTimelineWithoutLayout(name)
+     }
++    WidgetsSession.share(entries.lazy.compactMap { $0.props["api"] as? String }.first, with: name)
+     WidgetsStorage.set(entries.map { $0.toDictionary() }, forKey: "__expo_widgets_\(name)_timeline")
+ 
+     self.reload()
+diff --git a/ios/Widgets/AppIntent.swift b/ios/Widgets/AppIntent.swift
+index 1730fffee8dd7992c09457e88542cd743be741e1..90f63efd3f2f6f0a8328828cf2dd6fe71b8b9f72 100644
+--- a/ios/Widgets/AppIntent.swift
++++ b/ios/Widgets/AppIntent.swift
+@@ -27,6 +27,7 @@ struct WidgetUserInteraction: AppIntent {
+   // title is not used for non-discoverable intents, but it is required
+   static var title: LocalizedStringResource = "User Interaction"
+   static var isDiscoverable: Bool = false
++  static var authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
+   @Parameter(title: "source")
+   var source: String?
+ 
+@@ -48,12 +49,17 @@ struct WidgetUserInteraction: AppIntent {
+   }
+ 
+   func perform() async throws -> some IntentResult {
++    await WidgetsQueue.shared.run { await press() }
++    return .result()
++  }
++
++  private func press() async {
+     guard let source else {
+-      return .result()
++      return
+     }
+ 
+     guard let layout = WidgetsLayoutRegistry.layout(for: source) else {
+-      return .result()
++      return
+     }
+     let timeline = WidgetsStorage.getArray(forKey: "__expo_widgets_\(source)_timeline")
+ 
+@@ -64,7 +70,7 @@ struct WidgetUserInteraction: AppIntent {
+           let props = entry["props"] as? [String: Any],
+           let environmentData = environmentString?.data(using: .utf8),
+           var environment = try? JSONSerialization.jsonObject(with: environmentData) as? [String: Any] else {
+-      return .result()
++      return
+     }
+     environment["target"] = target
+ 
+@@ -77,13 +83,19 @@ struct WidgetUserInteraction: AppIntent {
+       newProps = nil
+     }
+ 
+-    if let newProps {
++    if let request = newProps?["request"] as? [String: Any] {
++      async let fresh = WidgetsSession.read(source, within: 2)
++      if let answer = await WidgetsSession.send(request, from: source) {
++        WidgetsSession.merge(answer, into: source, having: "api")
++      }
++      if let fresh = await fresh { WidgetsSession.keep(fresh, for: source) }
++    } else if let newProps {
+       var newEntry = entry
+       if let originalProps = entry["props"] as? [String: Any] {
+         newEntry["props"] = originalProps.merging(newProps) { _, new in new }
+       }
+       guard var newTimeline = timeline as? [[String: Any]] else {
+-        return .result()
++        return
+       }
+       newTimeline[entryIndex] = newEntry
+       WidgetsStorage.set(newTimeline, forKey: "__expo_widgets_\(source)_timeline")
+@@ -96,8 +108,6 @@ struct WidgetUserInteraction: AppIntent {
+     ])
+ 
+     WidgetCenter.shared.reloadTimelines(ofKind: source)
+-
+-    return .result()
+   }
+ }
+ 
+diff --git a/ios/Widgets/TimelineProvider.swift b/ios/Widgets/TimelineProvider.swift
+index f339d981be36efed718ddd635b9c82195f981880..255b5cfba3c893eea077b6849ec370f16b0d83a5 100644
+--- a/ios/Widgets/TimelineProvider.swift
++++ b/ios/Widgets/TimelineProvider.swift
+@@ -29,10 +29,12 @@ public struct WidgetsTimelineProvider: TimelineProvider {
+       fatalError("Could not get the app group identifier from Info.plist")
+     }
+ 
+-    let entries = parseTimeline(identifier: groupIdentifier, name: name, family: context.family)
+-
+-    let timeline = Timeline<WidgetsTimelineEntry>(entries: entries, policy: .atEnd)
+-    completion(timeline)
++    let family = context.family
++    Task {
++      let next = await WidgetsSession.refresh(name)
++      let entries = parseTimeline(identifier: groupIdentifier, name: name, family: family)
++      completion(Timeline<WidgetsTimelineEntry>(entries: entries, policy: next.map { TimelineReloadPolicy.after($0) } ?? .atEnd))
++    }
+   }
+ 
+   public typealias Entry = WidgetsTimelineEntry
+diff --git a/ios/WidgetsSession.swift b/ios/WidgetsSession.swift
+new file mode 100644
+index 0000000000000000000000000000000000000000..51f199414c72f39c67075576ae8120c6613c3090
+--- /dev/null
++++ b/ios/WidgetsSession.swift
+@@ -0,0 +1,163 @@
++import Foundation
++import Security
++
++/// Lets a widget button call the app's server. The extension can't read the app's cookies, so the app leaves the ones
++/// for the `api` prop in the keychain of the app group, and removes them when a widget gets props without it.
++enum WidgetsSession {
++  static func share(_ api: String?, with widget: String) {
++    guard let item = item(for: widget) else { return }
++    SecItemDelete(item as CFDictionary)
++    guard let url = api.flatMap(URL.init(string:)),
++          let cookies = HTTPCookieStorage.shared.cookies(for: url),
++          let cookie = HTTPCookie.requestHeaderFields(with: cookies)["Cookie"] else {
++      return
++    }
++    var added = item
++    added[kSecValueData as String] = Data(cookie.utf8)
++    added[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
++    SecItemAdd(added as CFDictionary, nil)
++  }
++
++  /// Sends the request and returns the props that its answer sets. The requests must be safe to repeat: one that got no
++  /// answer goes again, and if the outcome stays unknown, the `lost` props say so.
++  static func send(_ request: [String: Any], from widget: String) async -> [String: Any]? {
++    let failed = request["failed"] as? [String: Any]
++    guard let url = (request["url"] as? String).flatMap(URL.init(string:)) else { return failed }
++    guard let cookie = cookie(for: widget) else { return request["denied"] as? [String: Any] }
++    var call = URLRequest(url: url)
++    call.httpMethod = request["method"] as? String
++    call.httpShouldHandleCookies = false
++    call.setValue(cookie, forHTTPHeaderField: "Cookie")
++    call.setValue("application/json", forHTTPHeaderField: "Content-Type")
++    call.httpBody = try? JSONSerialization.data(withJSONObject: request["body"] ?? [String: Any]())
++    var answer: (Data, URLResponse)?
++    var sent = false
++    for _ in 0..<2 where answer == nil {
++      do {
++        answer = try await data(for: call, within: 10)
++      } catch {
++        let unsent: [URLError.Code] = [.notConnectedToInternet, .cannotFindHost, .cannotConnectToHost]
++        if let code = (error as? URLError)?.code, unsent.contains(code) { continue }
++        sent = true
++      }
++    }
++    guard let (data, response) = answer, let status = (response as? HTTPURLResponse)?.statusCode, status < 500 else {
++      return sent || answer != nil ? request["lost"] as? [String: Any] : failed
++    }
++    if status == 401 { return request["denied"] as? [String: Any] }
++    let code = ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?["code"] as? String ?? ""
++    let accepted = (200..<300).contains(status) || (request["accept"] as? [String] ?? []).contains(code)
++    return accepted ? request["done"] as? [String: Any] : failed
++  }
++
++  /// Sends the request in the `refresh` prop when it is due, and leaves its answer in the `answer` prop for the layout.
++  /// Returns the date of the next one, or nil if there is none.
++  static func refresh(_ widget: String) async -> Date? {
++    guard let props = props(of: widget),
++          let refresh = activeRefresh(in: props),
++          let every = refresh["every"] as? Double else {
++      return nil
++    }
++    let due = Date(timeIntervalSince1970: ((props["refreshed"] as? Double ?? 0) + every) / 1000)
++    if due > Date() { return due }
++    guard let answer = await read(widget, within: 5) else { return Date(timeIntervalSinceNow: 30 * 60) }
++    await WidgetsQueue.shared.run { keep(answer, for: widget) }
++    return Date(timeIntervalSinceNow: every / 1000)
++  }
++
++  /// Sends the request in the `refresh` prop, due or not, and returns its answer.
++  static func read(_ widget: String, within limit: TimeInterval) async -> String? {
++    guard let refresh = props(of: widget).flatMap(activeRefresh(in:)),
++          let url = (refresh["url"] as? String).flatMap(URL.init(string:)),
++          let body = refresh["body"] as? String else {
++      return nil
++    }
++    var call = URLRequest(url: url)
++    call.httpMethod = "POST"
++    call.setValue("application/json", forHTTPHeaderField: "Content-Type")
++    call.httpBody = Data(body.utf8)
++    guard let (data, response) = try? await data(for: call, within: limit),
++          (response as? HTTPURLResponse)?.statusCode == 200 else {
++      return nil
++    }
++    return String(data: data, encoding: .utf8)
++  }
++
++  static func keep(_ answer: String, for widget: String) {
++    merge(["answer": answer, "refreshed": Date().timeIntervalSince1970 * 1000], into: widget, having: "refresh")
++  }
++
++  /// Adds the props to each entry that still has the key, which the entries lose when the user signs out.
++  static func merge(_ added: [String: Any], into widget: String, having key: String) {
++    guard let timeline = WidgetsStorage.getArray(forKey: "__expo_widgets_\(widget)_timeline") as? [[String: Any]] else {
++      return
++    }
++    WidgetsStorage.set(timeline.map { entry in
++      guard let props = entry["props"] as? [String: Any], props[key] != nil else { return entry }
++      return entry.merging(["props": props.merging(added) { _, new in new }]) { _, new in new }
++    }, forKey: "__expo_widgets_\(widget)_timeline")
++  }
++
++  /// The timeout of the request sometimes does not fire in the extension, and a press that waits stops the next ones.
++  private static func data(for call: URLRequest, within limit: TimeInterval) async throws -> (Data, URLResponse) {
++    try await withThrowingTaskGroup(of: (Data, URLResponse).self) { group in
++      defer { group.cancelAll() }
++      group.addTask { try await URLSession.shared.data(for: call) }
++      group.addTask {
++        try await Task.sleep(nanoseconds: UInt64(limit * 1_000_000_000))
++        throw URLError(.timedOut)
++      }
++      guard let answer = try await group.next() else { throw URLError(.unknown) }
++      return answer
++    }
++  }
++
++  private static func props(of widget: String) -> [String: Any]? {
++    let timeline = WidgetsStorage.getArray(forKey: "__expo_widgets_\(widget)_timeline") as? [[String: Any]]
++    return timeline?.first?["props"] as? [String: Any]
++  }
++
++  private static func activeRefresh(in props: [String: Any]) -> [String: Any]? {
++    guard let refresh = props["refresh"] as? [String: Any],
++          let until = refresh["until"] as? Double,
++          until / 1000 > Date().timeIntervalSince1970 else {
++      return nil
++    }
++    return refresh
++  }
++
++  private static func cookie(for widget: String) -> String? {
++    guard var item = item(for: widget) else { return nil }
++    item[kSecReturnData as String] = true
++    var result: CFTypeRef?
++    guard SecItemCopyMatching(item as CFDictionary, &result) == errSecSuccess, let data = result as? Data else {
++      return nil
++    }
++    return String(data: data, encoding: .utf8)
++  }
++
++  private static func item(for widget: String) -> [String: Any]? {
++    guard let group = WidgetsStorage.appGroupIdentifier else { return nil }
++    return [
++      kSecClass as String: kSecClassGenericPassword,
++      kSecAttrAccessGroup as String: group,
++      kSecAttrService as String: "expo.widgets.session",
++      kSecAttrAccount as String: widget
++    ]
++  }
++}
++
++/// Runs the presses one after the other, so each one starts from the props that the last one left.
++actor WidgetsQueue {
++  static let shared = WidgetsQueue()
++  private var last: Task<Void, Never>?
++
++  func run(_ press: @escaping @Sendable () async -> Void) async {
++    let task = Task { [last] in
++      await last?.value
++      await press()
++    }
++    last = task
++    await task.value
++  }
++}
+diff --git a/plugin/build/android/withAndroidWidgetFiles.js b/plugin/build/android/withAndroidWidgetFiles.js
+index 0fcc4a9ece4fa35c507984d0c3bf0bc2e4d4617b..ed7c38d88c00a84125d5cc866e0057e8e84fe55c 100644
+--- a/plugin/build/android/withAndroidWidgetFiles.js
++++ b/plugin/build/android/withAndroidWidgetFiles.js
+@@ -150,9 +150,11 @@ const createWidgetInfoXml = (widget)=>{
+ <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+   android:minWidth="${android.minWidth}dp"
+   android:minHeight="${android.minHeight}dp"
++  android:minResizeWidth="${android.minResizeWidth}dp"
++  android:minResizeHeight="${android.minResizeHeight}dp"
+   android:targetCellWidth="${android.targetCellWidth}"
+   android:targetCellHeight="${android.targetCellHeight}"
+-  android:updatePeriodMillis="0"
++  android:updatePeriodMillis="${android.updatePeriodMillis}"
+   android:initialLayout="@layout/expo_widgets_initial_layout"
+   android:description="@string/${(0, _resourceNames.getWidgetDescriptionResourceName)(widget)}"
+   android:resizeMode="${getWidgetResizeMode(widget)}"
+@@ -174,11 +176,15 @@ const getWidgetResizeMode = (widget)=>{
+     }
+ };
+ const getAndroidWidgetConfig = (widget)=>{
++    const { minWidth = 180, minHeight = 110 } = widget.android ?? {};
+     return {
+-        minWidth: widget.android?.minWidth ?? 180,
+-        minHeight: widget.android?.minHeight ?? 110,
++        minWidth,
++        minHeight,
++        minResizeWidth: widget.android?.minResizeWidth ?? minWidth,
++        minResizeHeight: widget.android?.minResizeHeight ?? minHeight,
+         targetCellWidth: widget.android?.targetCellWidth ?? 4,
+-        targetCellHeight: widget.android?.targetCellHeight ?? 2
++        targetCellHeight: widget.android?.targetCellHeight ?? 2,
++        updatePeriodMillis: widget.android?.updatePeriodMillis ?? 0
+     };
+ };
+ // XML entities are not enough for `<string>` resources: they decode back to raw
+diff --git a/plugin/build/android/withAndroidWidgetManifest.js b/plugin/build/android/withAndroidWidgetManifest.js
+index d30d483e869c78e5f0f279f8bbd6b24e59af052f..ac384b2c8d16041486749468657f7d2320f43197 100644
+--- a/plugin/build/android/withAndroidWidgetManifest.js
++++ b/plugin/build/android/withAndroidWidgetManifest.js
+@@ -22,7 +22,7 @@ const createWidgetReceiver = (widget)=>{
+     return {
+         $: {
+             'android:name': `.${(0, _resourceNames.getProviderClassName)(widget)}`,
+-            'android:exported': 'true',
++            'android:exported': 'false',
+             'android:label': `@string/${(0, _resourceNames.getWidgetDisplayNameResourceName)(widget)}`
+         },
+         'intent-filter': [
+@@ -33,6 +33,11 @@ const createWidgetReceiver = (widget)=>{
+                             'android:name': 'android.appwidget.action.APPWIDGET_UPDATE'
+                         }
+                     },
++                    {
++                        $: {
++                            'android:name': 'android.intent.action.LOCALE_CHANGED'
++                        }
++                    },
+                     {
+                         $: {
+                             'android:name': EXPO_WIDGETS_INTERACTION_ACTION
+diff --git a/plugin/build/types/WidgetConfig.type.d.ts b/plugin/build/types/WidgetConfig.type.d.ts
+index d617583a721ade4da8e235d9deb25aa6bc5590bf..c4d3003b952a9b13f3f63a45af723e4503f90270 100644
+--- a/plugin/build/types/WidgetConfig.type.d.ts
++++ b/plugin/build/types/WidgetConfig.type.d.ts
+@@ -23,8 +23,11 @@ export type WidgetConfig = {
+     android?: {
+         minWidth?: number;
+         minHeight?: number;
++        minResizeWidth?: number;
++        minResizeHeight?: number;
+         targetCellWidth?: number;
+         targetCellHeight?: number;
++        updatePeriodMillis?: number;
+         resizeMode?: 'none' | 'horizontal' | 'vertical' | 'both';
+         initialLayout?: string;
+     } | null;
