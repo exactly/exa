@@ -651,15 +651,13 @@ export default function Pay() {
         title={t("We couldn't process this QR code")}
         description={
           lockError instanceof APIError && (lockError.text === "no persona account" || lockError.text === "no document")
-            ? lockError.text === "no document" && pay?.step === "cuit" && currency === "ARS" && device === "AR"
-              ? t("Add your CUIT or CUIL to pay with QR")
-              : currency === "BRL" && device === "BR"
-                ? t("Verify a national ID or passport not issued in Brazil to pay QR codes in Brazil.")
-                : currency === "ARS" && device === "AR"
-                  ? t(
-                      "Verify a national ID from any country, or a passport not issued in Argentina, to pay QR codes in Argentina.",
-                    )
-                  : t("Verify your identity to pay this QR code.")
+            ? currency === "BRL" && device === "BR"
+              ? t("Verify a national ID or passport not issued in Brazil to pay QR codes in Brazil.")
+              : currency === "ARS" && device === "AR"
+                ? t(
+                    "Verify a national ID from any country, or a passport not issued in Argentina, to pay QR codes in Argentina.",
+                  )
+                : t("Verify your identity to pay this QR code.")
             : brazilian
               ? t("Paying PIX QR codes with Brazilian documents isn’t available yet.")
               : lockError instanceof APIError && lockError.text === "payer rejected"
@@ -760,7 +758,7 @@ export default function Pay() {
                 router.navigate({ pathname: "/qr/setup", params: { resume: "1" } });
               }}
             >
-              <Button.Text>{pay.step === "cuit" ? t("Add CUIT or CUIL") : t("Add document")}</Button.Text>
+              <Button.Text>{t("Add document")}</Button.Text>
               <Button.Icon>
                 <ArrowRight />
               </Button.Icon>

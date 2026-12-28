@@ -793,16 +793,6 @@ export async function getPayAvailability() {
   return response.json();
 }
 
-export async function addPayTaxId(tin: string) {
-  await auth();
-  const response = await api.ramp.pay.tax.$post({ json: { tin } });
-  if (!response.ok) {
-    const { code } = await response.json();
-    throw new APIError("POST", response, code);
-  }
-  return response.json();
-}
-
 export async function startPayDocument() {
   await auth();
   const response = await api.ramp.pay.document.$post();
