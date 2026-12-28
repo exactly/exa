@@ -2,9 +2,6 @@ import { SecretManagerServiceClient } from "@google-cloud/secret-manager";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { Hono } from "hono";
 import { Redis } from "ioredis";
-import { parseJson, pipe, record, safeParse, string } from "valibot";
-
-import appId from "@exactly/common/onesignalAppId.web";
 
 import api, { web } from ".";
 import * as schema from "../database/schema";
@@ -52,12 +49,7 @@ supervise(
       ? undefined
       : Promise.all([
           redisUrl.then((url) => connect(url)),
-          secret("api-onesignal-api-keys", secrets).then((keys) => {
-            const apps = safeParse(pipe(string(), parseJson(), record(string(), string())), keys);
-            const key = apps.success && apps.output[appId];
-            if (!key) throw new Error("invalid onesignal api keys");
-            return createOnesignal(key);
-          }),
+          secret("api-onesignal-api-key", secrets).then((key) => createOnesignal(key)),
         ]).then(([bullmq, onesignal]) => ({ bullmq, onesignal })),
     Promise.all([secret("api-panda-api-key", secrets), secret("panda-api-url", secrets)]).then(([key, url]) =>
       createPanda({ key, url }),

@@ -10,7 +10,7 @@ export default define({
         "bridge-api-key",
         "intercom-identity-key",
         "manteca-api-key",
-        "onesignal-api-keys",
+        "onesignal-api-key",
         "panda-api-key",
         "pax-api-key",
         "persona-api-key",
