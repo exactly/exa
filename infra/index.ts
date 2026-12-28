@@ -226,7 +226,6 @@ const pushed = pusher
       new cloudrunv2.Job(
         "db-push",
         {
-          deletionProtection: false,
           location,
           name: `${stack}-db-push`,
           runExecutionToken: rollout,
@@ -279,7 +278,6 @@ const targets = Object.fromEntries(
     const target = new cloudrunv2.Service(
       name,
       {
-        deletionProtection: false,
         ingress:
           name === "api" || enforced.has(name) ? "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER" : "INGRESS_TRAFFIC_ALL",
         location,
@@ -550,7 +548,6 @@ const pools = workers.map(({ dependencies, name, template, timeout }) => {
   const check = new cloudrunv2.Job(
     `${name}-check`,
     {
-      deletionProtection: false,
       location,
       name: `${stack}-${name}-check`,
       runExecutionToken: rollout,
