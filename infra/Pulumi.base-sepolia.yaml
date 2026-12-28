@@ -11,5 +11,4 @@ config:
   exa:pandaMinimum: 1
   exa:stopped: [block]
   exa:valkey: sandbox
-  exa:valkeyStandby: true
   exa:whatsappPhoneNumberId: "1284591438064923"
