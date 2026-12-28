@@ -227,10 +227,7 @@ export default function Home() {
       account ? refetchBytecode() : undefined,
       account && bytecode ? refetchPendingProposals() : undefined,
     ]);
-  useTabPress("index", () => {
-    scrollRef.current?.scrollTo({ y: 0, animated: true });
-    refresh().catch(reportError);
-  });
+  useTabPress("index", scrollRef, () => scrollRef.current?.scrollTo({ y: 0, animated: true }), refresh);
 
   return (
     <SafeView fullScreen tab backgroundColor="backgroundSoft">

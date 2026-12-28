@@ -144,10 +144,7 @@ export default function Card() {
       address && credential ? refetchPlugin() : undefined,
       refreshNetworks(),
     ]);
-  useTabPress("card", () => {
-    scrollRef.current?.scrollTo({ y: 0, animated: true });
-    refresh().catch(reportError);
-  });
+  useTabPress("card", scrollRef, () => scrollRef.current?.scrollTo({ y: 0, animated: true }), refresh);
 
   const beginKYC = useBeginKYC();
 
