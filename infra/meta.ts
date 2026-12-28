@@ -539,6 +539,16 @@ const selected = await automation.LocalWorkspace.selectStack(
             { member: cremaMember, project, role: operations.name },
             { provider },
           );
+          const indexer = new serviceaccount.Account(
+            `${stack.name}-indexer`,
+            { accountId: `${stack.name}-indexer` },
+            { dependsOn: service, provider },
+          );
+          new serviceaccount.IAMMember(
+            `${stack.name}-indexer`,
+            { member, role: "roles/iam.serviceAccountUser", serviceAccountId: indexer.name },
+            { provider },
+          );
           const users: { account: serviceaccount.Account; database?: string[]; id: string }[] = [];
           if (typeof stack.databases === "object") {
             const push = new serviceaccount.Account(
@@ -897,6 +907,8 @@ const selected = await automation.LocalWorkspace.selectStack(
             ["artifact-registry", "roles/artifactregistry.editor"],
             ["certificate-manager", "roles/certificatemanager.editor"],
             ["compute-network", "roles/compute.networkAdmin"],
+            ["monitoring-alerts", "roles/monitoring.alertPolicyEditor"],
+            ["monitoring-channels", "roles/monitoring.notificationChannelViewer"],
             ["run", "roles/run.developer"],
             ["service-usage", "roles/serviceusage.serviceUsageAdmin"],
           ] as const) {
