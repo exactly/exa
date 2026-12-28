@@ -113,12 +113,15 @@ appId: ${APP_ID ?? "app.exactly"}
       - inputText: "1234"
       - tapOn: Continue
       - tapOn: Economic activity
-      - inputText: "Science\tTravel\t<\t<"
+      - inputText: Science
+      - pressKey: enter
+      - inputText: "\tTravel\t<\t<"
       - scrollUntilVisible: { element: Continue }
       - tapOn: Continue
       - scrollUntilVisible: { element: Select }
       - tapOn: Select
       - inputText: "No"
+      - pressKey: enter
       - scrollUntilVisible: { element: Continue }
       - tapOn: Continue
       - tapOn: I certify that.*
@@ -133,7 +136,6 @@ appId: ${APP_ID ?? "app.exactly"}
       - assertTrue: '${http.post("http://localhost:3000/e2e/review", { body: "persona" }).ok}'
       - scrollUntilVisible: { element: Done }
       - tapOn: { text: Done, below: Congratulations.* }
-      - runFlow: { file: tapAria.yaml, env: { aria: Back } }
 - runFlow:
     when: { visible: Getting Started, true: "${persona != 'sandbox'}" }
     commands:

@@ -65,7 +65,7 @@ export default function SendFunds() {
     providers &&
     Object.values(providers).some(
       (provider) =>
-        "off" in provider &&
+        !!provider?.off &&
         (provider.off.currencies.some((item) => typeof item === "string") ||
           ("kycCurrencies" in provider && !!provider.kycCurrencies?.off?.length) ||
           ("reviewCurrencies" in provider && !!provider.reviewCurrencies?.off?.length)),
@@ -83,7 +83,9 @@ export default function SendFunds() {
     return (
       <YStack gap="s3_5">
         {Object.entries(providers).flatMap(([providerKey, provider]) => {
-          if (!("off" in provider)) return [];
+          if (!provider?.off) return [];
+          const replacedCurrencies: readonly string[] =
+            "replacedCurrencies" in provider ? (provider.replacedCurrencies?.off ?? []) : [];
           return [
             ...provider.off.currencies
               .filter((item) => (filter === "crypto") === (typeof item === "object"))
@@ -97,7 +99,8 @@ export default function SendFunds() {
                     currency={currency}
                     direction="offramp"
                     network={network}
-                    provider={providerKey as "bridge" | "manteca"}
+                    provider={providerKey as "bridge" | "manteca" | "panda"}
+                    replaced={!isCrypto && replacedCurrencies.includes(currency)}
                     status={provider.status}
                   />
                 );
@@ -180,7 +183,7 @@ export default function SendFunds() {
                     }}
                   />
                 )}
-                {(!business || transfers === "completed") &&
+                {(!business || transfers === "completed" || providers?.panda?.status === "ACTIVE") &&
                   (business ? hasFiat : hasFiat !== false && chain.id !== base.id) && (
                     <AddFundsOption
                       icon={<Banknote size={24} color="iconBrandDefault" />}
