@@ -134,6 +134,41 @@ describe("postgres", () => {
   });
 
   it.each([
+    { behavior: "keeps", source: "url", connect: url, options: { idleTimeoutMillis: 0 }, open: 1 }, // cspell:ignore millis
+    { behavior: "keeps", source: "instance", connect: () => undefined, options: { idleTimeoutMillis: 0 }, open: 1 },
+    { behavior: "closes", source: "instance", connect: () => undefined, options: {}, open: 0 },
+  ])("$behavior an idle connection by its $source with $options", async ({ connect, options, open }) => {
+    connect();
+    const pool = await postgres("panda", secrets, options);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await pool.query("select 1");
+      vi.advanceTimersByTime(60_000);
+    } finally {
+      vi.useRealTimers();
+    }
+    const connections = pool.totalCount;
+    await pool.end();
+
+    expect(connections).toBe(open);
+  });
+
+  it.each([
+    { source: "url", connect: url },
+    { source: "instance", connect: () => undefined },
+  ])("fails a query past its timeout and replaces its $source connection", async ({ connect }) => {
+    connect();
+    const pool = await postgres("panda", secrets, { query_timeout: 100 });
+    const { rows } = await pool.query<{ pid: number }>("select pg_backend_pid() as pid");
+
+    const slow = pool.query("select pg_sleep(1)");
+    await expect(slow).rejects.toThrow("Query read timeout");
+    const next = await pool.query<{ pid: number }>("select pg_backend_pid() as pid").finally(() => pool.end());
+
+    expect(next.rows[0]?.pid).not.toBe(rows[0]?.pid);
+  });
+
+  it.each([
     { state: "deleted", code: 5 },
     { state: "denied", code: 7 },
   ])("keeps the error of a $state url", async ({ code }) => {

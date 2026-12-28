@@ -3298,6 +3298,33 @@ describe("card operations", () => {
         expect(usdcToCollector(receipt)).toBe(510_000n);
       });
 
+      it("stores the transaction when the first write times out", async () => {
+        const cardId = "store-timeout";
+        await database
+          .insert(cards)
+          .values([{ id: cardId, credentialId: "cred", tenant: "OP", lastFour: "9999", mode: 0 }]);
+        failTransactionWrites(1, new Error("Query read timeout"));
+
+        const response = await appClient.index.$post({
+          ...authorization,
+          json: {
+            ...authorization.json,
+            action: "created",
+            body: {
+              ...authorization.json.body,
+              id: cardId,
+              spend: { ...authorization.json.body.spend, cardId, amount: 52 },
+            },
+          },
+        });
+        const tx = await database.query.transactions.findFirst({ where: eq(transactions.id, cardId) });
+        const receipt = await publicClient.waitForTransactionReceipt({ hash: tx?.hashes[0] as Hex, confirmations: 0 });
+
+        expect(response.status).toBe(200);
+        expect(tx?.hashes).toHaveLength(1);
+        expect(usdcToCollector(receipt)).toBe(520_000n);
+      });
+
       it("stores the transaction on replay when every write failed", async () => {
         const cardId = "store-replay";
         const { json, authorizedAt } = await failCreated(cardId, 50);
@@ -3347,7 +3374,7 @@ describe("card operations", () => {
         await database
           .insert(cards)
           .values([{ id: cardId, credentialId: "cred", tenant: "OP", lastFour: "9999", mode: 0 }]);
-        const writes = failTransactionWrites(4, "22P05");
+        const writes = failTransactionWrites(4, Object.assign(new Error("write failed"), { code: "22P05" }));
 
         const response = await appClient.index.$post({
           ...authorization,
@@ -3486,7 +3513,7 @@ describe("card operations", () => {
       it("returns ok when the repair write fails for good", async () => {
         const cardId = "replay-write-permanent";
         const { json } = await failCreated(cardId, 62);
-        failTransactionWrites(1, "22P05");
+        failTransactionWrites(1, Object.assign(new Error("write failed"), { code: "22P05" }));
 
         const response = await appClient.index.$post({ ...authorization, json });
 
@@ -9975,12 +10002,15 @@ function usdcToAddress(purchaseReceipt: TransactionReceipt, address: Address) {
     .reduce((total, l) => total + l.args.value, 0n);
 }
 
-function failTransactionWrites(times: number, code = "08006") {
+function failTransactionWrites(
+  times: number,
+  cause: Error = Object.assign(new Error("write failed"), { code: "08006" }),
+) {
   const insert = database.insert.bind(database);
   let failures = 0;
   return vi.spyOn(database, "insert").mockImplementation(((table: Parameters<typeof insert>[0]) => {
     if (table === transactions && failures++ < times) {
-      throw new DrizzleQueryError("insert", [], Object.assign(new Error("write failed"), { code }));
+      throw new DrizzleQueryError("insert", [], cause);
     }
     return insert(table);
   }) as typeof database.insert);

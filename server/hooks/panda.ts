@@ -1532,7 +1532,8 @@ function isTransient(error: unknown): error is Error {
     return true;
   }
   return (
-    /^connection terminated|timeout exceeded when trying to connect/i.test(error.message) || isTransient(error.cause)
+    /^connection terminated|^query read timeout|timeout exceeded when trying to connect/i.test(error.message) ||
+    isTransient(error.cause)
   );
 }
 

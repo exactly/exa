@@ -22,7 +22,9 @@ const secrets = new SecretManagerServiceClient();
 supervise(
   "panda",
   Promise.all([
-    postgres("panda", secrets).then((client) => drizzle({ client, schema })),
+    postgres("panda", secrets, { idleTimeoutMillis: 0, query_timeout: 2000 }).then((client) =>
+      drizzle({ client, schema }),
+    ), // cspell:ignore millis
     signer("issuer", kms),
     secret("panda-onesignal-api-key", secrets).then((key) => createOnesignal(key)),
     Promise.all([secret("panda-panda-api-key", secrets), secret("panda-api-url", secrets)]).then(([key, url]) =>
