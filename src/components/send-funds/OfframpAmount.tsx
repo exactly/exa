@@ -23,11 +23,11 @@ import {
   formatFiat,
   isDestination,
   offrampCurrency,
+  reach,
   usdcFor,
-  useCashOutDestination,
+  useOfframpDestination,
   useOfframpHolder,
   useOfframpQuote,
-  useReach,
   useRetainedOrder,
   type OfframpAttempt,
 } from "../../utils/offramp";
@@ -45,7 +45,7 @@ import Button from "../shared/StyledButton";
 import Text from "../shared/Text";
 import View from "../shared/View";
 
-export default function CashOutAmount() {
+export default function OfframpAmount() {
   const {
     t,
     i18n: { language },
@@ -54,10 +54,10 @@ export default function CashOutAmount() {
   const { currency: currencyParameter, amount: amountParameter } = useLocalSearchParams();
   const currency = offrampCurrency(currencyParameter);
   const restored = useDraft(
-    "send-funds/cash-out-amount",
+    "send-funds/offramp-amount",
     (): AmountDraft => ({ currency: currency ?? "", destination, amount, attempt }),
   );
-  const destination = useCashOutDestination(restored?.destination);
+  const destination = useOfframpDestination(restored?.destination);
   const { name, refused, failed: holderFailed, retry: retryHolder } = useOfframpHolder(destination, currency);
   const { available } = useAsset(marketUSDCAddress);
   const { rate, minimum, error: quoteError, refreshAt, retry: retryQuote } = useOfframpQuote(currency);
@@ -76,7 +76,6 @@ export default function CashOutAmount() {
   const [digits, setDigits] = useState(0);
   const [unit, setUnit] = useState(0);
   const order = useRetainedOrder(attempt?.order);
-  const reach = useReach();
   const shownRate = order ? parseAmount(order.price, 18) : rate;
   const usdc = order ? BigInt(order.amount) : usdcFor(fiat, rate);
   const insufficient = usdc > available;
@@ -236,7 +235,7 @@ export default function CashOutAmount() {
           primary
           disabled={!name || !shownRate || !entered || hasError || (!order && !!quoteError)}
           onPress={() => {
-            router.push({ pathname: "/send-funds/cash-out-review", params: { currency, amount } });
+            router.push({ pathname: "/send-funds/offramp-review", params: { currency, amount } });
           }}
         >
           <Button.Text>{entered ? t("Continue") : t("Enter amount")}</Button.Text>

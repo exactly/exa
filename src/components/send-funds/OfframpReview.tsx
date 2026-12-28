@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Redirect, useIsFocused, useLocalSearchParams, useRouter } from "expo-router";
@@ -7,12 +7,10 @@ import { toast } from "@tamagui/toast";
 import { getTokens, ScrollView, XStack, YStack } from "tamagui";
 
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { safeParse } from "valibot";
-import { encodeFunctionData, formatUnits } from "viem";
+import { BaseError, encodeFunctionData, formatUnits, HttpRequestError, TimeoutError } from "viem";
 
-import chain, { marketUSDCAddress } from "@exactly/common/generated/chain";
-import ProposalType from "@exactly/common/ProposalType";
-import { Address } from "@exactly/common/validation";
+import chain, { marketAbi, marketUSDCAddress } from "@exactly/common/generated/chain";
+import { WAD } from "@exactly/lib";
 
 import Retry from "./Retry";
 import ARS from "../../assets/images/ars.svg";
@@ -24,6 +22,7 @@ import { ArrowRight } from "../../generated/icons/ArrowRight";
 import { CircleHelp } from "../../generated/icons/CircleHelp";
 import { TriangleAlert } from "../../generated/icons/TriangleAlert";
 import { X } from "../../generated/icons/X";
+import { isSponsored, isUsable } from "../../utils/accountClient";
 import { presentArticle } from "../../utils/intercom";
 import {
   destinationLabel,
@@ -32,25 +31,24 @@ import {
   formatFiat,
   isDestination,
   offrampCurrency,
+  reach,
   usdcFor,
-  useCashOutDestination,
+  useOfframpDestination,
   useOfframpHolder,
   useOfframpQuote,
-  useReach,
   useRetainedOrder,
   type OfframpAttempt,
   type OfframpCurrency,
 } from "../../utils/offramp";
 import parseAmount from "../../utils/parseAmount";
 import queryClient from "../../utils/queryClient";
-import reportError from "../../utils/reportError";
+import reportError, { classifyError } from "../../utils/reportError";
 import { APIError, refreshActivity, startOfframp } from "../../utils/server";
 import useAccount from "../../utils/useAccount";
 import useAsset from "../../utils/useAsset";
 import useCover from "../../utils/useCover";
 import useDraft from "../../utils/useDraft";
 import useSend from "../../utils/useSend";
-import useSimulateProposal from "../../utils/useSimulateProposal";
 import useSingleMutation from "../../utils/useSingleMutation";
 import exa from "../../utils/wagmi/exa";
 import AssetLogo from "../shared/AssetLogo";
@@ -60,7 +58,7 @@ import Button from "../shared/StyledButton";
 import Text from "../shared/Text";
 import View from "../shared/View";
 
-export default function CashOutReview() {
+export default function OfframpReview() {
   const {
     t,
     i18n: { language },
@@ -70,7 +68,7 @@ export default function CashOutReview() {
   const currency = offrampCurrency(currencyParameter);
   const amountString = typeof amountParameter === "string" ? amountParameter : "0";
   const restored = useDraft(
-    "send-funds/cash-out-review",
+    "send-funds/offramp-review",
     (): ReviewDraft => ({
       currency: currency ?? "",
       destination: destinationString,
@@ -78,7 +76,7 @@ export default function CashOutReview() {
       attempt: queryClient.getQueryData<OfframpAttempt>(attemptKey),
     }),
   );
-  const destinationString = useCashOutDestination(restored?.destination);
+  const destinationString = useOfframpDestination(restored?.destination);
   const {
     name: holderName,
     legalId: legalIdString,
@@ -88,7 +86,6 @@ export default function CashOutReview() {
   } = useOfframpHolder(destinationString, currency);
   const nameString = holderName ?? "";
   const fiat = parseAmount(amountString);
-  const ready = !!currency && isDestination(destinationString, currency) && fiat > 0n;
 
   const { rate, minimum, error: quoteError, retry: retryQuote } = useOfframpQuote(currency);
   const usdc = usdcFor(fiat, rate);
@@ -104,21 +101,23 @@ export default function CashOutReview() {
         : undefined) ?? { id: crypto.randomUUID() },
   });
   const { id } = attempt;
-  const stored = attempt.order && { ...attempt.order, amount: BigInt(attempt.order.amount) };
   const retained = useRetainedOrder(attempt.order);
-  const reach = useReach();
   const [live, setLive] = useState(false);
   const [changed, setChanged] = useState(false);
-  const order = live ? stored : undefined;
+  const order = useMemo(
+    () => (live && attempt.order ? { ...attempt.order, amount: BigInt(attempt.order.amount) } : undefined),
+    [live, attempt.order],
+  );
   const held = live || !retained ? undefined : { ...retained, amount: BigInt(retained.amount) };
   const sentRef = useRef(false);
   const start = useMutation({
-    mutationFn: ({ id: attemptId, amount }: { amount: bigint; id: string }) =>
+    mutationFn: ({ id: attemptId, amount }: { amount: bigint; id: string; price?: string }) =>
       startOfframp({
         id: attemptId,
         currency: currency ?? "ARS",
         amount: formatUnits(amount, 6),
         to: destinationString,
+        userOp: true,
         ...(legalIdString && { recipient: { name: nameString, legalId: legalIdString } }),
       }),
     onMutate: () => {
@@ -127,24 +126,37 @@ export default function CashOutReview() {
       setChanged(false);
       transfer.reset();
     },
-    onSuccess: (offramp, { id: attemptId, amount }) => {
-      const address = safeParse(Address, offramp.address);
-      if (!address.success) throw new Error("bad offramp address");
+    onSuccess: (offramp, { id: attemptId, amount, price }) => {
       const ordered = parseAmount(offramp.amount, 6);
+      const accepted =
+        ordered === amount && (offramp.price === price || ordered * parseAmount(offramp.price, 18) >= fiat * WAD);
+      const [planned, ...rest] = offramp.operations ?? [];
+      operations.set(
+        attemptId,
+        planned &&
+          rest.length === 0 &&
+          planned.chainId === chain.id &&
+          planned.amount === offramp.amount &&
+          isSponsored(planned.userOp, chain.id) &&
+          isUsable(planned.userOp, null)
+          ? planned.userOp
+          : undefined,
+      );
       queryClient.setQueryData<OfframpAttempt>(attemptKey, {
         id: attemptId,
         order: {
-          address: address.output,
           amount: String(ordered),
           expireAt: new Date(offramp.expireAt).getTime(),
+          nonceKey: offramp.nonceKey,
           price: offramp.price,
+          receiver: offramp.receiver,
         },
       });
-      setLive(ordered === amount);
-      setChanged(ordered !== amount);
+      setLive(accepted);
+      setChanged(!accepted);
     },
     onError: (error) => {
-      if (error instanceof APIError && error.text === "offramp expired") {
+      if (error instanceof APIError && (error.text === "offramp expired" || error.text === "offramp pending")) {
         queryClient.setQueryData<OfframpAttempt>(attemptKey, { id: crypto.randomUUID() });
       }
       if (!(error instanceof APIError) || error.code >= 500) reportError(error);
@@ -152,39 +164,58 @@ export default function CashOutReview() {
   });
 
   const { address: userAddress } = useAccount({ config: exa });
-  const {
-    request: proposeSimulation,
-    error: simulationError,
-    delay,
-  } = useSimulateProposal({
-    account: userAddress,
-    chainId: chain.id,
-    amount: order?.amount,
-    market: marketUSDCAddress,
-    proposalType: ProposalType.Withdraw,
-    receiver: order?.address,
-    enabled: !!userAddress && !!order,
-  });
-
   const { sendCalls, submitted, status, queryKey } = useSend(chain.id, { key: ["offramp", userAddress, id] });
   const transfer = useSingleMutation({
-    mutationFn: async () => {
-      if (!submitted && !proposeSimulation) throw new Error("propose not ready");
-      if (!submitted && order && order.expireAt - Date.now() < (Number(delay ?? 0n) + 100) * 1000) {
-        throw new Error("order expired");
+    mutationFn: async (): Promise<"unconfirmed" | undefined> => {
+      if (!submitted && (!order || !userAddress)) throw new Error("offramp not ready");
+      if (!submitted && order && Date.now() >= order.expireAt - reach) throw new Error("order expired");
+      try {
+        await sendCalls(
+          submitted || !order || !userAddress
+            ? []
+            : [
+                {
+                  to: marketUSDCAddress,
+                  data: encodeFunctionData({
+                    abi: marketAbi,
+                    functionName: "withdraw",
+                    args: [order.amount, order.receiver, userAddress],
+                  }),
+                },
+              ],
+          order && {
+            capabilities: {
+              nonceKey: order.nonceKey,
+              deadline: order.expireAt - reach,
+              operation: operations.get(id),
+            },
+          },
+        );
+      } catch (error: unknown) {
+        if (submitted || queryClient.getQueryData(queryKey) || !order || !userAddress) throw error;
+        if (error instanceof Error && error.message === "deadline exceeded") {
+          throw new Error("order expired", { cause: error });
+        }
+        if (
+          classifyError(error).authKnown ||
+          !(error instanceof BaseError) ||
+          !error.walk((cause) => cause instanceof HttpRequestError || cause instanceof TimeoutError)
+        ) {
+          throw error;
+        }
+        reportError(new Error("offramp unconfirmed", { cause: error }));
+        queryClient.setQueryData<OfframpAttempt>(attemptKey, (previous) => previous && { ...previous, unsure: true });
+        return "unconfirmed";
       }
-      await sendCalls(
-        submitted || !proposeSimulation
-          ? []
-          : [{ to: proposeSimulation.address, data: encodeFunctionData(proposeSimulation) }],
-      );
-      return order?.amount;
     },
-    onSuccess: () => {
+    onSuccess: (result) => {
+      operations.delete(id);
+      if (result === "unconfirmed") return;
       queryClient.setQueryData<OfframpAttempt>(attemptKey, { id: crypto.randomUUID() });
       refreshActivity().catch(reportError);
     },
     onError: (error) => {
+      operations.delete(id);
       if (error.message === "order expired") return;
       reportError(error);
       if (queryClient.getQueryData(queryKey)) return;
@@ -193,96 +224,64 @@ export default function CashOutReview() {
   });
 
   const expiredOrder = transfer.error?.message === "order expired";
-  const lapsed = expiredOrder || ((transfer.isError || !!simulationError) && !submitted && !retained);
-  const kept = lapsed ? undefined : (order ?? held);
-  const dryAmount = kept?.amount ?? usdc;
+  const kept = expiredOrder || (transfer.isError && !submitted && !retained) ? undefined : (order ?? held);
   const { available, markets } = useAsset(marketUSDCAddress);
-  const insufficient = !!markets && dryAmount > available;
-  const {
-    request: dryRun,
-    error: dryRunError,
-    refetch: refetchDryRun,
-  } = useSimulateProposal({
-    account: userAddress,
-    chainId: chain.id,
-    amount: dryAmount,
-    market: marketUSDCAddress,
-    proposalType: ProposalType.Withdraw,
-    receiver: userAddress,
-    enabled: !!userAddress && dryAmount > 0n && !insufficient,
-  });
+  const insufficient = !!markets && (kept?.amount ?? usdc) > available;
 
   useEffect(() => {
-    if (!order || !proposeSimulation || delay === undefined || sentRef.current) return;
+    if (!order || sentRef.current) return;
     sentRef.current = true;
     transfer.mutate();
-  }, [order, proposeSimulation, delay, transfer]);
-
-  useEffect(() => {
-    if (simulationError && order && !submitted) reportError(simulationError);
-  }, [simulationError, order, submitted]);
+  }, [order, transfer]);
 
   const shownRate = kept ? parseAmount(kept.price, 18) : rate;
+  const payout = kept ? (kept.amount * parseAmount(kept.price, 18)) / WAD : fiat;
   const meetsMinimum = !!kept || minimum === undefined || usdc >= minimum;
   const blocked = !holderName || !shownRate || !meetsMinimum || insufficient || !userAddress || (!kept && !!quoteError);
-  const retryRef = useRef(false);
   function confirm() {
-    const expired = expiredOrder || (!!attempt.order && !retained);
-    const attemptId = expired ? crypto.randomUUID() : id;
-    if (attemptId !== id) queryClient.setQueryData<OfframpAttempt>(attemptKey, { id: attemptId });
-    start.mutate({ id: attemptId, amount: (expired ? undefined : (order ?? held))?.amount ?? usdc });
+    start.mutate({ id, amount: kept?.amount ?? usdc, price: kept?.price });
   }
-  useEffect(() => {
-    if (!retryRef.current || !dryRun) return;
-    retryRef.current = false;
-    if (!blocked) confirm();
-  });
-
-  const failed = !!order && !submitted && (transfer.isError || !!simulationError);
+  const unconfirmed = !!attempt.unsure && !start.isPending && !transfer.isPending;
+  const landed = start.error instanceof APIError && start.error.text === "offramp pending";
+  const failed = !!order && !submitted && transfer.isError;
   const sending =
-    start.isPending || (!!order && !failed && !transfer.isError) || transfer.isPending || status.isFetching;
-  const sent = transfer.isSuccess || status.data?.status === "success";
+    !unconfirmed &&
+    (start.isPending || (!!order && !failed && !transfer.isError) || transfer.isPending || status.isFetching);
+  const sent = (transfer.isSuccess && !unconfirmed) || status.data?.status === "success" || landed;
   const focused = useIsFocused();
   useCover(focused && (sending || sent || !!submitted));
-  useEffect(() => {
-    if (!focused || dryRunError || blocked) retryRef.current = false;
-  }, [focused, dryRunError, blocked]);
 
-  if (!ready || (refused && !order && !held && !submitted)) return <Redirect href="/send-funds" />;
+  if (
+    !currency ||
+    !isDestination(destinationString, currency) ||
+    fiat <= 0n ||
+    (refused && !order && !held && !submitted)
+  )
+    return <Redirect href="/send-funds" />;
 
   function changeAmount() {
     if (router.canGoBack()) router.back();
-    else router.replace({ pathname: "/send-funds/cash-out-amount", params: { currency, amount: amountString } });
+    else router.replace({ pathname: "/send-funds/offramp-amount", params: { currency, amount: amountString } });
   }
 
   const code: string | undefined = start.error instanceof APIError ? start.error.text : undefined;
   const startError = start.isError
-    ? code === "offramp open"
-      ? t("You already have an open quote. Try again in a few minutes.")
-      : code === "offramp pending"
-        ? t("A previous withdrawal is still being processed.")
-        : code === "offramp expired"
-          ? t("The quote expired. Confirm again to get a new one.")
-          : code === "balance pending"
-            ? t("Funds from a previous withdrawal are being returned to your account.")
-            : code === "not owner"
-              ? t("You can only send to an account in your name.")
-              : code === "invalid order size"
-                ? t("This amount is outside the allowed limits.")
-                : code === "offramp held"
-                  ? t("This transfer needs a review. Please contact support.")
-                  : t("Couldn't start the transfer. Please try again.")
+    ? code === "offramp expired"
+      ? t("The quote expired. Confirm again to get a new one.")
+      : code === "not owner"
+        ? t("You can only send to an account in your name.")
+        : code === "invalid order size"
+          ? t("This amount is outside the allowed limits.")
+          : t("Couldn't start the transfer. Please try again.")
     : failed
       ? expiredOrder
         ? t("The quote expired. Confirm again to get a new one.")
         : t("Transfer failed")
-      : dryRunError
-        ? t("Couldn't start the transfer. Please try again.")
-        : changed
-          ? t("The quote changed. Review the amount and confirm again.")
-          : undefined;
+      : changed
+        ? t("The quote changed. Review the amount and confirm again.")
+        : undefined;
 
-  if (start.isPending || (order && !failed) || submitted || sent) {
+  if (start.isPending || (order && !failed) || submitted || sent || unconfirmed) {
     return (
       <SafeView fullScreen backgroundColor="backgroundMild">
         <View gap="s5" fullScreen padded>
@@ -306,7 +305,7 @@ export default function CashOutReview() {
           <ScrollView flex={1}>
             <Hero
               currency={currency}
-              amount={fiat}
+              amount={payout}
               name={nameString}
               destination={destinationString}
               legalId={legalIdString}
@@ -326,26 +325,29 @@ export default function CashOutReview() {
                 primary
                 width="100%"
                 onPress={() => {
-                  if (sent) router.dismissTo("/activity");
+                  if (sent) router.dismissTo("/(main)/(home)");
+                  else if (unconfirmed) confirm();
                   else transfer.mutate();
                 }}
               >
-                <Button.Text>{sent ? t("View pending requests") : t("Check status")}</Button.Text>
+                <Button.Text>{sent ? t("Close") : t("Check status")}</Button.Text>
                 <Button.Icon>
                   <ArrowRight />
                 </Button.Icon>
               </Button>
-              <Text
-                cursor="pointer"
-                emphasized
-                footnote
-                color="uiBrandSecondary"
-                onPress={() => {
-                  router.dismissTo("/(main)/(home)");
-                }}
-              >
-                {t("Close")}
-              </Text>
+              {!sent && (
+                <Text
+                  cursor="pointer"
+                  emphasized
+                  footnote
+                  color="uiBrandSecondary"
+                  onPress={() => {
+                    router.dismissTo("/(main)/(home)");
+                  }}
+                >
+                  {t("Close")}
+                </Text>
+              )}
             </YStack>
           ) : (
             <Button primary width="100%" loading cursor="progress" aria-busy>
@@ -387,7 +389,7 @@ export default function CashOutReview() {
         <ScrollView flex={1}>
           <Hero
             currency={currency}
-            amount={fiat}
+            amount={payout}
             name={nameString}
             destination={destinationString}
             legalId={legalIdString}
@@ -395,19 +397,14 @@ export default function CashOutReview() {
         </ScrollView>
 
         <YStack gap="s4">
-          <YStack gap="s2">
-            <XStack justifyContent="space-between" alignItems="center">
-              <Text footnote secondary>
-                {t("Exchange rate")}
-              </Text>
-              <Text subHeadline primary>
-                {shownRate ? `${currency} ${formatFiat(shownRate, language, 18)} = USDC 1` : "—"}
-              </Text>
-            </XStack>
-            <Text caption color="uiNeutralPlaceholder">
-              {t("The final amount in {{currency}} depends on the market price when the transfer runs.", { currency })}
+          <XStack justifyContent="space-between" alignItems="center">
+            <Text footnote secondary>
+              {t("Exchange rate")}
             </Text>
-          </YStack>
+            <Text subHeadline primary>
+              {shownRate ? `${currency} ${formatFiat(shownRate, language, 18)} = USDC 1` : "—"}
+            </Text>
+          </XStack>
           <XStack
             justifyContent="space-between"
             alignItems="center"
@@ -466,26 +463,7 @@ export default function CashOutReview() {
           </XStack>
         )}
 
-        <Button
-          primary
-          disabled={blocked || (!dryRun && !dryRunError)}
-          onPress={() => {
-            if (dryRun) {
-              confirm();
-              return;
-            }
-            retryRef.current = true;
-            refetchDryRun().then(
-              (results) => {
-                if (errored(results)) retryRef.current = false;
-              },
-              (error: unknown) => {
-                retryRef.current = false;
-                reportError(error);
-              },
-            );
-          }}
-        >
+        <Button primary disabled={blocked} onPress={confirm}>
           <Button.Text>{t("Send {{symbol}}", { symbol: currency })}</Button.Text>
           <Button.Icon>
             <ArrowRight />
@@ -542,11 +520,9 @@ function Hero({
   );
 }
 
-function errored(result: unknown): boolean {
-  return Array.isArray(result)
-    ? result.some((item) => errored(item))
-    : typeof result === "object" && result !== null && "isError" in result && result.isError === true;
-}
+const operations = new Map<string, OfframpOperation | undefined>();
+
+type OfframpOperation = NonNullable<Awaited<ReturnType<typeof startOfframp>>["operations"]>[number]["userOp"];
 
 const flags = { ARS, BRL, COP };
 

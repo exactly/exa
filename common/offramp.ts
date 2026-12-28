@@ -25,7 +25,3 @@ export function compact(key: string) {
     ? key.replaceAll(/[\s()./-]/g, "")
     : key;
 }
-
-export function offrampReach(delay: number) {
-  return (delay + 10 + 30 + 180) * 1000;
-}
