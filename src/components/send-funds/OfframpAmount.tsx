@@ -23,11 +23,11 @@ import {
   formatFiat,
   isDestination,
   offrampCurrency,
+  reach,
   usdcFor,
   useOfframpDestination,
   useOfframpHolder,
   useOfframpQuote,
-  useReach,
   useRetainedOrder,
   type OfframpAttempt,
 } from "../../utils/offramp";
@@ -76,7 +76,6 @@ export default function OfframpAmount() {
   const [digits, setDigits] = useState(0);
   const [unit, setUnit] = useState(0);
   const order = useRetainedOrder(attempt?.order);
-  const reach = useReach();
   const shownRate = order ? parseAmount(order.price, 18) : rate;
   const usdc = order ? BigInt(order.amount) : usdcFor(fiat, rate);
   const insufficient = usdc > available;
