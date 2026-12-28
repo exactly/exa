@@ -1999,6 +1999,35 @@ describe("manteca utils", () => {
       });
     });
 
+    it("reads exchange limits next to virtual account limits", async () => {
+      vi.spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchResponse(mockActiveUser))
+        .mockResolvedValueOnce(
+          mockFetchResponse([
+            {
+              exchangeCountry: "ARG",
+              asset: "USDT",
+              type: "VIRTUAL_ACCOUNTS",
+              yearlyLimit: "50000.00",
+              availableYearlyLimit: "50000.00",
+              monthlyLimit: "5000.00",
+              availableMonthlyLimit: "5000.00",
+            },
+            { ...mockLimitsResponse[0], type: "REMITTANCE", availableMonthlyLimit: "1.00" },
+            ...mockLimitsResponse,
+          ]),
+        );
+
+      const result = await manteca.getProvider(account, "AR");
+
+      expect(result.status).toBe("ACTIVE");
+      expect((result.onramp as Record<string, unknown>).limits).toStrictEqual({
+        monthly: { available: "8000.00", limit: "10000.00", symbol: "USD" },
+        yearly: { available: "95000.00", limit: "100000.00", symbol: "USD" },
+      });
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
     describe("for a brazilian still onboarding", () => {
       const accountUrl = `https://manteca.test/wallet/v1/accounts/${account.slice(2)}-BRL`;
 

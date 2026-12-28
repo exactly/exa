@@ -2272,7 +2272,7 @@ export function refundCurrency(
 
 export const QuoteResponse = object({ ticker: string(), timestamp: string(), buy: string(), sell: string() });
 
-export const limitTypes = ["EXCHANGE", "REMITTANCE"] as const;
+export const limitTypes = ["EXCHANGE", "REMITTANCE", "VIRTUAL_ACCOUNTS"] as const;
 export const LimitsResponse = array(
   object({
     exchangeCountry: string(),
