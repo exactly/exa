@@ -23,6 +23,7 @@ import { login as loginIntercom, type Session } from "./intercom";
 import { decrypt, decryptPIN, encryptPIN, session } from "./panda";
 import queryClient, { APIError, isServer, NetworkError, type AuthMethod } from "./queryClient";
 import reportError, { classifyError, requestSpans } from "./reportError";
+import saveWallet from "./saveWallet";
 import { privacy, visit } from "./update";
 import { isBusiness } from "./useIsBusiness";
 import ownerConfig, { reconnected, walletChainId } from "./wagmi/owner";
@@ -109,8 +110,9 @@ queryClient.setQueryDefaults<number | undefined>(["auth"], {
     }
     forgetReferral();
     const result = await post.json();
-    const { expires, intercomToken, credentialId, factory, x, y, salt } = result;
+    const { expires, intercomToken, credentialId, factory, x, y, salt, walletExtension } = result;
     if (queryClient.getQueryCache().find({ queryKey: ["auth"], exact: true }) !== query) return 0;
+    if (walletExtension) saveWallet("session", walletExtension);
     queryClient.setQueryData(["credential"], {
       credentialId,
       factory,
@@ -300,12 +302,19 @@ async function getCard(sessionid?: string) {
   const response = await api.card.$get({ header: sessionid ? { sessionid } : {} });
   if (!response.ok) {
     const { code } = await response.json();
-    if (response.status === 404 && code === "no card") return null;
-    if (response.status === 403 && code === "no panda") return null;
+    if ((response.status === 404 && code === "no card") || (response.status === 403 && code === "no panda")) {
+      if (queryClient.getQueryData<Credential>(["credential"])?.credentialId === credentialId) saveWallet("cards");
+      return null;
+    }
     throw new APIError("GET", response, code);
   }
   const card = await response.json();
   if (queryClient.getQueryData<Credential>(["credential"])?.credentialId === credentialId) {
+    if (!isBusiness()) {
+      saveWallet("cards", [
+        { lastFour: card.lastFour, productId: card.productId, title: "Exa Card", url: `${base}/card/provisioning` },
+      ]);
+    }
     if (card.mode > 0) queryClient.setQueryData(["settings", "installments"], card.mode);
     queryClient.setQueryData(["user", "name"], card.displayName.split(" ")[0]);
   }
@@ -682,7 +691,8 @@ async function register(hints?: string[]) {
     });
   }
   forgetReferral();
-  const { auth: expires, intercomToken, ...credential } = await post.json();
+  const { auth: expires, intercomToken, walletExtension, ...credential } = await post.json();
+  if (walletExtension) saveWallet("session", walletExtension);
   await loginIntercom(
     deriveAddress(credential.factory, { x: credential.x, y: credential.y, salt: credential.salt }),
     intercomToken,
