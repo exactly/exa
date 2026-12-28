@@ -1,6 +1,7 @@
 import { AuthTypes, Connector, IpAddressTypes } from "@google-cloud/cloud-sql-connector";
+import { captureException } from "@sentry/node";
 import { env } from "node:process";
-import { Pool } from "pg";
+import { Pool, type PoolConfig } from "pg";
 
 import secret from "./secret";
 
@@ -12,7 +13,7 @@ export default async function postgres(name: string, secrets: SecretManagerServi
   const url = await secret(`${name}-postgres-url`, secrets).catch((error: unknown) => {
     if (!env.DATABASE_INSTANCE || !(error instanceof Error && "code" in error && error.code === 9)) throw error;
   });
-  return typeof url === "string" ? new Pool({ connectionString: url }) : primary(name, secrets);
+  return typeof url === "string" ? open({ connectionString: url }) : primary(name, secrets);
 }
 
 export function primary(name: string, secrets: SecretManagerServiceClient) {
@@ -25,10 +26,10 @@ async function connect(
   name: string,
   secrets: SecretManagerServiceClient,
 ) {
-  if (!instance) return new Pool({ connectionString: await secret(`${name}-postgres-url`, secrets) });
+  if (!instance) return open({ connectionString: await secret(`${name}-postgres-url`, secrets) });
   if (!env.DATABASE_USER) throw new Error("missing database user");
   if (env.DATABASE_IP_TYPE && env.DATABASE_IP_TYPE !== "PSC") throw new Error("unknown database ip type");
-  return new Pool({
+  return open({
     ...(await connector.getOptions({
       authType: AuthTypes.IAM,
       instanceConnectionName: instance,
@@ -38,4 +39,8 @@ async function connect(
     max: 5,
     user: env.DATABASE_USER,
   });
+}
+
+function open(config: PoolConfig) {
+  return new Pool(config).on("error", (error) => captureException(error, { level: "warning" }));
 }

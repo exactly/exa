@@ -1,7 +1,10 @@
 import { AuthTypes, IpAddressTypes } from "@google-cloud/cloud-sql-connector";
 import { SecretManagerServiceClient } from "@google-cloud/secret-manager";
+import { captureException } from "@sentry/node";
+import { once } from "node:events";
 import { createConnection } from "node:net";
 import { env } from "node:process";
+import { Pool } from "pg";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import postgres from "../../utils/postgres";
@@ -35,6 +38,8 @@ vi.mock("@google-cloud/secret-manager", () => ({
   },
 }));
 
+vi.mock("@sentry/node", { spy: true });
+
 const secrets = new SecretManagerServiceClient();
 const url = () => mocks.accessSecretVersion.mockResolvedValue([{ payload: { data: Buffer.from(postgresUrl) } }]);
 const failure = (code: number) => Object.assign(new Error(`secret failed with ${code}`), { code });
@@ -43,6 +48,7 @@ afterAll(() => secrets.close());
 
 describe("postgres", () => {
   beforeEach(() => {
+    vi.mocked(captureException).mockClear();
     mocks.accessSecretVersion.mockReset().mockRejectedValue(failure(9));
     mocks.getOptions.mockReset().mockImplementation(() =>
       Promise.resolve({
@@ -105,6 +111,26 @@ describe("postgres", () => {
       ipType: IpAddressTypes.PRIVATE,
     });
     expect(pool.options.max).toBe(5);
+  });
+
+  it.each([
+    { source: "url", connect: url },
+    { source: "instance", connect: () => mocks.accessSecretVersion.mockRejectedValue(failure(9)) },
+  ])("reports an idle connection lost by its $source and opens another", async ({ connect }) => {
+    connect();
+    const pool = await postgres("api", secrets);
+    const admin = new Pool({ connectionString: postgresUrl });
+    const { rows } = await pool.query<{ pid: number }>("select pg_backend_pid() as pid");
+    const lost = once(pool, "error") as Promise<[Error]>;
+    await admin.query("select pg_terminate_backend($1)", [rows[0]?.pid]).finally(() => admin.end());
+    const [error] = await lost;
+
+    const next = await pool.query<{ pid: number }>("select pg_backend_pid() as pid").finally(() => pool.end());
+
+    expect(error.message).toBe("terminating connection due to administrator command");
+    expect(captureException).toHaveBeenCalledExactlyOnceWith(error, { level: "warning" });
+    expect(next.rows).toStrictEqual([{ pid: expect.any(Number) as number }]);
+    expect(next.rows[0]?.pid).not.toBe(rows[0]?.pid);
   });
 
   it.each([
