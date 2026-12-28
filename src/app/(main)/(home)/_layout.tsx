@@ -140,15 +140,20 @@ const TabBar = memo(function TabBar({ focused, onHeight }: { focused: number; on
       const linear = (duration: number) => ({ duration, easing: Easing.linear });
       setIntro(true);
       queryClient.setQueryData(["settings", "pay-intro-seen", address], true);
-      enter.value = withDelay(900, withTiming(1, linear(500)));
-      badge.value = withDelay(
-        1050,
-        withSequence(withTiming(1, linear(500)), withDelay(1250, withTiming(2, linear(450)))),
-      );
-      swap.value = withDelay(2800, withTiming(1, linear(450)));
-      reveal.value = withDelay(2800, withTiming(1, linear(570)));
-      leave.value = withDelay(7800, withTiming(1, linear(500)));
-      if (!reduced) {
+      if (reduced) {
+        enter.value = 1;
+        badge.value = 2;
+        swap.value = 1;
+        reveal.value = 1;
+      } else {
+        enter.value = withDelay(900, withTiming(1, linear(500)));
+        badge.value = withDelay(
+          1050,
+          withSequence(withTiming(1, linear(500)), withDelay(1250, withTiming(2, linear(450)))),
+        );
+        swap.value = withDelay(2800, withTiming(1, linear(450)));
+        reveal.value = withDelay(2800, withTiming(1, linear(570)));
+        leave.value = withDelay(7800, withTiming(1, linear(500)));
         shimmer.value = withDelay(3500, withRepeat(withTiming(1, linear(3400)), -1));
         nudge.value = withDelay(3800, withRepeat(withTiming(1, linear(1600)), -1));
       }
@@ -308,7 +313,7 @@ const TabBar = memo(function TabBar({ focused, onHeight }: { focused: number; on
   }
   return (
     <>
-      {intro && (
+      {intro && !reduced && (
         <AnimatedView
           position="absolute"
           top="s0"
