@@ -12,17 +12,21 @@ import { Address } from "@exactly/common/validation";
 
 import createPanda from "../../utils/panda";
 import * as Panda from "../../utils/panda";
+import * as PandaRamp from "../../utils/ramps/panda";
 import ServiceError from "../../utils/ServiceError";
 
 import type * as viem from "viem";
 
-const chainMock = vi.hoisted(() => ({ id: 0, testnet: true as boolean | undefined }));
+const chainMock = vi.hoisted(() => ({ id: 0, isBase: false, testnet: true as boolean | undefined }));
 
 vi.mock("@exactly/common/generated/chain", async (importOriginal) => ({
   ...(await importOriginal()),
   default: Object.assign(chainMock, baseSepolia, {
     rpcUrls: { ...baseSepolia.rpcUrls, alchemy: baseSepolia.rpcUrls.default },
   }),
+  get isBase() {
+    return chainMock.isBase;
+  },
 }));
 
 vi.mock("viem", async (importOriginal) => {
@@ -37,6 +41,39 @@ vi.mock("viem", async (importOriginal) => {
 });
 
 const panda = { ...Panda, ...createPanda({ key: "panda", url: "https://panda.test" }) };
+
+describe("ramps", () => {
+  afterEach(() => {
+    chainMock.isBase = false;
+  });
+
+  it("quotes on the base rail on base stacks", async () => {
+    chainMock.isBase = true;
+    const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json({ exchangeRate: "0.999" }));
+
+    await expect(PandaRamp.getQuote(panda, "offramp", "USD")).resolves.toStrictEqual({ buy: "0.999", sell: "0.999" });
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(
+      "https://panda.test/exchange-rates?sourceCurrency=usdc&sourceRail=base&destinationCurrency=usd&destinationRail=ach",
+      expect.objectContaining({ method: "GET" }),
+    );
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["route", () => panda.deletePaymentRoute("route-id"), "payment-routes/route-id"],
+    ["account", () => panda.deletePaymentAccount("account-id"), "payment-accounts/account-id"],
+  ])("deletes a payment %s without a json content type", async (_, remove, path) => {
+    const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json({}));
+
+    await expect(remove()).resolves.toStrictEqual({});
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(`https://panda.test/${path}`, {
+      method: "DELETE",
+      headers: { "Api-Key": "panda", accept: "application/json" },
+      body: undefined,
+      signal: expect.any(AbortSignal), // eslint-disable-line @typescript-eslint/no-unsafe-assignment
+    });
+  });
+});
 
 describe("decline reasons", () => {
   it.each([
@@ -134,6 +171,31 @@ describe("panda request", () => {
       status: 400,
       message: "invalid",
     });
+  });
+
+  it("gets a company by id", async () => {
+    const companyAddress = {
+      line1: "1 Main St",
+      city: "Springfield",
+      region: "IL",
+      postalCode: "62701",
+      countryCode: "US",
+    };
+    const fetch = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        Response.json({ id: "company-id", address: companyAddress, externalId: "credential-id", name: "Company" }),
+      );
+
+    await expect(panda.getCompany("company-id")).resolves.toStrictEqual({
+      address: companyAddress,
+      externalId: "credential-id",
+      name: "Company",
+    });
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(
+      "https://panda.test/issuing/companies/company-id",
+      expect.objectContaining({ method: "GET" }),
+    );
   });
 
   it("gets a company user without a phone", async () => {
@@ -525,7 +587,7 @@ describe("business application", () => {
       .spyOn(globalThis, "fetch")
       .mockResolvedValueOnce(Response.json({ id: "company-1", name: "Exa", address: full }));
 
-    await expect(panda.getCompany("company-1")).resolves.toStrictEqual({ address: full });
+    await expect(panda.getCompany("company-1")).resolves.toStrictEqual({ address: full, name: "Exa" });
     expect(fetchSpy).toHaveBeenCalledWith(
       "https://panda.test/issuing/companies/company-1",
       expect.objectContaining({ method: "GET" }),
@@ -536,7 +598,9 @@ describe("business application", () => {
     const user = { email: "authorized@example.com", firstName: "Authorized", lastName: "User" };
     const fetchSpy = vi
       .spyOn(globalThis, "fetch")
-      .mockResolvedValueOnce(Response.json({ id: "company-1", address: { ...address, line2: null, country: "" } }))
+      .mockResolvedValueOnce(
+        Response.json({ id: "company-1", name: "Exa", address: { ...address, line2: null, country: "" } }),
+      )
       .mockResolvedValueOnce(
         Response.json({
           ...user,
