@@ -1,5 +1,41 @@
 # @exactly/infra
 
+## 0.7.0
+
+### Minor Changes
+
+- [#2111](https://github.com/exactly/exa/pull/2111) [`7a82a88`](https://github.com/exactly/exa/commit/7a82a88092e549bdbbbdf39dfe23e05a718c6506) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🧱 add cloud sql databases
+
+- [#2643](https://github.com/exactly/exa/pull/2643) [`92bd912`](https://github.com/exactly/exa/commit/92bd9120e383f93fe7e634e9e98ca09b28f344af) Thanks [@nfmelendez](https://github.com/nfmelendez)! - 🧱 share cloud sql databases between paired stacks
+
+- [#2643](https://github.com/exactly/exa/pull/2643) [`bf3fae0`](https://github.com/exactly/exa/commit/bf3fae04e955ea14b1bc8609e2b04f456f8091eb) Thanks [@nfmelendez](https://github.com/nfmelendez)! - 🧱 share sandbox databases with base sepolia
+
+- [#2643](https://github.com/exactly/exa/pull/2643) [`0379ee7`](https://github.com/exactly/exa/commit/0379ee7fde0671b375d90a79039e92882a27b796) Thanks [@nfmelendez](https://github.com/nfmelendez)! - 🧱 reach shared databases over private service connect
+
+### Patch Changes
+
+- [#2660](https://github.com/exactly/exa/pull/2660) [`19460a8`](https://github.com/exactly/exa/commit/19460a8e6fda55d488bb75752fa04fd8086a7ee9) Thanks [@nfmelendez](https://github.com/nfmelendez)! - 🧱 guard hooks with cloud armor
+
+- [#2694](https://github.com/exactly/exa/pull/2694) [`098663a`](https://github.com/exactly/exa/commit/098663ae3f646b1acc3059b2568a562b9aa5d366) Thanks [@nfmelendez](https://github.com/nfmelendez)! - 🧱 let api run maturity worker
+
+- [#2816](https://github.com/exactly/exa/pull/2816) [`7c90151`](https://github.com/exactly/exa/commit/7c901515e282c4e140fbff72965cbf2098214df4) Thanks [@nfmelendez](https://github.com/nfmelendez)! - 🧱 enable pay and maturity on sandbox
+
+- [#2661](https://github.com/exactly/exa/pull/2661) [`b11a0e5`](https://github.com/exactly/exa/commit/b11a0e5957b3682c9954f7bf18f486fd79840a2a) Thanks [@nfmelendez](https://github.com/nfmelendez)! - 🧱 allow persona webhook ips
+
+- [#2852](https://github.com/exactly/exa/pull/2852) [`aa53a75`](https://github.com/exactly/exa/commit/aa53a75b53bea97bf6df91ba1c57d140d4e4e8bc) Thanks [@nfmelendez](https://github.com/nfmelendez)! - 🧱 enable panda on base
+
+- [#2671](https://github.com/exactly/exa/pull/2671) [`1f07278`](https://github.com/exactly/exa/commit/1f0727822d50d6a21e6c099e4e6d97bfc5d73fec) Thanks [@nfmelendez](https://github.com/nfmelendez)! - 🧱 allow panda webhook ips
+
+- [#2643](https://github.com/exactly/exa/pull/2643) [`39e918c`](https://github.com/exactly/exa/commit/39e918c8259973bfd9563e1e670aaaddfb20df91) Thanks [@nfmelendez](https://github.com/nfmelendez)! - 🧱 add cloud sql databases to production and base
+
+- [#2702](https://github.com/exactly/exa/pull/2702) [`fe1d1e7`](https://github.com/exactly/exa/commit/fe1d1e754fb58993a69b474635da69a19f083d66) Thanks [@nfmelendez](https://github.com/nfmelendez)! - 🧱 add gcp valkey per stack pair
+
+- [#2816](https://github.com/exactly/exa/pull/2816) [`61b764d`](https://github.com/exactly/exa/commit/61b764d73aa9bdca31b4f0ff4761375aa4953fbc) Thanks [@nfmelendez](https://github.com/nfmelendez)! - 🧱 protect services and jobs from deletion
+
+- [#2816](https://github.com/exactly/exa/pull/2816) [`5e0ab41`](https://github.com/exactly/exa/commit/5e0ab41b6a11af9f2c9fba4e2961218d239e5652) Thanks [@nfmelendez](https://github.com/nfmelendez)! - 🧱 enable pay and maturity on production
+
+- [#2852](https://github.com/exactly/exa/pull/2852) [`3fbab5c`](https://github.com/exactly/exa/commit/3fbab5c0892b4972683f05574177ad87984f4942) Thanks [@nfmelendez](https://github.com/nfmelendez)! - 🧱 enable panda on production
+
 ## 0.6.11
 
 ### Patch Changes

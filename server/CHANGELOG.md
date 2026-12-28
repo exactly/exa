@@ -1,5 +1,17 @@
 # @exactly/server
 
+## 0.32.0
+
+### Minor Changes
+
+- [#2694](https://github.com/exactly/exa/pull/2694) [`6239a33`](https://github.com/exactly/exa/commit/6239a33848862f91613dcb435725c80e1f64c4ab) Thanks [@nfmelendez](https://github.com/nfmelendez)! - ✨ run maturity worker in api
+
+- [#2643](https://github.com/exactly/exa/pull/2643) [`482e13f`](https://github.com/exactly/exa/commit/482e13f5bb6ecb068969c798cf06590619f3157a) Thanks [@nfmelendez](https://github.com/nfmelendez)! - ✨ connect over private service connect
+
+- [#2702](https://github.com/exactly/exa/pull/2702) [`fe736e8`](https://github.com/exactly/exa/commit/fe736e8e31bf55f8e83a4cb994228e046b46a62e) Thanks [@nfmelendez](https://github.com/nfmelendez)! - ✨ scope events to valkey database
+
+- [#2111](https://github.com/exactly/exa/pull/2111) [`10ade1d`](https://github.com/exactly/exa/commit/10ade1d30de2a4b7e62815b93ddd965694fdcbd9) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ✨ connect to cloud sql databases
+
 ## 0.31.1
 
 ### Patch Changes
