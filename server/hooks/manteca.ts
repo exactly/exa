@@ -1557,6 +1557,23 @@ export default function hook({
         case "USER_ONBOARDING_UPDATE":
         case "USER_CRIPTO_STATUS_UPDATE": {
           if (payload.event === "USER_ONBOARDING_UPDATE") {
+            const { updatedTasks, user } = payload.data;
+            const documentation = (["FEP_DOCUMENTATION_VALIDATION", "PEP_DOCUMENTATION_VALIDATION"] as const).find(
+              (step) =>
+                updatedTasks.includes(step) &&
+                user.onboarding[step]?.required &&
+                user.onboarding[step].status === "PENDING",
+            );
+            if (documentation) {
+              onesignal
+                .sendPushNotification({
+                  userId: credential.account,
+                  headings: t("Verification pending"),
+                  contents: t("Manteca needs additional documents to finish your verification. Contact support."),
+                  idempotencyKey: v5(`https://exact.ly/manteca-user/${user.id}/${documentation}`, v5.URL),
+                })
+                .catch((error: unknown) => captureException(error, { level: "error" }));
+            }
             if (
               classify("user", userStatuses, payload.data.user.status, "UNKNOWN") !== "ACTIVE" ||
               classify(

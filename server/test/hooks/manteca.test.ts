@@ -8212,6 +8212,55 @@ describe("manteca hook", () => {
       expect(sendPushNotificationMock).not.toHaveBeenCalled();
     });
 
+    it.each(["FEP_DOCUMENTATION_VALIDATION", "PEP_DOCUMENTATION_VALIDATION"] as const)(
+      "notifies with a stable key when manteca asks for %s",
+      async (step) => {
+        vi.spyOn(segment, "track").mockReturnValue();
+        const user = profile({
+          status: "ONBOARDING",
+          onboarding: { ...profile().onboarding, [step]: { required: true, status: "PENDING" } },
+        });
+
+        await expect(
+          deliver({ event: "USER_ONBOARDING_UPDATE", data: { updatedTasks: [step], user } }),
+        ).resolves.toStrictEqual({ code: "ok" });
+        await expect(
+          deliver({ event: "USER_ONBOARDING_UPDATE", data: { updatedTasks: [step], user } }),
+        ).resolves.toStrictEqual({ code: "ok" });
+
+        const documentation = {
+          userId: account,
+          headings: t("Verification pending"),
+          contents: t("Manteca needs additional documents to finish your verification. Contact support."),
+          idempotencyKey: v5(`https://exact.ly/manteca-user/user123/${step}`, v5.URL),
+        };
+        expect(sendPushNotificationMock.mock.calls).toStrictEqual([[documentation], [documentation]]);
+        expect(segment.track).not.toHaveBeenCalled();
+        expect(manteca.convertFiat).not.toHaveBeenCalled();
+        expect(captureException).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([
+      ["an optional task", ["FEP_DOCUMENTATION_VALIDATION"], { required: false, status: "PENDING" }],
+      ["a completed task", ["FEP_DOCUMENTATION_VALIDATION"], { required: true, status: "COMPLETED" }],
+      ["a task in review", ["FEP_DOCUMENTATION_VALIDATION"], { required: true, status: "IN_PROGRESS" }],
+      ["another updated task", ["IDENTITY_VALIDATION"], { required: true, status: "PENDING" }],
+    ])("does not ask for documentation with %s", async (_, updatedTasks, task) => {
+      vi.spyOn(segment, "track").mockReturnValue();
+      const user = profile({
+        status: "ONBOARDING",
+        onboarding: { ...profile().onboarding, FEP_DOCUMENTATION_VALIDATION: task },
+      });
+
+      await expect(deliver({ event: "USER_ONBOARDING_UPDATE", data: { updatedTasks, user } })).resolves.toStrictEqual({
+        code: "ok",
+      });
+
+      expect(sendPushNotificationMock).not.toHaveBeenCalled();
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
     it.each([
       ["an inactive user", ["IDENTITY_VALIDATION"], { status: "INACTIVE" }, []],
       ["an unrelated task update", ["FEP_DOCUMENTATION_VALIDATION"], {}, [["user123", null]]],
