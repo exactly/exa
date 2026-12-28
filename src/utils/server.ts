@@ -1094,8 +1094,8 @@ export async function startOfframp(
   await auth();
   const response = await api.ramp.off.$post({ json: offramp });
   if (!response.ok) {
-    const body = await response.json();
-    throw Object.assign(new APIError("POST", response, body.code), "amount" in body && { amount: body.amount });
+    const { code } = await response.json();
+    throw new APIError("POST", response, code);
   }
   return response.json();
 }

@@ -2,17 +2,14 @@ import { useEffect, useState } from "react";
 
 import { useQuery } from "@tanstack/react-query";
 import { is } from "valibot";
-import { formatUnits, type Address } from "viem";
+import { formatUnits, type Address, type Hex } from "viem";
 
-import chain from "@exactly/common/generated/chain";
-import { useReadProposalManagerDelay } from "@exactly/common/generated/hooks";
-import { BrebKey, CbuKey, offrampReach, PixKey } from "@exactly/common/offramp";
+import { BrebKey, CbuKey, PixKey } from "@exactly/common/offramp";
 import { WAD } from "@exactly/lib";
 
 import parseAmount from "./parseAmount";
 import reportError from "./reportError";
 import { APIError, getRampQuote, getRecipient } from "./server";
-import useProposalManager from "./useProposalManager";
 
 export const offrampCurrencies = ["ARS", "BRL", "COP"] as const;
 
@@ -61,7 +58,7 @@ export function useOfframpHolder(destination: string, currency: OfframpCurrency 
   };
 }
 
-export function useCashOutDestination(restored?: string) {
+export function useOfframpDestination(restored?: string) {
   const { data } = useQuery<string>({ queryKey: ["offramp", "destination"], initialData: restored });
   return data ?? "";
 }
@@ -73,18 +70,9 @@ export function destinationLabel(destination: string, currency: OfframpCurrency)
   return destination.startsWith("000") ? "CVU" : "CBU";
 }
 
-export function useReach() {
-  const manager = useProposalManager(chain.id);
-  const { data: delay } = useReadProposalManagerDelay({
-    address: manager ?? undefined,
-    chainId: chain.id,
-    query: { enabled: !!manager, staleTime: Infinity },
-  });
-  return offrampReach(Number(delay ?? 60n));
-}
+export const reach = 30_000;
 
 export function useRetainedOrder<T extends { expireAt: number }>(order: T | undefined) {
-  const reach = useReach();
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (!order) return;
@@ -95,13 +83,13 @@ export function useRetainedOrder<T extends { expireAt: number }>(order: T | unde
       Math.max(0, order.expireAt - reach - Date.now()),
     );
     return () => clearTimeout(timer);
-  }, [order, reach]);
+  }, [order]);
   return order && order.expireAt - reach > now ? order : undefined;
 }
 
 export type OfframpAttempt = {
   id: string;
-  order?: { address: Address; amount: string; expireAt: number; price: string };
+  order?: { amount: string; expireAt: number; nonceKey: Hex; price: string; receiver: Address };
 };
 
 const refresh = 30_000;
@@ -114,12 +102,10 @@ export function useOfframpQuote(currency: OfframpCurrency | undefined) {
     refetchInterval: refresh,
   });
   const sell = data?.quote?.sell;
-  const rate = sell ? parseAmount(sell, 18) : undefined;
   const min = data && "min" in data ? data.min : undefined;
-  const minimum = typeof min === "string" ? parseAmount(min, 6) : undefined;
   return {
-    rate,
-    minimum,
+    rate: sell ? parseAmount(sell, 18) : undefined,
+    minimum: typeof min === "string" ? parseAmount(min, 6) : undefined,
     error,
     isPending,
     refreshAt: data ? dataUpdatedAt + refresh : undefined,

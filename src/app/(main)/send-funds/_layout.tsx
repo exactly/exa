@@ -19,8 +19,8 @@ export default function SendFundsLayout() {
       <Stack.Screen name="send-amount" />
       <Stack.Screen name="review" />
       <Stack.Screen name="destination" />
-      <Stack.Screen name="cash-out-amount" />
-      <Stack.Screen name="cash-out-review" />
+      <Stack.Screen name="offramp-amount" />
+      <Stack.Screen name="offramp-review" />
       <Stack.Screen name="qr" />
       <Stack.Screen name="asset" />
       <Stack.Screen name="amount" />
