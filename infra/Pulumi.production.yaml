@@ -7,7 +7,6 @@ config:
   exa:bridgeMinimum: 1
   exa:databases:
     database: { connections: 200, tier: db-custom-2-7680 }
-    indexer: { connections: 100, tier: db-custom-1-3840 }
   exa:disabled: [business, chat, pax]
   exa:domain: web.exactly.app
   exa:mantecaMinimum: 1

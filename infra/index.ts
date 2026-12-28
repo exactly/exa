@@ -46,14 +46,7 @@ const databases = parse(
   optional(
     union([
       pipe(string(), regex(/^[a-z][\da-z-]*$/)),
-      pipe(
-        string(),
-        parseJson(),
-        object({
-          database: object({ connections: number(), tier: string() }),
-          indexer: object({ connections: number(), tier: string() }),
-        }),
-      ),
+      pipe(string(), parseJson(), object({ database: object({ connections: number(), tier: string() }) })),
     ]),
   ),
   config.get("databases"),
@@ -86,6 +79,7 @@ const project = new Config("gcp").require("project");
 const location = config.get("location") ?? "us-west1";
 const domain = config.get("domain") ?? `${stack}.exactly.app`;
 const appOrigins = config.get("appOrigins");
+const rollout = hash("sha256", `${config.require("serverImage")}:${config.require("rollout")}`).slice(0, 16);
 const run = new projects.Service("run", { service: "run.googleapis.com" });
 const engine = new projects.Service("compute", { service: "compute.googleapis.com" });
 const registry = new projects.Service("artifactregistry", { service: "artifactregistry.googleapis.com" });
@@ -119,7 +113,7 @@ const gateway = new compute.RouterNat("egress", {
 });
 export const egressIp = address.address;
 
-const instance = (name: "database" | "indexer") =>
+const instance = (name: "database") =>
   `${project}:${location}:${typeof databases === "string" ? databases : stack}-${name}`;
 const user = (email: Output<string>) => email.apply((value) => value.replace(/\.gserviceaccount\.com$/, ""));
 
@@ -142,7 +136,6 @@ function module(
   name: string,
   {
     env,
-    indexer,
     postgres,
     secrets,
     signers,
@@ -171,14 +164,11 @@ function module(
           ],
           envs: [
             { name: "APP_DOMAIN", value: domain },
-            ...(databases && (postgres || indexer)
+            ...(databases && postgres
               ? [
-                  ...(postgres && indexer !== "only"
-                    ? [{ name: "DATABASE_INSTANCE", value: instance("database") }]
-                    : []),
+                  { name: "DATABASE_INSTANCE", value: instance("database") },
                   ...(typeof databases === "string" ? [{ name: "DATABASE_IP_TYPE", value: "PSC" }] : []),
                   { name: "DATABASE_USER", value: user(account.email) },
-                  ...(indexer ? [{ name: "INDEXER_INSTANCE", value: instance("indexer") }] : []),
                 ]
               : []),
             { name: "DEBUG", value: "exa:*" },
@@ -555,7 +545,7 @@ const pools = workers.map(({ dependencies, name, template, timeout }) => {
       deletionProtection: false,
       location,
       name: `${stack}-${name}-check`,
-      runExecutionToken: hash("sha256", `${config.require("serverImage")}:${config.require("rollout")}`).slice(0, 16),
+      runExecutionToken: rollout,
       template: {
         template: {
           ...template,

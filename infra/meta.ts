@@ -80,15 +80,11 @@ const stacks = await Promise.all(
           optional(
             union([
               pipe(string(), regex(/^[a-z][\da-z-]*$/)),
-              object({
-                database: object({ connections: number(), tier: string() }),
-                indexer: object({ connections: number(), tier: string() }),
-              }),
+              object({ database: object({ connections: number(), tier: string() }) }),
             ]),
           ),
           settings.config?.["exa:databases"],
         ),
-        indexer: !disabledModules.includes("indexer"),
         location,
         name,
         project,
@@ -150,12 +146,11 @@ for (const stack of stacks) {
   if (owner.project !== stack.project || owner.location !== stack.location) {
     throw new Error(`${stack.name} shares databases of ${owner.name} in another project or location`);
   }
-  if (stack.indexer) throw new Error(`${stack.name} shares the indexer database of ${owner.name}, disable its indexer`);
 }
 for (const owner of stacks) {
   if (typeof owner.databases !== "object") continue;
   const tenants = stacks.filter((stack) => stack === owner || stack.databases === owner.name);
-  for (const kind of ["database", "indexer"] as const) {
+  for (const kind of ["database"] as const) {
     const needed = tenants.reduce((total, stack) => total + connections(stack, kind), 0);
     if (needed > owner.databases[kind].connections) {
       throw new Error(`${owner.name}-${kind} needs ${needed} connections, max is ${owner.databases[kind].connections}`);
@@ -544,7 +539,7 @@ const selected = await automation.LocalWorkspace.selectStack(
             { member: cremaMember, project, role: operations.name },
             { provider },
           );
-          const users: { account: serviceaccount.Account; database?: string[]; id: string; indexer?: string[] }[] = [];
+          const users: { account: serviceaccount.Account; database?: string[]; id: string }[] = [];
           if (typeof stack.databases === "object") {
             const push = new serviceaccount.Account(
               `${stack.name}-db-push`,
@@ -606,7 +601,7 @@ const selected = await automation.LocalWorkspace.selectStack(
               { disableOnDestroy: false, service: "dns.googleapis.com" },
               { dependsOn: billingServices, protect: false, provider },
             );
-            for (const kind of ["database", "indexer"] as const) {
+            for (const kind of ["database"] as const) {
               const instance = sql.getDatabaseInstanceOutput(
                 { name: `${stack.databases}-${kind}`, project },
                 { dependsOn: billingServices, provider },
@@ -707,10 +702,7 @@ const selected = await automation.LocalWorkspace.selectStack(
               { network, reservedPeeringRanges: [range.name], service: "servicenetworking.googleapis.com" },
               { dependsOn: databaseServices, provider },
             );
-            for (const [kind, database] of [
-              ["database", "exa"],
-              ["indexer", "indexer"],
-            ] as const) {
+            for (const [kind, database] of [["database", "exa"]] as const) {
               const instance = new sql.DatabaseInstance(
                 `${stack.name}-${kind}`,
                 {
@@ -720,8 +712,7 @@ const selected = await automation.LocalWorkspace.selectStack(
                   region: stack.location,
                   settings: {
                     availabilityType: "ZONAL",
-                    backupConfiguration:
-                      kind === "database" ? { enabled: true, pointInTimeRecoveryEnabled: true } : { enabled: false },
+                    backupConfiguration: { enabled: true, pointInTimeRecoveryEnabled: true },
                     databaseFlags: [
                       { name: "cloudsql.iam_authentication", value: "on" },
                       { name: "max_connections", value: String(stack.databases[kind].connections) },
@@ -768,7 +759,7 @@ const selected = await automation.LocalWorkspace.selectStack(
             const owner = typeof stack.databases === "string" ? stack.databases : stack.name;
             for (const role of ["roles/cloudsql.client", "roles/cloudsql.instanceUser"]) {
               for (const { account, id, ...roles } of users) {
-                const kinds = (["database", "indexer"] as const).filter((kind) => roles[kind]);
+                const kinds = (["database"] as const).filter((kind) => roles[kind]);
                 if (kinds.length === 0) continue;
                 new projects.IAMMember(
                   `${id}-${role.slice(role.indexOf(".") + 1)}`,
@@ -1057,23 +1048,15 @@ await selected[argv[2]]({
     : { onOutput: (output: string) => stdout.write(output) }),
 });
 
-function access({ indexer, postgres }: { indexer?: "only" | "views"; postgres: boolean }) {
-  return {
-    ...(postgres && indexer !== "only" && { database: ["pg_read_all_data", "pg_write_all_data"] }),
-    ...(indexer && { indexer: ["pg_read_all_data"] }),
-  };
+function access({ postgres }: { postgres: boolean }) {
+  return { ...(postgres && { database: ["pg_read_all_data", "pg_write_all_data"] }) };
 }
 
-function connections(
-  { databases: shared, indexer, services, workers }: (typeof stacks)[number],
-  kind: "database" | "indexer",
-) {
+function connections({ databases: shared, services, workers }: (typeof stacks)[number], kind: "database") {
   const pool = 5;
-  const ponder = 8;
   return (
     Object.values(services).reduce((total, spec) => total + (access(spec)[kind] ? spec.maximum * pool : 0), 0) +
     Object.values(workers).reduce((total, spec) => total + (access(spec)[kind] ? 2 * pool : 0), 0) +
-    (kind === "database" && typeof shared === "object" ? pool : 0) +
-    (kind === "indexer" && indexer ? 2 * ponder + 1 : 0)
+    (typeof shared === "object" ? pool : 0)
   );
 }
