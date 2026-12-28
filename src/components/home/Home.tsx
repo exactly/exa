@@ -96,7 +96,10 @@ export default function Home() {
     meta: {
       suppressError: (error) =>
         error instanceof APIError &&
-        (error.text === "kyc not found" || error.text === "kyc not started" || error.text === "kyc not approved"),
+        (error.text === "no kyc" ||
+          error.text === "not started" ||
+          error.text === "bad kyc" ||
+          error.text === "processing"),
     },
   });
   const {
@@ -110,7 +113,10 @@ export default function Home() {
     meta: {
       suppressError: (error) =>
         error instanceof APIError &&
-        (error.text === "kyc not found" || error.text === "kyc not started" || error.text === "kyc not approved"),
+        (error.text === "no kyc" ||
+          error.text === "not started" ||
+          error.text === "bad kyc" ||
+          error.text === "processing"),
     },
   });
   const { data: card } = useQuery<CardDetails>({ queryKey: ["card", "details"], enabled: !!account && !!bytecode });

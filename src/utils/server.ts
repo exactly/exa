@@ -46,7 +46,10 @@ queryClient.setQueryDefaults<number | undefined>(["auth"], {
             return { method: "webauthn" as const, ...assertion };
           });
     const post = await api.auth.authentication.$post({ json });
-    if (!post.ok) throw new APIError(post.status, stringOrLegacy(await post.json()));
+    if (!post.ok) {
+      const { code } = await post.json();
+      throw new APIError(post.status, code);
+    }
     const { expires, intercomToken, factory, x, y } = await post.json();
     await logoutIntercom();
     await loginIntercom(deriveAddress(factory, { x, y }), intercomToken);
@@ -119,21 +122,30 @@ export type CardWithPIN = Awaited<ReturnType<typeof getPIN>>;
 export async function createCard() {
   await auth();
   const response = await api.card.$post();
-  if (!response.ok) throw new APIError(response.status, stringOrLegacy(await response.json()));
+  if (!response.ok) {
+    const { code } = await response.json();
+    throw new APIError(response.status, code);
+  }
   return response.json();
 }
 
 export async function setCardStatus(status: "ACTIVE" | "FROZEN" | "DELETED") {
   await auth();
   const response = await api.card.$patch({ json: { status } });
-  if (!response.ok) throw new APIError(response.status, stringOrLegacy(await response.json()));
+  if (!response.ok) {
+    const { code } = await response.json();
+    throw new APIError(response.status, code);
+  }
   return response.json();
 }
 
 export async function setCardMode(mode: number) {
   await auth();
   const response = await api.card.$patch({ json: { mode } });
-  if (!response.ok) throw new APIError(response.status, stringOrLegacy(await response.json()));
+  if (!response.ok) {
+    const { code } = await response.json();
+    throw new APIError(response.status, code);
+  }
   return response.json();
 }
 
@@ -141,25 +153,33 @@ export async function setCardPIN(pin: string) {
   await auth();
   const json = await encryptPIN(pin);
   const response = await api.card.$patch({ json });
-  if (!response.ok) throw new APIError(response.status, stringOrLegacy(await response.json()));
+  if (!response.ok) {
+    const { code } = await response.json();
+    throw new APIError(response.status, code);
+  }
 }
 
 export async function getKYCLink(templateId: string, redirectURI?: string) {
   await auth();
   const response = await api.kyc.$post({ json: { templateId, redirectURI } });
-  if (!response.ok) throw new APIError(response.status, stringOrLegacy(await response.json()));
-  return stringOrLegacy(await response.json());
+  if (!response.ok) {
+    const { code } = await response.json();
+    throw new APIError(response.status, code);
+  }
+  const { otl } = await response.json();
+  return otl;
 }
 
 export async function getKYCStatus(templateId: string) {
   await auth();
   const response = await api.kyc.$get({ query: { templateId } });
   queryClient.setQueryData(["user", "country"], response.headers.get("User-Country"));
-  if (!response.ok) throw new APIError(response.status, stringOrLegacy(await response.json()));
+  if (!response.ok) {
+    const { code } = await response.json();
+    throw new APIError(response.status, code);
+  }
   const result = await response.json();
-  return typeof result === "string" || "legacy" in result
-    ? stringOrLegacy(result as string | { legacy: string })
-    : result;
+  return "code" in result ? result.code : result;
 }
 
 export async function getCredential() {
@@ -170,7 +190,8 @@ export async function getCredential() {
       queryClient.setQueryData(["auth"], undefined);
       return getCredential();
     }
-    throw new APIError(response.status, stringOrLegacy(await response.json()));
+    const { code } = await response.json();
+    throw new APIError(response.status, code);
   }
   return response.json();
 }
@@ -197,7 +218,10 @@ export async function createCredential() {
             return attestation;
           }),
   });
-  if (!post.ok) throw new APIError(post.status, stringOrLegacy(await post.json()));
+  if (!post.ok) {
+    const { code } = await post.json();
+    throw new APIError(post.status, code);
+  }
   const { auth: expires, intercomToken, ...credential } = await post.json();
   await loginIntercom(deriveAddress(credential.factory, { x: credential.x, y: credential.y }), intercomToken);
   await queryClient.setQueryData(["auth"], parse(Auth, expires));
@@ -209,7 +233,10 @@ export async function getActivity(parameters?: NonNullable<Parameters<typeof api
   const response = await api.activity.$get(
     parameters?.include === undefined ? undefined : { query: { include: parameters.include } },
   );
-  if (!response.ok) throw new APIError(response.status, stringOrLegacy(await response.json()));
+  if (!response.ok) {
+    const { code } = await response.json();
+    throw new APIError(response.status, code);
+  }
   return response.json();
 }
 
@@ -229,9 +256,3 @@ const Auth = pipe(
 );
 
 export { APIError } from "./queryClient";
-
-function stringOrLegacy(response: string | { legacy: string }) {
-  if (typeof response === "string") return response;
-  if ("legacy" in response && typeof response.legacy === "string") return response.legacy;
-  throw new Error("invalid api response");
-}

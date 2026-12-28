@@ -22,7 +22,12 @@ export default function ActivateCard() {
   const { data: step } = useQuery<number | undefined>({ queryKey: ["card-upgrade"] });
   const navigation = useNavigation<AppNavigationProperties>();
   const { mutateAsync: activateCard, isPending: isActivating } = useMutation({
-    retry: (_, error) => error instanceof APIError,
+    retry: (failureCount, error) =>
+      failureCount < 5 &&
+      error instanceof APIError &&
+      error.code !== 409 &&
+      error.text !== "already created" &&
+      error.text !== "offboarded",
     retryDelay: (failureCount, error) => (error instanceof APIError ? failureCount * 5000 : 1000),
     mutationFn: createCard,
     onSuccess: async () => {
@@ -47,13 +52,15 @@ export default function ActivateCard() {
         });
         return;
       }
-      if (error.text.includes("card already exists")) {
+      if (error.text === "already created") {
         await queryClient.refetchQueries({ queryKey: ["card", "details"] });
-        await queryClient.setQueryData(["card-upgrade-open"], false);
-        await queryClient.resetQueries({ queryKey: ["card-upgrade"] });
-        navigation.replace("(home)", { screen: "card" });
-        queryClient.setQueryData(["card-details-open"], true);
-        return;
+        if (queryClient.getQueryData(["card", "details"])) {
+          await queryClient.setQueryData(["card-upgrade-open"], false);
+          await queryClient.resetQueries({ queryKey: ["card-upgrade"] });
+          navigation.replace("(home)", { screen: "card" });
+          queryClient.setQueryData(["card-details-open"], true);
+          return;
+        }
       }
       reportError(error);
       toast.show("Error activating card", {
