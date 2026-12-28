@@ -17,10 +17,9 @@ import { Headset } from "../../generated/icons/Headset";
 import { RefreshCw } from "../../generated/icons/RefreshCw";
 import errorToast from "../../utils/errorToast";
 import { present } from "../../utils/intercom";
-import { startMantecaKYC } from "../../utils/persona";
+import { startPayKYC } from "../../utils/persona";
 import { APIError } from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
-import { startPayDocument } from "../../utils/server";
 import useBack from "../../utils/useBack";
 import useTimeZone from "../../utils/useTimeZone";
 import IconButton from "../shared/IconButton";
@@ -63,9 +62,7 @@ export default function Setup() {
 
   const { mutate: addDocument, isPending: starting } = useMutation({
     async mutationFn() {
-      const started = await startPayDocument();
-      if ("code" in started) return true;
-      const result = await startMantecaKYC(started);
+      const result = await startPayKYC();
       if (result.status === "error") throw new Error("pay document inquiry failed");
       return result.status === "complete";
     },
@@ -75,9 +72,17 @@ export default function Setup() {
       refetch().catch(reportError);
     },
     onError(error) {
+      if (error instanceof APIError && error.code === 400 && error.text === "processing") {
+        setVerifying(true);
+        return;
+      }
       reportError(error);
       if (error instanceof APIError && error.text === "failed") setSupport(true);
-      else if (error instanceof APIError && error.text === "not needed") refetch().catch(reportError);
+      else if (
+        error instanceof APIError &&
+        (error.text === "already approved" || error.text === "not started" || error.text === "not supported")
+      )
+        refetch().catch(reportError);
       else errorToast(error, t("Something went wrong. Please try again."));
     },
   });
