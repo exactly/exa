@@ -98,7 +98,8 @@ export default function AmountField({
             value={value}
             fontSize={size}
             maxFontSizeMultiplier={1}
-            width={(digits * size) / probe}
+            width={(digits * size) / probe + size / 2}
+            marginHorizontal={-size / 4}
             height={line ? line * size : "auto"}
             padding="s0"
             borderWidth={0}
