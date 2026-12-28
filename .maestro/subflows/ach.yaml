@@ -71,3 +71,4 @@ appId: ${APP_ID ?? "app.exactly"}
         "bankName": "Bank", "address": { "streetLine1": "1 Elm", "city": "Rye", "state": "NY",
         "postalCode": "10580", "country": "USA" }, "rail": "ach" }
 - tapOn: Close
+- runFlow: { file: tapWhileAria.yaml, env: { aria: Pending operations, tap: Home } }
