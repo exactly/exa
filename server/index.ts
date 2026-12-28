@@ -135,7 +135,7 @@ const hooks = {
 const workers = {
   hook: () => createHookWorker({ bullmq, database, panda }),
   maturity: () => createMaturity({ bullmq, database, onesignal }),
-  ramp: () => createRampWorker({ bullmq, manteca }),
+  ramp: () => createRampWorker({ bullmq, database, manteca, onesignal }),
 };
 const disabled = new Set<string>(
   parse(

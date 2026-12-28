@@ -10,12 +10,16 @@ import {
   withScope,
 } from "@sentry/node";
 import { DelayedError, UnrecoverableError } from "bullmq";
+import { v5 } from "uuid";
 import * as v from "valibot";
 import { formatUnits, isAddressEqual, parseUnits } from "viem";
 
+import chain from "@exactly/common/generated/chain";
 import { Address, Hash } from "@exactly/common/validation";
 
 import { attempts, getPayment, inWindow, name, summarize, type Job } from "./job";
+import off, { missingOperation } from "./off";
+import t from "../../i18n";
 import { own } from "../../supervise";
 import { emit } from "../../utils/events";
 import { sendPayRoot } from "../../utils/payTrace";
@@ -29,11 +33,23 @@ import {
 } from "../../utils/ramps/manteca";
 import createWorker from "../worker";
 
+import type db from "../../database";
+import type createOnesignal from "../../utils/onesignal";
 import type createManteca from "../../utils/ramps/manteca";
 import type { Job as BullJob } from "bullmq";
 import type { Redis } from "ioredis";
 
-export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: ReturnType<typeof createManteca> }) {
+export default function worker({
+  bullmq,
+  database,
+  manteca,
+  onesignal,
+}: {
+  bullmq: Redis;
+  database: typeof db;
+  manteca: ReturnType<typeof createManteca>;
+  onesignal: ReturnType<typeof createOnesignal>;
+}) {
   const publishing = new Set<Promise<unknown>>();
   const reads = new WeakMap<
     BullJob<Job>,
@@ -73,11 +89,17 @@ export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: Re
     publishing.add(sent);
   }
   const options: Parameters<
-    typeof createWorker<Job, unknown, "completed" | "manual" | "mismatch" | "refunded" | "reverted" | "unpaid">
+    typeof createWorker<
+      Job,
+      unknown,
+      "completed" | "manual" | "mismatch" | "offramp" | "refunded" | "reverted" | "unpaid"
+    >
   >[0] = {
     attempts,
     bullmq,
+    settings: { backoffStrategy: (attemptsMade: number) => Math.min(2 ** (attemptsMade - 1) * 1000, 600_000) },
     completed(job, result) {
+      if (result === "offramp") return;
       publish(job, result);
       withScope((scope) => {
         scope.setUser({ id: job.data.account });
@@ -98,6 +120,23 @@ export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: Re
       });
     },
     failed(job, error) {
+      if (job?.data.kind === "offramp") {
+        const { account, code, hash } = job.data;
+        captureException(error, {
+          level: "error",
+          fingerprint: ["offramp-failed"],
+          contexts: { offramp: { id: code, account, hash, attempts: job.attemptsMade } },
+        });
+        onesignal
+          .sendPushNotification({
+            userId: account,
+            headings: t("Withdrawal in progress"),
+            contents: t("We're checking your withdrawal. Contact support if it doesn't arrive."),
+            idempotencyKey: v5(`https://exact.ly/offramp/${code}/failed`, v5.URL),
+          })
+          .catch((error_: unknown) => captureException(error_, { level: "error" }));
+        return;
+      }
       if (job) publish(job);
       withScope((scope) => {
         if (job) {
@@ -126,6 +165,31 @@ export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: Re
     },
     name,
     async process(job, span, token) {
+      if (job.data.kind === "offramp") {
+        try {
+          const offramp = v.safeParse(Off, { ...job.data, userOpHash: job.id });
+          if (!offramp.success) {
+            throw Object.assign(new UnrecoverableError("invalid job data"), { cause: new v.ValiError(offramp.issues) });
+          }
+          setUser({ id: offramp.output.account });
+          withIsolationScope(new Scope(), () => manteca.checkCredit());
+          await off({ bullmq, database, manteca, onesignal }, offramp.output, span);
+          return "offramp";
+        } catch (error) {
+          const missing = error instanceof Error && error.message === missingOperation;
+          const late = missing && job.attemptsMade >= 10;
+          const report = late ? `${String(error)} after retries` : String(error);
+          if (!job.data.reported?.includes(report)) {
+            captureException(error, {
+              level: missing && !late ? "warning" : "error",
+              ...(missing && { fingerprint: [late ? "offramp-operation-missing" : "offramp-operation-not-found"] }),
+              contexts: { offramp: { id: job.data.code, hash: job.data.hash } },
+            });
+            await job.updateData({ ...job.data, reported: [...(job.data.reported ?? []), report] });
+          }
+          throw error;
+        }
+      }
       const data = v.safeParse(Check, { ...job.data, userOpHash: job.id });
       if (!data.success) {
         throw Object.assign(new UnrecoverableError("invalid job data"), { cause: new v.ValiError(data.issues) });
@@ -282,7 +346,7 @@ export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: Re
             });
           });
           const withdraw = await manteca
-            .refundPayment(userOpHash, account, amount, currency)
+            .refundPayment(userOpHash, account, amount, currency, chain.id)
             .catch(async (error: unknown) => {
               if (error instanceof Error && error.message === "no funds") {
                 if (job.data.toppedUp && !job.data.reported?.includes("pay top up cancelled")) {
@@ -511,4 +575,13 @@ const Check = v.object({
   timestamp: v.number(),
   userOpHash: v.pipe(v.string(), v.toLowerCase(), Hash),
   withdraws: v.optional(v.array(v.object({ assets: v.string(), receiver: Address }))),
+});
+
+const Off = v.object({
+  account: Address,
+  chainId: v.number(),
+  code: v.string(),
+  credential: v.string(),
+  hash: Hash,
+  userOpHash: v.pipe(v.string(), v.toLowerCase(), Hash),
 });

@@ -32,7 +32,7 @@ const mocks = {
   manteca: vi.fn<(key: string, url: string) => object>(),
   onesignal: vi.fn<(key: string) => object>(),
   panda: vi.fn<(config: { key: string; url: string }) => object>(),
-  ramp: vi.fn<(config: { bullmq: object; manteca: object }) => Handle>(),
+  ramp: vi.fn<(config: { bullmq: object; database: typeof database; manteca: object; onesignal: object }) => Handle>(),
   quit: vi.fn<() => Promise<void>>(),
   poke: vi.fn<
     (config: { bullmq: object; onesignal: object; poker: typeof poker; segment: typeof segment }) => Handle
@@ -343,15 +343,20 @@ describe("bin", () => {
       "redis-url",
       "ramp-manteca-api-key",
       "manteca-api-url",
+      "ramp-postgres-url",
+      "ramp-onesignal-api-key",
     ]);
     expect(new Set(mocks.secret.mock.calls.map(([secret]) => secret))).toStrictEqual(
       new Set(modules.workers.ramp.secrets.filter((secret) => secret !== "sentry-dsn")),
     );
     expect(new Set(mocks.secret.mock.calls.map(([, secrets]) => secrets)).size).toBe(1);
     expect(mocks.manteca).toHaveBeenCalledExactlyOnceWith("ramp-manteca-api-key", "manteca-api-url");
+    expect(mocks.onesignal).toHaveBeenCalledExactlyOnceWith("ramp-onesignal-api-key");
     expect(mocks.ramp).toHaveBeenCalledExactlyOnceWith({
       bullmq: expect.objectContaining({ redisUrl: "redis-url", options: { maxRetriesPerRequest: null } }) as object,
+      database,
       manteca,
+      onesignal,
     });
 
     await handle.close();

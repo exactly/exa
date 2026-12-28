@@ -29,6 +29,7 @@ export default function worker<
   name,
   process,
   ready,
+  settings,
 }: {
   attempts: number;
   bullmq: Redis;
@@ -37,6 +38,7 @@ export default function worker<
   name: string;
   process: (job: BullMQ.Job<Job>, span: Span, token?: string) => Promise<Result>;
   ready?: Promise<Ready>;
+  settings?: BullMQ.WorkerOptions["settings"];
 }) {
   const check = argv.includes("--check");
   const scopes = new WeakMap<Error, { isolation: Scope; span: Span }>();
@@ -91,7 +93,7 @@ export default function worker<
           : callback(),
       );
     },
-    { connection: bullmq, limiter: { max: 10, duration: 1000 }, autorun: !check },
+    { connection: bullmq, limiter: { max: 10, duration: 1000 }, autorun: !check, settings },
   )
     .on("completed", (job, result) => completed?.(job, result))
     .on("failed", (job, error) => {

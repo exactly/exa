@@ -29,9 +29,13 @@ export const checkDelay = 15 * 60;
 export type Job = {
   account: Address;
   amount?: string;
+  chainId?: number;
   code: string;
+  credential?: string;
   currency?: string;
   expireAt?: null | string;
+  hash?: Hash;
+  kind?: "offramp" | "pay";
   lockedAt?: string;
   manual?: boolean;
   missing?: boolean;

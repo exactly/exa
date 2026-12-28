@@ -18,7 +18,10 @@ export default function queue(redis: Redis) {
     },
     ready: () => instance.ready(),
     enqueue: (data: Omit<Job, "sentryBaggage" | "sentryTrace">, id: string, delay: number) =>
-      instance.enqueue(data, id, { delay }),
+      instance.enqueue(data, id, {
+        delay,
+        ...(data.kind === "offramp" && { backoff: { type: "capped" } }),
+      }),
     getJob: (id: string) =>
       Promise.all([instance.getJob(id), legacy.getJob(id)]).then(
         ([job, drained]) => (job ?? drained) as BullMQ.Job<Job> | undefined,

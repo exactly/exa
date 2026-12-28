@@ -1,5 +1,5 @@
 import { spanToBaggageHeader, spanToTraceHeader, startSpan } from "@sentry/node";
-import { Queue, type BackoffOptions, type DefaultJobOptions } from "bullmq";
+import { Queue, type BackoffOptions, type DefaultJobOptions, type JobsOptions } from "bullmq";
 
 import type { Redis } from "ioredis";
 
@@ -30,7 +30,7 @@ export default function queue<Job extends Trace>(
         if (await instance.getJob(jobId)) throw error;
       });
     },
-    async enqueue(data: Payload<Job>, jobId: string, schedule?: { delay: number }) {
+    async enqueue(data: Payload<Job>, jobId: string, schedule?: Pick<JobsOptions, "backoff" | "delay">) {
       await startSpan(
         { name, op: "queue.publish", attributes: { "messaging.destination.name": name } },
         async (span) => {

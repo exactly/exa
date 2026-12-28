@@ -74,6 +74,7 @@ import { inPayTrace, linked } from "../utils/payTrace";
 import publicClient from "../utils/publicClient";
 import {
   decodeNonceKey,
+  decodeOfframpNonceKey,
   entityOf,
   extend,
   offrampAmount,
@@ -410,6 +411,30 @@ export default function hook({
                     receiver: v.parse(Address, receiver),
                     assets: String(assets),
                   }));
+                  const offrampId = decodeOfframpNonceKey(args.nonce);
+                  if (offrampId) {
+                    if (args.success) {
+                      await checks
+                        .enqueue(
+                          {
+                            kind: "offramp",
+                            account: sender,
+                            chainId,
+                            code: offrampId,
+                            credential: credential.id,
+                            hash,
+                            timestamp,
+                          },
+                          args.userOpHash,
+                          0,
+                        )
+                        .catch((error: unknown) => {
+                          failures.push(error);
+                          captureException(error, { level: "error", contexts: { offramp: { id: offrampId, hash } } });
+                        });
+                    }
+                    continue;
+                  }
                   const receivers = Object.values(settlements ?? {}).flat();
                   if (!(args.success && code) && !settlements) continue;
                   const active = getActiveSpan();
