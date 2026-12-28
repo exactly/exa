@@ -15,6 +15,6 @@ appId: ${APP_ID ?? "app.exactly"}
 - tapOn: { text: Send ARS, enabled: true }
 - assertVisible: Sent
 - runScript:
-    file: ../dist/hookProposals.js
-    env: { account: "${output.account}", amount: "3", manteca: "true" }
+    file: ../dist/offrampSettled.js
+    env: { account: "${output.account}", amount: "3", receiver: "0x00000000000000000000000000000000000005e8" }
 - tapOn: Close
