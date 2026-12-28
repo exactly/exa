@@ -489,7 +489,8 @@ describe("e2e", () => {
             );
           };
           async function locate(request: Request) {
-            if (!new URL(request.url).pathname.startsWith("/api/ramp/pay")) return request;
+            const { pathname } = new URL(request.url);
+            if (!pathname.startsWith("/api/ramp/pay") && !pathname.startsWith("/api/kyc")) return request;
             const headers = new Headers(request.headers);
             headers.set("time-zone", (await local()) ? "America/Argentina/Buenos_Aires" : "UTC");
             return new Request(request, { headers });
@@ -518,7 +519,7 @@ describe("e2e", () => {
           });
           app.post("/e2e/document", async (c) => {
             const id = await c.req.text();
-            identities.set(id, { ...identities.get(id), document: c.req.query("class") });
+            identities.set(id, { document: c.req.query("class") });
             return c.json({ code: "ok" });
           });
           app.post("/e2e/hold", async (c) => {
@@ -840,7 +841,7 @@ type Customer = { status: "active" | "not_started" | "offboarded" | "under_revie
 
 const customers = vi.hoisted(() => new Map<string, Customer>());
 
-const identities = vi.hoisted(() => new Map<string, { document?: string; tin?: string }>());
+const identities = vi.hoisted(() => new Map<string, { document?: string }>());
 
 const BRIDGE_KYB_TEMPLATE = "itmpl_bridge_kyb";
 
@@ -1166,11 +1167,6 @@ vi.mock("../utils/persona", async (importOriginal: () => Promise<typeof persona>
             if (identity) identity.document = id_class.value;
             return Promise.resolve({ data: { id: "acc_mock" } });
           }),
-        updateTaxId: vi.fn().mockImplementation((accountId: string, tin: string) => {
-          const referenceId = accountId.slice("act_".length);
-          identities.set(referenceId, { ...identities.get(referenceId), tin });
-          return Promise.resolve({ id: accountId, attributes: { fields: { tin: { value: tin } } } });
-        }),
         getCardLimitStatus: vi.fn().mockResolvedValue({ status: "noTemplate" as const }),
         getAccount: vi.fn().mockImplementation(async (referenceId: string, scope: persona.AccountScope) => {
           if (scope === "manteca") {
@@ -1863,7 +1859,6 @@ async function mockAccount(referenceId: string) {
                 },
               ],
             },
-            tin: { value: identities.get(referenceId)?.tin },
           },
         },
       }
