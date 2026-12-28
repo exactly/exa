@@ -6,7 +6,6 @@ on:
       digest: { required: true, type: string }
       domain: { type: string }
     secrets:
-      DIGITALOCEAN_TOKEN:
       SENTRY_AUTH_TOKEN:
 concurrency:
   group: server-deploy-${{ inputs.stack }}
@@ -15,10 +14,11 @@ jobs:
   infra:
     needs: sentry
     runs-on: ubuntu-latest
-    environment: ${{ inputs.stack }}
+    environment: { name: "${{ inputs.stack }}", url: "https://${{ env.DOMAIN }}" }
     permissions: { contents: read, id-token: write }
     env:
       DIGEST: ${{ inputs.digest }}
+      DOMAIN: ${{ inputs.domain || format('{0}.exactly.app', inputs.stack) }}
       PULUMI_CONFIG_PASSPHRASE: ""
       STACK: ${{ inputs.stack }}
     steps:
@@ -51,22 +51,6 @@ jobs:
         name: up
       - run: pulumi stack output --json --cwd infra | jq -r '"## egress\n\n`\(.egressIp)`\n\n## services\n", (.services | to_entries[] | "- \(.key) <\(.value)>"), (.balancer // empty | "\n## balancer\n", (.addresses | to_entries[] | "- \(.key) `\(.value)`"), (.records[][] | "- `\(.name)` \(.type) `\(.data)`"))' >> "$GITHUB_STEP_SUMMARY"
         name: summary
-  digitalocean:
-    needs: sentry
-    runs-on: ubuntu-latest
-    environment: { name: "${{ inputs.stack }}", url: "https://${{ env.APP_DOMAIN }}" }
-    permissions: { contents: read }
-    env:
-      APP_DOMAIN: ${{ inputs.domain || format('{0}.exactly.app', inputs.stack) }}
-      CHAIN_ID: ${{ vars.CHAIN_ID }}
-    steps:
-      - uses: digitalocean/app_action/deploy@v2
-        env: { IMAGE_DIGEST_SERVER: "${{ inputs.digest }}" }
-        with:
-          app_name: ${{ inputs.stack }}
-          token: ${{ secrets.DIGITALOCEAN_TOKEN }}
-          print_build_logs: true
-          print_deploy_logs: true
   sentry:
     environment: { name: sentry, url: "https://exactly.sentry.io/releases/${{ steps.extract.outputs.release }}/" }
     runs-on: ubuntu-latest
