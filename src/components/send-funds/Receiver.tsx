@@ -32,7 +32,7 @@ import { Wallet } from "../../generated/icons/Wallet";
 import { X } from "../../generated/icons/X";
 import ensOptions, { ensName } from "../../utils/ensOptions";
 import { chainTypeOf, lifiChainsOptions, receiverSchema } from "../../utils/lifi";
-import queryClient, { migrateContacts } from "../../utils/queryClient";
+import queryClient, { migrateAccount } from "../../utils/queryClient";
 import useAccount from "../../utils/useAccount";
 import useBack from "../../utils/useBack";
 import useDraft from "../../utils/useDraft";
@@ -64,7 +64,7 @@ export default function ReceiverSelection() {
   const cogRef = useRef<TamaguiElement>(null);
 
   const { address: account } = useAccount();
-  useEffect(() => migrateContacts(account), [account]);
+  useEffect(() => migrateAccount(account), [account]);
   const { data: savedContacts } = useQuery<Contact[] | undefined>({ queryKey: ["contacts", "saved", account] });
   const { data: recentContacts } = useQuery<Contact[] | undefined>({ queryKey: ["contacts", "recent", account] });
   const [editing, setEditing] = useState<{ address: string; ens: string; list: "recent" | "saved" }>();

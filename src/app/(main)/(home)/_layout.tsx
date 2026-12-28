@@ -39,6 +39,7 @@ import { QrCode } from "../../../generated/icons/QrCode";
 import queryClient from "../../../utils/queryClient";
 import reportError from "../../../utils/reportError";
 import { reload } from "../../../utils/update";
+import useAccount from "../../../utils/useAccount";
 import useInsets from "../../../utils/useInsets";
 import useIsBusiness from "../../../utils/useIsBusiness";
 import usePendingOperations from "../../../utils/usePendingOperations";
@@ -104,8 +105,17 @@ const TabBar = memo(function TabBar({ focused, onHeight }: { focused: number; on
   const business = useIsBusiness();
   const timeZone = useTimeZone();
   const { data: pay } = useQuery({ ...availabilityOptions(timeZone), enabled: !business });
-  const { data: introSeen } = useQuery<boolean>({ queryKey: ["settings", "pay-intro-seen"] });
-  const { data: payOpened } = useQuery<boolean>({ queryKey: ["settings", "pay-opened"] });
+  const { address } = useAccount();
+  const { data: introSeen } = useQuery<boolean>({
+    queryKey: ["settings", "pay-intro-seen", address],
+    initialData: () => queryClient.getQueryData<boolean>(["settings", "pay-intro-seen"]) ?? false,
+    enabled: !!address,
+  });
+  const { data: payOpened } = useQuery<boolean>({
+    queryKey: ["settings", "pay-opened", address],
+    initialData: () => queryClient.getQueryData<boolean>(["settings", "pay-opened"]) ?? false,
+    enabled: !!address,
+  });
   const { data: prompting } = useQuery<boolean>({ queryKey: ["onesignal", "prompt"] });
   const [intro, setIntro] = useState(false);
   const reduced = useReducedMotion();
@@ -123,13 +133,13 @@ const TabBar = memo(function TabBar({ focused, onHeight }: { focused: number; on
   const insets = useInsets();
   const [width, setWidth] = useState(0);
   const introducing =
-    !business && pay?.available === true && (introSeen === false || intro) && prompting === false && focused === 0;
+    !business && !!address && pay?.available === true && (!introSeen || intro) && prompting === false && focused === 0;
   useFocusEffect(
     useCallback(() => {
       if (!introducing) return;
       const linear = (duration: number) => ({ duration, easing: Easing.linear });
       setIntro(true);
-      queryClient.setQueryData(["settings", "pay-intro-seen"], true);
+      queryClient.setQueryData(["settings", "pay-intro-seen", address], true);
       enter.value = withDelay(900, withTiming(1, linear(500)));
       badge.value = withDelay(
         1050,
@@ -151,9 +161,9 @@ const TabBar = memo(function TabBar({ focused, onHeight }: { focused: number; on
         }
         setIntro(false);
       };
-    }, [introducing, reduced, enter, badge, swap, reveal, leave, shimmer, nudge]),
+    }, [introducing, address, reduced, enter, badge, swap, reveal, leave, shimmer, nudge]),
   );
-  const ringing = !business && pay?.available === true && payOpened === false && !reduced;
+  const ringing = !business && !!address && pay?.available === true && !payOpened && !reduced;
   useFocusEffect(
     useCallback(() => {
       if (!ringing) return;
@@ -164,7 +174,7 @@ const TabBar = memo(function TabBar({ focused, onHeight }: { focused: number; on
       };
     }, [ringing, ring]),
   );
-  const attending = !business && pay?.available === true && payOpened === true && focused === 0 && !intro && !reduced;
+  const attending = !business && pay?.available === true && payOpened && focused === 0 && !intro && !reduced;
   useFocusEffect(
     useCallback(() => {
       if (!attending) return;
@@ -292,8 +302,8 @@ const TabBar = memo(function TabBar({ focused, onHeight }: { focused: number; on
   function openPay() {
     selectionAsync().catch(reportError);
     setIntro(false);
-    queryClient.setQueryData(["settings", "pay-intro-seen"], true);
-    queryClient.setQueryData(["settings", "pay-opened"], true);
+    queryClient.setQueryData(["settings", "pay-intro-seen", address], true);
+    queryClient.setQueryData(["settings", "pay-opened", address], true);
     router.navigate(pay?.available ? "/qr" : "/qr/setup");
   }
   return (

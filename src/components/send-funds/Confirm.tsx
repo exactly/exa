@@ -76,7 +76,7 @@ import {
 import networkOptions, { marketWETH } from "../../utils/networkOptions";
 import parseAmount from "../../utils/parseAmount";
 import { format } from "../../utils/precision";
-import queryClient, { migrateContacts } from "../../utils/queryClient";
+import queryClient, { migrateAccount } from "../../utils/queryClient";
 import reportError, { classifyError } from "../../utils/reportError";
 import useAccount from "../../utils/useAccount";
 import useBack from "../../utils/useBack";
@@ -861,7 +861,7 @@ export default function Confirm() {
 
   useEffect(() => {
     if (!success || !receiver) return;
-    migrateContacts(address);
+    migrateAccount(address);
     queryClient.setQueryData<undefined | { address: string; chainType?: ChainType; date?: number; ens: string }[]>(
       ["contacts", "recent", address],
       (old) =>

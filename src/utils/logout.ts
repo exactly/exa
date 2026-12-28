@@ -4,14 +4,14 @@ import { clear as clearClipboard } from "./clipboard";
 import { logout as logoutIntercom } from "./intercom";
 import { logout as logoutOnesignal } from "./onesignal";
 import { cancelKYC } from "./persona";
-import queryClient, { migrateContacts } from "./queryClient";
+import queryClient, { migrateAccount } from "./queryClient";
 import reportError from "./reportError";
 import { reset as resetSegment } from "./segment";
 import exaConfig from "./wagmi/exa";
 
 export default async function logout() {
   cancelKYC();
-  migrateContacts(getConnection(exaConfig).address);
+  migrateAccount(getConnection(exaConfig).address);
   await Promise.all([queryClient.cancelQueries(), logoutIntercom()]);
   clearClipboard().catch(reportError);
   logoutOnesignal();

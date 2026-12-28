@@ -392,6 +392,9 @@ function unused(query: Query) {
   return (
     query.getObserversCount() === 0 &&
     (query.queryKey[0] !== "contacts" || query.queryKey.length < 3) &&
+    (query.queryKey[0] !== "settings" ||
+      !["pay-intro-seen", "pay-opened"].includes(query.queryKey[1] as string) ||
+      query.queryKey.length < 3) &&
     (query.queryKey[0] !== "auth" || query.state.fetchStatus === "idle")
   );
 }

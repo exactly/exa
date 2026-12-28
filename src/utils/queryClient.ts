@@ -221,13 +221,18 @@ export function persist() {
   );
 }
 
-export function migrateContacts(account: string | undefined) {
+export function migrateAccount(account: string | undefined) {
   if (!account || account === zeroAddress) return;
-  for (const list of ["saved", "recent"]) {
-    const legacy = queryClient.getQueryData<unknown[]>(["contacts", list]);
+  for (const legacyKey of [
+    ["contacts", "saved"],
+    ["contacts", "recent"],
+    ["settings", "pay-intro-seen"],
+    ["settings", "pay-opened"],
+  ]) {
+    const legacy = queryClient.getQueryData(legacyKey);
     if (!legacy) continue;
-    queryClient.setQueryData<unknown[]>(["contacts", list, account], (contacts) => contacts ?? legacy);
-    queryClient.removeQueries({ queryKey: ["contacts", list], exact: true });
+    queryClient.setQueryData([...legacyKey, account], (value: unknown) => value ?? legacy);
+    queryClient.removeQueries({ queryKey: legacyKey, exact: true });
   }
 }
 
