@@ -12,4 +12,3 @@ config:
   exa:personaMinimum: 1
   exa:pokeMinimum: 1
   exa:valkey: production
-  exa:valkeyStandby: true
