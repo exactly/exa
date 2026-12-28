@@ -89,7 +89,10 @@ export default function Card() {
     meta: {
       suppressError: (error) =>
         error instanceof APIError &&
-        (error.text === "kyc not found" || error.text === "kyc not started" || error.text === "kyc not approved"),
+        (error.text === "no kyc" ||
+          error.text === "not started" ||
+          error.text === "bad kyc" ||
+          error.text === "processing"),
     },
   });
   const { data: bytecode } = useBytecode({ address: address ?? zeroAddress, query: { enabled: !!address } });
@@ -126,9 +129,9 @@ export default function Card() {
       if (isRevealing) return;
       if (!credential) return;
       try {
-        const { isSuccess, error } = await refetchCard();
+        const { data, isSuccess, error } = await refetchCard();
         if (error && error instanceof APIError && error.code === 500) throw error;
-        if (isSuccess) {
+        if (isSuccess && data) {
           queryClient.setQueryData(["card-details-open"], true);
           return;
         }
@@ -137,19 +140,22 @@ export default function Card() {
           setDisclaimerShown(true);
           return;
         }
-        if (typeof result !== "string") await resumeInquiry(result.inquiryId, result.sessionToken, navigation);
+        await (typeof result === "string"
+          ? createInquiry(credential, navigation)
+          : resumeInquiry(result.inquiryId, result.sessionToken, navigation));
       } catch (error) {
         if (!(error instanceof APIError)) {
           reportError(error);
           return;
         }
         const { text } = error;
-        if (text === "kyc not approved") {
+        if (text === "bad kyc" || text === "processing") {
           setVerificationFailureShown(true);
           return;
         }
-        if (text === "kyc required" || text === "kyc not found" || text === "kyc not started") {
+        if (text === "no kyc" || text === "not started") {
           await createInquiry(credential, navigation);
+          return;
         }
         reportError(error);
         toast.show("An error occurred. Please try again later.", {
@@ -175,7 +181,12 @@ export default function Card() {
 
   const { mutateAsync: generateCard, isPending: isGeneratingCard } = useMutation({
     mutationKey: ["card", "create"],
-    retry: (_, error) => error instanceof APIError,
+    retry: (failureCount, error) =>
+      failureCount < 5 &&
+      error instanceof APIError &&
+      error.code !== 409 &&
+      error.text !== "already created" &&
+      error.text !== "offboarded",
     retryDelay: (failureCount, error) => (error instanceof APIError ? failureCount * 5000 : 1000),
     mutationFn: async () => {
       if (!credential) return;
@@ -200,10 +211,12 @@ export default function Card() {
         });
         return;
       }
-      if (error.text.includes("card already exists")) {
-        await queryClient.refetchQueries({ queryKey: ["card", "details"] });
-        await queryClient.setQueryData(["card-details-open"], true);
-        return;
+      if (error.text === "already created") {
+        const { data: card } = await refetchCard();
+        if (card) {
+          queryClient.setQueryData(["card-details-open"], true);
+          return;
+        }
       }
       reportError(error);
       toast.show("Error activating card", {

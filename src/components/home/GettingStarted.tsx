@@ -26,15 +26,16 @@ export default function GettingStarted({ hasFunds, hasKYC }: { hasFunds: boolean
       try {
         const result = await getKYCStatus(KYC_TEMPLATE_ID);
         if (result === "ok") return;
-        if (typeof result !== "string") {
-          resumeInquiry(result.inquiryId, result.sessionToken, navigation).catch(reportError);
-        }
+        (typeof result === "string"
+          ? createInquiry(credential, navigation)
+          : resumeInquiry(result.inquiryId, result.sessionToken, navigation)
+        ).catch(reportError);
       } catch (error) {
         if (!(error instanceof APIError)) {
           reportError(error);
           return;
         }
-        if (error.text === "kyc required" || error.text === "kyc not found" || error.text === "kyc not started") {
+        if (error.text === "no kyc" || error.text === "not started") {
           await createInquiry(credential, navigation);
           return;
         }
