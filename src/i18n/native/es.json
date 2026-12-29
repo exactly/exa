@@ -1,5 +1,8 @@
 {
   "ios": {
+    "Localizable.strings": {
+      "Pay with QR": "Pagar con QR"
+    },
     "NSCameraUsageDescription": "Exa usa la cámara para escanear códigos QR y verificar tu identidad.",
     "NSFaceIDUsageDescription": "Exa usa Face ID para desbloquear la app.",
     "NSLocationWhenInUseUsageDescription": "Exa usa tu ubicación para verificar tu identidad."
