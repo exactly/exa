@@ -46,7 +46,7 @@ appId: ${APP_ID ?? "app.exactly"}
             - scrollUntilVisible: { element: "(?!For ).*(${passkey}).*" }
             - runFlow: { when: { true: "${!output.shown}", platform: android }, commands: [waitForAnimationToEnd] }
             - tapOn: "(?!For ).*(${passkey}).*"
-            - runFlow: { when: { platform: ios }, commands: [{ tapOn: Use Selected Passkey }, matchBiometrics] }
+            - runFlow: { when: { platform: ios }, commands: [{ tapOn: "Use Selected Passkey|Touch.ID to .*" }, matchBiometrics] }
             - runFlow: { when: { visible: Continue, platform: android }, commands: [{ tapOn: Continue }] }
             - runFlow: { when: { platform: android }, commands: [{ runFlow: userVerification.yaml }] }
 - runFlow:
