@@ -954,6 +954,7 @@ describe("ramp api", () => {
           quote,
           depositInfo: [],
           min: "0.1",
+          chainId: chain.id,
         });
         expect(getQuote).toHaveBeenCalledExactlyOnceWith("USDC_ARS");
         expect(getMinimum).toHaveBeenCalledExactlyOnceWith();
@@ -1015,7 +1016,7 @@ describe("ramp api", () => {
         );
 
         expect(response.status).toBe(200);
-        await expect(response.json()).resolves.toStrictEqual({ quote, depositInfo: [], min: "0.1" });
+        await expect(response.json()).resolves.toStrictEqual({ quote, depositInfo: [], min: "0.1", chainId: chain.id });
         expect(getQuote).toHaveBeenCalledExactlyOnceWith(`USDC_${currency}`);
         expect(captureException).not.toHaveBeenCalled();
       });
@@ -3644,7 +3645,7 @@ describe("ramp api", () => {
     const nonceKey = encodeOfframpNonceKey(externalId);
     const expireAt = new Date(Date.now() + 120_000).toISOString();
     const lock = { code: "f29e7903-9431-4bf6-81b4-9287d5a3f6c3", price: "697.24", expireAt };
-    const offramp = { receiver, nonceKey, amount: "2", currency: "ARS", price: "697.24", expireAt };
+    const offramp = { receiver, nonceKey, amount: "2", currency: "ARS", price: "697.24", expireAt, chainId: chain.id };
     const quote = {
       type: "offramp",
       currency: "ARS",

@@ -308,7 +308,7 @@ export default function route({
       describeRoute({
         summary: "Get ramp quote",
         description:
-          "Get the quote and the deposit details of `currency` in `provider` for the authenticated user. A currency the provider doesn't support returns `400` with `unsupported currency`. The `pay` quote is the same for every user, has no deposit details and needs no authentication. Without parameters, it returns the `pay` `buy` and `sell` prices and the minimum of every currency where pay is live, leaving out the ones without a quote, and an empty object when pay is live nowhere. When a quote failed, shared caches keep the answer for at most 10 seconds. It is at most 1 minute old, and shared caches keep it only for what is left of that minute. `min` is the smallest `amount`, in USDC, that the pay or offramp accepts, and on the `manteca` onramp the smallest deposit manteca converts: a deposit below it stays unconverted. With `direction` `on` or `off`, `quote` has `buy` and `sell`; with any other `direction` or none, it has `buyRate` and `sellRate`.",
+          "Get the quote and the deposit details of `currency` in `provider` for the authenticated user. A currency the provider doesn't support returns `400` with `unsupported currency`. The `pay` quote is the same for every user, has no deposit details and needs no authentication. Without parameters, it returns the `pay` `buy` and `sell` prices and the minimum of every currency where pay is live, leaving out the ones without a quote, and an empty object when pay is live nowhere. When a quote failed, shared caches keep the answer for at most 10 seconds. It is at most 1 minute old, and shared caches keep it only for what is left of that minute. `min` is the smallest `amount`, in USDC, that the pay or offramp accepts, and on the `manteca` onramp the smallest deposit manteca converts: a deposit below it stays unconverted. The `manteca` offramp quote names in `chainId` the network its offramp withdraws on. With `direction` `on` or `off`, `quote` has `buy` and `sell`; with any other `direction` or none, it has `buyRate` and `sellRate`.",
         tags: ["Ramp"],
         security: [{ credentialAuth: [] }, {}],
         responses: {
@@ -439,6 +439,7 @@ export default function route({
                     quote: query.direction === "off" ? quote : rates(quote),
                     depositInfo: [],
                     min,
+                    chainId: chain.id,
                   } satisfies InferOutput<typeof OfframpQuoteResponse>,
                   200,
                 );
@@ -1124,7 +1125,7 @@ Whether the authenticated user can pay where the device is, and the currencies t
         description: `
 Start an offramp of \`amount\` USDC to \`currency\`, paid out to \`to\`, an account of the authenticated user: a CBU, CVU or alias for ARS, a pix key for BRL (cpf, phone with \`+55\`, email or random key), or a bre-b key for COP (\`@\` alias, id number, phone with \`+57\` or email). A phone key needs its country code: without it, it reads as an id number. Only users with an active manteca account in the country of \`currency\` (Argentina for ARS, Brazil for BRL, Colombia for COP) can offramp, and only to an account whose holder matches the user's tax id and name. An ARS offramp may pay out to an account held by someone else, as a transfer from the user to its holder, by sending as \`recipient\` the holder's \`name\` and masked \`legalId\` exactly as manteca resolves them for \`to\`, once the user confirmed them. Otherwise an account held by someone else, or whose holder has no name or tax id, returns \`400\` with \`not owner\`, and so does any BRL or COP account held by someone else, even with a \`recipient\`, while manteca doesn't enable those payouts.
 
-The response locks the \`price\` in \`currency\` per USDC until \`expireAt\`. Pay the offramp with a user operation that withdraws exactly \`amount\` USDC to \`receiver\`, using \`nonceKey\` as the key of its nonce. The withdraw needs no proposal, and the server starts the payout once it is onchain, at the locked \`price\` when it reaches manteca before \`expireAt\` and the withdraw is at most \`amount\`, otherwise at the market price: the time the server reaches manteca counts, not the block of the withdraw. When manteca refuses the payout after the withdraw, because the holder of \`to\` changed, the destination or the amount isn't valid, or the payout is held for compliance, the offramp ends canceled and the USDC goes back to the user from the company; the user is told to contact support only when that refund can't go out. An amount below the minimum order returns \`400\` with \`invalid order size\`, and when the minimum order is unavailable it returns \`503\` with \`no quote\`. With \`userOp\` set to \`true\` in the body, the response carries the plan that pays it in \`operations\`, as \`POST /ramp/pay\` does: each entry names its \`chainId\`, \`receiver\` and \`amount\`, with its user operation in \`userOp\`, sponsored and ready to sign with an empty \`signature\`. Without \`operations\`, the server couldn't prepare them, its failure is reported, and the client retries or prepares the operation itself.
+The response locks the \`price\` in \`currency\` per USDC until \`expireAt\`. Pay the offramp with a user operation on \`chainId\` that withdraws exactly \`amount\` USDC to \`receiver\`, using \`nonceKey\` as the key of its nonce. The withdraw needs no proposal, and the server starts the payout once it is onchain, at the locked \`price\` when it reaches manteca before \`expireAt\` and the withdraw is at most \`amount\`, otherwise at the market price: the time the server reaches manteca counts, not the block of the withdraw. When manteca refuses the payout after the withdraw, because the holder of \`to\` changed, the destination or the amount isn't valid, or the payout is held for compliance, the offramp ends canceled and the USDC goes back to the user from the company; the user is told to contact support only when that refund can't go out. An amount below the minimum order returns \`400\` with \`invalid order size\`, and when the minimum order is unavailable it returns \`503\` with \`no quote\`. With \`userOp\` set to \`true\` in the body, the response carries the plan that pays it in \`operations\`, as \`POST /ramp/pay\` does: each entry names its \`chainId\`, \`receiver\` and \`amount\`, with its user operation in \`userOp\`, sponsored and ready to sign with an empty \`signature\`. Without \`operations\`, the server couldn't prepare them, its failure is reported, and the client retries or prepares the operation itself.
 
 \`id\` identifies the attempt and is case-insensitive: a retry with the same \`id\` returns the same offramp, whatever \`amount\` and \`to\` it sends, with a new \`price\` and \`expireAt\` once the last ones expired or have 30 seconds or less left, until a user operation with its \`nonceKey\` is onchain. After that, it returns \`409\` with \`offramp pending\`, or \`409\` with \`offramp expired\` when every such operation reverted: start a new attempt with a new \`id\`. A retry with the \`id\` of an offramp started before this flow also returns \`409\` with \`offramp expired\`. Offramps don't wait for each other: a user can start a new one while another pays out.
         `,
@@ -1466,6 +1467,7 @@ The response locks the \`price\` in \`currency\` per USDC until \`expireAt\`. Pa
               currency: quoted.currency,
               price: quoted.price,
               expireAt: quoted.priceExpireAt,
+              chainId: chain.id,
               ...(userOp && { operations: [{ chainId: chain.id, receiver, amount: quoted.usdc, userOp }] }),
             } satisfies InferOutput<typeof OfframpResponse>,
             200,
@@ -2363,6 +2365,7 @@ const OfframpResponse = object({
   currency: OfframpCurrency,
   price: string(),
   expireAt: string(),
+  chainId: number(),
   operations: optional(array(object({ chainId: number(), receiver: Address, amount: string(), userOp: UserOp }))),
 });
 
@@ -2426,6 +2429,7 @@ const OfframpQuoteResponse = object({
   quote: union([object({ buy: string(), sell: string() }), object({ buyRate: string(), sellRate: string() })]),
   depositInfo: tuple([]),
   min: optional(string()),
+  chainId: number(),
 });
 
 const PayQuotes = record(string(), object({ buy: string(), sell: string(), min: optional(string()) }));
