@@ -38,7 +38,12 @@ jobs:
         name: corepack
       - run: pnpm install --frozen-lockfile --ignore-scripts
         name: install
-      - uses: pulumi/actions@v7
+      - run: |
+          curl -fsSL --retry 3 --retry-all-errors -o "$RUNNER_TEMP/pulumi.sh" https://get.pulumi.com
+          sh "$RUNNER_TEMP/pulumi.sh" --no-edit-path
+          echo "$HOME/.pulumi/bin" >> "$GITHUB_PATH"
+        name: pulumi
+        shell: bash
       - uses: google-github-actions/auth@v3
         with:
           workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
