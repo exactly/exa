@@ -32,6 +32,7 @@ import { DollarSign } from "../../generated/icons/DollarSign";
 import { Eye } from "../../generated/icons/Eye";
 import { EyeOff } from "../../generated/icons/EyeOff";
 import { Hash } from "../../generated/icons/Hash";
+import { LockKeyhole } from "../../generated/icons/LockKeyhole";
 import { Snowflake } from "../../generated/icons/Snowflake";
 import errorToast from "../../utils/errorToast";
 import { presentArticle } from "../../utils/intercom";
@@ -127,6 +128,7 @@ export default function Card() {
     enabled: !business && isKYCApproved && cardDetails === null,
   });
   const refused = cardDetails === null ? refusal(cardApplication) : undefined;
+  const unsupported = refused === "region";
   const reviewing = cardDetails === null && cardApplication?.code === "processing";
   const { refetch: refetchPlugin } = useExaPlugin(chain.id);
 
@@ -507,7 +509,7 @@ export default function Card() {
                 {!business && refused && (
                   <InfoAlert
                     title={
-                      refused === "region"
+                      unsupported
                         ? t("We can’t issue cards for your ID’s issuing country or country of residence yet")
                         : t("We can’t issue a card for your account")
                     }
@@ -544,6 +546,7 @@ export default function Card() {
                 )}
                 <AnimatedView layout={LinearTransition} alignItems="center" gap="s4" width="100%">
                   <ExaCard
+                    disabled={unsupported}
                     revealing={isRevealing || isGeneratingCard || beginKYC.isPending}
                     frozen={displayStatus === "FROZEN"}
                     onPress={() => {
@@ -573,7 +576,7 @@ export default function Card() {
                       paddingVertical="s4"
                       justifyContent="space-between"
                       cursor={reviewing ? "default" : "pointer"}
-                      opacity={reviewing ? 0.5 : 1}
+                      opacity={reviewing || unsupported ? 0.5 : 1}
                       aria-disabled={reviewing}
                       onPress={() => {
                         if (isRevealBusy()) return;
@@ -587,10 +590,14 @@ export default function Card() {
                           {t("Card details")}
                         </Text>
                       </XStack>
-                      <ChevronRight color="uiBrandSecondary" size={24} />
+                      {unsupported ? (
+                        <LockKeyhole color="uiNeutralSecondary" size={24} />
+                      ) : (
+                        <ChevronRight color="uiBrandSecondary" size={24} />
+                      )}
                     </XStack>
 
-                    <Separator borderColor="borderNeutralSoft" />
+                    {!unsupported && <Separator borderColor="borderNeutralSoft" />}
 
                     {cardDetails && (
                       <>
@@ -661,40 +668,42 @@ export default function Card() {
                       </>
                     )}
 
-                    <XStack
-                      alignItems="center"
-                      paddingVertical="s4"
-                      justifyContent="space-between"
-                      cursor="pointer"
-                      gap="s3"
-                      onPress={() => {
-                        if (!limit) return;
-                        selectionAsync().catch(reportError);
-                        setSpendingLimitsOpen(true);
-                      }}
-                    >
-                      <XStack gap="s3" justifyContent="flex-start" alignItems="center">
-                        <DollarSign size={24} color="backgroundBrand" />
-                        <Text subHeadline color="uiNeutralPrimary">
-                          {period.limit}
-                        </Text>
+                    {!unsupported && (
+                      <XStack
+                        alignItems="center"
+                        paddingVertical="s4"
+                        justifyContent="space-between"
+                        cursor="pointer"
+                        gap="s3"
+                        onPress={() => {
+                          if (!limit) return;
+                          selectionAsync().catch(reportError);
+                          setSpendingLimitsOpen(true);
+                        }}
+                      >
+                        <XStack gap="s3" justifyContent="flex-start" alignItems="center">
+                          <DollarSign size={24} color="backgroundBrand" />
+                          <Text subHeadline color="uiNeutralPrimary">
+                            {period.limit}
+                          </Text>
+                        </XStack>
+                        <XStack alignItems="center">
+                          {limit ? (
+                            <>
+                              <Text caption emphasized color="uiBrandSecondary">
+                                {`$${(limit - spent).toLocaleString(language, {
+                                  style: "decimal",
+                                  maximumFractionDigits: 0,
+                                })}`}
+                              </Text>
+                              <ChevronRight color="uiBrandSecondary" size={24} />
+                            </>
+                          ) : isFetchingCard ? (
+                            <Skeleton width={100} height={16} />
+                          ) : null}
+                        </XStack>
                       </XStack>
-                      <XStack alignItems="center">
-                        {limit ? (
-                          <>
-                            <Text caption emphasized color="uiBrandSecondary">
-                              {`$${(limit - spent).toLocaleString(language, {
-                                style: "decimal",
-                                maximumFractionDigits: 0,
-                              })}`}
-                            </Text>
-                            <ChevronRight color="uiBrandSecondary" size={24} />
-                          </>
-                        ) : isFetchingCard ? (
-                          <Skeleton width={100} height={16} />
-                        ) : null}
-                      </XStack>
-                    </XStack>
+                    )}
                   </YStack>
                   {revealError && (
                     <Text color="uiErrorPrimary" fontWeight="bold">

@@ -8,8 +8,11 @@ import { YStack } from "tamagui";
 import { useQuery } from "@tanstack/react-query";
 
 import OnHidden from "./OnHidden";
+import { ExternalLink } from "../../generated/icons/ExternalLink";
 import { Headset } from "../../generated/icons/Headset";
 import { QrCode } from "../../generated/icons/QrCode";
+import { presentArticle } from "../../utils/intercom";
+import reportError from "../../utils/reportError";
 import useTimeZone from "../../utils/useTimeZone";
 import { availabilityOptions } from "../qr/RateSheet";
 import ModalSheet from "../shared/ModalSheet";
@@ -58,7 +61,7 @@ export default function Unavailable({
               : t("Contact our support team for more details.")}
           </Text>
         </YStack>
-        <YStack gap="s5" paddingHorizontal="s5" paddingBottom="s7">
+        <YStack gap="s4" paddingHorizontal="s5">
           {payable ? (
             <Button
               primary
@@ -82,6 +85,21 @@ export default function Unavailable({
                 </Button.Icon>
               </Button>
             )
+          )}
+          {refusal === "region" && (
+            <Button
+              primary={!payable}
+              secondary={payable}
+              width="100%"
+              onPress={() => {
+                presentArticle("8979641").catch(reportError);
+              }}
+            >
+              <Button.Text>{t("See supported countries")}</Button.Text>
+              <Button.Icon>
+                <ExternalLink />
+              </Button.Icon>
+            </Button>
           )}
           {(refusal === "region" || payable) && (
             <Text
