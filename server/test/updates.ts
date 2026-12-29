@@ -211,6 +211,7 @@ async function exportUpdate(root: string, domain: string, platform: "android" | 
       EXPO_NO_TELEMETRY: "1",
       EXPO_UNSTABLE_METRO_OPTIMIZE_GRAPH: "1",
       EXPO_UNSTABLE_TREE_SHAKING: "1",
+      NODE_OPTIONS: "--max-old-space-size=8192",
     },
     maxBuffer: 1 << 26,
   };
