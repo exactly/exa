@@ -1,5 +1,33 @@
 # @exactly/server
 
+## 0.33.0
+
+### Minor Changes
+
+- [#2865](https://github.com/exactly/exa/pull/2865) [`62d2a5b`](https://github.com/exactly/exa/commit/62d2a5b20bae1432d6b10fd8f71d24ad58185f9f) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 👔 replace pay tax id with argentine license number
+
+- [#2850](https://github.com/exactly/exa/pull/2850) [`39946ac`](https://github.com/exactly/exa/commit/39946ac641e4045a2d518b383891177f863303ff) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🥅 refuse secrets of inactive cards
+
+- [#2687](https://github.com/exactly/exa/pull/2687) [`3ad6e0e`](https://github.com/exactly/exa/commit/3ad6e0e1ad32e001b5888872dd977d579a25266b) Thanks [@dieguezguille](https://github.com/dieguezguille)! - ✨ report the card issuer application of personal accounts on the panda kyc scope
+
+- [#2865](https://github.com/exactly/exa/pull/2865) [`379096c`](https://github.com/exactly/exa/commit/379096c514cbc43baa3b774e6652c3766c0e83a2) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ✨ add pay scope to kyc
+
+### Patch Changes
+
+- [#2838](https://github.com/exactly/exa/pull/2838) [`a053606`](https://github.com/exactly/exa/commit/a053606c0dd8b60fa247bf1bb5f2b8b80bbc8218) Thanks [@pikonha](https://github.com/pikonha)! - 🐛 fix pay for older persona accounts
+
+- [#2851](https://github.com/exactly/exa/pull/2851) [`34bf594`](https://github.com/exactly/exa/commit/34bf594099eeaf47ad052d533898faa1000eca27) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🦺 reject reserved webhook names
+
+- [#2848](https://github.com/exactly/exa/pull/2848) [`2d3e99a`](https://github.com/exactly/exa/commit/2d3e99a147304dbac54267c7129cb57431c7a50e) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🥅 reject malformed kyc signatures
+
+- [`6f1e829`](https://github.com/exactly/exa/commit/6f1e8291913096fbeaae573b4219e263444a0380) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🔧 disable built-in auth rate limit
+
+- [#2838](https://github.com/exactly/exa/pull/2838) [`f6e15d9`](https://github.com/exactly/exa/commit/f6e15d9ca1492818485a80ccaae0a588e9c25f87) Thanks [@pikonha](https://github.com/pikonha)! - 📈 trace missing persona account on pay
+
+- [#2863](https://github.com/exactly/exa/pull/2863) [`a578fbc`](https://github.com/exactly/exa/commit/a578fbc2fc5abf074c8cf57bb0aca92db6bb6e08) Thanks [@nfmelendez](https://github.com/nfmelendez)! - 🥅 report lost idle database connections
+
+- [#2863](https://github.com/exactly/exa/pull/2863) [`bfb0108`](https://github.com/exactly/exa/commit/bfb0108a3dc90fcaf0dbe3a0f75d03c5478f20aa) Thanks [@nfmelendez](https://github.com/nfmelendez)! - ⚡️ keep panda database connections open
+
 ## 0.32.1
 
 ### Patch Changes

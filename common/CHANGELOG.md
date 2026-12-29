@@ -1,5 +1,11 @@
 # @exactly/common
 
+## 0.1.6
+
+### Patch Changes
+
+- [#2868](https://github.com/exactly/exa/pull/2868) [`0aa0685`](https://github.com/exactly/exa/commit/0aa0685782b6df37a58bf70e65f461d62fc1da6f) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🔧 update alchemy networks
+
 ## 0.1.5
 
 ### Patch Changes

@@ -1,5 +1,43 @@
 # @exactly/mobile
 
+## 1.2.102
+
+### Patch Changes
+
+- [#2827](https://github.com/exactly/exa/pull/2827) [`76334b7`](https://github.com/exactly/exa/commit/76334b772f2205d3cbbf325328c0ef0ad4dd4296) Thanks [@dieguezguille](https://github.com/dieguezguille)! - ⚡️ speed up token list ordering
+
+- [#2724](https://github.com/exactly/exa/pull/2724) [`29b61e1`](https://github.com/exactly/exa/commit/29b61e1a91b613ef8dde8ff9e7dafeee9db2d68b) Thanks [@franm91](https://github.com/franm91)! - 💄 restyle pay intro pill
+
+- [#2827](https://github.com/exactly/exa/pull/2827) [`26de858`](https://github.com/exactly/exa/commit/26de858438bbabd7c95f22b259dc77996f59a5b2) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🐛 go back once on repeated taps
+
+- [#2846](https://github.com/exactly/exa/pull/2846) [`e6b63f3`](https://github.com/exactly/exa/commit/e6b63f39d142f96e4ffcdc6ecab94903c79e4303) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🐛 show asset logos on every network
+
+- [#2865](https://github.com/exactly/exa/pull/2865) [`568fb6a`](https://github.com/exactly/exa/commit/568fb6a4f862a2d2f539b2ac6a3980301fac2535) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🔥 remove tax id step from pay
+
+- [#2865](https://github.com/exactly/exa/pull/2865) [`44b2d52`](https://github.com/exactly/exa/commit/44b2d52acdfda91a9d4acb921ae8652a461de2e2) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ♻️ start pay documents through kyc
+
+- [#2687](https://github.com/exactly/exa/pull/2687) [`29c370f`](https://github.com/exactly/exa/commit/29c370fd4095c3ddafee5fde64a2fa920ab23027) Thanks [@dieguezguille](https://github.com/dieguezguille)! - ✨ explain card refusals by the issuer
+
+- [#2724](https://github.com/exactly/exa/pull/2724) [`eeff2d8`](https://github.com/exactly/exa/commit/eeff2d8437d195a16be199fc2bff9c10a5021740) Thanks [@franm91](https://github.com/franm91)! - 🐛 show pay intro once per account
+
+- [#2850](https://github.com/exactly/exa/pull/2850) [`ada0295`](https://github.com/exactly/exa/commit/ada02959480058b5871d4c564d28e0428d50d938) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🚸 route locked cards to support
+
+- [#2724](https://github.com/exactly/exa/pull/2724) [`86ffe25`](https://github.com/exactly/exa/commit/86ffe25adad5b4e54609c93cf13711bf11c26a35) Thanks [@franm91](https://github.com/franm91)! - 💫 dim screen during pay intro
+
+- [#2724](https://github.com/exactly/exa/pull/2724) [`6817f8e`](https://github.com/exactly/exa/commit/6817f8ef9cf8f9a109a55d8434c134648f042ee2) Thanks [@franm91](https://github.com/franm91)! - 💄 replace emoji flags in pay
+
+- [#2847](https://github.com/exactly/exa/pull/2847) [`5f05fa6`](https://github.com/exactly/exa/commit/5f05fa6661e95890c682578ef9d48939ee6a489a) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🐛 hold card activation during review
+
+- [#2870](https://github.com/exactly/exa/pull/2870) [`b8253d3`](https://github.com/exactly/exa/commit/b8253d3594e6181aa679e1edb1bc939a088179d1) Thanks [@franm91](https://github.com/franm91)! - ♿️ show pay message on reduced motion
+
+- [#2827](https://github.com/exactly/exa/pull/2827) [`604c375`](https://github.com/exactly/exa/commit/604c3750e90172c451dd028a6bf931d66bbc230d) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🐛 open screens once on repeated taps
+
+- [#2827](https://github.com/exactly/exa/pull/2827) [`75e566c`](https://github.com/exactly/exa/commit/75e566c7229df917f50684b6d82079e09bc77bed) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🐛 shorten huge error reports
+
+- Updated dependencies [[`62d2a5b`](https://github.com/exactly/exa/commit/62d2a5b20bae1432d6b10fd8f71d24ad58185f9f), [`a053606`](https://github.com/exactly/exa/commit/a053606c0dd8b60fa247bf1bb5f2b8b80bbc8218), [`34bf594`](https://github.com/exactly/exa/commit/34bf594099eeaf47ad052d533898faa1000eca27), [`39946ac`](https://github.com/exactly/exa/commit/39946ac641e4045a2d518b383891177f863303ff), [`2d3e99a`](https://github.com/exactly/exa/commit/2d3e99a147304dbac54267c7129cb57431c7a50e), [`6f1e829`](https://github.com/exactly/exa/commit/6f1e8291913096fbeaae573b4219e263444a0380), [`3ad6e0e`](https://github.com/exactly/exa/commit/3ad6e0e1ad32e001b5888872dd977d579a25266b), [`f6e15d9`](https://github.com/exactly/exa/commit/f6e15d9ca1492818485a80ccaae0a588e9c25f87), [`a578fbc`](https://github.com/exactly/exa/commit/a578fbc2fc5abf074c8cf57bb0aca92db6bb6e08), [`379096c`](https://github.com/exactly/exa/commit/379096c514cbc43baa3b774e6652c3766c0e83a2), [`0aa0685`](https://github.com/exactly/exa/commit/0aa0685782b6df37a58bf70e65f461d62fc1da6f), [`bfb0108`](https://github.com/exactly/exa/commit/bfb0108a3dc90fcaf0dbe3a0f75d03c5478f20aa)]:
+  - @exactly/server@0.33.0
+  - @exactly/common@0.1.6
+
 ## 1.2.101
 
 ### Patch Changes
