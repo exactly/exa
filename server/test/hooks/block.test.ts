@@ -5840,15 +5840,15 @@ describe("offramp from the company balance", () => {
     const reason = "blocked uif";
     const error = new Error(reason);
     const { account, receipt, operation, externalId } = await payOfframp("block-offramp-network");
-    const network = [...chains.keys()].find((id) => id !== chain.id);
+    const network = [...clients.keys()].find((id) => id !== chain.id);
     const remote = network === undefined ? undefined : clients.get(network);
-    const deployment = network === undefined ? undefined : chains.get(network);
+    const deployment = network === undefined ? undefined : chains[network];
     if (network === undefined || !remote || !deployment) throw new Error("missing second network");
     const market = padHex("0xba5e", { size: 20 });
-    const get = chains.get.bind(chains);
-    vi.spyOn(chains, "get").mockImplementation((id) =>
-      id === network ? { ...deployment, marketUSDC: market } : get(id),
-    );
+    Object.assign(chains, { [network]: { ...deployment, marketUSDC: market } });
+    onTestFinished(() => {
+      Object.assign(chains, { [network]: deployment });
+    });
     const request = vi.spyOn(remote, "request").mockImplementation((parameters, options) =>
       publicClient.request(parameters, options).then((found) =>
         (parameters as { method: string }).method === "eth_getUserOperationReceipt"

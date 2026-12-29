@@ -11,7 +11,7 @@ import { focusManager, useQueries, useQuery } from "@tanstack/react-query";
 import { safeParse } from "valibot";
 import { formatUnits, zeroAddress } from "viem";
 
-import chain, { alchemyChains } from "@exactly/common/generated/chain";
+import chain, { chains as exaChains } from "@exactly/common/generated/chain";
 import { Address } from "@exactly/common/validation";
 import { withdrawLimit } from "@exactly/lib";
 
@@ -120,7 +120,7 @@ export default function Amount() {
       [
         ...new Set(
           allAssets.flatMap((item) =>
-            item.chainId !== chain.id && alchemyChains.get(item.chainId)?.smartAccount ? [item.chainId] : [],
+            item.chainId !== chain.id && exaChains[item.chainId]?.smartAccount ? [item.chainId] : [],
           ),
         ),
       ].sort((a, b) => a - b),
@@ -290,9 +290,7 @@ export default function Amount() {
   if (!payOverride && typeof toToken !== "string") return <Redirect href="/send-funds/asset" />;
 
   const networkName =
-    chains?.find((item) => item.id === destinationChain)?.name ??
-    alchemyChains.get(destinationChain)?.name ??
-    chain.name;
+    chains?.find((item) => item.id === destinationChain)?.name ?? exaChains[destinationChain]?.name ?? chain.name;
   const color = exceeds ? "uiErrorSecondary" : amount > 0n ? "uiNeutralPrimary" : "uiNeutralPlaceholder";
 
   const pick =
@@ -351,14 +349,19 @@ export default function Amount() {
               emphasized
               subHeadline
               primary
-              numberOfLines={1}
+              flex={1}
+              textAlign="center"
+              numberOfLines={2}
               onPress={() => {
                 inputRef.current?.blur();
               }}
             >
               {destination
-                ? t("Send {{symbol}} on {{network}}", { symbol: destination.symbol, network: networkName })
-                : t("Send on {{network}}", { network: networkName })}
+                ? t("Send {{symbol}} on {{network}}", {
+                    symbol: destination.symbol,
+                    network: networkName.replaceAll(" ", "\u00A0"),
+                  })
+                : t("Send on {{network}}", { network: networkName.replaceAll(" ", "\u00A0") })}
             </Text>
           ) : (
             <Skeleton width={200} height={21} />

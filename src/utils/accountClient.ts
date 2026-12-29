@@ -122,7 +122,7 @@ import alchemyGasPolicyId from "@exactly/common/alchemyGasPolicyId";
 import { dataSuffix } from "@exactly/common/attribution";
 import deriveAddress from "@exactly/common/deriveAddress";
 import domain from "@exactly/common/domain";
-import chain, { alchemyChains, upgradeableModularAccountAbi } from "@exactly/common/generated/chain";
+import chain, { chains as exaChains, upgradeableModularAccountAbi } from "@exactly/common/generated/chain";
 import multicall3 from "@exactly/common/multicall3";
 import {
   LONGEST_ORIGIN,
@@ -807,7 +807,7 @@ function planKey(targetChain: Chain, calls: readonly Call[], spend?: Spend) {
 }
 
 function smartAccountChain(chainId: number) {
-  const targetChain = alchemyChains.get(chainId);
+  const targetChain = exaChains[chainId];
   if (!targetChain?.smartAccount) throw new Error(`unsupported chain ${chainId}`);
   return targetChain;
 }

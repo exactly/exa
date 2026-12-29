@@ -11,7 +11,7 @@ import { ScrollView, XStack, YStack } from "tamagui";
 
 import { useQuery } from "@tanstack/react-query";
 
-import chain, { alchemyChains, chains } from "@exactly/common/generated/chain";
+import chain, { chains } from "@exactly/common/generated/chain";
 
 import BridgeDisclaimer from "./BridgeDisclaimer";
 import EducationSheet from "./EducationSheet";
@@ -69,7 +69,7 @@ export default function AddCrypto() {
     typeof chainIdParameter === "string" && Number.isInteger(parsed) && parsed > 0 && parsed !== chain.id
       ? parsed
       : undefined;
-  const card = !!receiveChainId && chains.has(receiveChainId) && cardNetworks.has(receiveChainId);
+  const card = !!receiveChainId && !!chains[receiveChainId]?.auditor && cardNetworks.has(receiveChainId);
   const { supportedAssets: cardAssets, isPending: cardPending } = useMarkets({ enabled: card }, receiveChainId);
   const isBridge = provider === "bridge" && !!currency && !!network;
 
@@ -95,7 +95,7 @@ export default function AddCrypto() {
   const networkName = isBridge
     ? network
     : receiveChainId
-      ? (receiveChain?.name ?? alchemyChains.get(receiveChainId)?.name ?? `#${receiveChainId}`)
+      ? (receiveChain?.name ?? chains[receiveChainId]?.name ?? `#${receiveChainId}`)
       : chain.name;
   const assets = isBridge ? [currency] : asset ? [symbol] : supportedAssets;
   const other = !!asset && !isPending && !supportedAssets.includes(asset);

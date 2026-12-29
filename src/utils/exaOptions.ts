@@ -1,7 +1,7 @@
 import { queryOptions, skipToken } from "@tanstack/react-query";
 import { readContract } from "@wagmi/core/actions";
 
-import { appPreviewerAbi, appPreviewerCode, factoryChains } from "@exactly/common/generated/chain";
+import { appPreviewerAbi, appPreviewerCode, chains } from "@exactly/common/generated/chain";
 
 import exaConfig from "./wagmi/exa";
 
@@ -13,15 +13,17 @@ export default function exaOptions(address: Address | undefined) {
     queryFn: address
       ? async () => {
           const results = await Promise.allSettled(
-            [...factoryChains.keys()].map((chainId) =>
-              readContract(exaConfig, {
-                chainId,
-                abi: appPreviewerAbi,
-                functionName: "isExaAccount",
-                code: appPreviewerCode,
-                args: [address],
-              }),
-            ),
+            Object.values(chains)
+              .filter(({ startBlock }) => startBlock !== undefined)
+              .map(({ id: chainId }) =>
+                readContract(exaConfig, {
+                  chainId,
+                  abi: appPreviewerAbi,
+                  functionName: "isExaAccount",
+                  code: appPreviewerCode,
+                  args: [address],
+                }),
+              ),
           );
           if (results.some((result) => result.status === "fulfilled" && result.value)) return true;
           const failure = results.find((result) => result.status === "rejected");

@@ -5,7 +5,7 @@ import { selectionAsync } from "expo-haptics";
 
 import { Separator, XStack, YStack } from "tamagui";
 
-import chain, { alchemyChains } from "@exactly/common/generated/chain";
+import chain, { chains } from "@exactly/common/generated/chain";
 import { WAD } from "@exactly/lib";
 
 import { ChevronRight } from "../../generated/icons/ChevronRight";
@@ -75,7 +75,7 @@ export default function OverduePayments({
                   </Text>
                   {chainId !== chain.id && (
                     <Text footnote color="uiNeutralSecondary">
-                      {alchemyChains.get(chainId)?.name}
+                      {chains[chainId]?.name}
                     </Text>
                   )}
                   <Text emphasized footnote color={processing ? "interactiveTextDisabled" : "uiErrorSecondary"}>

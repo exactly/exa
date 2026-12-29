@@ -8,7 +8,7 @@ import { ScrollView, XStack, YStack } from "tamagui";
 import { useQuery } from "@tanstack/react-query";
 import { formatDistanceStrict } from "date-fns";
 
-import chain, { alchemyChains } from "@exactly/common/generated/chain";
+import chain, { chains } from "@exactly/common/generated/chain";
 import { WAD } from "@exactly/lib";
 
 import Empty from "./Empty";
@@ -400,7 +400,7 @@ function FirstMaturityCard({
         </Text>
         {chainId !== chain.id && (
           <Text caption color="uiNeutralSecondary">
-            {alchemyChains.get(chainId)?.name}
+            {chains[chainId]?.name}
           </Text>
         )}
       </YStack>

@@ -24,13 +24,12 @@ import {
   zeroHash,
 } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
-import { moonbeamDev } from "viem/chains";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
+import { moonbeamDev, optimism } from "viem/chains";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi, type MockInstance } from "vitest";
 
 import { dataSuffix } from "@exactly/common/attribution";
 import deriveAddress from "@exactly/common/deriveAddress";
 import chain, {
-  activityChains,
   auditorAbi,
   chains,
   exaAccountFactoryAbi,
@@ -73,13 +72,13 @@ const weth = parse(Address, wethAddress);
 const salt = parse(Address, padHex("0x0", { size: 20 }));
 const poker = privateKeyToAccount(padHex("0xb0b"));
 const poke = createPoke(bullmq);
-const anvil2 = activityChains.get(moonbeamDev.id);
+const anvil2 = chains[moonbeamDev.id];
 if (!anvil2?.smartAccount) throw new Error("missing anvil2");
 const anvil2Client = createTestClient({ chain: anvil2, mode: "anvil", transport: http() })
   .extend(publicActions)
   .extend(walletActions);
 const anvil2Auditor = await anvil2Client.readContract({
-  address: parse(Address, chains.get(moonbeamDev.id)?.exaPreviewer),
+  address: parse(Address, chains[moonbeamDev.id]?.exaPreviewer),
   functionName: "AUDITOR",
   abi: exaPreviewerAbi,
 });
@@ -552,11 +551,11 @@ describe("poke worker", () => {
     expect(vi.mocked(captureException).mock.calls.slice(before)).toStrictEqual([[error, { level: "error" }]]);
   });
 
-  it("rejects unsupported chains before creating a wallet", async () => {
+  it.each([0, optimism.id])("rejects unsupported chain %i before creating a wallet", async (chainId) => {
     const readContract = vi.spyOn(publicClient, "readContract");
     const setUser = await spyScopeSetUser();
 
-    await expect(jobFinished({ ...request, chainId: 0 })).rejects.toThrow("unsupported chain 0");
+    await expect(jobFinished({ ...request, chainId })).rejects.toThrow(`unsupported chain ${chainId}`);
 
     expect(walletsWithoutSmartAccount()).toStrictEqual([]);
     expect(reads(readContract)).toStrictEqual([]);
@@ -564,9 +563,9 @@ describe("poke worker", () => {
     expect(users(setUser)).toStrictEqual([[{ id: account }]]);
     expect(captures()).toStrictEqual([
       [
-        expect.objectContaining({ message: "unsupported chain 0" }),
+        expect.objectContaining({ message: `unsupported chain ${chainId}` }),
         {
-          extra: { account, attempts: 1, id: `0-${account}` },
+          extra: { account, attempts: 1, id: `${chainId}-${account}` },
           fingerprint: ["{{ default }}", "unknown"],
           level: "error",
           tags: { queue: "poke", job: "poke" },
@@ -576,11 +575,13 @@ describe("poke worker", () => {
   });
 
   it("rejects known chains without smart accounts before creating a wallet", async () => {
-    const anvil = activityChains.get(chain.id);
+    const anvil = chains[chain.id];
     if (!anvil) throw new Error("missing anvil");
-    const known = { ...anvil, id: Math.max(...activityChains.keys()) + 1, smartAccount: undefined };
-    const get = activityChains.get.bind(activityChains);
-    vi.spyOn(activityChains, "get").mockImplementation((id) => (id === known.id ? known : get(id)));
+    const known = { ...anvil, id: Math.max(...Object.values(chains).map(({ id }) => id)) + 1, smartAccount: undefined };
+    Object.assign(chains, { [known.id]: known });
+    onTestFinished(() => {
+      Reflect.deleteProperty(chains, known.id);
+    });
     const readContract = vi.spyOn(publicClient, "readContract");
     const setUser = await spyScopeSetUser();
 
@@ -617,7 +618,7 @@ describe("poke worker", () => {
     expect(credits(add)).toStrictEqual([
       ["credit", expect.objectContaining({ account }), { jobId: `poke-${job.id}-1` }],
     ]);
-    expect(walletCalls()).toStrictEqual([[poker, activityChains.get(chain.id)]]);
+    expect(walletCalls()).toStrictEqual([[poker, chains[chain.id]]]);
     expect(mocks.track).toHaveBeenCalledWith({ event: "AccountFunded", userId: account, properties: { source: null } });
     expect(pushes()).toStrictEqual([
       [
@@ -1369,7 +1370,9 @@ describe("poke worker", () => {
 
   it("deploys without poking on networks without the protocol", async () => {
     await anvilClient.setBalance({ address: account, value: parseEther("5") });
-    vi.spyOn(chains, "get").mockReturnValue(undefined); // eslint-disable-line unicorn/no-useless-undefined -- no previewer
+    const network = chains[chain.id];
+    if (!network) throw new Error("missing anvil");
+    vi.spyOn(network, "auditor", "get").mockReturnValue(undefined); // eslint-disable-line unicorn/no-useless-undefined -- no protocol
     const readContract = vi.spyOn(publicClient, "readContract");
     const add = vi.spyOn(Queue.prototype, "add");
 
@@ -1464,9 +1467,9 @@ describe("poke worker", () => {
   });
 
   it("delays deploys on other chains until gas is affordable", async () => {
-    const network = activityChains.get(chain.id);
+    const network = chains[chain.id];
     if (!network) throw new Error("missing anvil");
-    vi.spyOn(chains, "get").mockReturnValue(undefined); // eslint-disable-line unicorn/no-useless-undefined -- no previewer
+    vi.spyOn(network, "auditor", "get").mockReturnValue(undefined); // eslint-disable-line unicorn/no-useless-undefined -- no protocol
     const id = `${network.id}-${account}`;
     const keeper = walletClient.account.address;
     const funds = await publicClient.getBalance({ address: keeper });
@@ -1577,9 +1580,9 @@ describe("poke worker", () => {
   });
 
   it("delays deploys the keeper cannot cover with gas headroom", async () => {
-    const network = activityChains.get(chain.id);
+    const network = chains[chain.id];
     if (!network?.smartAccount) throw new Error("missing anvil");
-    vi.spyOn(chains, "get").mockReturnValue(undefined); // eslint-disable-line unicorn/no-useless-undefined -- no previewer
+    vi.spyOn(network, "auditor", "get").mockReturnValue(undefined); // eslint-disable-line unicorn/no-useless-undefined -- no protocol
     const id = `${network.id}-${account}`;
     const chainId = chain.id;
     const keeper = walletClient.account.address;
@@ -1661,9 +1664,9 @@ describe("poke worker", () => {
   });
 
   it("delays deploys on other chains while gas costs more than the ceiling", async () => {
-    const network = activityChains.get(chain.id);
+    const network = chains[chain.id];
     if (!network) throw new Error("missing anvil");
-    vi.spyOn(chains, "get").mockReturnValue(undefined); // eslint-disable-line unicorn/no-useless-undefined -- no previewer
+    vi.spyOn(network, "auditor", "get").mockReturnValue(undefined); // eslint-disable-line unicorn/no-useless-undefined -- no protocol
     const id = `${network.id}-${account}`;
     const chainId = chain.id;
     const setAttribute = await spySpanSetAttribute(id);
@@ -1714,9 +1717,9 @@ describe("poke worker", () => {
   });
 
   it("deploys on testnet stacks without pricing", async () => {
-    const network = activityChains.get(chain.id);
+    const network = chains[chain.id];
     if (!network) throw new Error("missing anvil");
-    vi.spyOn(chains, "get").mockReturnValue(undefined); // eslint-disable-line unicorn/no-useless-undefined -- no previewer
+    vi.spyOn(network, "auditor", "get").mockReturnValue(undefined); // eslint-disable-line unicorn/no-useless-undefined -- no protocol
     const chainId = chain.id;
     const fetch = mockLifi(new Response(null, { status: 500 }));
     Object.assign(chain, { id: 1 });
@@ -1733,9 +1736,9 @@ describe("poke worker", () => {
   });
 
   it("prices other chains on li.quest when codegen has no lifi url", async () => {
-    const network = activityChains.get(chain.id);
+    const network = chains[chain.id];
     if (!network) throw new Error("missing anvil");
-    vi.spyOn(chains, "get").mockReturnValue(undefined); // eslint-disable-line unicorn/no-useless-undefined -- no previewer
+    vi.spyOn(network, "auditor", "get").mockReturnValue(undefined); // eslint-disable-line unicorn/no-useless-undefined -- no protocol
     const chainId = chain.id;
     mocks.lifiURL.mockReset();
     const fetch = mockLifi();
@@ -1757,9 +1760,9 @@ describe("poke worker", () => {
   });
 
   it("deploys on other chains when no native price is known", async () => {
-    const network = activityChains.get(chain.id);
+    const network = chains[chain.id];
     if (!network) throw new Error("missing anvil");
-    vi.spyOn(chains, "get").mockReturnValue(undefined); // eslint-disable-line unicorn/no-useless-undefined -- no previewer
+    vi.spyOn(network, "auditor", "get").mockReturnValue(undefined); // eslint-disable-line unicorn/no-useless-undefined -- no protocol
     const id = `${network.id}-${account}`;
     const chainId = chain.id;
     const keeper = walletClient.account.address;
@@ -1838,9 +1841,9 @@ describe("poke worker", () => {
   });
 
   it("deploys on other chains with the last native price while li.fi fails", async () => {
-    const network = activityChains.get(chain.id);
+    const network = chains[chain.id];
     if (!network) throw new Error("missing anvil");
-    vi.spyOn(chains, "get").mockReturnValue(undefined); // eslint-disable-line unicorn/no-useless-undefined -- no previewer
+    vi.spyOn(network, "auditor", "get").mockReturnValue(undefined); // eslint-disable-line unicorn/no-useless-undefined -- no protocol
     const chainId = chain.id;
     const next = createRequest();
     Object.assign(chain, { testnet: false });
@@ -1865,9 +1868,9 @@ describe("poke worker", () => {
   });
 
   it("warns once when deploys stay delayed for twelve hours", async () => {
-    const network = activityChains.get(chain.id);
+    const network = chains[chain.id];
     if (!network) throw new Error("missing anvil");
-    vi.spyOn(chains, "get").mockReturnValue(undefined); // eslint-disable-line unicorn/no-useless-undefined -- no previewer
+    vi.spyOn(network, "auditor", "get").mockReturnValue(undefined); // eslint-disable-line unicorn/no-useless-undefined -- no protocol
     const id = `${network.id}-${account}`;
     const chainId = chain.id;
     mockLifi(Response.json({ priceUSD: "1000000" }));

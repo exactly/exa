@@ -75,7 +75,11 @@ vi.mock(import("../../utils/alchemy"), async (importOriginal) => {
       ZORA_MAINNET: zora,
     }).map(([name, current]) => [
       name,
-      { ...current, alchemyNetwork: name } as ReturnType<typeof original.activityChain>,
+      {
+        ...current,
+        alchemyNetwork: name,
+        ...(current !== zora && { startBlock: 0 }),
+      } as ReturnType<typeof original.activityChain>,
     ]),
   );
   activityChain.mockImplementation((network) => extra.get(network) ?? original.activityChain(network));

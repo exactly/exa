@@ -2,7 +2,7 @@ import { getEntryPoint } from "@aa-sdk/core";
 import { queryOptions, skipToken } from "@tanstack/react-query";
 import { getBytecode, readContract } from "@wagmi/core/actions";
 
-import chain, { alchemyChains } from "@exactly/common/generated/chain";
+import chain, { chains } from "@exactly/common/generated/chain";
 
 import queryClient from "./queryClient";
 import exaConfig from "./wagmi/exa";
@@ -26,9 +26,9 @@ export function stakedOptions(factory: Address | undefined, chainId: number | un
   return queryOptions({
     queryKey: ["staked", factory, chainId],
     queryFn:
-      factory !== undefined && chainId !== undefined && alchemyChains.get(chainId)?.smartAccount
+      factory !== undefined && chainId !== undefined && chains[chainId]?.smartAccount
         ? async () => {
-            const target = alchemyChains.get(chainId);
+            const target = chains[chainId];
             if (!target?.smartAccount) throw new Error("unsupported chain");
             const { address, abi } = getEntryPoint(target);
             const { staked } = await readContract(exaConfig, {
@@ -45,7 +45,7 @@ export function stakedOptions(factory: Address | undefined, chainId: number | un
 }
 
 export function isUnsupported(chainId: number, deployedChains: Map<number, boolean>) {
-  return chainId !== chain.id && (!alchemyChains.get(chainId)?.smartAccount || deployedChains.get(chainId) === false);
+  return chainId !== chain.id && (!chains[chainId]?.smartAccount || deployedChains.get(chainId) === false);
 }
 
 export function revalidateUnsupported() {
@@ -55,6 +55,6 @@ export function revalidateUnsupported() {
 export function deploymentMessage(t: TFunction, account: Address, chainId: number) {
   return t(
     "Hi! My account isn't set up on {{network}} yet, so I can't use my funds there.\n\nNetwork: {{network}} (chain ID {{chainId}})\nAccount: {{account}}",
-    { network: alchemyChains.get(chainId)?.name ?? chainId, chainId, account },
+    { network: chains[chainId]?.name ?? chainId, chainId, account },
   );
 }

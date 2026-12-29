@@ -4,7 +4,7 @@ import { queryOptions, skipToken, useQueries, useQuery } from "@tanstack/react-q
 import { getBytecode } from "@wagmi/core/actions";
 import { arbitrum, base, bsc, mainnet, polygon } from "viem/chains";
 
-import chain, { alchemyChains } from "@exactly/common/generated/chain";
+import chain, { chains } from "@exactly/common/generated/chain";
 
 import { lifiChainsOptions } from "./lifi";
 import exaConfig from "./wagmi/exa";
@@ -15,12 +15,7 @@ export default function useReceiveNetworks(ids: { has: (id: number) => boolean }
   const { data: lifiChains } = useQuery(lifiChainsOptions);
   const candidates = useMemo(() => {
     const supported = (lifiChains ?? []).filter(
-      (c) =>
-        c.id !== chain.id &&
-        c.mainnet &&
-        ids.has(c.id) &&
-        alchemyChains.get(c.id)?.smartAccount &&
-        !alchemyChains.get(c.id)?.testnet,
+      (c) => c.id !== chain.id && c.mainnet && ids.has(c.id) && chains[c.id]?.smartAccount && !chains[c.id]?.testnet,
     );
     return [
       ...pinned.flatMap((id) => supported.find((c) => c.id === id) ?? []),

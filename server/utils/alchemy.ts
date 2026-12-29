@@ -2,7 +2,7 @@ import { validator } from "hono/validator";
 import { array, boolean, nonEmpty, number, object, optional, parse, pipe, string, type InferOutput } from "valibot";
 import { withRetry } from "viem";
 
-import chain, { activityChains } from "@exactly/common/generated/chain";
+import chain, { chains } from "@exactly/common/generated/chain";
 import { Address } from "@exactly/common/validation";
 
 import ServiceError from "./ServiceError";
@@ -105,7 +105,7 @@ export function headerValidator(signingKeys: (() => Set<string>) | Set<string>) 
 }
 
 export function activityChain(network: string) {
-  return [...activityChains.values()].find(({ alchemyNetwork }) => alchemyNetwork === network);
+  return Object.values(chains).find(({ activity, alchemyNetwork }) => activity && alchemyNetwork === network);
 }
 
 export const activityName = `activity:${chain.id}`;

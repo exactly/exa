@@ -73,7 +73,7 @@ function Networks({ address, onClose }: { address?: string; onClose: () => void 
     [allowlists],
   );
   const { networks: others, isPending } = useReceiveNetworks(ids);
-  const cardNetworks = [...chains.values()].filter(({ id }) => cards.has(id));
+  const cardNetworks = Object.values(chains).filter(({ auditor, id }) => auditor && cards.has(id));
   if (othersShown) {
     return (
       <YStack gap="s7">

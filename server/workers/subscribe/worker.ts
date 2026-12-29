@@ -2,7 +2,7 @@ import { captureException, captureMessage, withScope } from "@sentry/node";
 import { setTimeout as wait } from "node:timers/promises";
 import { parse } from "valibot";
 
-import chain, { activityChains } from "@exactly/common/generated/chain";
+import chain, { chains } from "@exactly/common/generated/chain";
 import { Address } from "@exactly/common/validation";
 
 import { attempts, name, type Job } from "./job";
@@ -30,7 +30,7 @@ export default function worker({
     const url = (named.find((hook) => hook.network === chain.alchemyNetwork) ?? named[0])?.webhook_url;
     return {
       own: await attempt(
-        activityChains.values(),
+        Object.values(chains).filter(({ activity }) => activity),
         async ({ alchemyNetwork: network }) => {
           const matches = named.filter((hook) => hook.network === network);
           if (matches.length > 1) throw new Error(`duplicate ${network} activity webhooks`);

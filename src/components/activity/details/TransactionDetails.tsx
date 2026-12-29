@@ -30,7 +30,7 @@ export default function TransactionDetails({
 }) {
   const { t } = useTranslation();
   const [operation] = item.type === "pay" ? item.operations : [];
-  const network = (operation && chains.get(Number(operation.id.split(":")[0]))) ?? chain;
+  const network = (operation && chains[Number(operation.id.split(":")[0])]) ?? chain;
   return (
     <YStack gap="s4">
       <YStack gap="s4">
