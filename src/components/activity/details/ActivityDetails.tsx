@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 
 import { Redirect, useLocalSearchParams, useRouter } from "expo-router";
 
-import { YStack } from "tamagui";
+import { XStack, YStack } from "tamagui";
 
 import { useQuery } from "@tanstack/react-query";
 
@@ -47,7 +47,7 @@ export default function ActivityDetails() {
   if (!item && (isPending || isFetching || isPlaceholderData)) {
     return (
       <SafeView fullScreen padded>
-        <Back />
+        <Header />
         <YStack flex={1} justifyContent="center" alignItems="center">
           <ExaSpinner backgroundColor="transparent" />
         </YStack>
@@ -57,7 +57,7 @@ export default function ActivityDetails() {
   if (!item && isError) {
     return (
       <SafeView fullScreen padded>
-        <Back />
+        <Header />
         <YStack flex={1} justifyContent="center" alignItems="center" gap="s4">
           <Text textAlign="center" subHeadline color="uiNeutralSecondary">
             {t("Couldn't load this activity. Please try again.")}
@@ -77,7 +77,7 @@ export default function ActivityDetails() {
   if (!item) return <Redirect href="/(main)/(home)" />;
   return (
     <GradientScrollView variant="neutral" stickyHeader>
-      <Back />
+      <Header />
       {item.type === "card" && <CardActivity item={item} />}
       {item.type === "pay" && <PayActivity item={item} />}
       {item.type === "received" && <ReceivedActivity item={item} activity={activity} />}
@@ -85,39 +85,32 @@ export default function ActivityDetails() {
       {item.type === "sent" && <SentActivity item={item} />}
       {item.type === "panda" &&
         (item.status === "declined" ? <DeclinedActivity item={item} /> : <CardActivity item={item} />)}
-      <Button
-        outlined
-        width="100%"
-        alignSelf="flex-end"
-        marginTop="s4"
-        marginBottom="s5"
-        onPress={() => {
-          present().catch(reportError);
-        }}
-      >
-        <Button.Text>{t("Contact support")}</Button.Text>
-        <Button.Icon>
-          <Headset />
-        </Button.Icon>
-      </Button>
     </GradientScrollView>
   );
 }
 
-function Back() {
+function Header() {
   const router = useRouter();
   const back = useBack();
   const { t } = useTranslation();
   return (
-    <IconButton
-      alignSelf="flex-start"
-      icon={ArrowLeft}
-      aria-label={t("Back")}
-      onBack={() => {
-        back(() => {
-          router.dismissTo("/(main)/(home)");
-        });
-      }}
-    />
+    <XStack justifyContent="space-between" alignItems="center">
+      <IconButton
+        icon={ArrowLeft}
+        aria-label={t("Back")}
+        onBack={() => {
+          back(() => {
+            router.dismissTo("/(main)/(home)");
+          });
+        }}
+      />
+      <IconButton
+        icon={Headset}
+        aria-label={t("Contact support")}
+        onPress={() => {
+          present().catch(reportError);
+        }}
+      />
+    </XStack>
   );
 }
