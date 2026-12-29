@@ -24,7 +24,6 @@ import useAccount from "../../utils/useAccount";
 import useAsset from "../../utils/useAsset";
 import useBack from "../../utils/useBack";
 import useDraft from "../../utils/useDraft";
-import useInsets from "../../utils/useInsets";
 import useMarkets from "../../utils/useMarkets";
 import Checkbox from "../shared/Checkbox";
 import IconButton from "../shared/IconButton";
@@ -36,7 +35,6 @@ import View from "../shared/View";
 export default function Amount() {
   const router = useRouter();
   const back = useBack();
-  const insets = useInsets();
   const { address } = useAccount();
   const {
     t,
@@ -60,7 +58,7 @@ export default function Amount() {
 
   if (!market || (markets && !asset)) return <Redirect href="/loan" />;
   return (
-    <SafeView fullScreen paddingBottom="s0" keyboard>
+    <SafeView fullScreen keyboard>
       <View padded flexDirection="row" gap="s3_5" paddingBottom="s4" justifyContent="space-between" alignItems="center">
         <IconButton
           icon={ArrowLeft}
@@ -82,7 +80,7 @@ export default function Amount() {
       <ScrollView
         backgroundColor="backgroundMild"
         showsVerticalScrollIndicator={false}
-        contentContainerStyle={{ flexGrow: 1, paddingBottom: insets.bottom }}
+        contentContainerStyle={{ flexGrow: 1 }}
       >
         <YStack padding="s4" gap="s4" flex={1} justifyContent="space-between">
           <YStack gap="s4">
