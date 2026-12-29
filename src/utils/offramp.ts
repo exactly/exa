@@ -11,6 +11,8 @@ import parseAmount from "./parseAmount";
 import reportError from "./reportError";
 import { APIError, getRampProviders, getRampQuote, getRecipient } from "./server";
 
+import type { ActivityItem } from "./queryClient";
+
 export const offrampCurrencies = ["ARS", "BRL", "COP"] as const;
 
 export type OfframpCurrency = (typeof offrampCurrencies)[number];
@@ -179,4 +181,19 @@ export function format(amount: bigint, language: string, decimals = 6) {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   });
+}
+
+type Offramp = NonNullable<Extract<ActivityItem, { type: "sent" }>["offramp"]>;
+
+export function offrampState({ status }: Offramp) {
+  if (status === "COMPLETED") return "completed";
+  if (status === "CANCELLED") return "failed";
+  return "processing";
+}
+
+export function offrampAmount(offramp: Offramp, usdc: number) {
+  if (offramp.amount !== undefined || offramp.quote === undefined || offrampState(offramp) !== "processing") {
+    return offramp.amount;
+  }
+  return Math.round(usdc * offramp.quote * 100) / 100;
 }

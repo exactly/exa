@@ -7,16 +7,20 @@ import PayIcon from "./PayIcon";
 import { ArrowDownToLine } from "../../generated/icons/ArrowDownToLine";
 import { ArrowUpFromLine } from "../../generated/icons/ArrowUpFromLine";
 import { CircleDollarSign } from "../../generated/icons/CircleDollarSign";
+import { CircleX } from "../../generated/icons/CircleX";
 import { ClockAlert } from "../../generated/icons/ClockAlert";
 import { Import } from "../../generated/icons/Import";
 import { SquareDashed } from "../../generated/icons/SquareDashed";
+import Flag from "../qr/Flag";
 import Image from "../shared/Image";
 
 import type payState from "./payState";
+import type { offrampState } from "../../utils/offramp";
 import type { ActivityItem } from "../../utils/queryClient";
 
 export default function ActivityIcon({
   item,
+  offramp,
   pay,
   processing = false,
   refund = false,
@@ -25,6 +29,7 @@ export default function ActivityIcon({
   item: Pick<ActivityItem, "type"> & {
     merchant?: { icon?: string | undefined; mcc?: string | undefined; name: string };
   };
+  offramp?: undefined | { currency: string; state: ReturnType<typeof offrampState> };
   pay?: ReturnType<typeof payState>;
   processing?: boolean;
   refund?: boolean;
@@ -37,6 +42,12 @@ export default function ActivityIcon({
     <Square size={size.frame} borderRadius={size.radius} backgroundColor={uri ? "white" : "backgroundStrong"}>
       {pay ? (
         <PayIcon state={pay} size={getTokens().iconSize[size.pay].val} />
+      ) : offramp?.state === "failed" ? (
+        <CircleX size={getTokens().iconSize[size.pay].val} color="uiErrorSecondary" />
+      ) : offramp?.state === "processing" ? (
+        <ClockAlert {...size.icon} color="interactiveOnBaseWarningSoft" />
+      ) : offramp ? (
+        <Flag currency={offramp.currency} size={getTokens().iconSize[size.pay].val} />
       ) : uri ? (
         <Image source={{ uri }} recyclingKey={uri} width={size.logo} height={size.logo} contentFit="contain" />
       ) : refund ? (
