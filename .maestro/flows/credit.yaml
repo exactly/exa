@@ -34,6 +34,9 @@ env:
     file: ../dist/purchase.js
     env: { merchant: Coffee Shop, amount: "90", installments: "3", credentialId: "${output.credential}" }
 - runFlow: { file: ../subflows/assertStatement.yaml, env: { merchant: Coffee Shop } }
+- runFlow: { file: ../subflows/scrollTo.yaml, env: { element: Coffee Shop } }
+- runFlow: { file: ../subflows/assertAria.yaml, env: { aria: Fast food } }
+- runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Home } }
 - runFlow: ../subflows/dustInstallments.yaml
 - runFlow: ../subflows/credit.yaml
 - runFlow: ../subflows/assertHistory.yaml
