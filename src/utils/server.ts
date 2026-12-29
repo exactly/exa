@@ -829,8 +829,16 @@ export async function lockPayment(pay: string, amount?: string, parent?: Span) {
   const response = await traceRequest(parent, `POST ${api.ramp.pay.$url().href}`, "http.client", (headers) =>
     api.ramp.pay.$post({ json: { pay, amount, userOp: true } }, { headers }),
   );
-  if (response.status === 200) return response.json();
-  if (response.status === 206) return { ...(await response.json()), code: undefined };
+  if (response.status === 200) {
+    const lock = await response.json();
+    if (!("asset" in lock)) throw new Error("unexpected pay names");
+    return lock;
+  }
+  if (response.status === 206) {
+    const destination = await response.json();
+    if (!("asset" in destination)) throw new Error("unexpected pay names");
+    return { ...destination, code: undefined };
+  }
   const body = await response.json();
   throw Object.assign(
     new APIError("POST", response, body.code),
