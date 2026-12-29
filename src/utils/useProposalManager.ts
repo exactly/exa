@@ -13,7 +13,7 @@ export default function useProposalManager(chainId: number) {
 }
 
 export function useProposalManagerQuery(chainId: number) {
-  const { plugin, failed, refetch: refetchPlugin } = useExaPlugin(chainId, Infinity);
+  const { plugin, refetch: refetchPlugin } = useExaPlugin(chainId, Infinity);
   const installed = useQuery({
     ...installedProposalManagerOptions(plugin, chainId),
     enabled: !!plugin,
@@ -22,7 +22,6 @@ export function useProposalManagerQuery(chainId: number) {
   return {
     proposalManager: installed.data,
     error: installed.data === undefined ? installed.error : null,
-    failed: plugin === undefined ? failed : installed.data === undefined && installed.errorUpdateCount > 0,
     refetch: async () => {
       const found = plugin ?? (await refetchPlugin());
       if (found === undefined) return;

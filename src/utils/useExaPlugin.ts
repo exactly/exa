@@ -20,11 +20,7 @@ export default function useExaPlugin(chainId: number, staleTime?: number) {
     factory: credential?.factory,
     factoryData: credential && accountInit(credential),
   };
-  const {
-    data: config,
-    errorUpdateCount: configErrors,
-    refetch: refetchConfig,
-  } = useReadUpgradeableModularAccountGetExecutionFunctionConfig({
+  const { data: config, refetch: refetchConfig } = useReadUpgradeableModularAccountGetExecutionFunctionConfig({
     ...account,
     args: [collectDebit],
     query: {
@@ -33,11 +29,7 @@ export default function useExaPlugin(chainId: number, staleTime?: number) {
       refetchInterval: ({ state }) => (state.error ? 20_000 : false),
     },
   });
-  const {
-    data: legacy,
-    errorUpdateCount: legacyErrors,
-    refetch: refetchLegacy,
-  } = useReadUpgradeableModularAccountGetExecutionFunctionConfig({
+  const { data: legacy, refetch: refetchLegacy } = useReadUpgradeableModularAccountGetExecutionFunctionConfig({
     ...account,
     args: [enterMarket],
     query: {
@@ -49,8 +41,6 @@ export default function useExaPlugin(chainId: number, staleTime?: number) {
   const plugin = exaPlugin(config, legacy);
   return {
     plugin,
-    failed:
-      plugin === undefined && (config === undefined ? configErrors > 0 : legacy !== undefined || legacyErrors > 0),
     refetch: async () => {
       const { data } = await refetchConfig();
       if (data?.plugin !== zeroAddress) return data?.plugin;

@@ -1,33 +1,19 @@
-import React, { useMemo, useRef, useState } from "react";
+import React, { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { useRouter } from "expo-router";
 
-import { toast } from "@tamagui/toast";
 import { XStack } from "tamagui";
-
-import { useReadContract } from "wagmi";
-import { readContractQueryOptions } from "wagmi/query";
-
-import chain from "@exactly/common/generated/chain";
-import { upgradeableModularAccountAbi } from "@exactly/common/generated/hooks";
 
 import { ArrowDownToLine } from "../../generated/icons/ArrowDownToLine";
 import { ArrowUpRight } from "../../generated/icons/ArrowUpRight";
 import { HandCoins } from "../../generated/icons/HandCoins";
 import { Repeat } from "../../generated/icons/Repeat";
-import queryClient from "../../utils/queryClient";
-import reportError from "../../utils/reportError";
-import useAccount from "../../utils/useAccount";
-import useExaPlugin from "../../utils/useExaPlugin";
-import { useProposalManagerQuery } from "../../utils/useProposalManager";
-import exa from "../../utils/wagmi/exa";
 import Button from "../shared/StyledButton";
 
 export default function HomeActions({ deployed, funded }: { deployed: boolean; funded: boolean }) {
   const unlocked = deployed || funded;
   const router = useRouter();
-  const { address: account } = useAccount();
   const { t } = useTranslation();
   const actions = useMemo(
     () => [
@@ -43,58 +29,6 @@ export default function HomeActions({ deployed, funded }: { deployed: boolean; f
   const widest = Math.max(0, ...actions.map(({ title }) => labels[title] ?? 0));
   const scale = column && widest ? Math.min(1, (column * 0.94) / widest) : 1;
 
-  const { plugin, refetch: refetchPlugin } = useExaPlugin(chain.id);
-  const { proposalManager, failed: managerFailed, refetch: refetchManager } = useProposalManagerQuery(chain.id);
-  const retryingRef = useRef(false);
-  const [retrying, setRetrying] = useState(false);
-  const { isPending } = useReadContract({
-    chainId: chain.id,
-    functionName: "proposals",
-    abi: legacyAbi,
-    address: plugin,
-    args: account ? [account] : undefined,
-    query: { enabled: !!account && !!plugin && proposalManager === null },
-  });
-
-  const handleSend = async () => {
-    let manager = proposalManager;
-    if (manager === undefined) {
-      if (!managerFailed || retryingRef.current) return;
-      retryingRef.current = true;
-      setRetrying(true);
-      manager = await refetchManager().finally(() => {
-        retryingRef.current = false;
-        setRetrying(false);
-      });
-      if (manager === undefined) {
-        toast.error(t("An error occurred. Please try again later."), { duration: 1000 });
-        return;
-      }
-    }
-    if (manager) {
-      router.navigate("/send-funds");
-    } else {
-      if (proposalManager === null && isPending) return;
-      const found = plugin ?? (await refetchPlugin());
-      const proposals = await queryClient
-        .fetchQuery({
-          ...readContractQueryOptions(exa, {
-            chainId: chain.id,
-            functionName: "proposals",
-            abi: legacyAbi,
-            address: found,
-            args: account ? [account] : undefined,
-          }),
-          retry: 2,
-        })
-        .catch(() => undefined);
-      if (!proposals) {
-        toast.error(t("An error occurred. Please try again later."), { duration: 1000 });
-        return;
-      }
-      router.navigate(proposals[0] > 0n ? "/pending-proposals" : "/send-funds");
-    }
-  };
   return (
     <XStack gap="s3" justifyContent="space-between" width="100%">
       {actions
@@ -117,10 +51,6 @@ export default function HomeActions({ deployed, funded }: { deployed: boolean; f
         ))}
       {actions.map(({ key, title, Icon }) => {
         const disabled = key !== "deposit" && !unlocked;
-        const loading =
-          key === "send" &&
-          unlocked &&
-          (proposalManager === undefined ? !managerFailed || retrying : proposalManager === null && isPending);
         const handlePress = disabled
           ? undefined
           : () => {
@@ -129,7 +59,7 @@ export default function HomeActions({ deployed, funded }: { deployed: boolean; f
                   router.navigate("/add-funds");
                   break;
                 case "send":
-                  handleSend().catch(reportError);
+                  router.navigate("/send-funds");
                   break;
                 case "swap":
                   router.navigate("/swaps");
@@ -145,11 +75,9 @@ export default function HomeActions({ deployed, funded }: { deployed: boolean; f
             primary={key === "deposit"}
             secondary={key !== "deposit"}
             disabled={disabled}
-            loading={loading}
             flex={1}
             flexBasis={0}
             aria-label={title}
-            aria-disabled={disabled || loading}
             onPress={handlePress}
             onLayout={({ nativeEvent }) => {
               setColumn(nativeEvent.layout.width);
@@ -169,19 +97,3 @@ export default function HomeActions({ deployed, funded }: { deployed: boolean; f
 }
 
 const probe = 14;
-
-const legacyAbi = [
-  ...upgradeableModularAccountAbi,
-  {
-    type: "function",
-    inputs: [{ name: "account", internalType: "address", type: "address" }],
-    name: "proposals",
-    outputs: [
-      { name: "amount", internalType: "uint256", type: "uint256" },
-      { name: "market", internalType: "contract IMarket", type: "address" },
-      { name: "receiver", internalType: "address", type: "address" },
-      { name: "timestamp", internalType: "uint256", type: "uint256" },
-    ],
-    stateMutability: "view",
-  },
-] as const;
