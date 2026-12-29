@@ -323,3 +323,9 @@ describe("organization invitations", () => {
     expect(accepted.member.role).toBe("admin,owner");
   });
 });
+
+describe("options", () => {
+  it("disables rate limit", () => {
+    expect(auth.options.rateLimit).toStrictEqual({ enabled: false });
+  });
+});

@@ -42,6 +42,7 @@ export default function auth(database: NodePgDatabase<typeof schema>, secret: st
     baseURL: appOrigin,
     trustedOrigins: [appOrigin],
     secret,
+    rateLimit: { enabled: false },
     hooks: {
       before: createAuthMiddleware(({ path, body }) => {
         const invitation = safeParse(object({ role: union([string(), array(string())]) }), body);
