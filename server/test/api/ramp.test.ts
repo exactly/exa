@@ -4011,13 +4011,16 @@ describe("ramp api", () => {
 
     it("returns 409 for a retry whose withdraw is onchain when the manteca user read fails", async () => {
       const error = new Error("manteca down");
+      const setAttribute = vi.fn<Span["setAttribute"]>();
       const spender = await spend([true]);
       vi.spyOn(manteca, "getUser").mockRejectedValueOnce(error);
+      vi.mocked(getActiveSpan).mockReturnValueOnce({ setAttribute } as unknown as Span);
 
       const response = await post({}, { credential: spender.credential });
 
       expect(response.status).toBe(409);
       await expect(response.json()).resolves.toStrictEqual({ code: "offramp pending" });
+      expect(setAttribute).toHaveBeenCalledWith("offramp.code", "offramp pending");
       expect(manteca.createPriceLock).not.toHaveBeenCalled();
       await vi.waitFor(() =>
         expect(captureException).toHaveBeenCalledExactlyOnceWith(error, { level: "error", fingerprint: undefined }),
