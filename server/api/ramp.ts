@@ -1265,19 +1265,10 @@ The response locks the \`price\` in \`currency\` per USDC until \`expireAt\`. Pa
         ]);
         using settlement = overlap([manteca.getSettlement(request.currency, offramps[request.currency].group)]);
         const [userRead, rowRead] = await eligibility.settled;
-        const user = unwrap(userRead);
-        if (user?.status !== "ACTIVE") {
-          root?.setAttribute("offramp.code", "not active");
-          return c.json({ code: "not active" }, 400);
-        }
-        if (user.exchange !== offramps[request.currency].exchange) {
-          root?.setAttribute("offramp.code", "not supported");
-          return c.json({ code: "not supported" }, 400);
-        }
         const row = unwrap(rowRead);
-        if (row) {
-          const quoted = safeParse(OfframpQuote, row.payload);
-          if (!quoted.success) {
+        const previous = row && safeParse(OfframpQuote, row.payload);
+        if (row && previous) {
+          if (!previous.success) {
             root?.setAttribute("offramp.code", "offramp expired");
             return c.json({ code: "offramp expired" }, 409);
           }
@@ -1306,12 +1297,23 @@ The response locks the \`price\` in \`currency\` per USDC until \`expireAt\`. Pa
             root?.setAttribute("offramp.code", reverted ? "offramp expired" : "offramp pending");
             return c.json({ code: reverted ? "offramp expired" : "offramp pending" }, 409);
           }
-          if (Date.parse(quoted.output.priceExpireAt) - 30_000 > Date.now()) {
-            return await respond(quoted.output);
+        }
+        const user = unwrap(userRead);
+        if (user?.status !== "ACTIVE") {
+          root?.setAttribute("offramp.code", "not active");
+          return c.json({ code: "not active" }, 400);
+        }
+        if (user.exchange !== offramps[request.currency].exchange) {
+          root?.setAttribute("offramp.code", "not supported");
+          return c.json({ code: "not supported" }, 400);
+        }
+        if (previous?.success) {
+          if (Date.parse(previous.output.priceExpireAt) - 30_000 > Date.now()) {
+            return await respond(previous.output);
           }
-          const lock = await manteca.createPriceLock(user.numberId, quoted.output.currency);
+          const lock = await manteca.createPriceLock(user.numberId, previous.output.currency);
           const relocked = {
-            ...quoted.output,
+            ...previous.output,
             price: lock.price,
             priceCode: lock.code,
             priceExpireAt: lock.expireAt,
@@ -1325,7 +1327,7 @@ The response locks the \`price\` in \`currency\` per USDC until \`expireAt\`. Pa
               and(
                 eq(transactions.id, externalId),
                 sql`cardinality(${transactions.hashes}) = 0`,
-                sql`${transactions.payload}->>'priceCode' = ${quoted.output.priceCode}`,
+                sql`${transactions.payload}->>'priceCode' = ${previous.output.priceCode}`,
               ),
             )
             .returning({ id: transactions.id });

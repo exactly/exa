@@ -3992,6 +3992,59 @@ describe("ramp api", () => {
       expect(manteca.createPriceLock).not.toHaveBeenCalled();
     });
 
+    it.each([
+      ["no longer active", { ...mantecaUser, status: "INACTIVE" as const }],
+      ["outside argentina now", { ...mantecaUser, exchange: "BRAZIL" as const }],
+    ])("returns 409 for a retry whose withdraw is onchain when its manteca user is %s", async (_, user) => {
+      const setAttribute = vi.fn<Span["setAttribute"]>();
+      const spender = await spend([true]);
+      vi.mocked(getActiveSpan).mockReturnValueOnce({ setAttribute } as unknown as Span);
+
+      const response = await post({}, { credential: spender.credential, user });
+
+      expect(response.status).toBe(409);
+      await expect(response.json()).resolves.toStrictEqual({ code: "offramp pending" });
+      expect(setAttribute).toHaveBeenCalledWith("offramp.code", "offramp pending");
+      expect(manteca.createPriceLock).not.toHaveBeenCalled();
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("returns 409 for a retry whose withdraw is onchain when the manteca user read fails", async () => {
+      const error = new Error("manteca down");
+      const spender = await spend([true]);
+      vi.spyOn(manteca, "getUser").mockRejectedValueOnce(error);
+
+      const response = await post({}, { credential: spender.credential });
+
+      expect(response.status).toBe(409);
+      await expect(response.json()).resolves.toStrictEqual({ code: "offramp pending" });
+      expect(manteca.createPriceLock).not.toHaveBeenCalled();
+      await vi.waitFor(() =>
+        expect(captureException).toHaveBeenCalledExactlyOnceWith(error, { level: "error", fingerprint: undefined }),
+      );
+    });
+
+    it.each([
+      ["no longer active", { ...mantecaUser, status: "INACTIVE" as const }, "not active"],
+      ["outside argentina now", { ...mantecaUser, exchange: "BRAZIL" as const }, "not supported"],
+    ])("refuses a retry with no withdraw when its manteca user is %s", async (_, user, code) => {
+      await database
+        .insert(transactions)
+        .values({ id: externalId, credentialId: "ramp-test", hashes: [], payload: quote });
+
+      const setAttribute = vi.fn<Span["setAttribute"]>();
+      vi.mocked(getActiveSpan).mockReturnValueOnce({ setAttribute } as unknown as Span);
+
+      const response = await post({}, { user });
+
+      expect(response.status).toBe(400);
+      await expect(response.json()).resolves.toStrictEqual({ code });
+      expect(setAttribute).toHaveBeenCalledWith("offramp.code", code);
+      expect(manteca.createPriceLock).not.toHaveBeenCalled();
+      expect(captureException).not.toHaveBeenCalled();
+      await expect(stored()).resolves.toMatchObject({ hashes: [], payload: quote });
+    });
+
     it("returns 409 for a retry whose withdraw is onchain and not indexed yet", async () => {
       const setAttribute = vi.fn<Span["setAttribute"]>();
       const spender = await spend([true]);
