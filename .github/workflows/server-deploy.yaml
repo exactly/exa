@@ -7,6 +7,7 @@ on:
       domain: { type: string }
     secrets:
       DIGITALOCEAN_TOKEN:
+      SENTRY_ALERTS_TOKEN:
       SENTRY_AUTH_TOKEN:
 concurrency:
   group: server-deploy-${{ inputs.stack }}
@@ -51,6 +52,43 @@ jobs:
         name: up
       - run: pulumi stack output --json --cwd infra | jq -r '"## egress\n\n`\(.egressIp)`\n\n## services\n", (.services | to_entries[] | "- \(.key) <\(.value)>"), (.balancer // empty | "\n## balancer\n", (.addresses | to_entries[] | "- \(.key) `\(.value)`"), (.records[][] | "- `\(.name)` \(.type) `\(.data)`"))' >> "$GITHUB_STEP_SUMMARY"
         name: summary
+  alerts:
+    needs: infra
+    if: inputs.stack == 'production'
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.stack }}
+    permissions: { contents: read, id-token: write }
+    env:
+      PULUMI_BACKEND_URL: gs://exa-pulumi-state/${{ inputs.stack }}/sentry
+      PULUMI_CONFIG_PASSPHRASE: ""
+      STACK: ${{ inputs.stack }}
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0, fetch-tags: true, persist-credentials: false }
+      - run: echo ::add-matcher::.github/matcher.json
+        name: matcher
+      - id: account
+        name: account
+        run: echo "email=github-$STACK@$(yq -er '.config."gcp:project"' "infra/Pulumi.$STACK.yaml").iam.gserviceaccount.com" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, check-latest: true, package-manager-cache: false }
+      - run: |
+          corepack enable
+          for delay in 5 10; do corepack install && exit; sleep "$delay"; done
+          corepack install
+        name: corepack
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+        name: install
+      - uses: pulumi/actions@v7
+      - uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ steps.account.outputs.email }}
+      - run: pulumi stack select sentry --create --cwd infra/sentry
+        name: stack
+      - run: pulumi up --stack sentry --cwd infra/sentry --refresh --yes
+        name: up
+        env: { SENTRY_AUTH_TOKEN: "${{ secrets.SENTRY_ALERTS_TOKEN }}" }
   digitalocean:
     needs: sentry
     runs-on: ubuntu-latest

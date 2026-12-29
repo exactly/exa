@@ -18,5 +18,5 @@
     "pretty": true,
     "strict": true
   },
-  "include": ["*.ts", "*.config.mjs"]
+  "include": ["*.ts", "sentry/*.ts", "*.config.mjs"]
 }
