@@ -25,6 +25,7 @@ import paxRoute from "./pax";
 import ramp from "./ramp";
 import webhook from "./webhook";
 import createAuth from "../middleware/auth";
+import failureBudget from "../middleware/failureBudget";
 import createOrg from "../middleware/org";
 import androidFingerprints from "../utils/android/fingerprints";
 import appOrigin, { origins, related } from "../utils/appOrigin";
@@ -89,6 +90,7 @@ export default function api({
   const org = createOrg(betterAuth);
   const credential = createCredential({ authSecret, database, redis, sardine, segment, subscribe });
   const app = new Hono()
+    .use(failureBudget)
     .use(
       cors({
         origin: [...origins, "http://localhost:8081"],
