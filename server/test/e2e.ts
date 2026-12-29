@@ -517,20 +517,24 @@ describe("e2e", () => {
               .returning({ id: cardsTable.id });
             return card && rest.length === 0 ? c.json({ code: "ok" }) : c.json({ code: "no single card" }, 500);
           });
-          app.post("/e2e/application/:status{manualReview|approved}", async (c) => {
+          app.post("/e2e/application/:status{manualReview|denied|approved}", async (c) => {
             const credential = await database.query.credentials.findFirst({
               columns: { pandaId: true },
               where: eq(credentials.id, await c.req.text()),
             });
             if (!credential?.pandaId) return c.json({ code: "no panda user" }, 404);
-            applications.set(credential.pandaId, c.req.param("status"));
+            const status = c.req.param("status");
+            const application = {
+              applicationReason: status === "denied" ? "WRONG_USER_REGION" : "",
+              applicationStatus: status,
+            };
+            applications.set(credential.pandaId, application);
             const body = JSON.stringify({
               id: crypto.randomUUID(),
               resource: "user",
               action: "updated",
               body: {
-                applicationReason: "",
-                applicationStatus: c.req.param("status"),
+                ...application,
                 firstName: "Test",
                 id: credential.pandaId,
                 isActive: true,
@@ -797,7 +801,7 @@ const sandbox = env.PERSONA_API_KEY !== "persona";
 
 const pandaSandbox = env.PANDA_API_KEY !== "panda";
 
-const applications = vi.hoisted(() => new Map<string, string>());
+const applications = vi.hoisted(() => new Map<string, { applicationReason: string; applicationStatus: string }>());
 
 const webhooks = vi.hoisted(() => new Map<string, unknown>());
 
@@ -906,7 +910,7 @@ vi.mock("../utils/panda", async (importOriginal: () => Promise<typeof panda>) =>
       getApplicationStatus: vi
         .fn()
         .mockImplementation((id: string) =>
-          Promise.resolve({ id, applicationStatus: applications.get(id) ?? "approved" }),
+          Promise.resolve({ id, applicationStatus: "approved", ...applications.get(id) }),
         ),
       setPIN: vi.fn().mockResolvedValue({}),
       updateCard: vi.fn().mockImplementation((update: { id: string }) => {
