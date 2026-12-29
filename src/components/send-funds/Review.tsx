@@ -125,8 +125,7 @@ export default function Review() {
       queryClient.invalidateQueries({ queryKey: ["activity"] }).catch(reportError);
     },
     onError: (error) => {
-      reportError(error);
-      if (queryClient.getQueryData(queryKey)) return;
+      if (reportError(error).authKnown || queryClient.getQueryData(queryKey)) return;
       toast.error(t("Transfer failed"), { duration: 3000 });
     },
   });

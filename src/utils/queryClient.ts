@@ -19,6 +19,7 @@ import {
   skipToken,
   type Query,
 } from "@tanstack/react-query";
+import i18n from "i18next";
 import { zeroAddress } from "viem";
 import { deserialize, serialize } from "wagmi";
 import { hashFn, structuralSharing } from "wagmi/query";
@@ -248,6 +249,12 @@ export function thaw() {
   return persist();
 }
 
+queryClient.setMutationDefaults(["sendCalls"], {
+  meta: {
+    toast: (error) =>
+      classifyError(error).passkeyWarning ? [i18n.t("Something went wrong. Please try again.")] : undefined,
+  },
+});
 queryClient.setQueryDefaults(["banner"], { gcTime: Infinity, queryFn: skipToken });
 queryClient.setQueryDefaults(["bridges"], { gcTime: Infinity, staleTime: Infinity, queryFn: skipToken });
 queryClient.setQueryDefaults(["credential"], {
