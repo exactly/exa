@@ -761,7 +761,7 @@ describe("worker", () => {
     await notificationQueue.pause();
     await readChain();
 
-    await checkDoneAt("check-debts", maturity, window);
+    await scan({ accounts: [account], chunkIndex: 0, maturity, window });
 
     expect(mocks.other).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -823,7 +823,7 @@ describe("worker", () => {
     await notificationQueue.pause();
     await readChain();
 
-    await checkDoneAt("check-debts", maturity, window);
+    await scan({ accounts: [due.account, small.account], chunkIndex: 0, maturity, window });
 
     const jobs = await notificationJobs();
     expect(jobs).toHaveLength(1);
