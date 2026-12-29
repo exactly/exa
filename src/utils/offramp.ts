@@ -90,7 +90,6 @@ export function useRetainedOrder<T extends { expireAt: number }>(order: T | unde
 }
 
 export type OfframpAttempt = {
-  changed?: boolean;
   id: string;
   order?: { amount: string; chainId?: number; expireAt: number; nonceKey: Hex; price: string; receiver: Address };
 };

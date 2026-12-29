@@ -207,7 +207,7 @@ export default function OfframpAmount() {
           >
             <Text emphasized subHeadline primary flex={1}>
               {shownRate
-                ? `${currency} ${formatFiat(shownRate, language, 18)} = USDC 1`
+                ? `${currency} ${formatFiat(shownRate, language, 18)} ≈ USDC 1`
                 : t("Exchange rate unavailable")}
             </Text>
             {until !== undefined && (

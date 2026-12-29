@@ -959,6 +959,7 @@ export async function startOfframp(
   offramp: Extract<InferRequestType<typeof api.ramp.off.$post>["json"], { to: string }>,
 ) {
   await auth();
+  const asked = Date.now();
   const response = await api.ramp.off.$post({ json: offramp });
   const parsed = Date.parse(response.headers.get("date") ?? "");
   const served = Number.isNaN(parsed) ? undefined : parsed;
@@ -966,7 +967,12 @@ export async function startOfframp(
     const { code } = await response.json();
     throw Object.assign(new APIError("POST", response, code), { served });
   }
-  return { ...(await response.json()), served };
+  const received = Date.now();
+  return {
+    ...(await response.json()),
+    received: served !== undefined && received - asked > 5000 ? asked : received,
+    served,
+  };
 }
 
 export async function listExternalAccounts() {

@@ -1,5 +1,6 @@
-import React, { useEffect, useId, useMemo, useRef, useState } from "react";
+import React, { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
+import { AppState } from "react-native";
 
 import { Redirect, useIsFocused, useLocalSearchParams, useRouter } from "expo-router";
 
@@ -8,6 +9,7 @@ import { getTokens, ScrollView, XStack, YStack } from "tamagui";
 
 import { startSpan } from "@sentry/react-native";
 import { useQuery } from "@tanstack/react-query";
+import { is, object, pipe, regex, string } from "valibot";
 import { BaseError, encodeFunctionData, formatUnits, HttpRequestError, TimeoutError } from "viem";
 
 import { chains, marketAbi } from "@exactly/common/generated/chain";
@@ -76,7 +78,7 @@ export default function OfframpReview() {
   const [pinned, setPinned] = useState(unsure);
   if (unsure && unsure !== pinned) setPinned(unsure);
   const [paid, setPaid] = useState<bigint>();
-  const [done, setDone] = useState<{ at: number; id: string }>();
+  const [done, setDone] = useState<{ at: number; id: string; usdc?: bigint }>();
   const settledRef = useRef<string>(undefined);
   const mountedRef = useRef(false);
   useEffect(() => {
@@ -126,7 +128,6 @@ export default function OfframpReview() {
   const { id } = attempt;
   const retained = useRetainedOrder(attempt.order);
   const [live, setLive] = useState(false);
-  const changed = !!attempt.changed;
   const [dropped, setDropped] = useState(false);
   const order = useMemo(
     () => (live && attempt.order ? { ...attempt.order, amount: BigInt(attempt.order.amount) } : undefined),
@@ -134,35 +135,32 @@ export default function OfframpReview() {
   );
   const held = live || !retained ? undefined : { ...retained, amount: BigInt(retained.amount) };
   const sentRef = useRef(false);
-  function request(attemptId: string, amount: bigint, userOp: boolean) {
-    return startOfframp({
+  async function request(attemptId: string, userOp: boolean) {
+    const offramp = await startOfframp({
       id: attemptId,
       currency: currency ?? "ARS",
-      assets: formatUnits(amount, 6),
+      amount: formatUnits(fiat / 10_000n, 2),
       to,
       ...(userOp && { userOp }),
       ...(legalIdString && { recipient: { name: nameString, legalId: legalIdString } }),
     });
+    if (!is(OfframpAnswer, offramp)) throw new Error("offramp without assets");
+    return offramp;
   }
   const start = useSingleMutation({
-    mutationFn: ({ id: attemptId, amount }: Attempted) => request(attemptId, amount, true),
+    mutationFn: async ({ id: attemptId }: Attempted) => {
+      const offramp = await request(attemptId, true);
+      if (parseAmount(offramp.amount) !== fiat) throw new Error("offramp amount changed");
+      return offramp;
+    },
     onMutate: () => {
-      sentRef.current = false;
       setLive(false);
-      setDropped(false);
-      setPaid(undefined);
-      setPinned(null);
-      setDone(undefined);
-      settledRef.current = undefined;
       transfer.reset();
     },
     onSuccess: answered,
     onError: rejected,
   });
-  function answered(
-    offramp: Awaited<ReturnType<typeof startOfframp>>,
-    { id: attemptId, amount, price, check }: Attempted,
-  ) {
+  function answered(offramp: Awaited<ReturnType<typeof startOfframp>>, { id: attemptId, check }: Attempted) {
     if (settledRef.current !== undefined || (check && !mountedRef.current)) return;
     const current = queryClient.getQueryData<OfframpAttempt>(attemptKey);
     if (current && current.id !== attemptId) return;
@@ -176,11 +174,6 @@ export default function OfframpReview() {
       return;
     }
     const ordered = parseAmount(offramp.assets, 6);
-    const accepted =
-      ordered === amount &&
-      (price === undefined
-        ? ordered * parseAmount(offramp.price, 18) >= fiat * WAD
-        : parseAmount(offramp.price, 18) >= parseAmount(price, 18));
     const [planned, ...rest] = offramp.operations ?? [];
     operations.set(
       attemptId,
@@ -198,14 +191,13 @@ export default function OfframpReview() {
       order: {
         amount: String(ordered),
         chainId: offramp.chainId,
-        expireAt: new Date(offramp.expireAt).getTime(),
+        expireAt: new Date(offramp.expireAt).getTime() - (offramp.served ?? offramp.received) + offramp.received,
         nonceKey: offramp.nonceKey,
         price: offramp.price,
         receiver: offramp.receiver,
       },
-      ...(!accepted && { changed: true }),
     });
-    setLive(accepted);
+    setLive(false);
   }
   function drop(record: OfframpUnsure) {
     queryClient.setQueryData(["offramp", "to"], record.to);
@@ -220,7 +212,7 @@ export default function OfframpReview() {
       check &&
       settledRef.current === undefined &&
       error instanceof APIError &&
-      (error.text === "not active" || error.text === "not supported")
+      (error.text === "not active" || error.text === "not supported" || error.text === "invalid order size")
     ) {
       const current = queryClient.getQueryData<OfframpAttempt>(attemptKey);
       const record = queryClient.getQueryData<null | OfframpUnsure>(unsureKey);
@@ -247,7 +239,8 @@ export default function OfframpReview() {
       if (error.text === "offramp pending") {
         setPaid(locked);
         settledRef.current = attemptId;
-        setDone({ at: record?.signed ?? Date.now(), id: attemptId });
+        const placed = record?.attempt.order ?? (current?.id === attemptId ? current.order : undefined);
+        setDone({ at: record?.signed ?? Date.now(), id: attemptId, usdc: placed && BigInt(placed.amount) });
         queryClient.invalidateQueries({ queryKey: ["activity"] }).catch(reportError);
       }
       if (!current || current.id === attemptId) {
@@ -266,6 +259,7 @@ export default function OfframpReview() {
         }
       }
     }
+    if (!check && error instanceof APIError && error.text === "invalid order size") retryQuote();
     if (!check && (!(error instanceof APIError) || error.code >= 500)) reportError(error);
   }
 
@@ -359,7 +353,10 @@ export default function OfframpReview() {
     },
     onError: (error) => {
       operations.delete(id);
-      if (error.message === "order expired") return;
+      if (error.message === "order expired") {
+        setLive(false);
+        return;
+      }
       if (reportError(error, { contexts: { offramp: { id, nonceKey: attempt.order?.nonceKey } } }).authKnown) {
         setLive(false);
         transfer.reset();
@@ -401,7 +398,8 @@ export default function OfframpReview() {
     const sentId = signed?.attempt.id ?? id;
     settledRef.current = sentId;
     setPaid(locked); // eslint-disable-line @eslint-react/set-state-in-effect -- bundle landed while away
-    setDone({ at: signed?.signed ?? Date.now(), id: sentId }); // eslint-disable-line @eslint-react/set-state-in-effect -- bundle landed while away
+    const placed = signed?.attempt.order;
+    setDone({ at: signed?.signed ?? Date.now(), id: sentId, usdc: placed ? BigInt(placed.amount) : kept?.amount }); // eslint-disable-line @eslint-react/set-state-in-effect -- bundle landed while away
     queryClient.setQueryData<OfframpAttempt>(attemptKey, { id: crypto.randomUUID() });
     if (stored?.attempt.id === sentId) queryClient.setQueryData<null | OfframpUnsure>(unsureKey, null);
     queryClient.invalidateQueries({ queryKey: ["activity"] }).catch(reportError);
@@ -421,12 +419,10 @@ export default function OfframpReview() {
     !contracts ||
     (!kept && offered !== true) ||
     (!kept && !!quoteError);
-  const unconfirmed =
-    unsure?.attempt.id === id && (!changed || blocked || !!submitted) && !start.isPending && !transfer.isPending;
+  const unconfirmed = unsure?.attempt.id === id && !start.isPending && !transfer.isPending;
   const failed = !!order && !submitted && transfer.isError;
   const sending =
-    !unconfirmed &&
-    (start.isPending || (!!order && !failed && !transfer.isError) || transfer.isPending || status.isFetching);
+    !unconfirmed && ((!!order && !failed && !transfer.isError) || transfer.isPending || status.isFetching);
   const sent =
     (transfer.isSuccess && !unconfirmed) ||
     status.data?.status === "success" ||
@@ -434,6 +430,46 @@ export default function OfframpReview() {
     done !== undefined;
   const focused = useIsFocused();
   useCover(focused && (sending || sent || !!submitted));
+  const lockedRef = useRef<string>(undefined);
+  const expireAt = attempt.order?.expireAt;
+  const [lapsed, setLapsed] = useState<number>();
+  useEffect(() => {
+    if (expireAt === undefined) return;
+    const timer = setTimeout(
+      () => {
+        setLapsed(expireAt);
+      },
+      Math.max(0, expireAt - Date.now()),
+    );
+    return () => clearTimeout(timer);
+  }, [expireAt]);
+  const lockKey = `${id}:${expireAt ?? 0}:${lapsed === expireAt}`;
+  const active = useSyncExternalStore(
+    subscribe,
+    () => AppState.currentState === "active",
+    () => true,
+  );
+  const lockable =
+    focused &&
+    active &&
+    !!recipientName &&
+    !!userAddress &&
+    offered === true &&
+    meetsMinimum &&
+    !insufficient &&
+    !held &&
+    !live &&
+    !unsure &&
+    !submitted &&
+    !sent &&
+    !start.isPending &&
+    !start.isError &&
+    lockedRef.current !== lockKey;
+  useEffect(() => {
+    if (!lockable) return;
+    lockedRef.current = lockKey;
+    start.mutate({ id });
+  }, [lockable, lockKey, id, start]);
 
   const [checking, setChecking] = useState(false);
   const screenId = useId();
@@ -441,16 +477,9 @@ export default function OfframpReview() {
   const recheck = useQuery({
     queryKey: ["offramp", "status", id, screenId],
     queryFn: async () => {
-      const record = queryClient.getQueryData<null | OfframpUnsure>(unsureKey);
-      const signed = (record?.attempt.id === id ? record.attempt.order : undefined) ?? attempt.order;
-      const variables = {
-        id,
-        amount: signed ? BigInt(signed.amount) : usdc,
-        price: signed?.price,
-        check: true,
-      };
+      const variables = { id, check: true };
       try {
-        answered(await request(id, variables.amount, false), variables);
+        answered(await request(id, false), variables);
       } catch (error: unknown) {
         if (!(error instanceof Error)) throw error;
         rejected(error, variables);
@@ -498,11 +527,9 @@ export default function OfframpReview() {
         : t("Transfer failed")
       : dropped
         ? t("This transfer wasn't sent. No USDC left your account.")
-        : changed && kept
-          ? t("The quote changed. Review the amount and confirm again.")
-          : undefined;
+        : undefined;
 
-  if (start.isPending || (order && !failed) || submitted || sent || unconfirmed) {
+  if ((order && !failed) || submitted || sent || unconfirmed) {
     const { locale, message, receipt } = receiptOf({
       amount: Number(formatUnits(amount, 6)),
       at: done?.at,
@@ -536,7 +563,14 @@ export default function OfframpReview() {
             <View width="s5" />
           </XStack>
           <ScrollView flex={1}>
-            <Hero currency={currency} amount={amount} name={nameString} to={to} legalId={legalIdString} />
+            <Hero
+              currency={currency}
+              amount={amount}
+              usdc={sent ? done?.usdc : undefined}
+              name={nameString}
+              to={to}
+              legalId={legalIdString}
+            />
             {!sent && !sending && (
               <XStack gap="s3" alignItems="center" justifyContent="center" paddingTop="s6">
                 <TriangleAlert size={getTokens().size.s4.val} color="uiWarningSecondary" />
@@ -545,7 +579,7 @@ export default function OfframpReview() {
                 </Text>
               </XStack>
             )}
-            {!sent && !sending && (start.isError || changed) && startError && (
+            {!sent && !sending && start.isError && startError && (
               <Text secondary caption textAlign="center" paddingTop="s3">
                 {startError}
               </Text>
@@ -555,7 +589,7 @@ export default function OfframpReview() {
               unconfirmed &&
               recheck.isError &&
               !recheck.isFetching &&
-              !((start.isError || changed) && startError) &&
+              !(start.isError && startError) &&
               (checkRefused ? (
                 <YStack paddingTop="s4">
                   <Retry
@@ -617,7 +651,7 @@ export default function OfframpReview() {
             </YStack>
           ) : (
             <Button primary width="100%" loading cursor="progress" aria-busy>
-              <Button.Text>{order ? t("Sending...") : t("Getting your quote...")}</Button.Text>
+              <Button.Text>{t("Sending...")}</Button.Text>
               <Button.Icon>
                 <ArrowRight />
               </Button.Icon>
@@ -663,7 +697,7 @@ export default function OfframpReview() {
               {t("Exchange rate")}
             </Text>
             <Text subHeadline primary>
-              {shownRate ? `${currency} ${formatFiat(shownRate, language, 18)} = USDC 1` : "—"}
+              {shownRate ? `${currency} ${formatFiat(shownRate, language, 18)} ≈ USDC 1` : "—"}
             </Text>
           </XStack>
           <XStack
@@ -679,7 +713,7 @@ export default function OfframpReview() {
             <XStack gap="s2" alignItems="center">
               <AssetLogo symbol="USDC" width={getTokens().iconSize.lg.val} height={getTokens().iconSize.lg.val} />
               <Text title2 primary>
-                {shownRate ? `${format(kept?.amount ?? usdc, language)} USDC` : "—"}
+                {shownRate ? `${kept ? "" : "≈ "}${format(kept?.amount ?? usdc, language)} USDC` : "—"}
               </Text>
             </XStack>
           </XStack>
@@ -735,9 +769,24 @@ export default function OfframpReview() {
 
         <Button
           primary
-          disabled={blocked}
+          disabled={blocked || start.isPending}
+          loading={start.isPending}
           onPress={() => {
-            start.mutate({ id, amount: kept?.amount ?? usdc, price: kept?.price });
+            if (!kept) {
+              start.mutate({ id });
+              return;
+            }
+            if (order) {
+              transfer.mutate();
+              return;
+            }
+            sentRef.current = false;
+            setDropped(false);
+            setPaid(undefined);
+            setPinned(null);
+            setDone(undefined);
+            settledRef.current = undefined;
+            setLive(true);
           }}
         >
           <Button.Text>{t("Send {{symbol}}", { symbol: currency })}</Button.Text>
@@ -753,6 +802,7 @@ export default function OfframpReview() {
 function Hero({
   currency,
   amount,
+  usdc,
   name,
   to,
   legalId,
@@ -762,6 +812,7 @@ function Hero({
   legalId?: string;
   name: string;
   to: string;
+  usdc?: bigint;
 }) {
   const {
     i18n: { language },
@@ -773,6 +824,11 @@ function Hero({
         <Text largeTitle primary textAlign="center">
           {`${currency} ${formatFiat(amount, language)}`}
         </Text>
+        {usdc !== undefined && (
+          <Text subHeadline secondary textAlign="center">
+            {`${format(usdc, language)} USDC`}
+          </Text>
+        )}
       </YStack>
       <ArrowDown size={getTokens().iconSize.lg.val} color="uiNeutralSecondary" />
       <YStack gap="s4" alignItems="center">
@@ -794,10 +850,17 @@ function Hero({
   );
 }
 
+function subscribe(listener: () => void) {
+  const subscription = AppState.addEventListener("change", listener);
+  return () => subscription.remove();
+}
+
+const OfframpAnswer = object({ assets: pipe(string(), regex(/^\d+(?:\.\d{1,6})?$/), regex(/[1-9]/)) });
+
 const operations = new Map<string, OfframpOperation | undefined>();
 
 type OfframpOperation = NonNullable<Awaited<ReturnType<typeof startOfframp>>["operations"]>[number]["userOp"];
 
-type Attempted = { amount: bigint; check?: boolean; id: string; price?: string };
+type Attempted = { check?: boolean; id: string };
 
 type ReviewDraft = { amount: string; attempt?: OfframpAttempt; currency: string; to: string };

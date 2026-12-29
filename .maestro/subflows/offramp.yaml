@@ -10,7 +10,7 @@ appId: ${APP_ID ?? "app.exactly"}
 - assertVisible: Account found
 - tapOn: USER TEST.*
 - runFlow: { file: tapAria.yaml, env: { aria: Amount } }
-- inputText: "4200"
+- inputText: "4350"
 - tapOn: { text: Continue, enabled: true }
 - tapOn: { text: Send ARS, enabled: true }
 - runFlow: sign.yaml

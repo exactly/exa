@@ -11,7 +11,6 @@
   "Enter a Pix key": "Ingresá una llave Pix",
   "Enter recipient's information": "Ingresá los datos del destinatario",
   "The quote expired. Confirm again to get a new one.": "La cotización venció. Confirmá de nuevo para obtener una nueva.",
-  "The quote changed. Review the amount and confirm again.": "La cotización cambió. Revisá el monto y confirmá de nuevo.",
   "You can only send to an account in your name.": "Solo podés enviar a una cuenta a tu nombre.",
   "{{asset}} on {{chain}} can’t be used with your Exa Card. Once it arrives, swap it in-app to a collateral asset.": "{{asset}} en {{chain}} no puede usarse con tu Exa Card. Cuando llegue, hacé swap en la app a un activo en garantía.",
   "{{asset}} on {{chain}} won’t count toward payments, collateral or yield until you swap it to a collateral asset.": "{{asset}} en {{chain}} no contará para pagos, garantía ni rendimiento hasta que hagás swap a un activo en garantía.",
