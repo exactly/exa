@@ -363,6 +363,7 @@ if (targets.api) {
       negativeCaching: false,
     },
     compressionMode: "AUTOMATIC",
+    customRequestHeaders: ["client-ip:{client_ip_address}"],
     enableCdn: true,
     loadBalancingScheme: "EXTERNAL_MANAGED",
     name: `${stack}-api`,
