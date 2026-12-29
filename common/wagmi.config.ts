@@ -347,6 +347,7 @@ export default defineConfig([
                 })
                 .join(", ")} }`,
               `export const isBase: boolean = ${chainId === base.id || chainId === baseSepolia.id}`,
+              `export const testnet: boolean = ${testnet}`,
               `export const lifiURL: string | undefined = ${JSON.stringify({ [anvil.id]: "http://localhost:3000/e2e/lifi/v1", [base.id]: "https://li.quest/v1", [optimism.id]: "https://li.quest/v1" }[chainId])}`,
               "/** @deprecated use chains */",
               `export default ${chain ? `chains[${chainId}]` : "chain"} as Chain & { alchemyNetwork: string; swapper: \`0x\${string}\`; smartAccount: true; contracts: { multicall3: { address: \`0x\${string}\` } }; rpcUrls: { alchemy: { http: readonly [string] } } }`,
