@@ -10,8 +10,9 @@ import shortenHex from "@exactly/common/shortenHex";
 import TransactionDetails from "./TransactionDetails";
 import { Share } from "../../../generated/icons/Share";
 import { keyLabel, offrampAmount, offrampCurrencies, offrampState } from "../../../utils/offramp";
-import OfframpReceipt, { legalIdLabel, receiptOf, shareable, useShareReceipt } from "../../send-funds/OfframpReceipt";
+import OfframpReceipt, { legalIdLabel, receiptOf, useShareReceipt } from "../../send-funds/OfframpReceipt";
 import AssetLogo from "../../shared/AssetLogo";
+import { supported } from "../../shared/ShareButton";
 import Button from "../../shared/StyledButton";
 import Text from "../../shared/Text";
 import ActivityIcon from "../ActivityIcon";
@@ -37,7 +38,7 @@ export default function SentActivity({ item }: { item: Extract<ActivityItem, { t
       maximumFractionDigits: 2,
     })}`;
   const shared =
-    shareable &&
+    supported &&
     offramp &&
     state === "completed" &&
     fiat &&

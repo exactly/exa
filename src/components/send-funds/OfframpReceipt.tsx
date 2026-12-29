@@ -15,7 +15,6 @@ import openShare from "../../utils/openShare";
 import reportError from "../../utils/reportError";
 import useSingleMutation from "../../utils/useSingleMutation";
 import { flagSVG } from "../qr/Flag";
-import { supported } from "../shared/ShareButton";
 
 export default function OfframpReceipt({
   language,
@@ -44,8 +43,6 @@ export default function OfframpReceipt({
     </View>
   );
 }
-
-export const shareable = supported && Platform.OS !== "android";
 
 export function receiptOf({
   amount,
@@ -127,11 +124,12 @@ export function useShareReceipt() {
                 clearTimeout(timeout);
                 resolve(data);
               },
-              Platform.OS === "web" ? receiptSize(receipt) : undefined,
+              Platform.OS === "ios" ? undefined : receiptSize(receipt),
             );
           })
         : "";
-      if (base64 && Platform.OS !== "web") return openShare({ url: `data:image/png;base64,${base64}` });
+      if (base64 && Platform.OS !== "web")
+        return openShare({ title: `exa-${receipt.id}`, url: `data:image/png;base64,${base64}` });
       if (base64 && "canShare" in navigator) {
         const file = new File(
           [Uint8Array.from(atob(base64), (char) => char.codePointAt(0) ?? 0)],
