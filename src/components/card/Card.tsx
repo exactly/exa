@@ -354,7 +354,7 @@ export default function Card() {
       ) {
         return false;
       }
-      if (error.text !== "kyc not approved") return true;
+      if (error.text !== "kyc not approved" && error.text !== "no panda") return true;
       const state = queryClient.getQueryState<KYCStatus>(["kyc", "panda"]);
       const issuer = state?.status === "success" ? state.data : undefined;
       if (refusal(issuer)) return false;
@@ -366,7 +366,7 @@ export default function Card() {
       await startSpan({ name: "card.create", op: "card.create", parentSpan: traceRef.current }, () =>
         createCard(),
       ).catch(async (error: unknown) => {
-        if (error instanceof APIError && error.text === "kyc not approved") {
+        if (error instanceof APIError && (error.text === "kyc not approved" || error.text === "no panda")) {
           await startSpan({ name: "kyc.panda", op: "kyc.panda", parentSpan: traceRef.current }, () =>
             queryClient.fetchQuery<KYCStatus>({ queryKey: ["kyc", "panda"], staleTime: 0 }),
           ).catch((refetchError: unknown) => {
@@ -401,9 +401,9 @@ export default function Card() {
         await queryClient.setQueryData(["card-details-open"], true);
         return;
       }
-      if (isUnavailable(error)) {
+      if (isUnavailable(error) || error.text === "no panda") {
         traceRef.current
-          ?.setAttribute("card.exit", "offboarded")
+          ?.setAttribute("card.exit", error.text === "no panda" ? "no panda" : "offboarded")
           .setStatus({ code: 2, message: "failed_precondition" })
           .end();
         setUnavailableShown(true);
