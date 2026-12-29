@@ -102,7 +102,7 @@ export default function VisaSignatureSheet({ open, onClose }: { onClose: () => v
                     {t("Move from Visa Platinum to Visa Signature and unlock premium benefits and perks.")}
                   </Text>
                 </YStack>
-                <YStack gap="s5">
+                <YStack gap="s4">
                   <YStack gap="s4_5">
                     <XStack
                       cursor="pointer"

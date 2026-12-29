@@ -40,7 +40,7 @@ export default function PaymentScheduleSheet({
   return (
     <ModalSheet open={open} onClose={onClose} scrollsUnderInset>
       <ScrollView>
-        <SafeView backgroundColor="backgroundSoft" paddingHorizontal="s5" paddingTop="web:s7">
+        <SafeView backgroundColor="backgroundSoft" paddingHorizontal="s5" paddingTop="s7">
           <YStack gap="s7">
             <YStack gap="s5">
               <Text emphasized primary headline>

@@ -46,7 +46,7 @@ export default function AssetMatchSheet({
   return (
     <ModalSheet open={open} onClose={onClose} scrollsUnderInset>
       <ScrollView showsVerticalScrollIndicator={false}>
-        <SafeView backgroundColor="backgroundSoft" paddingHorizontal="s5" paddingTop="web:s7">
+        <SafeView backgroundColor="backgroundSoft" paddingHorizontal="s5" paddingTop="s7">
           <YStack gap="s5">
             <XStack gap="s3" alignItems="center">
               <CheckCircle size={20} color="uiBrandSecondary" />
@@ -82,22 +82,24 @@ export default function AssetMatchSheet({
                 </View>
               </View>
             </XStack>
-            <Button primary width="100%" onPress={onConfirm}>
-              <Button.Text>
-                {t("Swap and bridge {{source}} to {{destination}}", {
-                  source: sourceSymbol,
-                  destination: destinationSymbol,
-                })}
-              </Button.Text>
-              <Button.Icon>
-                <Check />
-              </Button.Icon>
-            </Button>
-            <Pressable onPress={onSelectAnother}>
-              <Text emphasized footnote color="uiBrandSecondary" centered>
-                {t("Select another asset")}
-              </Text>
-            </Pressable>
+            <YStack gap="s4">
+              <Button primary width="100%" onPress={onConfirm}>
+                <Button.Text>
+                  {t("Swap and bridge {{source}} to {{destination}}", {
+                    source: sourceSymbol,
+                    destination: destinationSymbol,
+                  })}
+                </Button.Text>
+                <Button.Icon>
+                  <Check />
+                </Button.Icon>
+              </Button>
+              <Pressable onPress={onSelectAnother}>
+                <Text emphasized footnote color="uiBrandSecondary" centered>
+                  {t("Select another asset")}
+                </Text>
+              </Pressable>
+            </YStack>
           </YStack>
         </SafeView>
         <Inset />

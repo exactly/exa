@@ -86,7 +86,7 @@ export default function PromoSheet({
               )}
             </Text>
           </YStack>
-          <YStack gap="s5">
+          <YStack gap="s4">
             <Button
               onPress={() => {
                 onClose();

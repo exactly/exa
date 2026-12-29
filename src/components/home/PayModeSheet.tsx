@@ -21,7 +21,7 @@ export default function PayModeSheet({ onClose, open }: { onClose: () => void; o
     <ModalSheet open={open} onClose={onClose} scrollsUnderInset>
       <Scroll>
         <YStack gap="s7" backgroundColor="backgroundSoft">
-          <YStack gap="s5" paddingTop="s5" paddingHorizontal="s5">
+          <YStack gap="s5" paddingTop="s7" paddingHorizontal="s5">
             <YStack gap="s4">
               <Text emphasized headline>
                 {t("Exa Card pay mode")}
@@ -94,7 +94,7 @@ export default function PayModeSheet({ onClose, open }: { onClose: () => void; o
               </YStack>
             </YStack>
           </YStack>
-          <YStack gap="s5" paddingHorizontal="s4">
+          <YStack gap="s4" paddingHorizontal="s5">
             <Button
               onPress={() => {
                 presentArticle("9465994").catch(reportError);

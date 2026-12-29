@@ -38,7 +38,7 @@ export default function SpendingLimits({
       <SafeView paddingTop="s0" fullScreen>
         <ScrollView>
           <View fullScreen flex={1}>
-            <View flex={1} padded paddingBottom="s0">
+            <View flex={1} paddingHorizontal="s5" paddingTop="s7">
               <YStack gap="s4_5">
                 <YStack gap="s4">
                   <Text emphasized headline primary>
@@ -51,35 +51,37 @@ export default function SpendingLimits({
                 <YStack paddingBottom="s4">
                   <SpendingLimit title={title} limit={limit} spent={spent} />
                 </YStack>
-                {processing ? (
-                  <InfoAlert
-                    title={t(
-                      "Your limit increase request is under review. We'll let you know once it's been processed.",
-                    )}
-                  />
-                ) : (
-                  <Button
-                    onPress={() => {
-                      onClose();
-                      increase();
-                    }}
-                    primary
-                    disabled={pending}
-                    loading={pending}
-                  >
-                    <Button.Text>{t("Increase spending limit")}</Button.Text>
-                    <Button.Icon>
-                      <Plus />
-                    </Button.Icon>
-                  </Button>
-                )}
-                <XStack alignSelf="center">
-                  <Pressable onPress={onClose} hitSlop={20}>
-                    <Text emphasized footnote color="interactiveTextBrandDefault">
-                      {t("Close")}
-                    </Text>
-                  </Pressable>
-                </XStack>
+                <YStack gap="s4">
+                  {processing ? (
+                    <InfoAlert
+                      title={t(
+                        "Your limit increase request is under review. We'll let you know once it's been processed.",
+                      )}
+                    />
+                  ) : (
+                    <Button
+                      onPress={() => {
+                        onClose();
+                        increase();
+                      }}
+                      primary
+                      disabled={pending}
+                      loading={pending}
+                    >
+                      <Button.Text>{t("Increase spending limit")}</Button.Text>
+                      <Button.Icon>
+                        <Plus />
+                      </Button.Icon>
+                    </Button>
+                  )}
+                  <XStack alignSelf="center">
+                    <Pressable onPress={onClose} hitSlop={16}>
+                      <Text emphasized footnote color="interactiveTextBrandDefault">
+                        {t("Close")}
+                      </Text>
+                    </Pressable>
+                  </XStack>
+                </YStack>
               </YStack>
             </View>
           </View>

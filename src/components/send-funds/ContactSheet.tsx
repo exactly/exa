@@ -45,7 +45,7 @@ export default function ContactSheet({
               </YStack>
             </XStack>
           )}
-          <YStack gap="s4_5" paddingTop="s3_5">
+          <YStack gap="s4" paddingTop="s3_5">
             <Button primary onPress={onClose}>
               <Button.Text>{t("Done")}</Button.Text>
               <Button.Icon>

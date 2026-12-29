@@ -198,7 +198,7 @@ export default function ArrivalSheet({ focused }: { focused: boolean }) {
               {copy.description}
             </Text>
           </YStack>
-          <YStack gap="s5">
+          <YStack gap="s4">
             <Button
               primary
               onPress={() => {

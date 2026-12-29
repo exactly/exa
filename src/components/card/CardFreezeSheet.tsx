@@ -22,7 +22,7 @@ export default function CardFreezeSheet({
   return (
     <ModalSheet open={open} onClose={onClose}>
       <YStack gap="s7" backgroundColor="backgroundSoft">
-        <YStack gap="s4" paddingTop="s5" paddingHorizontal="s5">
+        <YStack gap="s4" paddingTop="s7" paddingHorizontal="s5">
           <Text emphasized headline>
             {t("Freeze your card?")}
           </Text>
@@ -30,7 +30,7 @@ export default function CardFreezeSheet({
             {t("Your card will be temporarily paused. You can unfreeze it anytime.")}
           </Text>
         </YStack>
-        <YStack gap="s4" paddingHorizontal="s4">
+        <YStack gap="s4" paddingHorizontal="s5">
           <Button primary onPress={onConfirm}>
             <Button.Text>{t("Freeze card")}</Button.Text>
             <Button.Icon>

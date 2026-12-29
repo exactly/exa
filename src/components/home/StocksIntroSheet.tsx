@@ -29,7 +29,7 @@ export default function StocksIntroSheet({
   return (
     <ModalSheet open={open} onClose={onClose} heightPercent={100}>
       <SafeView paddingTop="s0" flex={1} backgroundColor="backgroundSoft">
-        <View fullScreen padded paddingBottom="s0" gap="s4">
+        <View fullScreen paddingHorizontal="s5" paddingTop="s5" gap="s4">
           <IconButton
             alignSelf="flex-end"
             icon={X}
@@ -59,7 +59,7 @@ export default function StocksIntroSheet({
               </YStack>
             </YStack>
           </YStack>
-          <YStack gap="s5">
+          <YStack gap="s4">
             <Button
               primary
               onPress={() => {

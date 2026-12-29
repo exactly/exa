@@ -1,5 +1,6 @@
 import React, { useRef } from "react";
 import { useTranslation } from "react-i18next";
+import { Pressable } from "react-native";
 
 import { YStack } from "tamagui";
 
@@ -9,7 +10,6 @@ import ModalSheet from "./ModalSheet";
 import Button from "./StyledButton";
 import Text from "./Text";
 import { PresentSupportOnHide } from "./UnsupportedSheet";
-import { Headset } from "../../generated/icons/Headset";
 import { ThumbsUp } from "../../generated/icons/ThumbsUp";
 import { deploymentMessage } from "../../utils/deployedOptions";
 
@@ -47,7 +47,7 @@ export default function SetupSheet({
             </Text>
           </YStack>
         </YStack>
-        <YStack gap="s3" paddingHorizontal="s5">
+        <YStack gap="s4" paddingHorizontal="s5">
           <Button onPress={onClose} primary width="100%">
             <Button.Text>{t("Got it!")}</Button.Text>
             <Button.Icon>
@@ -55,19 +55,18 @@ export default function SetupSheet({
             </Button.Icon>
           </Button>
           {account && (
-            <Button
-              transparent
-              width="100%"
+            <Pressable
+              role="button"
+              hitSlop={16}
               onPress={() => {
                 pendingMessageRef.current = deploymentMessage(t, account, chainId);
                 onClose();
               }}
             >
-              <Button.Text>{t("Contact support")}</Button.Text>
-              <Button.Icon>
-                <Headset />
-              </Button.Icon>
-            </Button>
+              <Text emphasized footnote color="interactiveTextBrandDefault" centered>
+                {t("Contact support")}
+              </Text>
+            </Pressable>
           )}
         </YStack>
       </YStack>

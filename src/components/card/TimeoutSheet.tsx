@@ -53,7 +53,7 @@ export default function TimeoutSheet({
                 )}
           </Text>
         </YStack>
-        <YStack gap="s5" paddingHorizontal="s5">
+        <YStack gap="s4" paddingHorizontal="s5">
           <Button primary width="100%" onPress={contacted ? dismiss : contact}>
             <Button.Text>{contacted ? t("Keep waiting") : t("Contact support")}</Button.Text>
             {!contacted && (

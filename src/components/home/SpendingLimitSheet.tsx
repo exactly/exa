@@ -19,7 +19,7 @@ export default function SpendingLimitSheet({ onClose, open }: { onClose: () => v
     <ModalSheet open={open} onClose={onClose} scrollsUnderInset>
       <Scroll>
         <YStack gap="s7" backgroundColor="backgroundSoft">
-          <YStack gap="s4" paddingTop="s5" paddingHorizontal="s5">
+          <YStack gap="s4" paddingTop="s7" paddingHorizontal="s5">
             <YStack gap="s4">
               <Text emphasized headline>
                 {t("Spending limit")}
@@ -41,7 +41,7 @@ export default function SpendingLimitSheet({ onClose, open }: { onClose: () => v
               </YStack>
             </YStack>
           </YStack>
-          <YStack gap="s5" paddingHorizontal="s4">
+          <YStack gap="s4" paddingHorizontal="s5">
             <Button
               onPress={() => {
                 presentArticle("9922633").catch(reportError);

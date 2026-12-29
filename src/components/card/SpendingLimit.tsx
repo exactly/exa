@@ -17,7 +17,7 @@ export default function SpendingLimit({ title, limit, spent }: { limit?: number;
       ? Math.max(0, Math.min(100, (spent / limit) * 100))
       : undefined;
   return (
-    <YStack justifyContent="flex-start" paddingHorizontal="s3">
+    <YStack justifyContent="flex-start">
       <XStack flex={1} height={46} alignItems="center" justifyContent="space-between">
         <XStack gap="s2" alignItems="center">
           <Text emphasized callout>

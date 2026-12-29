@@ -45,7 +45,7 @@ export default function CardPIN({
       <SafeView paddingTop="s0" fullScreen>
         <ScrollView>
           <View fullScreen flex={1}>
-            <View flex={1} padded paddingBottom="s0">
+            <View flex={1} paddingHorizontal="s5" paddingTop="s7">
               <YStack gap="s4_5">
                 <YStack gap="s4">
                   <Text emphasized headline primary>
@@ -55,24 +55,26 @@ export default function CardPIN({
                     {t("Your card’s PIN may be required to confirm transactions and ensure security.")}
                   </Text>
                 </YStack>
-                <Skeleton show={isPending || unavailable} disableExitAnimation>
-                  <View aria-hidden={isPending || unavailable}>
-                    <Countdown
-                      pin={card?.details.pin}
-                      error={error}
-                      onRetry={() => {
-                        refetch().catch(reportError);
-                      }}
-                    />
-                  </View>
-                </Skeleton>
-                <XStack alignSelf="center">
-                  <Pressable onPress={onClose} hitSlop={20}>
-                    <Text emphasized footnote color="interactiveTextBrandDefault">
-                      {t("Close")}
-                    </Text>
-                  </Pressable>
-                </XStack>
+                <YStack gap="s4">
+                  <Skeleton show={isPending || unavailable} disableExitAnimation>
+                    <View aria-hidden={isPending || unavailable}>
+                      <Countdown
+                        pin={card?.details.pin}
+                        error={error}
+                        onRetry={() => {
+                          refetch().catch(reportError);
+                        }}
+                      />
+                    </View>
+                  </Skeleton>
+                  <XStack alignSelf="center">
+                    <Pressable onPress={onClose} hitSlop={16}>
+                      <Text emphasized footnote color="interactiveTextBrandDefault">
+                        {t("Close")}
+                      </Text>
+                    </Pressable>
+                  </XStack>
+                </YStack>
               </YStack>
             </View>
           </View>

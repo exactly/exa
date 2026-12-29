@@ -75,7 +75,7 @@ export default function ReceiveGuideSheet({
       scrollsUnderInset
     >
       <ScrollView showsVerticalScrollIndicator={false}>
-        <SafeView backgroundColor="backgroundSoft" paddingHorizontal="s5" paddingTop="web:s7">
+        <SafeView backgroundColor="backgroundSoft" paddingHorizontal="s5" paddingTop="s7">
           <YStack gap="s5">
             <Text emphasized primary headline>
               {copy.title}
@@ -89,31 +89,33 @@ export default function ReceiveGuideSheet({
               <Step index={2} text={t("Find {{asset}} on {{network}} and select it.", { asset: symbol, network })} />
               <Step index={3} text={copy.step} />
             </YStack>
-            <Button
-              primary
-              width="100%"
-              onPress={() => {
-                setHide(false);
-                onContinue(hide);
-              }}
-            >
-              <Button.Text>{t("Continue")}</Button.Text>
-              <Button.Icon>
-                <ArrowRight />
-              </Button.Icon>
-            </Button>
-            <Pressable role="checkbox" aria-checked={hide} onPress={() => setHide(!hide)}>
-              <XStack gap="s3" alignItems="center" justifyContent="center">
-                <Checkbox borderColor="uiNeutralSecondary" checked={hide}>
-                  <Checkbox.Indicator>
-                    <Check size={16} color="interactiveOnBaseBrandDefault" />
-                  </Checkbox.Indicator>
-                </Checkbox>
-                <Text footnote secondary>
-                  {t("Don't show again")}
-                </Text>
-              </XStack>
-            </Pressable>
+            <YStack gap="s4">
+              <Button
+                primary
+                width="100%"
+                onPress={() => {
+                  setHide(false);
+                  onContinue(hide);
+                }}
+              >
+                <Button.Text>{t("Continue")}</Button.Text>
+                <Button.Icon>
+                  <ArrowRight />
+                </Button.Icon>
+              </Button>
+              <Pressable role="checkbox" aria-checked={hide} onPress={() => setHide(!hide)}>
+                <XStack gap="s3" alignItems="center" justifyContent="center">
+                  <Checkbox borderColor="uiNeutralSecondary" checked={hide}>
+                    <Checkbox.Indicator>
+                      <Check size={16} color="interactiveOnBaseBrandDefault" />
+                    </Checkbox.Indicator>
+                  </Checkbox>
+                  <Text footnote secondary>
+                    {t("Don't show again")}
+                  </Text>
+                </XStack>
+              </Pressable>
+            </YStack>
           </YStack>
         </SafeView>
         <Inset />

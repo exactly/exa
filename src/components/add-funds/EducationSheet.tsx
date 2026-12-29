@@ -29,27 +29,29 @@ export default function EducationSheet({
   return (
     <ModalSheet open={open} onClose={onClose} scrollsUnderInset>
       <ScrollView showsVerticalScrollIndicator={false}>
-        <SafeView backgroundColor="backgroundSoft" paddingHorizontal="s5" paddingTop="web:s7">
+        <SafeView backgroundColor="backgroundSoft" paddingHorizontal="s5" paddingTop="s7">
           <YStack gap="s5">
             <Text emphasized primary headline>
               {title}
             </Text>
             {children}
-            <Button primary width="100%" onPress={onClose}>
-              <Button.Text>{t("Got it!")}</Button.Text>
-              <Button.Icon>
-                <ThumbsUp />
-              </Button.Icon>
-            </Button>
-            <Pressable
-              onPress={() => {
-                presentArticle(article).catch(reportError);
-              }}
-            >
-              <Text emphasized footnote color="uiBrandSecondary" centered>
-                {t("Learn more")}
-              </Text>
-            </Pressable>
+            <YStack gap="s4">
+              <Button primary width="100%" onPress={onClose}>
+                <Button.Text>{t("Got it!")}</Button.Text>
+                <Button.Icon>
+                  <ThumbsUp />
+                </Button.Icon>
+              </Button>
+              <Pressable
+                onPress={() => {
+                  presentArticle(article).catch(reportError);
+                }}
+              >
+                <Text emphasized footnote color="uiBrandSecondary" centered>
+                  {t("Learn more")}
+                </Text>
+              </Pressable>
+            </YStack>
           </YStack>
         </SafeView>
         <Inset />

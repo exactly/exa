@@ -39,7 +39,7 @@ export default function ConnectSheet({
       scrollsUnderInset
     >
       <ScrollView>
-        <SafeView backgroundColor="backgroundSoft" paddingHorizontal="s5" paddingTop="web:s5">
+        <SafeView backgroundColor="backgroundSoft" paddingHorizontal="s5" paddingTop="s7">
           <YStack gap="s7">
             <YStack gap="s4">
               <Text primary title3 textAlign="left">
