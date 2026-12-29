@@ -78,6 +78,7 @@ const passkeyKnownPatterns = [
   ...passkeyCancelledPatterns,
   /com\.apple\.AuthenticationServices\.AuthorizationError/i,
   /AuthenticationServicesCore\.ASCABLEClient\.ClientError/, // cspell:ignore ASCABLE
+  /SafariCore\.WBSPasskeyStore\.PasskeyStoreError/,
   /Biometrics must be enabled/,
   /Device must be unlocked/,
   /There is already a pending passkey request/,
