@@ -4,12 +4,15 @@ pragma solidity ^0.8.0;
 import { Auditor, IPriceFeed } from "@exactly/protocol/Auditor.sol";
 import { Market } from "@exactly/protocol/Market.sol";
 
+import { ERC1967Proxy } from "openzeppelin-contracts/contracts/proxy/ERC1967/ERC1967Proxy.sol";
+
 import { FixedPointMathLib } from "solady/utils/FixedPointMathLib.sol";
 import { LibString } from "solady/utils/LibString.sol";
 
 import { MockERC20 } from "solmate/src/test/utils/mocks/MockERC20.sol";
 
 import { BaseScript } from "../../script/Base.s.sol";
+import { MockPriceFeed } from "./MockPriceFeed.sol";
 import { MockSwapper } from "./MockSwapper.sol";
 import { MockUniversalResolver } from "./MockUniversalResolver.sol";
 import { MockVelodromeFactory, MockVelodromePool } from "./MockVelodromeFactory.sol";
@@ -63,6 +66,35 @@ contract DeployMocks is BaseScript {
     usdt.mint(address(usdtPool), 1_000_000e6);
     usdc.mint(address(usdtPool), 1_000_000e6);
     usdtPool.poke();
+
+    MockERC20 usdt0 = new MockERC20("USDT0", "USDT0", 6);
+    vm.label(address(usdt0), "USDT0");
+    Market exaUSDT0 = Market(
+      address(
+        new ERC1967Proxy(
+          address(new Market(usdt0, auditor)),
+          abi.encodeCall(
+            Market.initialize,
+            (
+              "USDT0",
+              7,
+              type(uint256).max,
+              1e6,
+              markets[0].interestRateModel(),
+              0.02e18 / uint256(1 days),
+              1e17,
+              0,
+              1e18,
+              1e18
+            )
+          )
+        )
+      )
+    );
+    vm.label(address(exaUSDT0), "exaUSDT0");
+    MockPriceFeed usdt0Feed = new MockPriceFeed(18);
+    usdt0Feed.push(1, block.timestamp, 0.98e18);
+    auditor.enableMarket(exaUSDT0, IPriceFeed(address(usdt0Feed)), 0.9e18, false);
 
     usdc.mint(acct("swapper"), 1_000_000e6);
 

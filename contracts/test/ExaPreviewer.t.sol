@@ -329,7 +329,7 @@ contract ExaPreviewerTest is ForkTest {
 
   function test_assets_returnsAssets() external view {
     Asset[] memory assets = previewer.assets();
-    assertEq(assets.length, 3);
+    assertEq(assets.length, 4);
     assertTrue(assets[0].market == address(exaEXA));
     assertTrue(assets[1].market == address(exaUSDC));
     assertTrue(assets[2].market == address(exaWETH));
@@ -340,7 +340,7 @@ contract ExaPreviewerTest is ForkTest {
 
   function test_markets_returnsMarkets() external view {
     MarketPreview[] memory markets = previewer.markets();
-    assertEq(markets.length, 3);
+    assertEq(markets.length, 4);
     assertEq(markets[0].market, address(exaEXA));
     assertEq(markets[1].market, address(exaUSDC));
     assertEq(markets[2].market, address(exaWETH));
