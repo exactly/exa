@@ -1,5 +1,25 @@
 # @exactly/mobile
 
+## 1.2.103
+
+### Patch Changes
+
+- [#2878](https://github.com/exactly/exa/pull/2878) [`69f78be`](https://github.com/exactly/exa/commit/69f78be058fedbc44d1241806de22a4b2767c29a) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🥅 handle ios passkey store errors
+
+- [#2885](https://github.com/exactly/exa/pull/2885) [`f7be825`](https://github.com/exactly/exa/commit/f7be82556a34b04c6fffe5794bebcce9ffa3ce09) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🚸 mark card unavailable by country
+
+- [#2849](https://github.com/exactly/exa/pull/2849) [`87ec438`](https://github.com/exactly/exa/commit/87ec438077546848676498372cb44a60129cecde) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🚸 explain password manager failures
+
+- [#2885](https://github.com/exactly/exa/pull/2885) [`bf60acd`](https://github.com/exactly/exa/commit/bf60acd9eb20c2a2f33f96e9c260fd2d95c75cd4) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🐛 stop endless card activation retries
+
+- [#2879](https://github.com/exactly/exa/pull/2879) [`f193ebc`](https://github.com/exactly/exa/commit/f193ebc8ac27c97906f875208311ef6b3dc86223) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ♿️ label merchant category icons
+
+- [#2878](https://github.com/exactly/exa/pull/2878) [`d92fbcc`](https://github.com/exactly/exa/commit/d92fbccdb2d6910baf0224c9d11a77b1b757f4a5) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🚸 explain failed passkey signatures
+
+- Updated dependencies [[`38c8bad`](https://github.com/exactly/exa/commit/38c8bad3c89405653bac4de803d6c2d7a713de4e), [`b974108`](https://github.com/exactly/exa/commit/b974108ba04cd9a036bdd0cba8e9c62053260fc7), [`3028b7c`](https://github.com/exactly/exa/commit/3028b7cbc1955b547236be1cb5c22fd35818f583), [`60d0f79`](https://github.com/exactly/exa/commit/60d0f79c43b97df71783c87346b1b9c8123b35c0), [`ce4ef06`](https://github.com/exactly/exa/commit/ce4ef06de4502942ac6acbd97ab940474ff56c9f), [`05a34b7`](https://github.com/exactly/exa/commit/05a34b7fa5cf5a450e78721d600e51fa1dd07790), [`780c4ec`](https://github.com/exactly/exa/commit/780c4ecffa9fd87eedea10e42e8bf1b80c7e48fc), [`4324d63`](https://github.com/exactly/exa/commit/4324d63b5c3d73bc31a5e339f8dcd398d8bfef2c), [`f8e91d9`](https://github.com/exactly/exa/commit/f8e91d96c477d44372b8ffd9efd66c8c1864b0a0), [`9174574`](https://github.com/exactly/exa/commit/91745748949e8d80bfcfde884ebf3a52cee0552e)]:
+  - @exactly/common@0.1.7
+  - @exactly/server@0.34.0
+
 ## 1.2.102
 
 ### Patch Changes

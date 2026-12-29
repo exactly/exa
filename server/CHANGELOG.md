@@ -1,5 +1,27 @@
 # @exactly/server
 
+## 0.34.0
+
+### Minor Changes
+
+- [#2076](https://github.com/exactly/exa/pull/2076) [`b974108`](https://github.com/exactly/exa/commit/b974108ba04cd9a036bdd0cba8e9c62053260fc7) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ✨ send pushes to every onesignal app
+
+- [#2880](https://github.com/exactly/exa/pull/2880) [`60d0f79`](https://github.com/exactly/exa/commit/60d0f79c43b97df71783c87346b1b9c8123b35c0) Thanks [@franm91](https://github.com/franm91)! - ✨ return offramp network
+
+- [#2800](https://github.com/exactly/exa/pull/2800) [`05a34b7`](https://github.com/exactly/exa/commit/05a34b7fa5cf5a450e78721d600e51fa1dd07790) Thanks [@pikonha](https://github.com/pikonha)! - ✨ fund manteca offramps from company balance
+
+- [#2791](https://github.com/exactly/exa/pull/2791) [`4324d63`](https://github.com/exactly/exa/commit/4324d63b5c3d73bc31a5e339f8dcd398d8bfef2c) Thanks [@pikonha](https://github.com/pikonha)! - ✨ return offramp receipt in activity
+
+### Patch Changes
+
+- [#2881](https://github.com/exactly/exa/pull/2881) [`3028b7c`](https://github.com/exactly/exa/commit/3028b7cbc1955b547236be1cb5c22fd35818f583) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🐛 remind due debt on every network
+
+- [#2883](https://github.com/exactly/exa/pull/2883) [`ce4ef06`](https://github.com/exactly/exa/commit/ce4ef06de4502942ac6acbd97ab940474ff56c9f) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🐛 retry failed alchemy address reads
+
+- [#2858](https://github.com/exactly/exa/pull/2858) [`780c4ec`](https://github.com/exactly/exa/commit/780c4ecffa9fd87eedea10e42e8bf1b80c7e48fc) Thanks [@nfmelendez](https://github.com/nfmelendez)! - ⚰️ drop digitalocean
+
+- [#2814](https://github.com/exactly/exa/pull/2814) [`f8e91d9`](https://github.com/exactly/exa/commit/f8e91d96c477d44372b8ffd9efd66c8c1864b0a0) Thanks [@patitonar](https://github.com/patitonar)! - 👔 limit automatic credit activation
+
 ## 0.33.0
 
 ### Minor Changes

@@ -1,5 +1,13 @@
 # @exactly/common
 
+## 0.1.7
+
+### Patch Changes
+
+- [#2884](https://github.com/exactly/exa/pull/2884) [`38c8bad`](https://github.com/exactly/exa/commit/38c8bad3c89405653bac4de803d6c2d7a713de4e) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🔧 add business onesignal app
+
+- [#2076](https://github.com/exactly/exa/pull/2076) [`9174574`](https://github.com/exactly/exa/commit/91745748949e8d80bfcfde884ebf3a52cee0552e) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ✨ pick onesignal app by page host
+
 ## 0.1.6
 
 ### Patch Changes

@@ -1,5 +1,15 @@
 # @exactly/infra
 
+## 0.7.2
+
+### Patch Changes
+
+- [#2800](https://github.com/exactly/exa/pull/2800) [`e6e8fb3`](https://github.com/exactly/exa/commit/e6e8fb307fb8c06c967b0fb4ecd76d559343a3a2) Thanks [@pikonha](https://github.com/pikonha)! - 🧱 keep ramp worker up
+
+- [#2076](https://github.com/exactly/exa/pull/2076) [`349855f`](https://github.com/exactly/exa/commit/349855fd6842fd8bae0a49dd8e3269f05739829b) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🧱 add onesignal api keys secret
+
+- [#2873](https://github.com/exactly/exa/pull/2873) [`fe42b1a`](https://github.com/exactly/exa/commit/fe42b1ad56a9471eda2d4166b13494b625879595) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🧱 send client ip header to api
+
 ## 0.7.1
 
 ### Patch Changes
