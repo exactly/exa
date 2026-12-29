@@ -423,7 +423,7 @@ describe("authentication", () => {
           type: "public-key",
         },
       },
-      { headers: { cookie: "session_id=test-session", origin: consumer, "do-connecting-ip": "203.0.113.42" } },
+      { headers: { cookie: "session_id=test-session", origin: consumer, "client-ip": "203.0.113.42" } },
     );
 
     expect(response.status).toBe(200);
@@ -980,7 +980,7 @@ describe("authentication", () => {
           cookie: "session_id=test-session",
           origin: consumer,
           "Client-Fid": "12345",
-          "do-connecting-ip": "203.0.113.42",
+          "client-ip": "203.0.113.42",
         },
       },
     );
@@ -1016,7 +1016,7 @@ describe("authentication", () => {
 
     const response = await appClient.index.$post(
       { json: { method: "siwe", id, signature: "0xdeadbeef" } },
-      { headers: { cookie: "session_id=test-session", origin: consumer, "do-connecting-ip": "not-an-ip" } },
+      { headers: { cookie: "session_id=test-session", origin: consumer, "client-ip": "not-an-ip" } },
     );
 
     expect(response.status).toBe(200);
@@ -2345,7 +2345,7 @@ describe("registration", () => {
           cookie: "session_id=test-session",
           origin: consumer,
           "Client-Fid": "12345",
-          "do-connecting-ip": ip,
+          "client-ip": ip,
           ...headers,
         },
       },
@@ -2386,7 +2386,7 @@ describe("registration", () => {
     const response = await registrationAppClient.index.$post(
       { json: registrationWebauthnAssertion({ id, rawId: id }) },
       {
-        headers: { cookie: "session_id=test-session", origin: consumer, "do-connecting-ip": "not-an-ip", ...headers },
+        headers: { cookie: "session_id=test-session", origin: consumer, "client-ip": "not-an-ip", ...headers },
       },
     );
 

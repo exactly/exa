@@ -2677,7 +2677,7 @@ describe("ramp api", () => {
                 "test-credential-id": "ramp-test",
                 "user-agent": "exa-test",
                 "accept-language": "en",
-                "do-connecting-ip": "203.0.113.7",
+                "client-ip": "203.0.113.7",
               },
             },
           );
