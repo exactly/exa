@@ -28,6 +28,7 @@ const mock = vi.hoisted(() => {
         current().getCardLimitCases(...parameters),
       getCardLimitStatus: (...parameters: Parameters<Persona["getCardLimitStatus"]>) =>
         current().getCardLimitStatus(...parameters),
+      getDecision: (...parameters: Parameters<Persona["getDecision"]>) => current().getDecision(...parameters),
       getDocument: (...parameters: Parameters<Persona["getDocument"]>) => current().getDocument(...parameters),
       getDocumentForBridge: (...parameters: Parameters<Persona["getDocumentForBridge"]>) =>
         current().getDocumentForBridge(...parameters),

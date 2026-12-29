@@ -373,6 +373,48 @@ describe("createInquiry", () => {
   });
 });
 
+describe("getDecision", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it.each([
+    [
+      "declined after an approval",
+      [decided("approved", "2026-01-01T00:00:00.000Z"), decided("declined", "2026-01-02T00:00:00.000Z")],
+      "declined",
+    ],
+    [
+      "approved after a decline",
+      [decided("declined", "2026-01-01T00:00:00.000Z"), decided("approved", "2026-01-02T00:00:00.000Z")],
+      "approved",
+    ],
+    [
+      "declined with the newest listed first",
+      [decided("declined", "2026-01-02T00:00:00.000Z"), decided("approved", "2026-01-01T00:00:00.000Z")],
+      "declined",
+    ],
+    ["without a decision time", [decided("declined", null)], "declined"],
+    [
+      "decided after one without a time",
+      [decided("declined", null), decided("approved", "2026-01-01T00:00:00.000Z")],
+      "approved",
+    ],
+    [
+      "decided before one without a time",
+      [decided("approved", "2026-01-01T00:00:00.000Z"), decided("declined", null)],
+      "approved",
+    ],
+    ["never decided", [], undefined],
+  ])("returns the last decision when %s", async (_, data, expected) => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json({ data }));
+
+    await expect(persona.getDecision("reference-id", PANDA_TEMPLATE)).resolves.toBe(expected);
+    expect(fetchSpy).toHaveBeenCalledOnce();
+    expect(fetchSpy.mock.calls[0]?.[0]).toBe(
+      `https://persona.test/inquiries?page[size]=100&filter[reference-id]=reference-id&filter[inquiry-template-id]=${PANDA_TEMPLATE}&filter[status]=approved,declined`,
+    );
+  });
+});
+
 describe("getInquiry", () => {
   afterEach(() => vi.restoreAllMocks());
 
@@ -2716,5 +2758,13 @@ function cardLimitCase(attributes: Record<string, unknown>) {
       fields: { "card-limit-usd": { value: 1000 } },
       ...attributes,
     },
+  };
+}
+
+function decided(status: string, decisionedAt: null | string) {
+  return {
+    id: "inquiry",
+    type: "inquiry",
+    attributes: { "decisioned-at": decisionedAt, "reference-id": "reference-id", status },
   };
 }

@@ -1,10 +1,11 @@
+import "../mocks/sardine";
 import "../mocks/sentry";
 import "../mocks/wallet";
 
 import { KeyManagementServiceClient } from "@google-cloud/kms";
 import { captureException, continueTrace, spanToTraceHeader, startSpan, withScope } from "@sentry/node";
 import { Queue, QueueEvents, type Job, type JobsOptions } from "bullmq";
-import { eq, inArray } from "drizzle-orm";
+import { eq, inArray, like } from "drizzle-orm";
 import { parse } from "valibot";
 import {
   concatHex,
@@ -44,10 +45,17 @@ import chain, {
   firewallAbi,
   simple7702AccountAddress,
 } from "@exactly/common/generated/chain";
+import { business } from "@exactly/common/tenants";
 import { Address } from "@exactly/common/validation";
 
 import database, { credentials, organizations } from "../../database";
+import createPersona, {
+  BUSINESS_PANDA_REPRESENTATIVE_TEMPLATE,
+  BUSINESS_TEMPLATE,
+  PANDA_TEMPLATE,
+} from "../../utils/persona";
 import { bullmq } from "../../utils/redis";
+import createSardine from "../../utils/sardine";
 import wallet, { signer } from "../../utils/wallet";
 import createAllow from "../../workers/allow/queue";
 import allowWorker from "../../workers/allow/worker";
@@ -78,6 +86,8 @@ const account = parse(Address, padHex("0xb0b", { size: 20 }));
 const salt = parse(Address, padHex("0x0", { size: 20 }));
 const request = { account, chainId: chain.id, factory, publicKey: "0x1234" as const, salt, source: null };
 const allow = createAllow(bullmq);
+const persona = createPersona("persona", "https://persona.test");
+const sardine = createSardine("sardine", "https://sardine.test");
 const createWallet = vi.mocked(wallet).getMockImplementation();
 if (!createWallet) throw new Error("missing wallet");
 const mocks = vi.hoisted(() => ({
@@ -119,6 +129,7 @@ async function jobFinished(current: Address, options?: JobsOptions, data?: Parti
   const result = finished(events, current);
   const trace = data?.sentryTrace ?? startSpan({ name: "test" }, (span) => spanToTraceHeader(span));
   traces.add(trace.split("-")[0] ?? "");
+  await enroll(current);
   const job = await queue.add(
     "allow",
     { ...request, account: current, sentryTrace: trace, ...data },
@@ -135,6 +146,7 @@ async function jobFinished(current: Address, options?: JobsOptions, data?: Parti
 
 async function batchFinished(accounts: Address[], chainId: number = moonbeamDev.id, options?: JobsOptions) {
   const id = [chainId, keccak256(concatHex(accounts))].join("-");
+  await enroll(...accounts);
   const result = finished(events, id);
   if (options) {
     const { addBulk } = Queue.prototype; // eslint-disable-line @typescript-eslint/unbound-method
@@ -160,10 +172,29 @@ async function batchFinished(accounts: Address[], chainId: number = moonbeamDev.
   });
 }
 
+async function enroll(...accounts: Address[]) {
+  await database
+    .insert(credentials)
+    .values(
+      accounts.map((current) => ({
+        id: `allow-worker-${current}`,
+        account: current,
+        factory,
+        publicKey: new Uint8Array(),
+        pandaId: `panda-${current}`,
+      })),
+    )
+    .onConflictDoNothing();
+}
+
 function random() {
   const current = parse(Address, privateKeyToAddress(generatePrivateKey()));
   own.add(current);
   return current;
+}
+
+function score(level: "high" | "low" | "very_high", status: "Success" | "Timeout" = "Success") {
+  return { level, sessionKey: "session", status };
 }
 
 const own = new Set<string>([account]);
@@ -282,6 +313,21 @@ function spyBackfill() {
   return Object.assign(spy, { settled: () => Promise.all(settled) });
 }
 
+async function spySkips() {
+  const { startSpan: original } = await vi.importActual<typeof sentry>("@sentry/node");
+  const skips: unknown[] = [];
+  vi.mocked(startSpan).mockImplementation(((options, callback) =>
+    original(options, (span) => {
+      const setAttribute = span.setAttribute.bind(span);
+      span.setAttribute = (key, value) => {
+        if (key === "exa.skipped") skips.push(value);
+        return setAttribute(key, value);
+      };
+      return callback(span);
+    })) as typeof startSpan);
+  return skips;
+}
+
 function spyCalls() {
   const calls: { data?: Hex; to?: string }[] = [];
   const { fetch } = globalThis;
@@ -341,6 +387,8 @@ beforeEach(async () => {
     wallets.push({ parameters, trace: trace() });
     return createWallet(...parameters);
   });
+  vi.mocked(sardine.customer).mockReset().mockResolvedValue(score("low"));
+  vi.spyOn(persona, "getDecision").mockResolvedValue("approved");
 });
 
 describe("allow queue", () => {
@@ -373,7 +421,7 @@ describe("allow queue", () => {
   });
 
   it("publishes prioritized backfill batches in bulk", async () => {
-    const accounts = Array.from({ length: 101 }, (_, index) => ({
+    const accounts = Array.from({ length: 11 }, (_, index) => ({
       account: parse(Address, padHex(toHex(index + 1), { size: 20 })),
       factory,
       publicKey: "0x1234" as const,
@@ -383,7 +431,7 @@ describe("allow queue", () => {
 
     await expect(allow.backfill(moonbeamDev.id, accounts)).resolves.toBeUndefined();
 
-    for (const chunk of [accounts.slice(0, 100), accounts.slice(100)]) {
+    for (const chunk of [accounts.slice(0, 10), accounts.slice(10)]) {
       const id = `${moonbeamDev.id}-${keccak256(concatHex(chunk.map(({ account: current }) => current)))}`;
       const job = await queue.getJob(id);
       if (!job) throw new Error("job not found");
@@ -428,13 +476,13 @@ describe("allow queue", () => {
 
 describe("allow backfill", () => {
   const owners = new Map<Address, Hex>();
-  const persona = owned();
+  const approved = owned();
   const sourced = owned();
   const done = owned();
   const partner = owned();
   const pending = owned();
   const orphan = owned(parse(Address, padHex("0xfac", { size: 20 })));
-  const accounts = [persona, sourced, done, partner, pending, orphan];
+  const accounts = [approved, sourced, done, partner, pending, orphan];
 
   function owned(from = factory) {
     const owner = toHex(hexToBytes(privateKeyToAddress(generatePrivateKey())));
@@ -478,7 +526,7 @@ describe("allow backfill", () => {
   it("allows persona-approved accounts on chains with a firewall", async () => {
     const addBulk = spyBackfill();
 
-    worker = allowWorker({ allower, bullmq, database });
+    worker = allowWorker({ allower, bullmq, database, persona, sardine });
     await worker.ready;
     await addBulk.settled();
 
@@ -497,7 +545,7 @@ describe("allow backfill", () => {
     const batched = jobs.flatMap(({ data }) => data.accounts);
     expect(batched).toStrictEqual(
       expect.arrayContaining([
-        { account: persona, factory, publicKey: owners.get(persona), salt, source: null },
+        { account: approved, factory, publicKey: owners.get(approved), salt, source: null },
         { account: sourced, factory, publicKey: owners.get(sourced), salt, source: "allow-client" },
       ]),
     );
@@ -507,7 +555,7 @@ describe("allow backfill", () => {
       expect.arrayContaining(
         (
           [
-            [persona, null],
+            [approved, null],
             [sourced, "allow-client"],
           ] as const
         ).map(([current, source]) => ({
@@ -528,7 +576,7 @@ describe("allow backfill", () => {
   it("publishes nothing for accounts already allowed", async () => {
     const addBulk = vi.spyOn(Queue.prototype, "addBulk");
 
-    worker = allowWorker({ allower, bullmq, database });
+    worker = allowWorker({ allower, bullmq, database, persona, sardine });
     await worker.ready;
 
     expect(
@@ -544,7 +592,7 @@ describe("allow backfill", () => {
     await anvil2Client.setBalance({ address: allower.address, value: 0n });
 
     try {
-      worker = allowWorker({ allower, bullmq, database });
+      worker = allowWorker({ allower, bullmq, database, persona, sardine });
       await worker.ready;
     } finally {
       await anvil2Client.setBalance({ address: allower.address, value: 10n ** 24n });
@@ -568,7 +616,7 @@ describe("allow backfill", () => {
     await setRole("revokeRole");
 
     try {
-      worker = allowWorker({ allower, bullmq, database });
+      worker = allowWorker({ allower, bullmq, database, persona, sardine });
       await worker.ready;
     } finally {
       await setRole("grantRole");
@@ -595,7 +643,7 @@ describe("allow backfill", () => {
       (client) => (reads = vi.spyOn(client, "readContract")),
     );
 
-    worker = allowWorker({ allower, bullmq, database });
+    worker = allowWorker({ allower, bullmq, database, persona, sardine });
     await worker.ready;
 
     expect(walletCalls()).toContainEqual([allower, anvil]);
@@ -629,7 +677,7 @@ describe("allow backfill", () => {
       }),
     } as unknown as ReturnType<typeof database.select>);
 
-    worker = allowWorker({ allower, bullmq, database });
+    worker = allowWorker({ allower, bullmq, database, persona, sardine });
     await worker.ready;
 
     expect(select).toHaveBeenCalled();
@@ -643,7 +691,7 @@ describe("allow backfill", () => {
       from: () => ({ where: () => Promise.reject(error) }),
     } as unknown as ReturnType<typeof database.select>);
 
-    worker = allowWorker({ allower, bullmq, database });
+    worker = allowWorker({ allower, bullmq, database, persona, sardine });
     await worker.ready;
 
     expect(walletCalls()).toStrictEqual([]);
@@ -680,7 +728,7 @@ describe("allow backfill at scale", () => {
     const addBulk = spyBackfill();
     const calls = spyCalls();
 
-    worker = allowWorker({ allower, bullmq, database });
+    worker = allowWorker({ allower, bullmq, database, persona, sardine });
     await worker.ready;
     await addBulk.settled();
 
@@ -731,7 +779,7 @@ describe("allow backfill at scale", () => {
 describe("allow worker", () => {
   beforeEach(async () => {
     const addBulk = spyBackfill();
-    worker = allowWorker({ allower, bullmq, database });
+    worker = allowWorker({ allower, bullmq, database, persona, sardine });
     await worker.ready;
     await addBulk.settled();
     addBulk.mockRestore();
@@ -741,6 +789,183 @@ describe("allow worker", () => {
 
   afterEach(async () => {
     await worker.close();
+    await database.delete(credentials).where(like(credentials.id, "allow-worker-%"));
+  });
+
+  it("skips very high risk accounts", async () => {
+    const [single, batched] = [random(), random()];
+    vi.mocked(sardine.customer).mockResolvedValue(score("very_high"));
+    const skips = await spySkips();
+
+    await jobFinished(single, undefined, { chainId: moonbeamDev.id });
+    await batchFinished([batched]);
+
+    expect(skips).toStrictEqual([1, 1]);
+    await expect(Promise.all([allowlist(single), allowlist(batched)])).resolves.toStrictEqual([
+      zeroAddress,
+      zeroAddress,
+    ]);
+    expect(pokes()).toStrictEqual([]);
+    expect(backfills()).toStrictEqual([]);
+    expect(captures()).toStrictEqual([]);
+  });
+
+  it("skips declined accounts", async () => {
+    const [single, declined, current] = [random(), random(), random()];
+    vi.mocked(persona.getDecision).mockImplementation((id) =>
+      Promise.resolve(id === `allow-worker-${current}` ? "approved" : "declined"),
+    );
+    const skips = await spySkips();
+
+    await jobFinished(single, undefined, { chainId: moonbeamDev.id });
+    await batchFinished([declined, current]);
+
+    expect(skips).toStrictEqual([1, 1]);
+    await expect(Promise.all([single, declined, current].map((checked) => allowlist(checked)))).resolves.toStrictEqual([
+      zeroAddress,
+      zeroAddress,
+      allower.address,
+    ]);
+    expect(pokes()).toStrictEqual([]);
+    expect(backfills().map((job) => job.account)).toStrictEqual([current]);
+    expect(captures()).toStrictEqual([]);
+  });
+
+  it("allows accounts without a decision", async () => {
+    const current = random();
+    vi.mocked(persona.getDecision).mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined -- typed mock
+
+    await jobFinished(current, undefined, { chainId: moonbeamDev.id });
+
+    await expect(allowlist(current)).resolves.toBe(allower.address);
+    expect(captures()).toStrictEqual([]);
+  });
+
+  it.each([
+    ["personal", zeroAddress, [PANDA_TEMPLATE]],
+    ["business", business, [BUSINESS_TEMPLATE, BUSINESS_PANDA_REPRESENTATIVE_TEMPLATE]],
+  ])("checks the inquiries that let a %s account in", async (_, tenant, templates) => {
+    const current = random();
+    await enroll(current);
+    await database.update(credentials).set({ salt: tenant }).where(eq(credentials.account, current));
+
+    await jobFinished(current, undefined, { chainId: moonbeamDev.id });
+
+    expect(vi.mocked(persona.getDecision).mock.calls).toStrictEqual(
+      templates.map((template) => [`allow-worker-${current}`, template]),
+    );
+  });
+
+  it.each([BUSINESS_TEMPLATE, BUSINESS_PANDA_REPRESENTATIVE_TEMPLATE])(
+    "skips a business declined on only one inquiry (%s)",
+    async (template) => {
+      const current = random();
+      await enroll(current);
+      await database.update(credentials).set({ salt: business }).where(eq(credentials.account, current));
+      vi.mocked(persona.getDecision).mockImplementation((_, checked) =>
+        Promise.resolve(checked === template ? "declined" : "approved"),
+      );
+
+      await jobFinished(current, undefined, { chainId: moonbeamDev.id });
+
+      await expect(allowlist(current)).resolves.toBe(zeroAddress);
+      expect(captures()).toStrictEqual([]);
+    },
+  );
+
+  it("retries when the decision check fails", async () => {
+    const current = random();
+    vi.mocked(persona.getDecision).mockRejectedValueOnce(new Error("unavailable"));
+
+    await jobFinished(current, { attempts: 2, backoff: { type: "fixed", delay: 1 } }, { chainId: moonbeamDev.id });
+
+    await expect(allowlist(current)).resolves.toBe(allower.address);
+    expect(persona.getDecision).toHaveBeenCalledTimes(2);
+    expect(captures()).toStrictEqual([]);
+  });
+
+  it("skips accounts without a credential", async () => {
+    const current = random();
+    const result = finished(events, `${moonbeamDev.id}-${current}`);
+
+    await startSpan({ name: "test" }, (span) => {
+      traces.add(span.spanContext().traceId);
+      return allow.enqueue({ ...request, account: current, chainId: moonbeamDev.id });
+    });
+    await result;
+
+    await expect(allowlist(current)).resolves.toBe(zeroAddress);
+    expect(sardine.customer).not.toHaveBeenCalled();
+    expect(pokes()).toStrictEqual([]);
+    expect(captures()).toStrictEqual([]);
+  });
+
+  it("skips only the very high risk accounts of a batch", async () => {
+    const [current, risky] = [random(), random()];
+    vi.mocked(sardine.customer).mockImplementation(({ customer }) =>
+      Promise.resolve(score(customer?.id === `allow-worker-${risky}` ? "very_high" : "high")),
+    );
+
+    await batchFinished([risky, current]);
+
+    await expect(Promise.all([allowlist(current), allowlist(risky)])).resolves.toStrictEqual([
+      allower.address,
+      zeroAddress,
+    ]);
+    expect(backfills().map((job) => job.account)).toStrictEqual([current]);
+    expect(captures()).toStrictEqual([]);
+  });
+
+  it("allows accounts without a panda user", async () => {
+    const current = random();
+    await enroll(current);
+    await database.update(credentials).set({ pandaId: null }).where(eq(credentials.account, current));
+
+    await jobFinished(current, undefined, { chainId: moonbeamDev.id });
+
+    await expect(allowlist(current)).resolves.toBe(allower.address);
+    expect(captures()).toStrictEqual([]);
+  });
+
+  it.each([
+    ["fails", () => Promise.reject(new Error("unavailable"))],
+    ["times out", () => Promise.resolve(score("low", "Timeout"))],
+  ])("retries when the risk check %s", async (_, check) => {
+    const current = random();
+    vi.mocked(sardine.customer).mockImplementationOnce(check);
+
+    await jobFinished(current, { attempts: 2, backoff: { type: "fixed", delay: 1 } }, { chainId: moonbeamDev.id });
+
+    await expect(allowlist(current)).resolves.toBe(allower.address);
+    expect(sardine.customer).toHaveBeenCalledTimes(2);
+    expect(captures()).toStrictEqual([]);
+  });
+
+  it("retries only the accounts of a batch whose risk check fails", async () => {
+    const [current, failed] = [random(), random()];
+    let failures = 0;
+    vi.mocked(sardine.customer).mockImplementation(({ customer }) =>
+      customer?.id === `allow-worker-${failed}` && failures++ === 0
+        ? Promise.reject(new Error("unavailable"))
+        : Promise.resolve(score("low")),
+    );
+    const skips = await spySkips();
+
+    await batchFinished([failed, current], moonbeamDev.id, { attempts: 2, backoff: { type: "fixed", delay: 1 } });
+
+    await expect(Promise.all([allowlist(current), allowlist(failed)])).resolves.toStrictEqual([
+      allower.address,
+      allower.address,
+    ]);
+    expect(
+      vi
+        .mocked(sardine.customer)
+        .mock.calls.map(([{ customer }]) => customer?.id)
+        .toSorted(),
+    ).toStrictEqual([failed, current, failed].map((checked) => `allow-worker-${checked}`).toSorted());
+    expect(skips).toStrictEqual([0, 0]);
+    expect(backfills().map((job) => job.account)).toStrictEqual([current, failed, current]);
+    expect(captures()).toStrictEqual([]);
   });
 
   it("skips chains without a firewall", async () => {
@@ -757,6 +982,11 @@ describe("allow worker", () => {
     await jobFinished(current, undefined, { chainId: moonbeamDev.id });
 
     await expect(allowlist(current)).resolves.toBe(allower.address);
+    expect(sardine.customer).toHaveBeenCalledExactlyOnceWith({
+      flow: { name: "firewall.allow", type: "other" },
+      checkpoints: ["customer"],
+      customer: { id: `allow-worker-${current}` },
+    });
     expect(walletCalls()).toStrictEqual([[allower, anvil2]]);
     expect(pokes()).toStrictEqual([
       [
@@ -812,6 +1042,7 @@ describe("allow worker", () => {
 
     await jobFinished(current, undefined, { chainId: moonbeamDev.id });
 
+    expect(sardine.customer).not.toHaveBeenCalled();
     expect(pokes()).toStrictEqual([
       [
         {
@@ -925,6 +1156,7 @@ describe("allow worker", () => {
         txs.filter(({ input, type }) => type === "eip7702" || input.includes(current.slice(2).toLowerCase())),
       ),
     ).resolves.toStrictEqual([]);
+    expect(sardine.customer).not.toHaveBeenCalled();
     expect(backfills()).toStrictEqual([{ ...request, account: current, chainId: moonbeamDev.id, origin: "allow" }]);
     expect(captures()).toStrictEqual([]);
   });

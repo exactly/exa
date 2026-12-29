@@ -26,8 +26,8 @@ export default function queue(redis: Redis) {
     },
     async backfill(chainId: number, accounts: Batch["accounts"]) {
       await instance.bulk(
-        Array.from({ length: Math.ceil(accounts.length / 100) }, (_, index) =>
-          accounts.slice(index * 100, (index + 1) * 100),
+        Array.from({ length: Math.ceil(accounts.length / 10) }, (_, index) =>
+          accounts.slice(index * 10, (index + 1) * 10),
         ).map((batch) => ({
           data: {
             accounts: batch.map(({ account, assets, factory, publicKey, salt, source }) => ({

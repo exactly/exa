@@ -17,12 +17,22 @@ const database = expect.objectContaining({ $client: expect.any(Pool) as unknown 
 const manteca = {};
 const onesignal = {};
 const panda = {};
+const persona = {};
 const poker = privateKeyToAccount(padHex("0xb0b"));
 const sardine = {};
 const segment = { close: vi.fn<() => Promise<void>>() };
 const mocks = {
   alchemy: vi.fn<(key: string) => object>(),
-  allow: vi.fn<(config: { allower: typeof allower; bullmq: object; database: typeof database }) => Handle>(),
+  allow:
+    vi.fn<
+      (config: {
+        allower: typeof allower;
+        bullmq: object;
+        database: typeof database;
+        persona: object;
+        sardine: object;
+      }) => Handle
+    >(),
   close: vi.fn<() => Promise<void>>(),
   closeSecrets: vi.fn<() => Promise<void>>(),
   credit: vi.fn<(config: { bullmq: object; database: typeof database; onesignal: object }) => Handle>(),
@@ -30,6 +40,7 @@ const mocks = {
   manteca: vi.fn<(key: string, url: string) => object>(),
   onesignal: vi.fn<(key: string) => object>(),
   panda: vi.fn<(config: { key: string; url: string }) => object>(),
+  persona: vi.fn<(key: string, url: string) => object>(),
   ramp: vi.fn<(config: { bullmq: object; database: typeof database; manteca: object; onesignal: object }) => Handle>(),
   quit: vi.fn<() => Promise<void>>(),
   poke: vi.fn<
@@ -70,6 +81,7 @@ beforeEach(() => {
   mocks.manteca.mockReset().mockReturnValue(manteca);
   mocks.onesignal.mockReset().mockReturnValue(onesignal);
   mocks.panda.mockReset().mockReturnValue(panda);
+  mocks.persona.mockReset().mockReturnValue(persona);
   mocks.ramp.mockReset().mockReturnValue({ close: mocks.close, ready: Promise.resolve() });
   mocks.quit.mockReset().mockResolvedValue();
   mocks.poke.mockReset().mockReturnValue({ close: mocks.close, ready: Promise.resolve() });
@@ -105,6 +117,7 @@ beforeEach(() => {
   vi.doMock("../../utils/alchemy", () => ({ default: mocks.alchemy }));
   vi.doMock("../../utils/onesignal", () => ({ default: mocks.onesignal }));
   vi.doMock("../../utils/panda", () => ({ default: mocks.panda }));
+  vi.doMock("../../utils/persona", () => ({ default: mocks.persona }));
   vi.doMock("../../utils/sardine", () => ({ default: mocks.sardine }));
   vi.doMock("../../utils/secret", () => ({ default: mocks.secret }));
   vi.doMock("../../utils/segment", () => ({ default: mocks.segment }));
@@ -130,14 +143,25 @@ describe("bin", () => {
     if (!created) throw new Error("missing worker");
     expect(mocks.supervise).toHaveBeenCalledExactlyOnceWith("allow", created);
     await created;
-    expect(mocks.secret.mock.calls.map(([secret]) => secret)).toStrictEqual(["redis-url", "allow-postgres-url"]);
+    expect(mocks.secret.mock.calls.map(([secret]) => secret)).toStrictEqual([
+      "redis-url",
+      "allow-postgres-url",
+      "allow-persona-api-key",
+      "persona-api-url",
+      "allow-sardine-api-key",
+      "sardine-api-url",
+    ]);
     expect(new Set(mocks.secret.mock.calls.map(([, secrets]) => secrets)).size).toBe(1);
     expect(mocks.signer.mock.calls.map(([signer]) => signer)).toStrictEqual(["allower"]);
     expect(mocks.panda).not.toHaveBeenCalled();
+    expect(mocks.persona).toHaveBeenCalledExactlyOnceWith("allow-persona-api-key", "persona-api-url");
+    expect(mocks.sardine).toHaveBeenCalledExactlyOnceWith("allow-sardine-api-key", "sardine-api-url");
     expect(mocks.allow).toHaveBeenCalledExactlyOnceWith({
       allower,
       bullmq: expect.objectContaining({ redisUrl: "redis-url", options: { maxRetriesPerRequest: null } }) as object,
       database,
+      persona,
+      sardine,
     });
   });
 

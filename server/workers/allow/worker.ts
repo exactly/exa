@@ -16,11 +16,15 @@ import { attempts, name, type Batch, type Job } from "./job";
 import createAllow from "./queue";
 import { credentials, organizations } from "../../database/schema";
 import { own } from "../../supervise";
+import { BUSINESS_PANDA_REPRESENTATIVE_TEMPLATE, BUSINESS_TEMPLATE, PANDA_TEMPLATE } from "../../utils/persona";
+import { tenant } from "../../utils/segment";
 import wallet from "../../utils/wallet";
 import createPoke from "../poke/queue";
 import createWorker from "../worker";
 
 import type * as schema from "../../database/schema";
+import type createPersona from "../../utils/persona";
+import type createSardine from "../../utils/sardine";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import type { Redis } from "ioredis";
 import type { LocalAccount } from "viem";
@@ -29,10 +33,14 @@ export default function worker({
   allower,
   bullmq,
   database,
+  persona,
+  sardine,
 }: {
   allower: LocalAccount;
   bullmq: Redis;
   database: NodePgDatabase<typeof schema>;
+  persona: ReturnType<typeof createPersona>;
+  sardine: ReturnType<typeof createSardine>;
 }) {
   const allow = createAllow(bullmq);
   const poke = createPoke(bullmq);
@@ -136,12 +144,18 @@ export default function worker({
             captureException(error, { level: "error", tags: { queue: name } });
           }),
       ),
-      async process(job) {
+      async process(job, span) {
         const client = wallet(allower, network(job.data.chainId));
         const address = await firewall(client, job.data.chainId);
         if (!address) return;
         if ("accounts" in job.data) {
-          const accounts = await pending(client, address, job.data.accounts);
+          const candidates = await pending(client, address, job.data.accounts);
+          const checks = await Promise.allSettled(candidates.map(({ account }) => clear(account)));
+          const passed = checks.map((check) => check.status === "fulfilled" && check.value);
+          const accounts = candidates.filter((_, index) => passed[index]);
+          const rest = new Set(candidates.filter((_, index) => !passed[index]).map(({ account }) => account));
+          const failed = checks.filter((check) => check.status === "rejected");
+          span.setAttribute("exa.skipped", rest.size - failed.length);
           if (accounts.length > 0) {
             if ((await client.getDelegation({ address: client.account.address })) !== simple7702AccountAddress) {
               await client.waitForTransactionReceipt({
@@ -188,27 +202,37 @@ export default function worker({
             );
           }
           await poke.backfill(
-            job.data.accounts.map((account) => ({ ...account, chainId: job.data.chainId, origin: "allow" })),
+            job.data.accounts
+              .filter(({ account }) => !rest.has(account))
+              .map((account) => ({ ...account, chainId: job.data.chainId, origin: "allow" })),
           );
+          if (failed[0]) throw failed[0].reason;
           return;
         }
-        await client.exaSend(
-          {
-            name: "firewall.allow",
-            op: "exa.firewall",
-            attributes: { account: job.data.account, chainId: job.data.chainId },
-          },
-          {
-            address,
-            functionName: "allow",
-            args: [job.data.account, true],
-            abi: firewallAbi,
-          },
-          {
-            ignore: [`AlreadyAllowed(${job.data.account})`],
-            ...(job.data.chainId !== chain.id && { fees: "auto" as const }),
-          },
-        );
+        const [candidate] = await pending(client, address, [job.data]);
+        if (candidate) {
+          if (!(await clear(job.data.account))) {
+            span.setAttribute("exa.skipped", 1);
+            return;
+          }
+          await client.exaSend(
+            {
+              name: "firewall.allow",
+              op: "exa.firewall",
+              attributes: { account: job.data.account, chainId: job.data.chainId },
+            },
+            {
+              address,
+              functionName: "allow",
+              args: [job.data.account, true],
+              abi: firewallAbi,
+            },
+            {
+              ignore: [`AlreadyAllowed(${job.data.account})`],
+              ...(job.data.chainId !== chain.id && { fees: "auto" as const }),
+            },
+          );
+        }
         await poke.enqueue({
           account: job.data.account,
           assets: job.data.assets,
@@ -225,6 +249,33 @@ export default function worker({
     () => allow.close(),
     () => poke.close(),
   );
+
+  async function clear(account: Address) {
+    const credential = await database.query.credentials.findFirst({
+      columns: { id: true, salt: true },
+      where: eq(credentials.account, account),
+    });
+    if (!credential) return false;
+    const [risk, declined] = await Promise.all([
+      sardine.customer({
+        flow: { name: "firewall.allow", type: "other" },
+        checkpoints: ["customer"],
+        customer: { id: credential.id },
+      }),
+      rejected(credential),
+    ]);
+    if (risk.status !== "Success") throw new Error("sardine timeout");
+    return risk.level !== "very_high" && !declined;
+  }
+
+  function rejected({ id, salt }: { id: string; salt: string }) {
+    return Promise.all(
+      (tenant(salt) === "business"
+        ? [BUSINESS_TEMPLATE, BUSINESS_PANDA_REPRESENTATIVE_TEMPLATE]
+        : [PANDA_TEMPLATE]
+      ).map((template) => persona.getDecision(id, template)),
+    ).then((decisions) => decisions.includes("declined"));
+  }
 }
 
 function firewall(client: ReturnType<typeof wallet>, chainId: number) {
