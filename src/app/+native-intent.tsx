@@ -3,6 +3,8 @@ import { Platform } from "react-native";
 
 import { createURL, getInitialURL, getLinkingURL } from "expo-linking";
 import { extractExpoPathFromURL } from "expo-router/build/fork/extractPathFromURL";
+import { navigationRef } from "expo-router/build/global-state/navigationRef";
+import { StackActions } from "expo-router/build/react-navigation/routers/StackRouter";
 
 import { object, parse, string } from "valibot";
 
@@ -29,7 +31,9 @@ export function redirectSystemPath({ path, initial }: { initial: boolean; path: 
       !url.host &&
       !url.searchParams.has("ref") &&
       !segments.includes("..") &&
-      (segments[0] === undefined || linkable.has(segments[0]))
+      (segments[0] === undefined ||
+        linkable.has(segments[0]) ||
+        (path.startsWith("exactly:") && shortcuts.has(segments.join("/"))))
     ) {
       const query = String(new URLSearchParams([...url.searchParams].filter(([key]) => parameters.has(key))));
       target = `/${segments.map((segment) => encodeURIComponent(segment)).join("/")}${query ? `?${query}` : ""}`;
@@ -37,7 +41,16 @@ export function redirectSystemPath({ path, initial }: { initial: boolean; path: 
   } catch {} // eslint-disable-line no-empty -- untrusted url
   if (!initial) {
     if (!target) browse(path);
-    if (queryClient.getQueryData(["credential"])) return target ? home(target) : "";
+    if (queryClient.getQueryData(["credential"])) {
+      if (target === "/qr/setup" && navigationRef.isReady()) {
+        const main = navigationRef.getRootState().routes[0]?.state?.routes.find(({ name }) => name === "(main)")?.state;
+        if (main?.routes.some(({ name }) => name === "qr")) {
+          navigationRef.dispatch({ ...StackActions.popTo("qr", undefined, { merge: true }), target: main.key });
+          return "";
+        }
+      }
+      return target ? home(target) : "";
+    }
     if (target && target !== "/") queryClient.setQueryData<string>(["deeplink"], home(target));
     else queryClient.removeQueries({ queryKey: ["deeplink"] });
     return target ?? "";
@@ -90,4 +103,5 @@ function browse(path: string) {
 const returns = new Set(["/add-funds", "/business", "/send-funds"]);
 
 const linkable = new Set<string>(links);
+const shortcuts = new Set(["add-funds", "qr/setup", "send-funds"]);
 const parameters = new Set(["maturity", "support", "tab"]);

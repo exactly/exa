@@ -14,7 +14,7 @@ import { presentArticle } from "../../utils/intercom";
 import { getPromoMonths, isPromoActive, isPromoted } from "../../utils/promo";
 import reportError from "../../utils/reportError";
 import useCardInstallments from "../../utils/useCardInstallments";
-import useInstallmentRates from "../../utils/useInstallmentRates";
+import useInstallmentRates, { RATE_SAMPLE } from "../../utils/useInstallmentRates";
 import IconButton from "../shared/IconButton";
 import ModalSheet, { ScrollArea } from "../shared/ModalSheet";
 import SafeView from "../shared/SafeView";
@@ -43,7 +43,7 @@ export default function InstallmentsSheet({
     if (open) setSelected(mode > 0 ? mode : 1); // eslint-disable-line @eslint-react/set-state-in-effect
   }, [mode, open]);
   const carouselRef = useRef<CarouselRef>(null);
-  const latest = useInstallmentRates(open ? 100_000_000n : undefined);
+  const latest = useInstallmentRates(open ? RATE_SAMPLE : undefined);
   const [kept, setKept] = useState(latest);
   if (latest && latest !== kept) setKept(latest);
   const rates = open ? latest : kept;

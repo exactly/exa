@@ -1,7 +1,20 @@
 {
+  "android": {
+    "pay_mode_description": "Veja e mude como sua próxima compra é paga.",
+    "pay_mode_display_name": "Modo de pagamento",
+    "pay_with_qr_description": "Abra o leitor de QR com um toque.",
+    "pay_with_qr_display_name": "Pagar com QR",
+    "quick_actions_description": "Deposite, envie, pague com QR e abra seu cartão.",
+    "quick_actions_display_name": "Ações rápidas"
+  },
   "ios": {
     "Localizable.strings": {
-      "Pay with QR": "Pagar com QR"
+      "Deposit, send, pay with QR and open your card.": "Deposite, envie, pague com QR e abra seu cartão.",
+      "Open the QR scanner with one tap.": "Abra o leitor de QR com um toque.",
+      "Pay mode": "Modo de pagamento",
+      "Pay with QR": "Pagar com QR",
+      "Quick actions": "Ações rápidas",
+      "See and change how your next purchase is paid.": "Veja e mude como sua próxima compra é paga."
     },
     "NSCameraUsageDescription": "Exa usa a câmera para escanear códigos QR e verificar sua identidade.",
     "NSFaceIDUsageDescription": "Exa usa o Face ID para desbloquear o app.",

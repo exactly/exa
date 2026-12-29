@@ -103,3 +103,5 @@ export default function useInstallmentRates(amount?: bigint) {
     }
   }, [market, max, floatingAssetsAverage, firstMaturity, now, amount]);
 }
+
+export const RATE_SAMPLE = 100_000_000n;

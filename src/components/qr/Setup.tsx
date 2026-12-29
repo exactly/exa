@@ -4,6 +4,7 @@ import { AppState } from "react-native";
 
 import { Redirect, useLocalSearchParams, useRouter } from "expo-router";
 
+import { toast } from "@tamagui/toast";
 import { ScrollView, YStack } from "tamagui";
 
 import { useMutation, useQuery } from "@tanstack/react-query";
@@ -35,7 +36,8 @@ export default function Setup() {
   const back = useBack();
   const { t } = useTranslation();
   const timeZone = useTimeZone();
-  const { data: pay, refetch, isError, isFetching } = useQuery(availabilityOptions(timeZone));
+  const { data: pay, refetch, isError, isFetching, isStale } = useQuery(availabilityOptions(timeZone));
+  const unavailable = !isStale && !!pay && !pay.available && !pay.step;
   const { resume } = useLocalSearchParams();
   const resuming = resume === "1" && router.canGoBack();
   const [verifying, setVerifying] = useState(false);
@@ -54,6 +56,10 @@ export default function Setup() {
   useEffect(() => {
     if (pay?.available && resuming) router.back();
   }, [pay?.available, resuming, router]);
+
+  useEffect(() => {
+    if (unavailable) toast.warning(t("Pay with QR is not available for your account."), { duration: 3000 });
+  }, [t, unavailable]);
 
   function close() {
     back(() => {
@@ -89,8 +95,8 @@ export default function Setup() {
   });
 
   if (pay?.available) return resuming ? null : <Redirect href="/qr" />;
-  if (pay && !pay.step) return <Redirect href="/(main)/(home)" />;
-  if (!pay) {
+  if (unavailable) return <Redirect href="/(main)/(home)" />;
+  if (!pay?.step) {
     return (
       <SafeView fullScreen>
         {isError ? (

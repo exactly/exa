@@ -14,6 +14,8 @@ import exaConfig from "./wagmi/exa";
 import ownerConfig from "./wagmi/owner";
 import { want } from "./wagmi/walletConnect";
 import { quit } from "./wallet";
+import labels from "../components/home/widgetLabels";
+import { actions, payMode } from "../components/home/widgets";
 
 export default async function logout({ keep = false } = {}) {
   cancelKYC();
@@ -35,6 +37,12 @@ export default async function logout({ keep = false } = {}) {
     .find({ queryKey: ["kyc", "panda"] })
     ?.reset();
   await queryClient.resetQueries({ queryKey: ["credential"] });
+  try {
+    actions.updateSnapshot({ labels });
+    payMode.updateSnapshot({ labels });
+  } catch (error) {
+    reportError(error);
+  }
   queryClient.unmount();
   const { connector } = getConnection(ownerConfig);
   if (!keep) {

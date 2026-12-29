@@ -1,8 +1,16 @@
 import buildProperties from "expo-build-properties/plugin";
 import type { FontProps } from "expo-font/plugin/build/withFonts";
 import splashScreen from "expo-splash-screen/plugin";
+import widgets from "expo-widgets/plugin";
 
-import { AndroidConfig, withAndroidManifest, withAppBuildGradle, type ConfigPlugin } from "expo/config-plugins";
+import {
+  AndroidConfig,
+  withAndroidManifest,
+  withAppBuildGradle,
+  withDangerousMod,
+  type ConfigPlugin,
+} from "expo/config-plugins";
+import { cp } from "node:fs/promises";
 import { env } from "node:process";
 
 import metadata from "./package.json";
@@ -315,6 +323,77 @@ androidComponents {
         },
       )) satisfies ConfigPlugin,
     "expo-app-intents",
+    widgets({
+      enableAndroid: true,
+      enablePushNotifications: true,
+      widgets: [
+        {
+          name: "QuickActions",
+          displayName: "Quick actions",
+          description: "Deposit, send, pay with QR and open your card.",
+          ios: {
+            supportedFamilies: ["systemMedium"],
+            initialLayout: "src/components/home/widgets.ios.tsx",
+          },
+          android: {
+            minWidth: 250,
+            minHeight: 40,
+            targetCellHeight: 1,
+            resizeMode: "horizontal",
+            initialLayout: "src/components/home/widgets.android.tsx",
+          },
+        },
+        {
+          name: "PayWithQR",
+          displayName: "Pay with QR",
+          description: "Open the QR scanner with one tap.",
+          ios: {
+            supportedFamilies: ["systemSmall", "accessoryCircular"],
+            initialLayout: "src/components/home/widgets.ios.tsx",
+          },
+          android: {
+            minWidth: 110,
+            minResizeWidth: 40,
+            minResizeHeight: 40,
+            targetCellWidth: 2,
+            initialLayout: "src/components/home/widgets.android.tsx",
+          },
+        },
+        {
+          name: "PayMode",
+          displayName: "Pay mode",
+          description: "See and change how your next purchase is paid.",
+          ios: {
+            contentMarginsDisabled: true,
+            supportedFamilies: [
+              "systemSmall",
+              "systemMedium",
+              "accessoryCircular",
+              "accessoryRectangular",
+              "accessoryInline",
+            ],
+            initialLayout: "src/components/home/widgets.ios.tsx",
+          },
+          android: {
+            minWidth: 110,
+            targetCellWidth: 2,
+            updatePeriodMillis: 60 * 60_000, // cspell:ignore Millis
+            initialLayout: "src/components/home/widgets.android.tsx",
+          },
+        },
+      ],
+    }),
+    // @ts-expect-error inline plugin
+    ((config) =>
+      withDangerousMod(config, [
+        "android",
+        async (c) => {
+          await cp("src/assets/widgets", `${c.modRequest.platformProjectRoot}/app/src/main/res/drawable`, {
+            recursive: true,
+          });
+          return c;
+        },
+      ])) satisfies ConfigPlugin,
   ],
   experiments: {
     reactCompiler: true,

@@ -26,8 +26,7 @@ export default function useIntents() {
       unavailable();
       return;
     }
-    const options = availabilityOptions(timeZone);
-    const pay = queryClient.getQueryData(options.queryKey);
+    const pay = queryClient.getQueryData(availabilityOptions(timeZone).queryKey);
     if (pay && !pay.available && !pay.step) {
       unavailable();
       return;
@@ -37,12 +36,5 @@ export default function useIntents() {
       queryClient.setQueryData(["settings", "pay-opened", address], true);
     }
     router.navigate(pay?.available ? "/qr" : "/qr/setup");
-    if (pay) return;
-    queryClient
-      .fetchQuery(options)
-      .then((fresh) => {
-        if (!fresh.available && !fresh.step) unavailable();
-      })
-      .catch(reportError);
   });
 }

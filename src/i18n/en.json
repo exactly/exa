@@ -17,6 +17,8 @@
   "in {{count}} payments_other": "in {{count}} payments",
   "Installments selected_one": "{{count}} installment selected",
   "Installments selected_other": "{{count}} installments selected",
+  "payments_one": "payment",
+  "payments_other": "payments",
   "Pending operations → {{count}}_one": "Pending operation → {{count}}",
   "Pending operations → {{count}}_other": "Pending operations → {{count}}",
   "You repay {{count}} installments of_one": "You repay {{count}} installment of",
