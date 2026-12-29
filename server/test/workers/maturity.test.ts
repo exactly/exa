@@ -56,11 +56,12 @@ const mocks = vi.hoisted(() => ({
   other: vi.fn(),
 }));
 
-vi.mock("../../utils/publicClient", async () => {
+vi.mock("../../utils/publicClient", async (importOriginal) => {
+  const { default: publicClient } = await importOriginal<typeof publicClientModule>();
   const { anvil: own } = await import("viem/chains");
   const { chains: networks } = await import("@exactly/common/generated/chain");
   return {
-    default: { readContract: mocks.readContract },
+    default: { ...publicClient, readContract: mocks.readContract },
     clients: new Map(
       [...networks.keys()].map((id) => [id, { readContract: id === own.id ? mocks.readContract : mocks.other }]),
     ),
@@ -180,8 +181,9 @@ async function borrow(
   const keeper = wallet(privateKeyToAccount(generatePrivateKey()), target);
   const usdc = await client.readContract({ ...market, functionName: "asset" });
   if (target === other) {
-    await client.waitForTransactionReceipt({
-      hash: await keeper.writeContract({
+    await keeper.exaSend(
+      { name: "allow", op: "exa.firewall" },
+      {
         address: await client.readContract({
           address: await client.readContract({ ...market, functionName: "auditor" }),
           functionName: "firewall",
@@ -190,44 +192,43 @@ async function borrow(
         functionName: "allow",
         args: [account, true],
         abi: firewallAbi,
-      }),
-    });
+      },
+    );
   }
-  await client.waitForTransactionReceipt({
-    hash: await keeper.writeContract({
+  await keeper.exaSend(
+    { name: "create account", op: "exa.account" },
+    {
       address: exaAccountFactoryAddress,
       functionName: "createAccount",
       args: [0n, [{ x: hexToBigInt(owner), y: 0n }]],
       abi: exaAccountFactoryAbi,
-    }),
-  });
-  await client.waitForTransactionReceipt({
-    hash: await keeper.writeContract({
+    },
+  );
+  await keeper.exaSend(
+    { name: "mint", op: "tx.mint" },
+    {
       address: usdc,
       functionName: "mint",
       args: [account, 100n * USDC],
       abi: parseAbi(["function mint(address to, uint256 value)"]),
-    }),
-  });
-  await client.waitForTransactionReceipt({
-    hash: await keeper.writeContract({
-      address: account,
-      functionName: "poke",
-      args: [market.address],
-      abi: exaPluginAbi,
-    }),
-  });
+    },
+  );
+  await keeper.exaSend(
+    { name: "poke", op: "exa.poke" },
+    { address: account, functionName: "poke", args: [market.address], abi: exaPluginAbi },
+  );
   await client.setBalance({ address: account, value: 10n ** 18n });
   await client.impersonateAccount({ address: account });
-  await client.waitForTransactionReceipt({
+  const { status } = await client.waitForTransactionReceipt({
     hash: await client.writeContract({
       ...market,
       account,
       functionName: "borrowAtMaturity",
       args: [BigInt(maturity), assets, 2n * assets, account, account],
-      gas: 2_000_000n,
+      gas: 5_000_000n,
     }),
   });
+  if (status !== "success") throw new Error("borrow reverted");
   await client.stopImpersonatingAccount({ address: account });
   const [principal, fee] = await client.readContract({
     ...market,
