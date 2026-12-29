@@ -16,7 +16,7 @@ import { chains, marketAbi } from "@exactly/common/generated/chain";
 import { BreBKey, CBUKey, PixKey } from "@exactly/common/validation";
 import { WAD } from "@exactly/lib";
 
-import OfframpReceipt, { receiptOf, shareable as receiptShareable, useShareReceipt } from "./OfframpReceipt";
+import OfframpReceipt, { receiptOf, useShareReceipt } from "./OfframpReceipt";
 import Retry from "./Retry";
 import { ArrowDown } from "../../generated/icons/ArrowDown";
 import { ArrowLeft } from "../../generated/icons/ArrowLeft";
@@ -62,6 +62,7 @@ import Flag from "../qr/Flag";
 import AssetLogo from "../shared/AssetLogo";
 import IconButton from "../shared/IconButton";
 import SafeView from "../shared/SafeView";
+import { supported } from "../shared/ShareButton";
 import Button from "../shared/StyledButton";
 import Text from "../shared/Text";
 import View from "../shared/View";
@@ -556,7 +557,7 @@ export default function OfframpReview() {
       name: nameString,
       payer: card?.displayName,
     });
-    const shareable = receiptShareable && !!recipientName;
+    const shareable = supported && !!recipientName;
     return (
       <SafeView fullScreen backgroundColor="backgroundMild">
         {sent && shareable && <OfframpReceipt ref={receiptRef} language={locale} receipt={receipt} />}
