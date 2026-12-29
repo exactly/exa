@@ -2,7 +2,7 @@ import React, { useMemo } from "react";
 
 import { LinearGradient } from "expo-linear-gradient";
 
-import { ScrollView, styled, useTheme } from "tamagui";
+import { getTokens, ScrollView, styled, useTheme } from "tamagui";
 
 import SafeView from "./SafeView";
 import useInsets from "../../utils/useInsets";
@@ -39,7 +39,8 @@ export default function GradientScrollView({
         colors={gradientColors}
       />
       <ScrollView
-        padding="s4"
+        paddingTop="s4"
+        paddingHorizontal="s4"
         showsVerticalScrollIndicator={false}
         stickyHeaderIndices={stickyHeader ? [0] : undefined}
         stickyHeaderHiddenOnScroll={stickyHeader}
@@ -48,7 +49,7 @@ export default function GradientScrollView({
           flexDirection: "column",
           justifyContent: "space-between",
           gap: "s4_5",
-          paddingBottom: insets.bottom,
+          paddingBottom: insets.bottom + getTokens().space.s4.val,
         }}
       >
         {children}
