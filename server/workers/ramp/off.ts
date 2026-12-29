@@ -105,7 +105,7 @@ export default async function off(
     });
     return;
   }
-  const { currency, usdc, to, holder, tin, sender: payer } = quote.output;
+  const { currency, to, holder, tin, sender: payer } = quote.output;
   const giveBack = async () => {
     const existing = await manteca.getOfframp(offrampId);
     if (existing) {
@@ -185,7 +185,10 @@ export default async function off(
         ),
       ),
     )
-    .returning({ priceCode: sql<string>`${transactions.payload}->>'priceCode'` });
+    .returning({
+      priceCode: sql<string>`${transactions.payload}->>'priceCode'`,
+      limit: sql<string>`coalesce(${transactions.payload}->>'limit', ${transactions.payload}->>'usdc')`,
+    });
   if (!claimed) {
     span.setAttribute("offramp.outcome", "repeated");
     captureException(new Error("offramp withdrawn twice"), {
@@ -253,7 +256,7 @@ export default async function off(
           .where(eq(transactions.id, offrampId));
         await create(ramp);
       };
-      if (assets > (parseUnits(usdc, 8) + 99n) / 100n) return market();
+      if (assets > (parseUnits(claimed.limit, 8) + 99n) / 100n) return market();
       return create({ ...ramp, priceCode: claimed.priceCode }).then(
         () => undefined,
         (error: unknown) => {

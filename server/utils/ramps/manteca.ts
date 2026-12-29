@@ -1942,6 +1942,8 @@ export const OfframpQuote = object({
   type: literal("offramp"),
   currency: picklist(["ARS", "BRL", "COP"]),
   usdc: string(),
+  assetAmount: optional(string()),
+  limit: optional(string()),
   to: string(),
   holder: object({ name: optional(string()), legalId: optional(string()) }),
   price: string(),

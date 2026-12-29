@@ -3723,7 +3723,16 @@ describe("ramp api", () => {
     const nonceKey = encodeOfframpNonceKey(externalId);
     const expireAt = new Date(Date.now() + 120_000).toISOString();
     const lock = { code: "f29e7903-9431-4bf6-81b4-9287d5a3f6c3", price: "697.24", expireAt };
-    const offramp = { receiver, nonceKey, amount: "2", currency: "ARS", price: "697.24", expireAt, chainId: chain.id };
+    const offramp = {
+      receiver,
+      nonceKey,
+      amount: "1394.48",
+      assets: "2",
+      currency: "ARS",
+      price: "697.24",
+      expireAt,
+      chainId: chain.id,
+    };
     const quote = {
       type: "offramp",
       currency: "ARS",
@@ -3787,6 +3796,7 @@ describe("ramp api", () => {
     function post(
       json: Partial<{
         amount: string;
+        assets: string;
         currency: "ARS" | "BRL" | "COP";
         destination: string;
         id: string;
@@ -3797,7 +3807,7 @@ describe("ramp api", () => {
     ) {
       prepare(options);
       return appClient.off.$post(
-        { json: { id, currency: "ARS", amount: "2", destination: cbu, ...json } as never },
+        { json: { id, currency: "ARS", assets: "2", destination: cbu, ...json } as never },
         { headers: { "test-credential-id": credential } },
       );
     }
@@ -3819,7 +3829,8 @@ describe("ramp api", () => {
       expect(setAttribute).not.toHaveBeenCalledWith("offramp.code", expect.anything());
       expect(logger.info).toHaveBeenCalledWith("offramp start", {
         "ramp.id": externalId,
-        amount: "2",
+        amount: "1394.48",
+        assets: "2",
         price: "697.24",
         expireAt,
       });
@@ -3857,7 +3868,7 @@ describe("ramp api", () => {
       prepare();
 
       const response = await appClient.off.$post(
-        { json: { id, currency: "ARS", amount: "2", to: ` ${cbu} ` } },
+        { json: { id, currency: "ARS", assets: "2", to: ` ${cbu} ` } },
         { headers: { "test-credential-id": "ramp-test" } },
       );
 
@@ -3881,7 +3892,7 @@ describe("ramp api", () => {
       const lockPrice = vi.spyOn(manteca, "createPriceLock");
 
       const response = await appClient.off.$post(
-        { json: { id, currency: "ARS", amount: "2" } as never },
+        { json: { id, currency: "ARS", assets: "2" } as never },
         { headers: { "test-credential-id": "ramp-test" } },
       );
 
@@ -3901,7 +3912,7 @@ describe("ramp api", () => {
       expect(response.status).toBe(200);
       await expect(response.json()).resolves.toStrictEqual({
         ...offramp,
-        operations: [{ chainId: chain.id, receiver, amount: "2", userOp }],
+        operations: [{ chainId: chain.id, receiver, assets: "2", userOp }],
       });
       expect(prepareUserOp).toHaveBeenCalledExactlyOnceWith("ramp-test", account, expect.any(Promise));
       await expect(vi.mocked(prepareUserOp).mock.calls[0]?.[2]).resolves.toBe(receiver);
@@ -3938,7 +3949,7 @@ describe("ramp api", () => {
         .insert(transactions)
         .values({ id: externalId, credentialId: "ramp-test", hashes: [], payload: quote });
 
-      const response = await post({ amount: "5", id: id.toUpperCase() });
+      const response = await post({ assets: "5", id: id.toUpperCase() });
 
       expect(response.status).toBe(200);
       await expect(response.json()).resolves.toStrictEqual(offramp);
@@ -3956,7 +3967,7 @@ describe("ramp api", () => {
       vi.spyOn(persona, "getAccount").mockReturnValueOnce(new Promise(() => undefined));
 
       const response = await appClient.off.$post(
-        { json: { id, currency: "ARS", amount: "2", destination: cbu } },
+        { json: { id, currency: "ARS", assets: "2", destination: cbu } },
         { headers: { "test-credential-id": "ramp-test" } },
       );
 
@@ -4017,7 +4028,7 @@ describe("ramp api", () => {
         });
 
       const response = await appClient.off.$post(
-        { json: { id, currency: "ARS", amount: "2", destination: cbu } },
+        { json: { id, currency: "ARS", assets: "2", destination: cbu } },
         { headers: { "test-credential-id": "ramp-test" } },
       );
 
@@ -4045,7 +4056,7 @@ describe("ramp api", () => {
         });
 
       const response = await appClient.off.$post(
-        { json: { id, currency: "ARS", amount: "2", destination: cbu } },
+        { json: { id, currency: "ARS", assets: "2", destination: cbu } },
         { headers: { "test-credential-id": "ramp-test" } },
       );
 
@@ -4279,7 +4290,7 @@ describe("ramp api", () => {
       const response = await post();
 
       expect(response.status).toBe(200);
-      await expect(response.json()).resolves.toStrictEqual({ ...offramp, price: "700" });
+      await expect(response.json()).resolves.toStrictEqual({ ...offramp, amount: "1400", price: "700" });
       await expect(stored()).resolves.toMatchObject({ payload: { ...quote, price: "700" } });
     });
 
@@ -4300,7 +4311,7 @@ describe("ramp api", () => {
       vi.mocked(manteca.createPriceLock).mockReset().mockRejectedValueOnce(new Error("boom"));
 
       const response = await appClient.off.$post(
-        { json: { id, currency: "ARS", amount: "2", destination: cbu } },
+        { json: { id, currency: "ARS", assets: "2", destination: cbu } },
         { headers: { "test-credential-id": "ramp-test" } },
       );
 
@@ -4308,11 +4319,265 @@ describe("ramp api", () => {
       await expect(stored()).resolves.toBeUndefined();
     });
 
+    describe("with the amount to pay out", () => {
+      it("locks the price and withdraws the usdc that pays out that amount", async () => {
+        const response = await post({ assets: undefined, amount: "1000" });
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual({ ...offramp, amount: "1000", assets: "1.434227" });
+        expect(logger.info).toHaveBeenCalledWith("offramp start", {
+          "ramp.id": externalId,
+          amount: "1000",
+          assets: "1.434227",
+          price: "697.24",
+          expireAt,
+        });
+        await expect(stored()).resolves.toMatchObject({
+          payload: { ...quote, usdc: "1.434227", assetAmount: "1000" },
+        });
+      });
+
+      it("answers a stored attempt whose payout wrote the amount paid", async () => {
+        await database.insert(transactions).values({
+          id: externalId,
+          credentialId: "ramp-test",
+          hashes: [],
+          payload: { ...quote, usdc: "1.434227", assetAmount: "1000", amount: 1000 },
+        });
+
+        const response = await post({ assets: undefined, amount: "1000" });
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual({ ...offramp, amount: "1000", assets: "1.434227" });
+        expect(manteca.createPriceLock).not.toHaveBeenCalled();
+      });
+
+      it("withdraws the usdc of a payout in cents", async () => {
+        const response = await post({ assets: undefined, amount: "697.25" });
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toMatchObject({ amount: "697.25", assets: "1.000015" });
+      });
+
+      it("returns invalid order size when the usdc is below the minimum", async () => {
+        const setAttribute = vi.fn<Span["setAttribute"]>();
+        vi.mocked(getActiveSpan).mockReturnValueOnce({ setAttribute } as unknown as Span);
+        const response = await post({ assets: undefined, amount: "1000" }, { minimum: "2" });
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "invalid order size" });
+        expect(setAttribute).toHaveBeenCalledWith("offramp.code", "invalid order size");
+        await expect(stored()).resolves.toBeUndefined();
+      });
+
+      it("returns bad offramp with both amounts", async () => {
+        const lockPrice = vi.spyOn(manteca, "createPriceLock");
+
+        const response = await appClient.off.$post(
+          { json: { id, currency: "ARS", assets: "2", amount: "1000", destination: cbu } },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "bad offramp" });
+        expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("bad offramp"), {
+          fingerprint: ["{{ default }}", "bad offramp"],
+          contexts: { validation: { issues: [{ type: "check", path: null }] } },
+        });
+        expect(lockPrice).not.toHaveBeenCalled();
+      });
+
+      it("returns bad offramp without an amount", async () => {
+        const lockPrice = vi.spyOn(manteca, "createPriceLock");
+
+        const response = await appClient.off.$post(
+          { json: { id, currency: "ARS", destination: cbu } },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "bad offramp" });
+        expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("bad offramp"), {
+          fingerprint: ["{{ default }}", "bad offramp"],
+          contexts: { validation: { issues: [{ type: "check", path: null }] } },
+        });
+        expect(lockPrice).not.toHaveBeenCalled();
+      });
+
+      it("returns bad offramp for an amount to pay out with more than 2 decimals", async () => {
+        const response = await post({ assets: undefined, amount: "1000.001" });
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "bad offramp" });
+        expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("bad offramp"), {
+          fingerprint: ["{{ default }}", "bad offramp"],
+          contexts: { validation: { issues: [{ type: "regex", path: "amount" }] } },
+        });
+      });
+
+      it("withdraws the usdc at the new price for a retry whose lock expired", async () => {
+        await database.insert(transactions).values({
+          id: externalId,
+          credentialId: "ramp-test",
+          hashes: [],
+          payload: {
+            ...quote,
+            usdc: "1.449276",
+            assetAmount: "1000",
+            price: "690",
+            priceCode: "expired",
+            priceExpireAt: "2026-12-22T10:00:00.000Z",
+          },
+        });
+
+        const response = await post({ assets: undefined, amount: "5" });
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual({ ...offramp, amount: "1000", assets: "1.434227" });
+        await expect(stored()).resolves.toMatchObject({
+          hashes: [],
+          payload: { ...quote, usdc: "1.434227", assetAmount: "1000", limit: "1.449276" },
+        });
+      });
+
+      it("keeps the highest usdc quoted for the attempt as the limit of a retry at a lower price", async () => {
+        await database.insert(transactions).values({
+          id: externalId,
+          credentialId: "ramp-test",
+          hashes: [],
+          payload: {
+            ...quote,
+            usdc: "1.434227",
+            assetAmount: "1000",
+            limit: "1.44",
+            priceCode: "expired",
+            priceExpireAt: "2026-12-22T10:00:00.000Z",
+          },
+        });
+
+        const response = await post({ assets: undefined, amount: "1000" }, { price: { ...lock, price: "690" } });
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual({
+          ...offramp,
+          amount: "1000",
+          assets: "1.449276",
+          price: "690",
+        });
+        await expect(stored()).resolves.toMatchObject({
+          payload: { ...quote, usdc: "1.449276", assetAmount: "1000", limit: "1.449276", price: "690" },
+        });
+      });
+
+      it("keeps an earlier limit above every new quote of the attempt", async () => {
+        await database.insert(transactions).values({
+          id: externalId,
+          credentialId: "ramp-test",
+          hashes: [],
+          payload: {
+            ...quote,
+            usdc: "1.434227",
+            assetAmount: "1000",
+            limit: "1.5",
+            priceCode: "expired",
+            priceExpireAt: "2026-12-22T10:00:00.000Z",
+          },
+        });
+
+        const response = await post({ assets: undefined, amount: "1000" }, { price: { ...lock, price: "690" } });
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual({
+          ...offramp,
+          amount: "1000",
+          assets: "1.449276",
+          price: "690",
+        });
+        await expect(stored()).resolves.toMatchObject({
+          payload: { ...quote, usdc: "1.449276", assetAmount: "1000", limit: "1.5", price: "690" },
+        });
+      });
+
+      it("returns 503 for a retry whose new usdc can't be checked against the minimum", async () => {
+        await database.insert(transactions).values({
+          id: externalId,
+          credentialId: "ramp-test",
+          hashes: [],
+          payload: {
+            ...quote,
+            usdc: "1.449276",
+            assetAmount: "1000",
+            price: "690",
+            priceCode: "expired",
+            priceExpireAt: "2026-12-22T10:00:00.000Z",
+          },
+        });
+
+        const setAttribute = vi.fn<Span["setAttribute"]>();
+        vi.mocked(getActiveSpan).mockReturnValueOnce({ setAttribute } as unknown as Span);
+        const response = await post({ assets: undefined, amount: "1000" }, { minimum: null });
+
+        expect(response.status).toBe(503);
+        await expect(response.json()).resolves.toStrictEqual({ code: "no quote" });
+        expect(setAttribute).toHaveBeenCalledWith("offramp.code", "no quote");
+        await expect(stored()).resolves.toMatchObject({ payload: { usdc: "1.449276", priceCode: "expired" } });
+      });
+
+      it("returns invalid order size for a retry at the same usdc once the minimum rose above it", async () => {
+        await database.insert(transactions).values({
+          id: externalId,
+          credentialId: "ramp-test",
+          hashes: [],
+          payload: {
+            ...quote,
+            usdc: "1.434227",
+            assetAmount: "1000",
+            priceCode: "expired",
+            priceExpireAt: "2026-12-22T10:00:00.000Z",
+          },
+        });
+
+        const setAttribute = vi.fn<Span["setAttribute"]>();
+        vi.mocked(getActiveSpan).mockReturnValueOnce({ setAttribute } as unknown as Span);
+        const response = await post({ assets: undefined, amount: "1000" }, { minimum: "2" });
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "invalid order size" });
+        expect(setAttribute).toHaveBeenCalledWith("offramp.code", "invalid order size");
+        await expect(stored()).resolves.toMatchObject({ payload: { usdc: "1.434227", priceCode: "expired" } });
+      });
+
+      it("returns invalid order size for a retry whose new price leaves the usdc below the minimum", async () => {
+        await database.insert(transactions).values({
+          id: externalId,
+          credentialId: "ramp-test",
+          hashes: [],
+          payload: {
+            ...quote,
+            usdc: "2.898551",
+            assetAmount: "2000",
+            price: "690",
+            priceCode: "expired",
+            priceExpireAt: "2026-12-22T10:00:00.000Z",
+          },
+        });
+
+        const setAttribute = vi.fn<Span["setAttribute"]>();
+        vi.mocked(getActiveSpan).mockReturnValueOnce({ setAttribute } as unknown as Span);
+        const response = await post({ assets: undefined, amount: "2000" }, { minimum: "2.9" });
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "invalid order size" });
+        expect(setAttribute).toHaveBeenCalledWith("offramp.code", "invalid order size");
+        await expect(stored()).resolves.toMatchObject({ payload: { usdc: "2.898551", priceCode: "expired" } });
+      });
+    });
+
     it("accepts the requested amount with trailing zeros", async () => {
-      const response = await post({ amount: "2.000000" });
+      const response = await post({ assets: "2.000000" });
 
       expect(response.status).toBe(200);
-      await expect(response.json()).resolves.toStrictEqual({ ...offramp, amount: "2.000000" });
+      await expect(response.json()).resolves.toStrictEqual({ ...offramp, assets: "2.000000" });
     });
 
     describe("in brazil", () => {
@@ -4337,7 +4602,12 @@ describe("ramp api", () => {
         const response = await post({ currency: "BRL", destination: pix }, options);
 
         expect(response.status).toBe(200);
-        await expect(response.json()).resolves.toStrictEqual({ ...offramp, currency: "BRL", price: "5.42" });
+        await expect(response.json()).resolves.toStrictEqual({
+          ...offramp,
+          amount: "10.84",
+          currency: "BRL",
+          price: "5.42",
+        });
         expect(manteca.createPriceLock).toHaveBeenCalledExactlyOnceWith(mantecaUser.numberId, "BRL");
         expect(manteca.getSettlement).toHaveBeenCalledExactlyOnceWith("BRL", "CRYPTO_GLOBAL");
         expect(manteca.getDestination).toHaveBeenCalledWith(pix, "BRAZIL");
@@ -4436,7 +4706,12 @@ describe("ramp api", () => {
         const response = await post({ currency: "COP", destination: key }, options);
 
         expect(response.status).toBe(200);
-        await expect(response.json()).resolves.toStrictEqual({ ...offramp, currency: "COP", price: "3950" });
+        await expect(response.json()).resolves.toStrictEqual({
+          ...offramp,
+          amount: "7900",
+          currency: "COP",
+          price: "3950",
+        });
         expect(manteca.getSettlement).toHaveBeenCalledExactlyOnceWith("COP", "CRYPTO_GLOBAL");
         expect(manteca.getDestination).toHaveBeenCalledWith(key, "COLOMBIA");
         await expect(stored()).resolves.toMatchObject({
@@ -4459,7 +4734,7 @@ describe("ramp api", () => {
             json: {
               id,
               currency: "COP",
-              amount: "2",
+              assets: "2",
               destination: key,
               recipient: { name: holder.recipientName, legalId: holder.recipientLegalId },
             },
@@ -4509,14 +4784,14 @@ describe("ramp api", () => {
     });
     describe("rejects", () => {
       it.each([
-        ["more than 6 decimals", { amount: "2.0000004" }, "amount", "regex"],
-        ["a sign", { amount: "+2" }, "amount", "regex"],
-        ["a negative amount", { amount: "-1" }, "amount", "regex"],
-        ["an exponent", { amount: "1e3" }, "amount", "regex"],
-        ["a trailing point", { amount: "2." }, "amount", "regex"],
-        ["a zero amount", { amount: "0" }, "amount", "regex"],
-        ["an amount of 25 digits", { amount: "1".repeat(25) }, "amount", "max_length"],
-        ["a zero amount with decimals", { amount: "0.000000" }, "amount", "regex"],
+        ["more than 6 decimals", { assets: "2.0000004" }, "assets", "regex"],
+        ["a sign", { assets: "+2" }, "assets", "regex"],
+        ["a negative amount", { assets: "-1" }, "assets", "regex"],
+        ["an exponent", { assets: "1e3" }, "assets", "regex"],
+        ["a trailing point", { assets: "2." }, "assets", "regex"],
+        ["a zero amount", { assets: "0" }, "assets", "regex"],
+        ["an amount of 25 digits", { assets: "1".repeat(25) }, "assets", "max_length"],
+        ["a zero amount with decimals", { assets: "0.000000" }, "assets", "regex"],
         ["a short destination", { destination: "123" }, "destination", "regex"],
         ["a cbu of 25 digits", { destination: "0001234567890123456789012" }, "destination", "regex"],
         ["a destination with spaces", { destination: "no spaces" }, "destination", "regex"],
@@ -4565,7 +4840,7 @@ describe("ramp api", () => {
       ])("%s", async (_, json, path, type) => {
         const metadata = vi.spyOn(getIsolationScope(), "setSDKProcessingMetadata");
         const response = await appClient.off.$post(
-          { json: { id, currency: "ARS", amount: "2", destination: cbu, ...json } as never },
+          { json: { id, currency: "ARS", assets: "2", destination: cbu, ...json } as never },
           { headers: { "test-credential-id": "ramp-test" } },
         );
 
@@ -4584,7 +4859,7 @@ describe("ramp api", () => {
         const getUser = vi.spyOn(manteca, "getUser");
 
         const response = await appClient.off.$post(
-          { json: { id, currency: "ARS", amount: "2", destination: cbu, pad: "x".repeat(1024) } as never },
+          { json: { id, currency: "ARS", assets: "2", destination: cbu, pad: "x".repeat(1024) } as never },
           { headers: { "test-credential-id": "ramp-test" } },
         );
 
@@ -4596,7 +4871,7 @@ describe("ramp api", () => {
 
       it("an unknown credential", async () => {
         const response = await appClient.off.$post(
-          { json: { id, currency: "ARS", amount: "2", destination: cbu } },
+          { json: { id, currency: "ARS", assets: "2", destination: cbu } },
           { headers: { "test-credential-id": "non-existent" } },
         );
 
@@ -4609,7 +4884,7 @@ describe("ramp api", () => {
         await setBridgeCredential({ salt: business });
 
         const response = await appClient.off.$post(
-          { json: { id, currency: "ARS", amount: "2", destination: cbu } },
+          { json: { id, currency: "ARS", assets: "2", destination: cbu } },
           { headers: { "test-credential-id": "ramp-bridge" } },
         );
 
@@ -4626,7 +4901,7 @@ describe("ramp api", () => {
         prepare({ user });
 
         const response = await appClient.off.$post(
-          { json: { id, currency: "ARS", amount: "2", destination: cbu } },
+          { json: { id, currency: "ARS", assets: "2", destination: cbu } },
           { headers: { "test-credential-id": "ramp-test" } },
         );
 
@@ -4637,7 +4912,7 @@ describe("ramp api", () => {
       });
 
       it.each([
-        ["an amount below the minimum", { amount: "0.05" }, {}, "invalid order size"],
+        ["an amount below the minimum", { assets: "0.05" }, {}, "invalid order size"],
         ["an unknown destination", {}, { destination: null }, "invalid destination"],
         [
           "a destination in another currency",
@@ -4771,7 +5046,7 @@ describe("ramp api", () => {
         prepare(options as Parameters<typeof prepare>[0]);
 
         const response = await appClient.off.$post(
-          { json: { id, currency: "ARS", amount: "2", destination: cbu, ...json } },
+          { json: { id, currency: "ARS", assets: "2", destination: cbu, ...json } },
           { headers: { "test-credential-id": "ramp-test" } },
         );
 
@@ -4796,7 +5071,7 @@ describe("ramp api", () => {
         });
 
         await appClient.off.$post(
-          { json: { id, currency: "ARS", amount: "2", destination: cbu } },
+          { json: { id, currency: "ARS", assets: "2", destination: cbu } },
           { headers: { "test-credential-id": "ramp-test" } },
         );
 
@@ -4833,7 +5108,7 @@ describe("ramp api", () => {
                 json: {
                   id,
                   currency: "ARS",
-                  amount: "2",
+                  assets: "2",
                   destination: cbu,
                   recipient: { name: destination.recipientName, legalId: destination.recipientLegalId },
                 },
@@ -4868,7 +5143,7 @@ describe("ramp api", () => {
               json: {
                 id,
                 currency: "BRL",
-                amount: "2",
+                assets: "2",
                 destination: pix,
                 recipient: confirmed,
               },
@@ -4886,7 +5161,7 @@ describe("ramp api", () => {
           prepare();
 
           const response = await appClient.off.$post(
-            { json: { id, currency: "ARS", amount: "2", destination: cbu, recipient: confirmed } },
+            { json: { id, currency: "ARS", assets: "2", destination: cbu, recipient: confirmed } },
             { headers: { "test-credential-id": "ramp-test" } },
           );
 
@@ -4906,7 +5181,7 @@ describe("ramp api", () => {
           prepare({ destination });
 
           const response = await appClient.off.$post(
-            { json: { id, currency: "ARS", amount: "2", destination: cbu, ...json } },
+            { json: { id, currency: "ARS", assets: "2", destination: cbu, ...json } },
             { headers: { "test-credential-id": "ramp-test" } },
           );
 
@@ -4941,7 +5216,7 @@ describe("ramp api", () => {
           );
 
         const response = await appClient.off.$post(
-          { json: { id, currency: "ARS", amount: "2", destination: cbu } },
+          { json: { id, currency: "ARS", assets: "2", destination: cbu } },
           { headers: { "test-credential-id": "ramp-test" } },
         );
 
@@ -4970,7 +5245,7 @@ describe("ramp api", () => {
           );
 
         const response = await appClient.off.$post(
-          { json: { id, currency: "ARS", amount: "2", destination: cbu } },
+          { json: { id, currency: "ARS", assets: "2", destination: cbu } },
           { headers: { "test-credential-id": "ramp-test" } },
         );
 
@@ -4983,7 +5258,7 @@ describe("ramp api", () => {
         vi.mocked(persona.getAccount).mockReset().mockRejectedValueOnce(new Error("boom"));
 
         const response = await appClient.off.$post(
-          { json: { id, currency: "ARS", amount: "2", destination: cbu } },
+          { json: { id, currency: "ARS", assets: "2", destination: cbu } },
           { headers: { "test-credential-id": "ramp-test" } },
         );
 
@@ -4991,7 +5266,7 @@ describe("ramp api", () => {
       });
 
       it("returns 503 when the minimum is unavailable", async () => {
-        const response = await post({ amount: "0.01" }, { minimum: null });
+        const response = await post({ assets: "0.01" }, { minimum: null });
 
         expect(response.status).toBe(503);
         await expect(response.json()).resolves.toStrictEqual({ code: "no quote" });

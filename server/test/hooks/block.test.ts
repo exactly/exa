@@ -5433,6 +5433,41 @@ describe("offramp from the company balance", () => {
     await expect(read(externalId).then((row) => row?.payload)).resolves.not.toHaveProperty("quote");
   });
 
+  it("sells a withdraw of an earlier quote of the attempt at the locked price", async () => {
+    const { receipt, withdraw } = await payOfframp("block-offramp-earlier", {
+      ...quote,
+      usdc: "2",
+      assetAmount: "1400",
+      limit: "2.449218",
+    });
+    const createOfframp = vi.spyOn(manteca, "createOfframp").mockResolvedValueOnce(created);
+
+    const response = await settle(receipt, withdraw);
+
+    expect(response.status).toBe(200);
+    expect(createOfframp).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ assetAmount: "2.449218", priceCode: quote.priceCode }),
+    );
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("sells a withdraw above every quote of the attempt at the market price", async () => {
+    const { receipt, withdraw, externalId } = await payOfframp("block-offramp-above-limit", {
+      ...quote,
+      usdc: "2",
+      assetAmount: "1400",
+      limit: "2.4",
+    });
+    const createOfframp = vi.spyOn(manteca, "createOfframp").mockResolvedValueOnce(created);
+
+    const response = await settle(receipt, withdraw);
+
+    expect(response.status).toBe(200);
+    expect(createOfframp).toHaveBeenCalledOnce();
+    expect(createOfframp.mock.calls[0]?.[0]).not.toHaveProperty("priceCode");
+    await expect(read(externalId).then((row) => row?.payload)).resolves.not.toHaveProperty("quote");
+  });
+
   it("pays a holder manteca writes differently since the quote", async () => {
     const { receipt, withdraw } = await payOfframp("block-offramp-holder-format");
     vi.mocked(manteca.getDestination).mockResolvedValueOnce({

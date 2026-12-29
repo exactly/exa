@@ -52,7 +52,7 @@ import {
   type InferOutput,
   type PicklistOptions,
 } from "valibot";
-import { isAddressEqual, parseUnits } from "viem";
+import { formatUnits, isAddressEqual, parseUnits } from "viem";
 import { entryPoint06Abi, entryPoint06Address } from "viem/account-abstraction";
 
 import chain from "@exactly/common/generated/chain";
@@ -1130,11 +1130,11 @@ Whether the authenticated user can pay where the device is, and the currencies t
       describeRoute({
         summary: "Start offramp",
         description: `
-Start an offramp of \`amount\` USDC to \`currency\`, paid out to \`to\`, an account of the authenticated user: a CBU, CVU or alias for ARS, a pix key for BRL (cpf, phone with \`+55\`, email or random key), or a bre-b key for COP (\`@\` alias, id number, phone with \`+57\` or email). A phone key needs its country code: without it, it reads as an id number. Only users with an active manteca account in the country of \`currency\` (Argentina for ARS, Brazil for BRL, Colombia for COP) can offramp, and only to an account whose holder matches the user's tax id and name. An ARS offramp may pay out to an account held by someone else, as a transfer from the user to its holder, by sending as \`recipient\` the holder's \`name\` and masked \`legalId\` exactly as manteca resolves them for \`to\`, once the user confirmed them. Otherwise an account held by someone else, or whose holder has no name or tax id, returns \`400\` with \`not owner\`, and so does any BRL or COP account held by someone else, even with a \`recipient\`, while manteca doesn't enable those payouts.
+Start an offramp that pays out \`amount\` in \`currency\`, or that sells \`assets\` USDC (a decimal string) for \`currency\`, paid out to \`to\`, an account of the authenticated user: a CBU, CVU or alias for ARS, a pix key for BRL (cpf, phone with \`+55\`, email or random key), or a bre-b key for COP (\`@\` alias, id number, phone with \`+57\` or email). A phone key needs its country code: without it, it reads as an id number. Only users with an active manteca account in the country of \`currency\` (Argentina for ARS, Brazil for BRL, Colombia for COP) can offramp, and only to an account whose holder matches the user's tax id and name. An ARS offramp may pay out to an account held by someone else, as a transfer from the user to its holder, by sending as \`recipient\` the holder's \`name\` and masked \`legalId\` exactly as manteca resolves them for \`to\`, once the user confirmed them. Otherwise an account held by someone else, or whose holder has no name or tax id, returns \`400\` with \`not owner\`, and so does any BRL or COP account held by someone else, even with a \`recipient\`, while manteca doesn't enable those payouts.
 
-The response locks the \`price\` in \`currency\` per USDC until \`expireAt\`. Pay the offramp with a user operation on \`chainId\` that withdraws exactly \`amount\` USDC to \`receiver\`, using \`nonceKey\` as the key of its nonce. The withdraw needs no proposal, and the server starts the payout once it is onchain, at the locked \`price\` when it reaches manteca before \`expireAt\` and the withdraw is at most \`amount\`, otherwise at the market price: the time the server reaches manteca counts, not the block of the withdraw. When manteca refuses the payout after the withdraw, because the holder of \`to\` changed, the destination or the amount isn't valid, or the payout is held for compliance, the offramp ends canceled and the USDC goes back to the user from the company; the user is told to contact support only when that refund can't go out. An amount below the minimum order returns \`400\` with \`invalid order size\`, and when the minimum order is unavailable it returns \`503\` with \`no quote\`. With \`userOp\` set to \`true\` in the body, the response carries the plan that pays it in \`operations\`: each entry names its \`chainId\`, \`receiver\` and \`amount\`, with its user operation in \`userOp\`, sponsored and ready to sign with an empty \`signature\`. Without \`operations\`, the server couldn't prepare them, its failure is reported, and the client retries or prepares the operation itself.
+The response locks the \`price\` in \`currency\` per USDC until \`expireAt\`. Pay the offramp with a user operation on \`chainId\` that withdraws exactly \`assets\` USDC to \`receiver\`, using \`nonceKey\` as the key of its nonce. The withdraw needs no proposal, and the server starts the payout once it is onchain, at the locked \`price\` when it reaches manteca before \`expireAt\` and the withdraw is at most \`assets\`, otherwise at the market price: the time the server reaches manteca counts, not the block of the withdraw. When manteca refuses the payout after the withdraw, because the holder of \`to\` changed, the destination or the amount isn't valid, or the payout is held for compliance, the offramp ends canceled and the USDC goes back to the user from the company; the user is told to contact support only when that refund can't go out. Send exactly one of \`amount\` and \`assets\`: both or neither return \`400\` with \`bad offramp\`. The response carries both. With \`amount\`, \`assets\` is \`amount\` divided by the locked \`price\`, rounded up to 6 decimals, so the payout at that \`price\` is at least \`amount\`, and the response echoes \`amount\`. With \`assets\`, \`amount\` is \`assets\` times the locked \`price\`, rounded down to 2 decimals, and the response echoes \`assets\`. A withdraw of any \`assets\` answered for the attempt pays at the latest locked \`price\`, so \`amount\` holds only for the withdraw of the last \`assets\`. \`assets\` below the minimum order, sent or computed, return \`400\` with \`invalid order size\`, and when the minimum order is unavailable it returns \`503\` with \`no quote\`. With \`userOp\` set to \`true\` in the body, the response carries the plan that pays it in \`operations\`, like \`POST /ramp/pay\`: each entry names its \`chainId\`, \`receiver\` and the USDC it withdraws as \`assets\`, with its user operation in \`userOp\`, sponsored and ready to sign with an empty \`signature\`. Without \`operations\`, the server couldn't prepare them, its failure is reported, and the client retries or prepares the operation itself.
 
-\`id\` identifies the attempt and is case-insensitive: a retry with the same \`id\` returns the same offramp, whatever \`amount\` and \`to\` it sends, with a new \`price\` and \`expireAt\` once the last ones expired or have 30 seconds or less left, until a user operation with its \`nonceKey\` is onchain. After that, it returns \`409\` with \`offramp pending\`, or \`409\` with \`offramp expired\` when every such operation reverted: start a new attempt with a new \`id\`. A retry with the \`id\` of an offramp started before this flow also returns \`409\` with \`offramp expired\`. Offramps don't wait for each other: a user can start a new one while another pays out.
+\`id\` identifies the attempt and is case-insensitive: a retry with the same \`id\` returns the same offramp, whatever \`amount\`, \`assets\` and \`to\` it sends, with a new \`price\` and \`expireAt\` once the last ones expired or have 30 seconds or less left, and at that \`price\` new \`assets\`, checked again against the minimum order, for an offramp started with \`amount\`, or a new \`amount\` for one started with \`assets\`, until a user operation with its \`nonceKey\` is onchain. After that, it returns \`409\` with \`offramp pending\`, or \`409\` with \`offramp expired\` when every such operation reverted: start a new attempt with a new \`id\`. A retry with the \`id\` of an offramp started before this flow also returns \`409\` with \`offramp expired\`. Offramps don't wait for each other: a user can start a new one while another pays out.
         `,
         tags: ["Ramp"],
         security: [{ credentialAuth: [] }],
@@ -1192,24 +1192,27 @@ The response locks the \`price\` in \`currency\` per USDC until \`expireAt\`. Pa
       }),
       vValidator(
         "json",
-        variant("currency", [
-          object({
-            ...OfframpRequest,
-            currency: literal("ARS"),
-            destination: OfframpDestination,
-            to: optional(never()),
-          }),
-          object({
-            ...OfframpRequest,
-            currency: literal("ARS"),
-            to: OfframpDestination,
-            destination: optional(never()),
-          }),
-          object({ ...OfframpRequest, currency: literal("BRL"), destination: PixKey, to: optional(never()) }),
-          object({ ...OfframpRequest, currency: literal("BRL"), to: PixKey, destination: optional(never()) }),
-          object({ ...OfframpRequest, currency: literal("COP"), destination: BrebKey, to: optional(never()) }),
-          object({ ...OfframpRequest, currency: literal("COP"), to: BrebKey, destination: optional(never()) }),
-        ]),
+        pipe(
+          variant("currency", [
+            object({
+              ...OfframpRequest,
+              currency: literal("ARS"),
+              destination: OfframpDestination,
+              to: optional(never()),
+            }),
+            object({
+              ...OfframpRequest,
+              currency: literal("ARS"),
+              to: OfframpDestination,
+              destination: optional(never()),
+            }),
+            object({ ...OfframpRequest, currency: literal("BRL"), destination: PixKey, to: optional(never()) }),
+            object({ ...OfframpRequest, currency: literal("BRL"), to: PixKey, destination: optional(never()) }),
+            object({ ...OfframpRequest, currency: literal("COP"), destination: BrebKey, to: optional(never()) }),
+            object({ ...OfframpRequest, currency: literal("COP"), to: BrebKey, destination: optional(never()) }),
+          ]),
+          check(({ amount, assets }) => (amount === undefined) !== (assets === undefined)),
+        ),
         (result, c) => {
           if (result.success) return;
           getIsolationScope().setSDKProcessingMetadata({ ignoreRequestBody: true });
@@ -1259,8 +1262,8 @@ The response locks the \`price\` in \`currency\` per USDC until \`expireAt\`. Pa
             columns: { hashes: true, payload: true },
           }),
         ]);
+        using minimum = overlap([manteca.getMinimum()]);
         using attempt = overlap([
-          manteca.getMinimum(),
           manteca.getDestination(payee, offramps[request.currency].exchange),
           persona.getAccount(credentialId, "manteca").catch((error: unknown) => {
             if (!(error instanceof ValiError)) throw error;
@@ -1319,8 +1322,29 @@ The response locks the \`price\` in \`currency\` per USDC until \`expireAt\`. Pa
             return await respond(previous.output);
           }
           const lock = await manteca.createPriceLock(user.numberId, previous.output.currency);
+          const usdc =
+            previous.output.assetAmount === undefined
+              ? previous.output.usdc
+              : usdcFor(previous.output.assetAmount, lock.price);
+          let limit: string | undefined;
+          if (previous.output.assetAmount !== undefined) {
+            const highest = previous.output.limit ?? previous.output.usdc;
+            limit = parseUnits(usdc, 6) > parseUnits(highest, 6) ? usdc : highest;
+            const [minRead] = await minimum.settled;
+            const min = unwrap(minRead);
+            if (!min) {
+              root?.setAttribute("offramp.code", "no quote");
+              return c.json({ code: "no quote" }, 503);
+            }
+            if (parseUnits(usdc, 8) < parseUnits(min, 8)) {
+              root?.setAttribute("offramp.code", "invalid order size");
+              return c.json({ code: "invalid order size" }, 400);
+            }
+          }
           const relocked = {
             ...previous.output,
+            usdc,
+            ...(limit !== undefined && { limit }),
             price: lock.price,
             priceCode: lock.code,
             priceExpireAt: lock.expireAt,
@@ -1328,7 +1352,7 @@ The response locks the \`price\` in \`currency\` per USDC until \`expireAt\`. Pa
           const [updated] = await database
             .update(transactions)
             .set({
-              payload: sql`${transactions.payload} || ${JSON.stringify({ price: lock.price, priceCode: lock.code, priceExpireAt: lock.expireAt })}::jsonb`,
+              payload: sql`${transactions.payload} || ${JSON.stringify({ usdc, limit, price: lock.price, priceCode: lock.code, priceExpireAt: lock.expireAt })}::jsonb`,
             })
             .where(
               and(
@@ -1355,7 +1379,7 @@ The response locks the \`price\` in \`currency\` per USDC until \`expireAt\`. Pa
           }
           return await respond(current);
         }
-        const [minRead, destinationRead, personaRead] = await attempt.settled;
+        const [[minRead], [destinationRead, personaRead]] = await Promise.all([minimum.settled, attempt.settled]);
         const min = unwrap(minRead);
         const destination = unwrap(destinationRead);
         const personaAccount = unwrap(personaRead);
@@ -1363,7 +1387,7 @@ The response locks the \`price\` in \`currency\` per USDC until \`expireAt\`. Pa
           root?.setAttribute("offramp.code", "no quote");
           return c.json({ code: "no quote" }, 503);
         }
-        if (parseUnits(request.amount, 8) < parseUnits(min, 8)) {
+        if (request.assets !== undefined && parseUnits(request.assets, 8) < parseUnits(min, 8)) {
           root?.setAttribute("offramp.code", "invalid order size");
           return c.json({ code: "invalid order size" }, 400);
         }
@@ -1408,10 +1432,16 @@ The response locks the \`price\` in \`currency\` per USDC until \`expireAt\`. Pa
         }
         if (reason) logger.info("offramp third party", { "ramp.id": externalId, reason });
         const lock = await manteca.createPriceLock(user.numberId, request.currency);
+        const usdc = request.assets ?? usdcFor(request.amount ?? "", lock.price);
+        if (request.assets === undefined && parseUnits(usdc, 8) < parseUnits(min, 8)) {
+          root?.setAttribute("offramp.code", "invalid order size");
+          return c.json({ code: "invalid order size" }, 400);
+        }
         const quote = {
           type: "offramp",
           currency: request.currency,
-          usdc: request.amount,
+          usdc,
+          ...(request.amount !== undefined && { assetAmount: request.amount }),
           to: payee,
           holder: { name: destination.recipientName, legalId: destination.recipientLegalId },
           price: lock.price,
@@ -1462,9 +1492,13 @@ The response locks the \`price\` in \`currency\` per USDC until \`expireAt\`. Pa
                 });
               })
             : undefined;
+          const amount =
+            quoted.assetAmount ??
+            formatUnits((parseUnits(quoted.usdc, 6) * parseUnits(quoted.price, 18)) / 10n ** 22n, 2);
           logger.info("offramp start", {
             "ramp.id": externalId,
-            amount: quoted.usdc,
+            amount,
+            assets: quoted.usdc,
             price: quoted.price,
             expireAt: quoted.priceExpireAt,
           });
@@ -1472,12 +1506,13 @@ The response locks the \`price\` in \`currency\` per USDC until \`expireAt\`. Pa
             {
               receiver,
               nonceKey,
-              amount: quoted.usdc,
+              amount,
+              assets: quoted.usdc,
               currency: quoted.currency,
               price: quoted.price,
               expireAt: quoted.priceExpireAt,
               chainId: chain.id,
-              ...(userOp && { operations: [{ chainId: chain.id, receiver, amount: quoted.usdc, userOp }] }),
+              ...(userOp && { operations: [{ chainId: chain.id, receiver, assets: quoted.usdc, userOp }] }),
             } satisfies InferOutput<typeof OfframpResponse>,
             200,
           );
@@ -2275,6 +2310,11 @@ function unwrap<T>(result: PromiseSettledResult<T>) {
   return result.value;
 }
 
+function usdcFor(amount: string, price: string) {
+  const rate = parseUnits(price, 18);
+  return formatUnits((parseUnits(amount, 24) + rate - 1n) / rate, 6);
+}
+
 function named(name: string, recipient: Set<string>) {
   const parts = words(name).filter(
     (word) => !["DA", "DAS", "DE", "DEL", "DI", "DO", "DOS", "LA", "LAS", "LOS", "Y"].includes(word),
@@ -2378,11 +2418,12 @@ const OfframpResponse = object({
   receiver: Address,
   nonceKey: Hex,
   amount: string(),
+  assets: string(),
   currency: OfframpCurrency,
   price: string(),
   expireAt: string(),
   chainId: number(),
-  operations: optional(array(object({ chainId: number(), receiver: Address, amount: string(), userOp: UserOp }))),
+  operations: optional(array(object({ chainId: number(), receiver: Address, assets: string(), userOp: UserOp }))),
 });
 
 const PayLock = object({
@@ -2460,7 +2501,8 @@ const Recipient = optional(
 
 const OfframpRequest = {
   id: pipe(string(), uuid(), toLowerCase()),
-  amount: Amount,
+  amount: optional(pipe(string(), maxLength(24), regex(/^\d+$|^\d+\.\d{1,2}$/), regex(/[1-9]/))),
+  assets: optional(Amount),
   recipient: Recipient,
   userOp: optional(boolean()),
 };
