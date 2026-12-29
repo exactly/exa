@@ -2352,7 +2352,7 @@ describe("authenticated", () => {
             segment: createSegment("segment"),
           }),
         );
-        const headers = { "test-credential-id": businessId, SessionID: "fakeSession", "do-connecting-ip": "127.0.0.1" };
+        const headers = { "test-credential-id": businessId, SessionID: "fakeSession", "client-ip": "127.0.0.1" };
         const getCompanyApplication = vi.spyOn(panda, "getCompanyApplication");
         const getInquiry = vi.spyOn(persona, "getInquiry");
 
@@ -2382,7 +2382,7 @@ describe("authenticated", () => {
     it.each(["business", "panda-business"] as const)(
       "rejects the %s scope for a personal credential",
       async (scope) => {
-        const headers = { "test-credential-id": "bob", SessionID: "fakeSession", "do-connecting-ip": "127.0.0.1" };
+        const headers = { "test-credential-id": "bob", SessionID: "fakeSession", "client-ip": "127.0.0.1" };
         const spies = [
           vi.spyOn(panda, "getCompanyApplication"),
           vi.spyOn(persona, "createInquiry"),
@@ -2747,7 +2747,7 @@ describe("authenticated", () => {
           .spyOn(panda, "createCompanyApplication")
           .mockResolvedValue(pendingApplication);
 
-        const response = await submit("panda-business", { "do-connecting-ip": "127.0.0.1" });
+        const response = await submit("panda-business", { "client-ip": "127.0.0.1" });
 
         expect(response.status).toBe(200);
         expect(getCompanyApplication).toHaveBeenCalledWith(businessId);
@@ -2764,43 +2764,42 @@ describe("authenticated", () => {
         });
       });
 
-      it.each([
-        [{ "do-connecting-ip": "127.0.0.1" }],
-        [{ "do-connecting-ip": "127.0.0.1", "x-forwarded-for": "203.0.113.7" }],
-      ])("reads the client ip from %j", async (header) => {
-        mockProfile();
-        vi.spyOn(panda, "getCompanyApplication").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
-        const createCompanyApplication = vi
-          .spyOn(panda, "createCompanyApplication")
-          .mockResolvedValue(pendingApplication);
+      it.each([[{ "client-ip": "127.0.0.1" }], [{ "client-ip": "127.0.0.1", "x-forwarded-for": "203.0.113.7" }]])(
+        "reads the client ip from %j",
+        async (header) => {
+          mockProfile();
+          vi.spyOn(panda, "getCompanyApplication").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
+          const createCompanyApplication = vi
+            .spyOn(panda, "createCompanyApplication")
+            .mockResolvedValue(pendingApplication);
 
-        const response = await submit("panda-business", header);
+          const response = await submit("panda-business", header);
 
-        expect(response.status).toBe(200);
-        expect(createCompanyApplication).toHaveBeenCalledWith(businessId, {
-          ...company,
-          initialUser: { ...owner, ipAddress: "127.0.0.1", walletAddress: businessAccount },
-        });
-        await expect(response.json()).resolves.toStrictEqual({ code: "processing", type: "panda" });
-      });
+          expect(response.status).toBe(200);
+          expect(createCompanyApplication).toHaveBeenCalledWith(businessId, {
+            ...company,
+            initialUser: { ...owner, ipAddress: "127.0.0.1", walletAddress: businessAccount },
+          });
+          await expect(response.json()).resolves.toStrictEqual({ code: "processing", type: "panda" });
+        },
+      );
 
-      it.each<[Record<string, string>]>([
-        [{}],
-        [{ "do-connecting-ip": "not-an-ip" }],
-        [{ "x-forwarded-for": "203.0.113.7" }],
-      ])("returns bad request without a valid client ip from %j", async (header) => {
-        mockProfile();
-        const getCompanyApplication = vi.spyOn(panda, "getCompanyApplication").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
-        const createCompanyApplication = vi.spyOn(panda, "createCompanyApplication");
+      it.each<[Record<string, string>]>([[{}], [{ "client-ip": "not-an-ip" }], [{ "x-forwarded-for": "203.0.113.7" }]])(
+        "returns bad request without a valid client ip from %j",
+        async (header) => {
+          mockProfile();
+          const getCompanyApplication = vi.spyOn(panda, "getCompanyApplication").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
+          const createCompanyApplication = vi.spyOn(panda, "createCompanyApplication");
 
-        const response = await submit("panda-business", header);
+          const response = await submit("panda-business", header);
 
-        expect(response.status).toBe(400);
-        expect(getCompanyApplication).not.toHaveBeenCalled();
-        expect(createCompanyApplication).not.toHaveBeenCalled();
-        expect(persona.getInquiry).not.toHaveBeenCalled();
-        await expect(response.json()).resolves.toStrictEqual({ code: "bad request" });
-      });
+          expect(response.status).toBe(400);
+          expect(getCompanyApplication).not.toHaveBeenCalled();
+          expect(createCompanyApplication).not.toHaveBeenCalled();
+          expect(persona.getInquiry).not.toHaveBeenCalled();
+          await expect(response.json()).resolves.toStrictEqual({ code: "bad request" });
+        },
+      );
 
       it("returns ok when the company application, checkbox and representative inquiries are approved", async () => {
         const getCompanyApplication = vi.spyOn(panda, "getCompanyApplication").mockResolvedValue({
@@ -2812,7 +2811,7 @@ describe("authenticated", () => {
         const getInquiry = vi.spyOn(persona, "getInquiry").mockResolvedValue(personaTemplate);
         const createInquiry = vi.spyOn(persona, "createInquiry");
 
-        const response = await submit("panda-business", { "do-connecting-ip": "127.0.0.1" });
+        const response = await submit("panda-business", { "client-ip": "127.0.0.1" });
 
         expect(response.status).toBe(200);
         expect(getCompanyApplication).toHaveBeenCalledWith(businessId);
@@ -2838,7 +2837,7 @@ describe("authenticated", () => {
         const createInquiry = vi.spyOn(persona, "createInquiry").mockResolvedValueOnce(inquiry);
         const resumeInquiry = vi.spyOn(persona, "resumeInquiry").mockResolvedValueOnce(resumeTemplate);
 
-        const response = await submit("panda-business", { "do-connecting-ip": "127.0.0.1" });
+        const response = await submit("panda-business", { "client-ip": "127.0.0.1" });
 
         expect(response.status).toBe(200);
         expect(getInquiry).toHaveBeenCalledExactlyOnceWith(businessId, PANDA_BUSINESS_CHECKBOX_TEMPLATE);
@@ -2868,7 +2867,7 @@ describe("authenticated", () => {
         const createInquiry = vi.spyOn(persona, "createInquiry");
         const resumeInquiry = vi.spyOn(persona, "resumeInquiry").mockResolvedValueOnce(resumeTemplate);
 
-        const response = await submit("panda-business", { "do-connecting-ip": "127.0.0.1" });
+        const response = await submit("panda-business", { "client-ip": "127.0.0.1" });
 
         expect(response.status).toBe(200);
         expect(createInquiry).not.toHaveBeenCalled();
@@ -2898,7 +2897,7 @@ describe("authenticated", () => {
         const createInquiry = vi.spyOn(persona, "createInquiry");
         const resumeInquiry = vi.spyOn(persona, "resumeInquiry");
 
-        const response = await submit("panda-business", { "do-connecting-ip": "127.0.0.1" });
+        const response = await submit("panda-business", { "client-ip": "127.0.0.1" });
 
         expect(response.status).toBe(400);
         expect(createInquiry).not.toHaveBeenCalled();
@@ -2917,7 +2916,7 @@ describe("authenticated", () => {
           attributes: { ...personaTemplate.attributes, status: "unknown" as never },
         });
 
-        const response = await submit("panda-business", { "do-connecting-ip": "127.0.0.1" });
+        const response = await submit("panda-business", { "client-ip": "127.0.0.1" });
 
         expect(response.status).toBe(500);
       });
@@ -2935,7 +2934,7 @@ describe("authenticated", () => {
         const createInquiry = vi.spyOn(persona, "createInquiry").mockResolvedValueOnce(inquiry);
         const resumeInquiry = vi.spyOn(persona, "resumeInquiry").mockResolvedValueOnce(resumeTemplate);
 
-        const response = await submit("panda-business", { "do-connecting-ip": "127.0.0.1" });
+        const response = await submit("panda-business", { "client-ip": "127.0.0.1" });
 
         expect(response.status).toBe(200);
         expect(getInquiry).toHaveBeenCalledTimes(2);
@@ -2970,7 +2969,7 @@ describe("authenticated", () => {
         const createInquiry = vi.spyOn(persona, "createInquiry");
         const resumeInquiry = vi.spyOn(persona, "resumeInquiry").mockResolvedValueOnce(resumeTemplate);
 
-        const response = await submit("panda-business", { "do-connecting-ip": "127.0.0.1" });
+        const response = await submit("panda-business", { "client-ip": "127.0.0.1" });
 
         expect(response.status).toBe(200);
         expect(createInquiry).not.toHaveBeenCalled();
@@ -3000,7 +2999,7 @@ describe("authenticated", () => {
         const createInquiry = vi.spyOn(persona, "createInquiry");
         const resumeInquiry = vi.spyOn(persona, "resumeInquiry");
 
-        const response = await submit("panda-business", { "do-connecting-ip": "127.0.0.1" });
+        const response = await submit("panda-business", { "client-ip": "127.0.0.1" });
 
         expect(response.status).toBe(400);
         expect(getInquiry).toHaveBeenLastCalledWith(businessId, BUSINESS_PANDA_REPRESENTATIVE_TEMPLATE);
@@ -3022,7 +3021,7 @@ describe("authenticated", () => {
             attributes: { ...personaTemplate.attributes, status: "unknown" as never },
           });
 
-        const response = await submit("panda-business", { "do-connecting-ip": "127.0.0.1" });
+        const response = await submit("panda-business", { "client-ip": "127.0.0.1" });
 
         expect(response.status).toBe(500);
       });
@@ -3038,7 +3037,7 @@ describe("authenticated", () => {
           const createCompanyApplication = vi.spyOn(panda, "createCompanyApplication");
           const getInquiry = vi.spyOn(persona, "getInquiry");
 
-          const response = await submit("panda-business", { "do-connecting-ip": "127.0.0.1" });
+          const response = await submit("panda-business", { "client-ip": "127.0.0.1" });
 
           expect(response.status).toBe(400);
           expect(createCompanyApplication).not.toHaveBeenCalled();
@@ -3058,7 +3057,7 @@ describe("authenticated", () => {
           .spyOn(panda, "createCompanyApplication")
           .mockResolvedValue(pendingApplication);
 
-        const response = await submit("panda-business", { "do-connecting-ip": "127.0.0.1" });
+        const response = await submit("panda-business", { "client-ip": "127.0.0.1" });
 
         expect(response.status).toBe(200);
         expect(createCompanyApplication).toHaveBeenCalledWith(businessId, company);
@@ -3074,7 +3073,7 @@ describe("authenticated", () => {
             .spyOn(panda, "createCompanyApplication")
             .mockResolvedValue(pendingApplication);
 
-          const response = await submit("panda-business", { "do-connecting-ip": "127.0.0.1" });
+          const response = await submit("panda-business", { "client-ip": "127.0.0.1" });
 
           expect(response.status).toBe(200);
           expect(createCompanyApplication).toHaveBeenCalledWith(businessId, {
@@ -3090,7 +3089,7 @@ describe("authenticated", () => {
         vi.spyOn(panda, "getCompanyApplication").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
         const createCompanyApplication = vi.spyOn(panda, "createCompanyApplication");
 
-        const response = await submit("panda-business", { "do-connecting-ip": "127.0.0.1" });
+        const response = await submit("panda-business", { "client-ip": "127.0.0.1" });
 
         expect(response.status).toBe(400);
         expect(createCompanyApplication).not.toHaveBeenCalled();
@@ -3105,7 +3104,7 @@ describe("authenticated", () => {
         vi.spyOn(panda, "getCompanyApplication").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
         const createCompanyApplication = vi.spyOn(panda, "createCompanyApplication");
 
-        const response = await submit("panda-business", { "do-connecting-ip": "127.0.0.1" });
+        const response = await submit("panda-business", { "client-ip": "127.0.0.1" });
 
         expect(response.status).toBe(400);
         expect(createCompanyApplication).not.toHaveBeenCalled();
@@ -3117,7 +3116,7 @@ describe("authenticated", () => {
         const getInquiry = vi.spyOn(persona, "getInquiry").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
         const createCompanyApplication = vi.spyOn(panda, "createCompanyApplication");
 
-        const response = await submit("panda-business", { "do-connecting-ip": "127.0.0.1" });
+        const response = await submit("panda-business", { "client-ip": "127.0.0.1" });
 
         expect(response.status).toBe(400);
         expect(getInquiry).toHaveBeenCalledWith(businessId, BUSINESS_TEMPLATE);
@@ -3130,7 +3129,7 @@ describe("authenticated", () => {
         mockInquiry({ referenceId: "other-reference-id" });
         const createCompanyApplication = vi.spyOn(panda, "createCompanyApplication");
 
-        const response = await submit("panda-business", { "do-connecting-ip": "127.0.0.1" });
+        const response = await submit("panda-business", { "client-ip": "127.0.0.1" });
 
         expect(response.status).toBe(400);
         expect(createCompanyApplication).not.toHaveBeenCalled();
@@ -3150,7 +3149,7 @@ describe("authenticated", () => {
         mockInquiry({ status });
         const createCompanyApplication = vi.spyOn(panda, "createCompanyApplication");
 
-        const response = await submit("panda-business", { "do-connecting-ip": "127.0.0.1" });
+        const response = await submit("panda-business", { "client-ip": "127.0.0.1" });
 
         expect(response.status).toBe(400);
         expect(createCompanyApplication).not.toHaveBeenCalled();
@@ -3163,7 +3162,7 @@ describe("authenticated", () => {
         const getAccount = vi.spyOn(persona, "getAccount").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
         const createCompanyApplication = vi.spyOn(panda, "createCompanyApplication");
 
-        const response = await submit("panda-business", { "do-connecting-ip": "127.0.0.1" });
+        const response = await submit("panda-business", { "client-ip": "127.0.0.1" });
 
         expect(response.status).toBe(400);
         expect(getAccount).toHaveBeenCalledWith(businessId, "business");
@@ -3181,7 +3180,7 @@ describe("authenticated", () => {
         });
         const createCompanyApplication = vi.spyOn(panda, "createCompanyApplication");
 
-        const response = await submit("panda-business", { "do-connecting-ip": "127.0.0.1" });
+        const response = await submit("panda-business", { "client-ip": "127.0.0.1" });
 
         expect(response.status).toBe(400);
         expect(createCompanyApplication).not.toHaveBeenCalled();
@@ -3194,7 +3193,7 @@ describe("authenticated", () => {
         mockAccount({ referenceId: "other-reference-id" });
         const createCompanyApplication = vi.spyOn(panda, "createCompanyApplication");
 
-        const response = await submit("panda-business", { "do-connecting-ip": "127.0.0.1" });
+        const response = await submit("panda-business", { "client-ip": "127.0.0.1" });
 
         expect(response.status).toBe(400);
         expect(createCompanyApplication).not.toHaveBeenCalled();
@@ -3207,7 +3206,7 @@ describe("authenticated", () => {
         mockAccount({ fields: { ...businessFields, [name]: "" } });
         const createCompanyApplication = vi.spyOn(panda, "createCompanyApplication");
 
-        const response = await submit("panda-business", { "do-connecting-ip": "127.0.0.1" });
+        const response = await submit("panda-business", { "client-ip": "127.0.0.1" });
 
         expect(response.status).toBe(400);
         expect(createCompanyApplication).not.toHaveBeenCalled();
@@ -3220,7 +3219,7 @@ describe("authenticated", () => {
         mockAccount({ fields: { ...businessFields, business_name: 123 } });
         const createCompanyApplication = vi.spyOn(panda, "createCompanyApplication");
 
-        const response = await submit("panda-business", { "do-connecting-ip": "127.0.0.1" });
+        const response = await submit("panda-business", { "client-ip": "127.0.0.1" });
 
         expect(response.status).toBe(400);
         expect(createCompanyApplication).not.toHaveBeenCalled();
@@ -3246,7 +3245,7 @@ describe("authenticated", () => {
           .spyOn(panda, "createCompanyApplication")
           .mockResolvedValue(pendingApplication);
 
-        const response = await submit("panda-business", { "do-connecting-ip": "127.0.0.1" });
+        const response = await submit("panda-business", { "client-ip": "127.0.0.1" });
 
         expect(response.status).toBe(200);
         expect(createCompanyApplication).toHaveBeenCalledWith(businessId, expected);
@@ -3350,7 +3349,7 @@ describe("authenticated", () => {
           .spyOn(panda, "createCompanyApplication")
           .mockResolvedValue(pendingApplication);
 
-        const response = await submit("panda-business", { "do-connecting-ip": "127.0.0.1" });
+        const response = await submit("panda-business", { "client-ip": "127.0.0.1" });
 
         expect(response.status).toBe(200);
         expect(createCompanyApplication).toHaveBeenCalledWith(businessId, {
@@ -3381,7 +3380,7 @@ describe("authenticated", () => {
         mockAccount({ fields });
         const createCompanyApplication = vi.spyOn(panda, "createCompanyApplication");
 
-        const response = await submit("panda-business", { "do-connecting-ip": "127.0.0.1" });
+        const response = await submit("panda-business", { "client-ip": "127.0.0.1" });
 
         expect(response.status).toBe(400);
         expect(createCompanyApplication).not.toHaveBeenCalled();
@@ -3394,7 +3393,7 @@ describe("authenticated", () => {
         mockAccount({ fields: { ...businessFields, ubo_email_1: "1 Main St, New York" } });
         const fetchSpy = vi.spyOn(globalThis, "fetch");
 
-        const response = await submit("panda-business", { "do-connecting-ip": "127.0.0.1" });
+        const response = await submit("panda-business", { "client-ip": "127.0.0.1" });
 
         expect(response.status).toBe(400);
         await expect(response.json()).resolves.toStrictEqual({ code: "bad request" });
@@ -3424,7 +3423,7 @@ describe("authenticated", () => {
         const error = new ServiceError("Panda", 400, '{"message":"invalid company"}', undefined, "invalid company");
         vi.spyOn(panda, "createCompanyApplication").mockRejectedValueOnce(error);
 
-        const response = await submit("panda-business", { "do-connecting-ip": "127.0.0.1" });
+        const response = await submit("panda-business", { "client-ip": "127.0.0.1" });
 
         expect(response.status).toBe(400);
         await expect(response.json()).resolves.toStrictEqual({ code: "bad request" });
@@ -3496,7 +3495,7 @@ describe("authenticated", () => {
         });
         const pandaSubmitted = await submit("panda-business", {
           "accept-language": "es-AR",
-          "do-connecting-ip": "127.0.0.1",
+          "client-ip": "127.0.0.1",
         });
         expect(pandaSubmitted.status).toBe(200);
         expect(createCompanyApplication).toHaveBeenCalledWith(businessId, company);
@@ -3539,7 +3538,7 @@ describe("authenticated", () => {
         await expect(representativeNotStarted.json()).resolves.toStrictEqual({ code: "representative" });
 
         getInquiry.mockResolvedValueOnce(personaTemplate).mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined
-        const representativeTokens = await submit("panda-business", { "do-connecting-ip": "127.0.0.1" });
+        const representativeTokens = await submit("panda-business", { "client-ip": "127.0.0.1" });
         expect(representativeTokens.status).toBe(200);
         expect(createInquiry).toHaveBeenLastCalledWith(
           businessId,

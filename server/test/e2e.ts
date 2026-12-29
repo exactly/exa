@@ -310,7 +310,7 @@ describe("e2e", () => {
         serve({
           fetch: (request, bindings) => {
             const address = bindings.incoming.socket.remoteAddress;
-            if (address) request.headers.set("do-connecting-ip", address);
+            if (address) request.headers.set("client-ip", address);
             const { hostname, pathname, search } = new URL(request.url);
             const mock = hosts[hostname];
             if (mock) return mock.fetch(request, bindings);

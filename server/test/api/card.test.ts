@@ -5587,7 +5587,7 @@ describe("authenticated", () => {
       const response = await appClient.index.$get(
         { header: { sessionid: "fakeSession" }, query: { scope: "provisioning" } },
         {
-          headers: { "test-credential-id": "card-events", "do-connecting-ip": "203.0.113.7", "user-agent": "Exa/1.0" },
+          headers: { "test-credential-id": "card-events", "client-ip": "203.0.113.7", "user-agent": "Exa/1.0" },
         },
       );
 
@@ -5622,7 +5622,7 @@ describe("authenticated", () => {
       const response = await appClient.index.$patch(
         // @ts-expect-error - bad hono patch type
         { header: { "test-credential-id": "card-events" }, json: { status } },
-        { headers: { "do-connecting-ip": "not-an-ip" } },
+        { headers: { "client-ip": "not-an-ip" } },
       );
 
       expect(response.status).toBe(200);
