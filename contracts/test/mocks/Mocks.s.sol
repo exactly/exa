@@ -95,6 +95,9 @@ contract DeployMocks is BaseScript {
     MockPriceFeed usdt0Feed = new MockPriceFeed(18);
     usdt0Feed.push(1, block.timestamp, 0.98e18);
     auditor.enableMarket(exaUSDT0, IPriceFeed(address(usdt0Feed)), 0.9e18, false);
+    usdt0.mint(acct("deployer"), 1e6);
+    usdt0.approve(address(exaUSDT0), 1e6);
+    exaUSDT0.deposit(1e6, acct("deployer"));
 
     usdc.mint(acct("swapper"), 1_000_000e6);
 
