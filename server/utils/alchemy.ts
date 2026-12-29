@@ -77,11 +77,16 @@ export default function alchemy(key: string) {
   async function getWebhookAddresses(id: string, after?: string) {
     const query = new URLSearchParams({ webhook_id: id, limit: "100" });
     if (after) query.set("after", after);
-    const response = await fetch(`https://dashboard.alchemy.com/api/webhook-addresses?${String(query)}`, {
-      headers,
-    });
-    if (!response.ok) throw new ServiceError("Alchemy", response.status, await response.text());
-    return parse(WebhookAddressesResponse, await response.json());
+    return withRetry(
+      async () => {
+        const response = await fetch(`https://dashboard.alchemy.com/api/webhook-addresses?${String(query)}`, {
+          headers,
+        });
+        if (!response.ok) throw new ServiceError("Alchemy", response.status, await response.text());
+        return parse(WebhookAddressesResponse, await response.json());
+      },
+      { retryCount: 10 },
+    );
   }
 
   async function setWebhookActive(id: string, isActive: boolean) {

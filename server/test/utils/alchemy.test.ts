@@ -207,6 +207,29 @@ describe("alchemy", () => {
     );
   });
 
+  it("retries failed address reads", async () => {
+    vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(new Response("unavailable", { status: 503 }))
+      .mockResolvedValueOnce(Response.json({ data: [account], pagination: { cursors: {}, total_count: 1 } }));
+
+    await expect(createAlchemy("key").getWebhookAddresses("activity")).resolves.toStrictEqual({
+      data: [account],
+      pagination: { cursors: {}, total_count: 1 },
+    });
+
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("fails when alchemy cannot read addresses", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(() => Promise.resolve(new Response("failed", { status: 500 })));
+
+    await expect(createAlchemy("key").getWebhookAddresses("activity")).rejects.toStrictEqual(
+      new ServiceError("Alchemy", 500, "failed"),
+    );
+
+    expect(fetch).toHaveBeenCalledTimes(11);
+  });
+
   it("activates webhooks", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}"));
 
@@ -230,7 +253,6 @@ describe("alchemy", () => {
           webhook_url: "https://example.com",
         }),
     ],
-    ["addresses", (alchemy: ReturnType<typeof createAlchemy>) => alchemy.getWebhookAddresses("activity")],
     ["activation", (alchemy: ReturnType<typeof createAlchemy>) => alchemy.setWebhookActive("activity", true)],
   ])("fails rejected %s requests", async (_, request) => {
     vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response("failed", { status: 500 }));
