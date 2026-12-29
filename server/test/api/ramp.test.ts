@@ -8120,6 +8120,222 @@ describe("ramp api", () => {
         expect(getSettlement).not.toHaveBeenCalled();
       });
 
+      describe("with the destination in to", () => {
+        const headers = { "test-credential-id": "ramp-test", "time-zone": "America/Argentina/Buenos_Aires" };
+
+        it("locks the payment with amount in the currency and the usdc as assets", async () => {
+          vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
+          const lockPayment = vi.spyOn(manteca, "lockPayment").mockResolvedValueOnce(lock);
+          vi.spyOn(manteca, "getSettlement").mockResolvedValueOnce(settlement);
+          buildUserOp.mockResolvedValueOnce(userOp);
+
+          const response = await appClient.pay.$post({ json: { to: "qr3", amount: "100", userOp: true } }, { headers });
+
+          expect(response.status).toBe(200);
+          await expect(response.json()).resolves.toStrictEqual({
+            code,
+            nonceKey: "0x65786100000000008d0f05d6fb174adc8003de9a0ec9c77a",
+            currency: "ARS",
+            amount: "1706.37",
+            assets: "2.44921774",
+            expireAt: lock.expireAt,
+            recipient: "Ricardo Fort",
+            receiver: settlement,
+            operations: [{ chainId: chain.id, receiver: settlement, assets: "2.44921774", userOp }],
+          });
+          expect(lockPayment).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({ paymentDestination: "qr3", amount: "100" }),
+          );
+          expect(buildUserOp).toHaveBeenCalledExactlyOnceWith({
+            code,
+            nonceKey: "0x65786100000000008d0f05d6fb174adc8003de9a0ec9c77a",
+            amount: "2.44921774",
+            expireAt: lock.expireAt,
+            recipient: "Ricardo Fort",
+            receiver: settlement,
+            asset: "ARS",
+            assetAmount: "1706.37",
+          });
+          expect(captureException).not.toHaveBeenCalled();
+        });
+
+        it("locks the payment without operations", async () => {
+          const setAttributes = vi.fn<Span["setAttributes"]>();
+          vi.mocked(getActiveSpan)
+            .mockReturnValueOnce({ setAttributes } as unknown as Span)
+            .mockReturnValueOnce({ setAttributes } as unknown as Span);
+          vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
+          vi.spyOn(manteca, "lockPayment").mockResolvedValueOnce(lock);
+          vi.spyOn(manteca, "getSettlement").mockResolvedValueOnce(settlement);
+
+          const response = await appClient.pay.$post({ json: { to: "qr3" } }, { headers });
+
+          expect(response.status).toBe(200);
+          await expect(response.json()).resolves.toStrictEqual({
+            code,
+            nonceKey: "0x65786100000000008d0f05d6fb174adc8003de9a0ec9c77a",
+            currency: "ARS",
+            amount: "1706.37",
+            assets: "2.44921774",
+            expireAt: lock.expireAt,
+            recipient: "Ricardo Fort",
+            receiver: settlement,
+          });
+          expect(buildUserOp).not.toHaveBeenCalled();
+          expect(setAttributes).toHaveBeenCalledTimes(2);
+          expect(setAttributes).toHaveBeenNthCalledWith(1, {
+            "pay.country": "AR",
+            "pay.input": undefined,
+            "pay.qr.length": 3,
+            "pay.qr.valid": false,
+          });
+          expect(setAttributes).toHaveBeenNthCalledWith(2, {
+            "pay.code": code,
+            "pay.asset": "ARS",
+            "pay.amount": "1706.37",
+            "pay.price": "696.70000000",
+            "pay.usdc": "2.44921774",
+            "pay.expiry": lock.expireAt,
+          });
+        });
+
+        it("returns 206 with the currency of a destination without amount", async () => {
+          const setAttributes = vi.fn<Span["setAttributes"]>();
+          vi.mocked(getActiveSpan).mockReturnValue({ setAttributes } as unknown as Span);
+          onTestFinished(() => {
+            vi.mocked(getActiveSpan).mockReset();
+          });
+          vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
+          vi.spyOn(manteca, "lockPayment").mockResolvedValueOnce({ ...lock, code: undefined });
+
+          const response = await appClient.pay.$post({ json: { to: "qr3" } }, { headers });
+
+          expect(response.status).toBe(206);
+          await expect(response.json()).resolves.toStrictEqual({
+            recipient: "Ricardo Fort",
+            currency: "ARS",
+            price: "696.70000000",
+          });
+          expect(setAttributes).toHaveBeenLastCalledWith({ "pay.exit": "no amount" });
+          expect(captureException).not.toHaveBeenCalled();
+        });
+
+        it("returns not available with the currency of a country where pay is not live", async () => {
+          const setAttributes = vi.fn<Span["setAttributes"]>();
+          vi.mocked(getActiveSpan).mockReturnValue({ setAttributes } as unknown as Span);
+          onTestFinished(() => {
+            vi.mocked(getActiveSpan).mockReset();
+          });
+          vi.spyOn(manteca, "getPayCountries").mockResolvedValue(["AR"]);
+          vi.spyOn(persona, "getAccount").mockResolvedValueOnce(foreignAccount);
+          vi.spyOn(manteca, "lockPayment").mockResolvedValueOnce({ ...lock, code: undefined, paymentAsset: "BRL" });
+
+          const response = await appClient.pay.$post(
+            { json: { to: "00020153039865802BR5912Ricardo Fort6304E1D1" } },
+            { headers: { "test-credential-id": "ramp-test" } },
+          );
+
+          expect(response.status).toBe(400);
+          await expect(response.json()).resolves.toStrictEqual({ code: "not available", currency: "BRL" });
+          expect(setAttributes).toHaveBeenLastCalledWith({ "pay.exit": "not available" });
+          expect(captureException).not.toHaveBeenCalled();
+        });
+
+        it("returns no document with the currency after the lock", async () => {
+          const setAttributes = vi.fn<Span["setAttributes"]>();
+          vi.mocked(getActiveSpan).mockReturnValue({ setAttributes } as unknown as Span);
+          onTestFinished(() => {
+            vi.mocked(getActiveSpan).mockReset();
+          });
+          vi.spyOn(persona, "getAccount").mockResolvedValueOnce(foreignAccount);
+          vi.spyOn(manteca, "lockPayment").mockResolvedValueOnce({ ...lock, paymentAsset: "BRL" });
+
+          const response = await appClient.pay.$post(
+            { json: { to: "pix" } },
+            { headers: { "test-credential-id": "ramp-test" } },
+          );
+
+          expect(response.status).toBe(400);
+          await expect(response.json()).resolves.toStrictEqual({
+            code: "no document",
+            currency: "BRL",
+            country: "AR",
+          });
+          expect(setAttributes).toHaveBeenLastCalledWith({ "pay.exit": "no document" });
+          expect(captureException).not.toHaveBeenCalled();
+        });
+
+        it("returns payer rejected with the currency a pix qr states", async () => {
+          vi.spyOn(persona, "getAccount").mockResolvedValueOnce(foreignAccount);
+          const lockPayment = vi.spyOn(manteca, "lockPayment");
+          const setAttributes = vi.fn<Span["setAttributes"]>();
+          vi.mocked(getActiveSpan).mockReturnValueOnce({ setAttributes } as unknown as Span);
+
+          const response = await appClient.pay.$post(
+            { json: { to: "00020153039865802BR5912Ricardo Fort6304E1D1" } },
+            { headers: { "test-credential-id": "ramp-test" } },
+          );
+
+          expect(response.status).toBe(400);
+          await expect(response.json()).resolves.toStrictEqual({ code: "payer rejected", currency: "BRL" });
+          expect(lockPayment).not.toHaveBeenCalled();
+          expect(setAttributes).toHaveBeenCalledTimes(2);
+          expect(setAttributes).toHaveBeenNthCalledWith(1, {
+            "pay.country": "AR",
+            "pay.input": undefined,
+            "pay.qr.length": 43,
+            "pay.qr.valid": true,
+            "pay.qr.open": true,
+            "pay.qr.currency": "BRL",
+            "pay.qr.currencyCode": "986",
+          });
+          expect(setAttributes).toHaveBeenNthCalledWith(2, { "pay.exit": "payer rejected" });
+          expect(captureException).not.toHaveBeenCalled();
+        });
+
+        it("returns no document with the currency a qr states before the lock", async () => {
+          const setAttributes = vi.fn<Span["setAttributes"]>();
+          vi.mocked(getActiveSpan).mockReturnValue({ setAttributes } as unknown as Span);
+          onTestFinished(() => {
+            vi.mocked(getActiveSpan).mockReset();
+          });
+          vi.spyOn(persona, "getAccount").mockResolvedValueOnce(passportAccount);
+          const lockPayment = vi.spyOn(manteca, "lockPayment");
+
+          const response = await appClient.pay.$post(
+            { json: { to: "00020153030325802AR5912Ricardo Fort63045C2D" } },
+            { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Sao_Paulo" } },
+          );
+
+          expect(response.status).toBe(400);
+          await expect(response.json()).resolves.toStrictEqual({
+            code: "no document",
+            currency: "ARS",
+            country: "BR",
+          });
+          expect(setAttributes).toHaveBeenLastCalledWith({ "pay.exit": "no document" });
+          expect(captureException).not.toHaveBeenCalled();
+          expect(lockPayment).not.toHaveBeenCalled();
+        });
+
+        it.each([
+          ["both pay and to", { pay: "qr3", to: "qr3" }],
+          ["neither pay nor to", { amount: "100" }],
+        ])("returns bad pay with %s", async (_, json) => {
+          const lockPayment = vi.spyOn(manteca, "lockPayment");
+
+          const response = await appClient.pay.$post({ json: json as never }, { headers });
+
+          expect(response.status).toBe(400);
+          await expect(response.json()).resolves.toStrictEqual({ code: "bad pay" });
+          expect(captureNodeException).toHaveBeenCalledExactlyOnceWith(new Error("bad pay"), {
+            fingerprint: ["{{ default }}", "bad pay"],
+            contexts: { validation: expect.objectContaining({ success: false }) as unknown },
+          });
+          expect(lockPayment).not.toHaveBeenCalled();
+        });
+      });
+
       describe("with recent payments", () => {
         const accepted = {
           paymentRecipientName: "Ricardo Fort",

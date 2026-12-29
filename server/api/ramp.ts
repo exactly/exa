@@ -47,6 +47,7 @@ import {
   ValiError,
   variant,
   type BaseIssue,
+  type GenericSchema,
   type InferInput,
   type InferOutput,
   type PicklistOptions,
@@ -1125,7 +1126,7 @@ Whether the authenticated user can pay where the device is, and the currencies t
         description: `
 Start an offramp of \`amount\` USDC to \`currency\`, paid out to \`to\`, an account of the authenticated user: a CBU, CVU or alias for ARS, a pix key for BRL (cpf, phone with \`+55\`, email or random key), or a bre-b key for COP (\`@\` alias, id number, phone with \`+57\` or email). A phone key needs its country code: without it, it reads as an id number. Only users with an active manteca account in the country of \`currency\` (Argentina for ARS, Brazil for BRL, Colombia for COP) can offramp, and only to an account whose holder matches the user's tax id and name. An ARS offramp may pay out to an account held by someone else, as a transfer from the user to its holder, by sending as \`recipient\` the holder's \`name\` and masked \`legalId\` exactly as manteca resolves them for \`to\`, once the user confirmed them. Otherwise an account held by someone else, or whose holder has no name or tax id, returns \`400\` with \`not owner\`, and so does any BRL or COP account held by someone else, even with a \`recipient\`, while manteca doesn't enable those payouts.
 
-The response locks the \`price\` in \`currency\` per USDC until \`expireAt\`. Pay the offramp with a user operation on \`chainId\` that withdraws exactly \`amount\` USDC to \`receiver\`, using \`nonceKey\` as the key of its nonce. The withdraw needs no proposal, and the server starts the payout once it is onchain, at the locked \`price\` when it reaches manteca before \`expireAt\` and the withdraw is at most \`amount\`, otherwise at the market price: the time the server reaches manteca counts, not the block of the withdraw. When manteca refuses the payout after the withdraw, because the holder of \`to\` changed, the destination or the amount isn't valid, or the payout is held for compliance, the offramp ends canceled and the USDC goes back to the user from the company; the user is told to contact support only when that refund can't go out. An amount below the minimum order returns \`400\` with \`invalid order size\`, and when the minimum order is unavailable it returns \`503\` with \`no quote\`. With \`userOp\` set to \`true\` in the body, the response carries the plan that pays it in \`operations\`, as \`POST /ramp/pay\` does: each entry names its \`chainId\`, \`receiver\` and \`amount\`, with its user operation in \`userOp\`, sponsored and ready to sign with an empty \`signature\`. Without \`operations\`, the server couldn't prepare them, its failure is reported, and the client retries or prepares the operation itself.
+The response locks the \`price\` in \`currency\` per USDC until \`expireAt\`. Pay the offramp with a user operation on \`chainId\` that withdraws exactly \`amount\` USDC to \`receiver\`, using \`nonceKey\` as the key of its nonce. The withdraw needs no proposal, and the server starts the payout once it is onchain, at the locked \`price\` when it reaches manteca before \`expireAt\` and the withdraw is at most \`amount\`, otherwise at the market price: the time the server reaches manteca counts, not the block of the withdraw. When manteca refuses the payout after the withdraw, because the holder of \`to\` changed, the destination or the amount isn't valid, or the payout is held for compliance, the offramp ends canceled and the USDC goes back to the user from the company; the user is told to contact support only when that refund can't go out. An amount below the minimum order returns \`400\` with \`invalid order size\`, and when the minimum order is unavailable it returns \`503\` with \`no quote\`. With \`userOp\` set to \`true\` in the body, the response carries the plan that pays it in \`operations\`: each entry names its \`chainId\`, \`receiver\` and \`amount\`, with its user operation in \`userOp\`, sponsored and ready to sign with an empty \`signature\`. Without \`operations\`, the server couldn't prepare them, its failure is reported, and the client retries or prepares the operation itself.
 
 \`id\` identifies the attempt and is case-insensitive: a retry with the same \`id\` returns the same offramp, whatever \`amount\` and \`to\` it sends, with a new \`price\` and \`expireAt\` once the last ones expired or have 30 seconds or less left, until a user operation with its \`nonceKey\` is onchain. After that, it returns \`409\` with \`offramp pending\`, or \`409\` with \`offramp expired\` when every such operation reverted: start a new attempt with a new \`id\`. A retry with the \`id\` of an offramp started before this flow also returns \`409\` with \`offramp expired\`. Offramps don't wait for each other: a user can start a new one while another pays out.
         `,
@@ -1483,28 +1484,29 @@ The response locks the \`price\` in \`currency\` per USDC until \`expireAt\`. Pa
       describeRoute({
         summary: "Lock payment",
         description: `
-Lock the payment to the merchant destination \`pay\` for the authenticated user, with a document of the user as sender. Send the IANA time zone of the device in the \`time-zone\` header. A time zone of no country returns \`400\` with \`not available\`. Otherwise, a user that isn't verified gets \`400\` with \`no persona account\` and the country of that time zone in \`country\`, whether pay is live there or not, and for a verified user, when pay isn't live in that country, it returns \`400\` with \`not available\`. Older builds send no time zone: without the header, the device is taken to be in Argentina, as before. The sender is a national id of any country, then the CPF of a Brazilian driver license, then a passport of any country, then an Argentine driver license, whose number is the national id number, and an Argentine document pays in Argentina only as a national id or a driver license, and a Brazilian one can't pay in Brazil. The license is read only when its CPF would go before every other document, and a failed read leaves it out, unless no other document fits, where the request fails. The order follows the country of the time zone, and among documents of the class that goes first, one that also fits every country where pay is live goes first. When pay isn't live in the country of the currency of the destination either, it returns \`400\` with \`not available\` and that currency in \`asset\`. When that document doesn't fit the country of the currency of the destination, the sender is a document that fits both. A destination that states its currency is checked before the lock, where a Brazilian document, which manteca rejects in Brazil, returns \`400\` with \`payer rejected\` and that currency in \`asset\`. Without such a document, it returns \`400\` with \`no document\`, or with \`no persona account\` for a user that isn't verified, and the country of the time zone in \`country\`. When manteca rejects or blocks the sender, or locks with a sender that isn't that document, it returns \`400\` with \`payer rejected\`. Among documents of the same class, one issued in one of those countries goes first, then the newest.
+Lock the payment to the merchant destination \`to\` for the authenticated user, with a document of the user as sender. Send the IANA time zone of the device in the \`time-zone\` header. A time zone of no country returns \`400\` with \`not available\`. Otherwise, a user that isn't verified gets \`400\` with \`no persona account\` and the country of that time zone in \`country\`, whether pay is live there or not, and for a verified user, when pay isn't live in that country, it returns \`400\` with \`not available\`. Older builds send no time zone: without the header, the device is taken to be in Argentina, as before. The sender is a national id of any country, then the CPF of a Brazilian driver license, then a passport of any country, then an Argentine driver license, whose number is the national id number, and an Argentine document pays in Argentina only as a national id or a driver license, and a Brazilian one can't pay in Brazil. The license is read only when its CPF would go before every other document, and a failed read leaves it out, unless no other document fits, where the request fails. The order follows the country of the time zone, and among documents of the class that goes first, one that also fits every country where pay is live goes first. When pay isn't live in the country of the currency of the destination either, it returns \`400\` with \`not available\` and that currency in \`currency\`. When that document doesn't fit the country of the currency of the destination, the sender is a document that fits both. A destination that states its currency is checked before the lock, where a Brazilian document, which manteca rejects in Brazil, returns \`400\` with \`payer rejected\` and that currency in \`currency\`. Without such a document, it returns \`400\` with \`no document\`, or with \`no persona account\` for a user that isn't verified, and the country of the time zone in \`country\`. When manteca rejects or blocks the sender, or locks with a sender that isn't that document, it returns \`400\` with \`payer rejected\`. Among documents of the same class, one issued in one of those countries goes first, then the newest.
 
-Send the \`amount\` in the currency of the destination when the destination has none. Without it, such a destination returns \`206\` with the recipient, the currency of the destination as \`asset\` and the price of one USDC in it as \`price\`, when manteca quotes it. A destination in a country where manteca has payments disabled, or in a currency manteca hasn't enabled for exa, returns \`400\` with \`unsupported currency\`. A destination whose amount the merchant hasn't entered yet returns \`400\` with \`missing amount\` until it does, and an expired one \`400\` with \`expired pay\`. A merchant manteca blocks returns \`400\` with \`merchant blocked\`, and an amount above manteca's maximum \`400\` with \`amount too high\`. When manteca can't decode destinations for a while, it returns \`503\` with \`pay unavailable\`, so the app can try again.
+Send the \`amount\` in the currency of the destination when the destination has none. Without it, such a destination returns \`206\` with the recipient, the currency of the destination as \`currency\` and the price of one USDC in it as \`price\`, when manteca quotes it. A destination in a country where manteca has payments disabled, or in a currency manteca hasn't enabled for exa, returns \`400\` with \`unsupported currency\`. A destination whose amount the merchant hasn't entered yet returns \`400\` with \`missing amount\` until it does, and an expired one \`400\` with \`expired pay\`. A merchant manteca blocks returns \`400\` with \`merchant blocked\`, and an amount above manteca's maximum \`400\` with \`amount too high\`. When manteca can't decode destinations for a while, it returns \`503\` with \`pay unavailable\`, so the app can try again.
 
-The locked payment charges \`amount\` USDC for \`assetAmount\` in \`asset\`, the currency of the destination. Pay the lock with a user operation that sends at least \`amount\` USDC to \`receiver\` before \`expireAt\`, using \`nonceKey\` as the key of its nonce, by withdrawing it, by borrowing it at a fixed rate in installments, or both. The server executes the payment once the user operation is onchain. With \`userOp\` set to \`true\` in the body, the lock carries the plan that pays it in \`operations\`: each entry names its \`chainId\`, \`receiver\` and \`amount\`, with its user operation in \`userOp\`, sponsored and ready to sign with an empty \`signature\`: sign each hash, set the signature and send it on its chain before its sponsorship expires. Today the plan has one entry, the whole payment on the home network, withdrawn. Without \`operations\`, the server couldn't prepare them, its failure is reported, and the client locks again or prepares the operation itself.
+The locked payment charges \`assets\` USDC, a decimal string, for \`amount\` in \`currency\`, the currency of the destination. Pay the lock with a user operation that sends at least \`assets\` USDC to \`receiver\` before \`expireAt\`, using \`nonceKey\` as the key of its nonce, by withdrawing it, by borrowing it at a fixed rate in installments, or both. The server executes the payment once the user operation is onchain. With \`userOp\` set to \`true\` in the body, the lock carries the plan that pays it in \`operations\`: each entry names its \`chainId\`, \`receiver\` and the USDC it sends as \`assets\`, with its user operation in \`userOp\`, sponsored and ready to sign with an empty \`signature\`: sign each hash, set the signature and send it on its chain before its sponsorship expires. Today the plan has one entry, the whole payment withdrawn on the network its \`chainId\` names. Without \`operations\`, the server couldn't prepare them, its failure is reported, and the client locks again or prepares the operation itself.
 
-A lock whose \`amount\` is below the minimum order returns \`400\` with \`invalid order size\`, since its payment could never execute. When the minimum order is unavailable, it returns \`503\` with \`no quote\`.
+A lock whose \`assets\` are below the minimum order returns \`400\` with \`invalid order size\`, since its payment could never execute. When the minimum order is unavailable, it returns \`503\` with \`no quote\`.
 
-A lock to the same recipient for the same \`assetAmount\` in \`asset\` as a payment of the account that is still pending returns \`409\` with \`payment pending\` and the \`userOpHash\` of that payment. A payment counts once the server records it as accepted for execution, after its user operation is mined and the USDC it sends checked, so a user operation still in the bundler or mined but not yet accepted does not count, and neither does a payment the server refused, or one whose record failed to save until a redelivery saves it. A payment is pending until its synthetic completes or is cancelled, its refund is executed or cancelled, or manteca rejects its execution or a delivery finds its lock expired without a synthetic, and no overlapping delivery executes it. A later delivery never retries a rejected payment, and holds one whose rejection it can't read. A payment that manteca rejects because the company is over its debt limit stays pending until its refund is executed or cancelled, even after a delivery finds its lock expired, so the user does not pay again into the same block. With nothing to refund, like a payment outside the ARS settlement whose lock is unknown or expired, it stays pending for the ~20 minutes that payments count, while its status already answers \`EXPIRED\`. Only the payments of the last ~20 minutes count. When the payments can't be read, it returns \`555\` with \`unexpected error\` instead of a lock.
+A lock to the same recipient for the same \`amount\` in \`currency\` as a payment of the account that is still pending returns \`409\` with \`payment pending\` and the \`userOpHash\` of that payment. A payment counts once the server records it as accepted for execution, after its user operation is mined and the USDC it sends checked, so a user operation still in the bundler or mined but not yet accepted does not count, and neither does a payment the server refused, or one whose record failed to save until a redelivery saves it. A payment is pending until its synthetic completes or is cancelled, its refund is executed or cancelled, or manteca rejects its execution or a delivery finds its lock expired without a synthetic, and no overlapping delivery executes it. A later delivery never retries a rejected payment, and holds one whose rejection it can't read. A payment that manteca rejects because the company is over its debt limit stays pending until its refund is executed or cancelled, even after a delivery finds its lock expired, so the user does not pay again into the same block. With nothing to refund, like a payment outside the ARS settlement whose lock is unknown or expired, it stays pending for the ~20 minutes that payments count, while its status already answers \`EXPIRED\`. Only the payments of the last ~20 minutes count. When the payments can't be read, it returns \`555\` with \`unexpected error\` instead of a lock.
         `,
         tags: ["Pay"],
         security: [{ credentialAuth: [] }],
         responses: {
           200: {
             description: "Locked payment",
-            content: { "application/json": { schema: resolver(PayLock) } },
+            content: { "application/json": { schema: legacyAnswer(PayLock, LegacyPayLock) } },
           },
           206: {
             description: "Destination without amount",
             content: {
               "application/json": {
-                schema: resolver(
+                schema: legacyAnswer(
+                  object({ recipient: optional(string()), currency: payCurrencies, price: optional(string()) }),
                   object({ recipient: optional(string()), asset: payCurrencies, price: optional(string()) }),
                 ),
               },
@@ -1514,28 +1516,9 @@ A lock to the same recipient for the same \`assetAmount\` in \`asset\` as a paym
             description: "Bad request",
             content: {
               "application/json": {
-                schema: resolver(
-                  object({
-                    code: picklist([
-                      "bad pay",
-                      "no credential",
-                      "not supported",
-                      "invalid amount",
-                      "invalid order size",
-                      "invalid pay",
-                      "amount too high",
-                      "merchant blocked",
-                      "missing amount",
-                      "expired pay",
-                      "no document",
-                      "no persona account",
-                      "not available",
-                      "unsupported currency",
-                      "payer rejected",
-                    ]),
-                    asset: optional(payCurrencies),
-                    country: optional(pipe(string(), regex(/^[A-Z]{2}$/))),
-                  }),
+                schema: legacyAnswer(
+                  strictObject({ code: PayRefusal, currency: optional(payCurrencies), country: optional(PayCountry) }),
+                  strictObject({ code: PayRefusal, asset: optional(payCurrencies), country: optional(PayCountry) }),
                 ),
               },
             },
@@ -1556,29 +1539,27 @@ A lock to the same recipient for the same \`assetAmount\` in \`asset\` as a paym
       }),
       vValidator(
         "json",
-        object({
-          pay: pipe(
-            string(),
-            maxLength(512),
-            check((value) => value.isWellFormed()),
-          ),
-          amount: optional(pipe(string(), nonEmpty())),
-          userOp: optional(boolean()),
-        }),
+        union([
+          object({ ...PayRequest, pay: PayDestination, to: optional(never()) }),
+          object({ ...PayRequest, to: PayDestination, pay: optional(never()) }),
+        ]),
         validatorHook({ code: "bad pay" }),
+        object({ ...PayRequest, to: PayDestination }),
       ),
       vValidator("header", PayHeaders, validatorHook({ code: "bad pay" })),
       async (c) => {
         const { credentialId } = c.req.valid("cookie");
         const payment = c.req.valid("json");
+        const legacy = payment.to === undefined;
+        const destination = payment.to ?? payment.pay;
         const country = c.req.valid("header")?.["time-zone"] ?? "AR";
-        const qr = parsePay(payment.pay);
+        const qr = parsePay(destination);
         const activeSpan = getActiveSpan();
         if (activeSpan) {
           activeSpan.setAttributes({
             "pay.country": country,
             "pay.input": payment.amount,
-            "pay.qr.length": payment.pay.length,
+            "pay.qr.length": destination.length,
             "pay.qr.valid": !!qr,
             "pay.qr.open": qr?.open,
             "pay.qr.currency": qr?.currency,
@@ -1643,10 +1624,13 @@ A lock to the same recipient for the same \`assetAmount\` in \`asset\` as a paym
           }
           if (payCountry(declared) === "BR") {
             activeSpan?.setAttributes({ "pay.exit": "payer rejected" });
-            return c.json({ code: "payer rejected", asset: declared }, 400);
+            return c.json({ code: "payer rejected", ...(legacy ? { asset: declared } : { currency: declared }) }, 400);
           }
           activeSpan?.setAttributes({ "pay.exit": "no document" });
-          return c.json({ code: "no document", asset: declared, country }, 400);
+          return c.json(
+            { code: "no document", ...(legacy ? { asset: declared } : { currency: declared }), country },
+            400,
+          );
         }
         if (licenses.status === "rejected") captureException(licenses.reason, { level: "warning" });
         const buildUserOp = payment.userOp
@@ -1663,7 +1647,7 @@ A lock to the same recipient for the same \`assetAmount\` in \`asset\` as a paym
         const name = personaAccount.attributes.fields.name.value;
         async function lockWith({ legalId, legalIdNationality }: NonNullable<typeof document>) {
           const locked = await manteca.lockPayment({
-            paymentDestination: payment.pay,
+            paymentDestination: destination,
             amount: payment.amount,
             against: "USDC",
             sender: {
@@ -1714,7 +1698,7 @@ A lock to the same recipient for the same \`assetAmount\` in \`asset\` as a paym
           const currencyCountry = payCountry(asset);
           if (!countries.value.includes(currencyCountry)) {
             getActiveSpan()?.setAttributes({ "pay.exit": "not available" });
-            return c.json({ code: "not available", asset }, 400);
+            return c.json({ code: "not available", ...(legacy ? { asset } : { currency: asset }) }, 400);
           }
           const sent = documents.filter(
             (verification) =>
@@ -1728,7 +1712,7 @@ A lock to the same recipient for the same \`assetAmount\` in \`asset\` as a paym
                 throw new Error("license read failed", { cause: licenses.reason });
               }
               getActiveSpan()?.setAttributes({ "pay.exit": "no document" });
-              return c.json({ code: "no document", asset, country }, 400);
+              return c.json({ code: "no document", ...(legacy ? { asset } : { currency: asset }), country }, 400);
             }
             getActiveSpan()?.setAttributes({ "pay.relock": lock.code }); // cspell:ignore relock
             sender = both;
@@ -1737,7 +1721,14 @@ A lock to the same recipient for the same \`assetAmount\` in \`asset\` as a paym
           }
           if (!lock.code) {
             getActiveSpan()?.setAttributes({ "pay.exit": "no amount" });
-            return c.json({ recipient: lock.paymentRecipientName, asset, price: lock.paymentPrice }, 206);
+            return c.json(
+              {
+                recipient: lock.paymentRecipientName,
+                ...(legacy ? { asset } : { currency: asset }),
+                price: lock.paymentPrice,
+              },
+              206,
+            );
           }
           if (!lock.sender) throw new Error("lock without sender");
           if (!isSender(sender, lock.sender)) {
@@ -1828,10 +1819,27 @@ A lock to the same recipient for the same \`assetAmount\` in \`asset\` as a paym
                 });
               })
             : undefined;
+          const operation = userOp && { chainId: chain.id, receiver, userOp };
+          if (legacy) {
+            return c.json(
+              {
+                ...paying,
+                ...(operation && { operations: [{ ...operation, amount: paying.amount }] }),
+              } satisfies InferOutput<typeof LegacyPayLock>,
+              200,
+            );
+          }
           return c.json(
             {
-              ...paying,
-              ...(userOp && { operations: [{ chainId: chain.id, receiver, amount: paying.amount, userOp }] }),
+              code: paying.code,
+              nonceKey: paying.nonceKey,
+              currency: asset,
+              amount: paying.assetAmount,
+              assets: paying.amount,
+              expireAt: paying.expireAt,
+              recipient: paying.recipient,
+              receiver,
+              ...(operation && { operations: [{ ...operation, assets: paying.amount }] }),
             } satisfies InferOutput<typeof PayLock>,
             200,
           );
@@ -2374,6 +2382,18 @@ const OfframpResponse = object({
 const PayLock = object({
   code: string(),
   nonceKey: Hex,
+  currency: payCurrencies,
+  amount: string(),
+  assets: string(),
+  expireAt: string(),
+  recipient: optional(string()),
+  receiver: Address,
+  operations: optional(array(object({ chainId: number(), receiver: Address, assets: string(), userOp: UserOp }))),
+});
+
+const LegacyPayLock = object({
+  code: string(),
+  nonceKey: Hex,
   amount: string(),
   expireAt: string(),
   recipient: optional(string()),
@@ -2382,6 +2402,38 @@ const PayLock = object({
   assetAmount: string(),
   operations: optional(array(object({ chainId: number(), receiver: Address, amount: string(), userOp: UserOp }))),
 });
+
+const PayRefusal = picklist([
+  "bad pay",
+  "no credential",
+  "not supported",
+  "invalid amount",
+  "invalid order size",
+  "invalid pay",
+  "amount too high",
+  "merchant blocked",
+  "missing amount",
+  "expired pay",
+  "no document",
+  "no persona account",
+  "not available",
+  "unsupported currency",
+  "payer rejected",
+]);
+
+const PayCountry = pipe(string(), regex(/^[A-Z]{2}$/));
+
+function legacyAnswer(current: GenericSchema, legacy: GenericSchema) {
+  return { ...resolver(union([current, legacy])), toOpenAPISchema: resolver(current).toOpenAPISchema };
+}
+
+const PayDestination = pipe(
+  string(),
+  maxLength(512),
+  check((value) => value.isWellFormed()),
+);
+
+const PayRequest = { amount: optional(pipe(string(), nonEmpty())), userOp: optional(boolean()) };
 
 const MISSES = new Set(["pay userOp undeployed", "pay userOp nonce used", "pay userOp insufficient"]);
 
