@@ -571,6 +571,33 @@ export default function hook({
           if (credential.cards.length > 0) return c.json({ code: "already created" }, 200);
           const application = await panda.getCompanyApplication(referenceId);
           if (application?.applicationStatus !== "approved") return c.json({ code: "not approved" }, 200);
+          const { value: mail } = payload.data.attributes.fields.authUserEmail;
+          const { level } = await sardine
+            .customer({
+              flow: { name: "representative.approved", type: "onboarding" },
+              checkpoints: ["customer", "onboarding"],
+              customer: {
+                id: referenceId,
+                type: "customer",
+                firstName: payload.data.attributes.fields.authUserName.value.slice(0, 100),
+                lastName: payload.data.attributes.fields.authUserLastName.value.slice(0, 100),
+                ...(mail.length <= 100 && { emailAddress: mail }),
+              },
+            })
+            .then(assess);
+          if (level === "very_high") return c.json({ code: "very high risk" }, 200);
+          await Promise.all(
+            [...chains.keys()].map((chainId) =>
+              allow.enqueue({
+                account,
+                chainId,
+                factory: parse(Address, credential.factory),
+                publicKey: bytesToHex(credential.publicKey),
+                salt: parse(Address, credential.salt),
+                source: credential.source,
+              }),
+            ),
+          );
           const pandaId: string =
             credential.pandaId ??
             (await panda
@@ -586,19 +613,6 @@ export default function hook({
                   .where(eq(credentials.id, referenceId))
                   .then(() => user.id);
               }));
-          await Promise.all(
-            [...chains.keys()].map((chainId) =>
-              allow.enqueue({
-                account,
-                chainId,
-                factory: parse(Address, credential.factory),
-                publicKey: bytesToHex(credential.publicKey),
-                salt: parse(Address, credential.salt),
-                source: credential.source,
-              }),
-            ),
-          );
-          const { value: mail } = payload.data.attributes.fields.authUserEmail;
           try {
             const holder = await panda.getCompanyUsers(application.id, { email: mail }).then(async (users) => {
               const user = users.find((companyUser) => companyUser.email?.toLowerCase() === mail.toLowerCase());
@@ -706,37 +720,16 @@ export default function hook({
       });
 
       const account = safeParse(Address, credential.account);
-      async function enqueueAllow(current: NonNullable<typeof credential>) {
-        if (account.success)
-          await Promise.all(
-            [...chains.keys()].map((chainId) =>
-              allow.enqueue({
-                account: account.output,
-                chainId,
-                factory: parse(Address, current.factory),
-                publicKey: bytesToHex(current.publicKey),
-                salt: parse(Address, current.salt),
-                source: current.source,
-              }),
-            ),
-          );
-      }
-      if (credential.pandaId) {
-        await enqueueAllow(credential);
-        if (account.success) emit(redis, account.output, "kyc");
-        getActiveSpan()?.setAttribute(SEMANTIC_ATTRIBUTE_SENTRY_OP, "persona.inquiry.already-created");
-        return c.json({ code: "already created" }, 200);
-      }
-
-      const risk = await sardine
+      const phone = attributes.phoneNumber.replaceAll(" ", "");
+      const { level } = await sardine
         .customer({
           flow: { name: "inquiry.approved", type: "onboarding" },
           checkpoints: ["customer", "onboarding"],
           customer: {
             id: referenceId,
             type: "customer",
-            firstName: attributes.nameFirst,
-            lastName: attributes.nameLast,
+            firstName: attributes.nameFirst.slice(0, 100),
+            lastName: attributes.nameLast.slice(0, 100),
             income: {
               amount:
                 { " < US$ 30.000": 30_000, "US$ 30.000 - US$ 70.000": 70_000, "US$ 70.000 - US$ 150.000": 150_000 }[
@@ -745,15 +738,15 @@ export default function hook({
               currencyCode: "USD",
             },
             address: {
-              street1: attributes.addressStreet1,
-              city: attributes.addressCity,
-              postalCode: attributes.addressPostalCode,
+              street1: attributes.addressStreet1.slice(0, 100),
+              city: attributes.addressCity.slice(0, 100),
+              postalCode: attributes.addressPostalCode.slice(0, 20),
               countryCode: fields.addressCountryCode.value,
-              ...(attributes.addressStreet2 && { street2: attributes.addressStreet2 }),
-              ...(attributes.addressSubdivisionAbbr && { regionCode: attributes.addressSubdivisionAbbr }),
+              ...(attributes.addressStreet2 && { street2: attributes.addressStreet2.slice(0, 100) }),
+              ...(attributes.addressSubdivisionAbbr && { regionCode: attributes.addressSubdivisionAbbr.slice(0, 50) }),
             },
-            phone: attributes.phoneNumber.replaceAll(" ", ""),
-            emailAddress: attributes.emailAddress,
+            ...(phone.length <= 20 && { phone }),
+            ...(attributes.emailAddress.length <= 100 && { emailAddress: attributes.emailAddress }),
             dateOfBirth: attributes.birthdate,
             tags: [
               {
@@ -770,7 +763,7 @@ export default function hook({
                 type: "string",
               },
             ],
-            ...(attributes.nameMiddle && { middleName: attributes.nameMiddle }),
+            ...(attributes.nameMiddle && { middleName: attributes.nameMiddle.slice(0, 100) }),
           },
           device: { ip: latest.attributes.IPAddress },
           customString: { kycStartIP: session.attributes.IPAddress },
@@ -779,19 +772,31 @@ export default function hook({
             kycIPs: new Set(included.map(({ attributes: { IPAddress } }) => IPAddress)).size,
           },
         })
-        .catch((error: unknown) => {
-          captureException(error, { level: "error" });
-        });
-
-      if (risk) {
-        getActiveSpan()?.setAttributes({ "exa.risk": risk.level, "exa.score": risk.customer?.score });
-        if (risk.level === "very_high") {
-          if (account.success) emit(redis, account.output, "kyc");
-          return c.json({ code: "very high risk" }, 200);
-        }
+        .then(assess);
+      if (level === "very_high") {
+        if (account.success) emit(redis, account.output, "kyc");
+        return c.json({ code: "very high risk" }, 200);
       }
 
-      await enqueueAllow(credential);
+      if (account.success) {
+        await Promise.all(
+          [...chains.keys()].map((chainId) =>
+            allow.enqueue({
+              account: account.output,
+              chainId,
+              factory: parse(Address, credential.factory),
+              publicKey: bytesToHex(credential.publicKey),
+              salt: parse(Address, credential.salt),
+              source: credential.source,
+            }),
+          ),
+        );
+      }
+      if (credential.pandaId) {
+        if (account.success) emit(redis, account.output, "kyc");
+        getActiveSpan()?.setAttribute(SEMANTIC_ATTRIBUTE_SENTRY_OP, "persona.inquiry.already-created");
+        return c.json({ code: "already created" }, 200);
+      }
 
       // TODO implement error handling to return 200 if event should not be retried
       const { id } = await panda.createUser(
@@ -851,4 +856,10 @@ export default function hook({
     },
   );
   return { app, ready: Promise.resolve() };
+
+  function assess(risk: Awaited<ReturnType<typeof sardine.customer>>) {
+    if (risk.status !== "Success") throw new Error("sardine timeout");
+    getActiveSpan()?.setAttributes({ "exa.risk": risk.level, "exa.score": risk.customer?.score });
+    return risk;
+  }
 }
