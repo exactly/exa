@@ -9,7 +9,6 @@ import { ArrowUpFromLine } from "../../generated/icons/ArrowUpFromLine";
 import { CircleDollarSign } from "../../generated/icons/CircleDollarSign";
 import { ClockAlert } from "../../generated/icons/ClockAlert";
 import { Import } from "../../generated/icons/Import";
-import { ShoppingCart } from "../../generated/icons/ShoppingCart";
 import { SquareDashed } from "../../generated/icons/SquareDashed";
 import Image from "../shared/Image";
 
@@ -44,10 +43,8 @@ export default function ActivityIcon({
         <Import {...size.icon} color="uiSuccessSecondary" />
       ) : processing ? (
         <ClockAlert {...size.icon} color="interactiveOnBaseWarningSoft" />
-      ) : card ? (
-        <CategoryIcon {...size.icon} mcc={item.merchant?.mcc} color="uiNeutralPrimary" />
-      ) : item.type === "card" ? (
-        <ShoppingCart {...size.icon} color="uiNeutralPrimary" />
+      ) : card || item.type === "card" ? (
+        <CategoryIcon {...size.icon} mcc={card ? item.merchant?.mcc : undefined} color="uiNeutralPrimary" />
       ) : item.type === "received" ? (
         <ArrowDownToLine {...size.icon} color="interactiveOnBaseSuccessSoft" />
       ) : item.type === "sent" ? (

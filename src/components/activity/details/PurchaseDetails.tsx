@@ -15,7 +15,7 @@ import { CalendarSync } from "../../../generated/icons/CalendarSync";
 import { Copy } from "../../../generated/icons/Copy";
 import reportError from "../../../utils/reportError";
 import Text from "../../shared/Text";
-import { categoryIcon } from "../CategoryIcon";
+import { category } from "../CategoryIcon";
 
 import type { CreditActivity, DebitActivity, InstallmentsActivity, PandaActivity } from "@exactly/server/api/activity";
 
@@ -35,7 +35,7 @@ export default function PurchaseDetails({
         <Text emphasized headline>
           {refund
             ? t("Refund details")
-            : categoryIcon(item.merchant.mcc) === CalendarSync
+            : category(item.merchant.mcc)[0] === CalendarSync
               ? t("Subscription details")
               : t("Purchase details")}
         </Text>
