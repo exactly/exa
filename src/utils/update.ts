@@ -149,7 +149,7 @@ export function draft(key: string, snapshot: () => unknown) {
   };
 }
 
-function busy() {
+export function busy() {
   return covers.size > 0 || queryClient.isMutating() > 0 || queryClient.isFetching({ queryKey: ["auth"] }) > 0;
 }
 

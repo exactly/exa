@@ -34,6 +34,7 @@ import useAccount from "../../utils/useAccount";
 import useBack from "../../utils/useBack";
 import useCover from "../../utils/useCover";
 import useIsBusiness from "../../utils/useIsBusiness";
+import useRating, { postponeRating } from "../../utils/useRating";
 import useSend from "../../utils/useSend";
 import useSimulateProposal from "../../utils/useSimulateProposal";
 import useSingleMutation from "../../utils/useSingleMutation";
@@ -129,14 +130,17 @@ export default function Review() {
     },
     onError: (error) => {
       if (reportError(error).authKnown || queryClient.getQueryData(queryKey)) return;
+      postponeRating();
       toast.error(t("Transfer failed"), { duration: 3000 });
     },
   });
 
   const sending = transfer.isPending || status.isFetching;
   const sent = transfer.isSuccess || status.data?.status === "success";
+  const failed = !!status.data && !sent && !submitted && !transfer.isError;
   const focused = useIsFocused();
   useCover(focused && (sending || sent || !!submitted));
+  useRating(failed ? "failure" : "pending");
 
   if (!ready) return <Redirect href="/send-funds" />;
 
@@ -152,7 +156,6 @@ export default function Review() {
           maximumFractionDigits: 2,
         });
 
-  const failed = !!status.data && !sent && !submitted && !transfer.isError;
   if (sending || sent || submitted) {
     const unconfirmed = !sending && !sent;
     return (

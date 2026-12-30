@@ -48,6 +48,7 @@ import useInsets from "../../utils/useInsets";
 import useNetwork from "../../utils/useNetwork";
 import usePortfolio from "../../utils/usePortfolio";
 import useProposalManager from "../../utils/useProposalManager";
+import useRating, { postponeRating } from "../../utils/useRating";
 import useSimulateProposal, { useProposalPreview } from "../../utils/useSimulateProposal";
 import useSingleMutation from "../../utils/useSingleMutation";
 import exa from "../../utils/wagmi/exa";
@@ -587,6 +588,7 @@ export default function Repay() {
   function report(error: unknown) {
     const { authKnown } = withActiveSpan(traceRef.current ?? null, () => reportError(error));
     failedRef.current = !authKnown;
+    if (!authKnown) postponeRating();
     traceRef.current?.setAttribute("repay.failure", authKnown ? "signature" : "send");
     if (!mountedRef.current) {
       traceRef.current?.setStatus({ code: 2, message: authKnown ? "cancelled" : "internal_error" }).end();
@@ -770,6 +772,7 @@ export default function Repay() {
     isSuccess && (mode === "external" || !proposalManager) ? "success" : !isPending && writeError ? "error" : undefined,
     7,
   );
+  useRating(phase !== "success" || !proposal || execution?.executed ? phase : execution ? "failure" : "pending");
 
   if (!maturity) return <Redirect href="/(main)/(home)" />;
   if (phase === "form")

@@ -28,6 +28,7 @@ import useBack from "../../utils/useBack";
 import useInsets from "../../utils/useInsets";
 import useNetwork from "../../utils/useNetwork";
 import usePendingOperations from "../../utils/usePendingOperations";
+import { postponeRating } from "../../utils/useRating";
 import useSimulateProposal from "../../utils/useSimulateProposal";
 import useSingleMutation from "../../utils/useSingleMutation";
 import exa from "../../utils/wagmi/exa";
@@ -286,8 +287,12 @@ function RolloverButton({
       router.dismissTo("/activity");
     },
     onError(error) {
-      if (reportError(error).authKnown) resetProposeRollDebt();
-      else toast.error(t("Rollover failed"), { duration: 1000 });
+      if (reportError(error).authKnown) {
+        resetProposeRollDebt();
+        return;
+      }
+      postponeRating();
+      toast.error(t("Rollover failed"), { duration: 1000 });
     },
   });
 
