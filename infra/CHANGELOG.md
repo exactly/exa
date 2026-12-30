@@ -1,5 +1,11 @@
 # @exactly/infra
 
+## 0.7.3
+
+### Patch Changes
+
+- [#2898](https://github.com/exactly/exa/pull/2898) [`962b3d2`](https://github.com/exactly/exa/commit/962b3d28ce32992fe1447b5794e07825dfc29515) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🧱 drop chat module
+
 ## 0.7.2
 
 ### Patch Changes

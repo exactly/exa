@@ -1,5 +1,13 @@
 # @exactly/common
 
+## 0.1.8
+
+### Patch Changes
+
+- [#2688](https://github.com/exactly/exa/pull/2688) [`ec1aa47`](https://github.com/exactly/exa/commit/ec1aa47a37c58db8b65ae4b03cc3d145be429dd9) Thanks [@dieguezguille](https://github.com/dieguezguille)! - ✨ add dollar-pegged token symbols
+
+- [#2584](https://github.com/exactly/exa/pull/2584) [`81ad1bc`](https://github.com/exactly/exa/commit/81ad1bca6b22164ec66edca30f42103c8984d4ae) Thanks [@nfmelendez](https://github.com/nfmelendez)! - 🚸 extend sessions to three days
+
 ## 0.1.7
 
 ### Patch Changes

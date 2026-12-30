@@ -1,5 +1,29 @@
 # @exactly/server
 
+## 0.35.0
+
+### Minor Changes
+
+- [#2892](https://github.com/exactly/exa/pull/2892) [`9697bc5`](https://github.com/exactly/exa/commit/9697bc56c66a8613a66de1a529ebc6a67209c1f7) Thanks [@franm91](https://github.com/franm91)! - ✨ accept offramp amount in payout currency
+
+- [#2421](https://github.com/exactly/exa/pull/2421) [`362a375`](https://github.com/exactly/exa/commit/362a37567698fe4d157b60b0dec1aaa56e5325a9) Thanks [@pikonha](https://github.com/pikonha)! - ✨ replace fixed pix key with virtual accounts
+
+- [#2719](https://github.com/exactly/exa/pull/2719) [`1da9fc3`](https://github.com/exactly/exa/commit/1da9fc3fdbace27fc6d41323e04a6991e7ee66b6) Thanks [@pikonha](https://github.com/pikonha)! - ✨ notify pay outcome
+
+- [#2896](https://github.com/exactly/exa/pull/2896) [`00a985e`](https://github.com/exactly/exa/commit/00a985e960409e83543556fd3ee69b3d5efdb731) Thanks [@franm91](https://github.com/franm91)! - ✨ align pay lock names with offramp
+
+### Patch Changes
+
+- [#2584](https://github.com/exactly/exa/pull/2584) [`81ad1bc`](https://github.com/exactly/exa/commit/81ad1bca6b22164ec66edca30f42103c8984d4ae) Thanks [@nfmelendez](https://github.com/nfmelendez)! - 🚸 extend sessions to three days
+
+- [#2421](https://github.com/exactly/exa/pull/2421) [`92be33b`](https://github.com/exactly/exa/commit/92be33b264cd4396d4d40132c5c32374fac18bed) Thanks [@pikonha](https://github.com/pikonha)! - 👽️ accept manteca virtual account limits
+
+- [#2882](https://github.com/exactly/exa/pull/2882) [`49fdbaf`](https://github.com/exactly/exa/commit/49fdbafe1930ca5ba85cac5f20cef1df9740ed0c) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🧱 read client ip from ingress header
+
+- [#2688](https://github.com/exactly/exa/pull/2688) [`2ecc57f`](https://github.com/exactly/exa/commit/2ecc57f5265244d7b440998bc77e49fee2b13bcf) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🚸 report stablecoin activity at one dollar
+
+- [#2898](https://github.com/exactly/exa/pull/2898) [`c067391`](https://github.com/exactly/exa/commit/c067391830d49a1092d80e58ad2acf602981f4b1) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ⚰️ drop whatsapp chat
+
 ## 0.34.0
 
 ### Minor Changes

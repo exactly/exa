@@ -1,5 +1,23 @@
 # @exactly/mobile
 
+## 1.2.104
+
+### Patch Changes
+
+- [#2584](https://github.com/exactly/exa/pull/2584) [`81ad1bc`](https://github.com/exactly/exa/commit/81ad1bca6b22164ec66edca30f42103c8984d4ae) Thanks [@nfmelendez](https://github.com/nfmelendez)! - 🚸 extend sessions to three days
+
+- [#2896](https://github.com/exactly/exa/pull/2896) [`cef3cfe`](https://github.com/exactly/exa/commit/cef3cfeb611ff238a2c36dff19612dd2c736c64e) Thanks [@franm91](https://github.com/franm91)! - 🦺 check pay lock names
+
+- [#2688](https://github.com/exactly/exa/pull/2688) [`c72b007`](https://github.com/exactly/exa/commit/c72b007b23524636d39eea9536dc7ff9a25ccd4e) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🚸 show stablecoin values at one dollar
+
+- [#2719](https://github.com/exactly/exa/pull/2719) [`2122762`](https://github.com/exactly/exa/commit/2122762707c2ea644665ac95a261008ede284949) Thanks [@pikonha](https://github.com/pikonha)! - 🚸 hide pay push on its open screen
+
+- [#2527](https://github.com/exactly/exa/pull/2527) [`86cac25`](https://github.com/exactly/exa/commit/86cac25436cf231cd8e50050649c27e3923b7b47) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🥅 group lifi errors by endpoint
+
+- Updated dependencies [[`ec1aa47`](https://github.com/exactly/exa/commit/ec1aa47a37c58db8b65ae4b03cc3d145be429dd9), [`81ad1bc`](https://github.com/exactly/exa/commit/81ad1bca6b22164ec66edca30f42103c8984d4ae), [`9697bc5`](https://github.com/exactly/exa/commit/9697bc56c66a8613a66de1a529ebc6a67209c1f7), [`362a375`](https://github.com/exactly/exa/commit/362a37567698fe4d157b60b0dec1aaa56e5325a9), [`1da9fc3`](https://github.com/exactly/exa/commit/1da9fc3fdbace27fc6d41323e04a6991e7ee66b6), [`00a985e`](https://github.com/exactly/exa/commit/00a985e960409e83543556fd3ee69b3d5efdb731), [`92be33b`](https://github.com/exactly/exa/commit/92be33b264cd4396d4d40132c5c32374fac18bed), [`49fdbaf`](https://github.com/exactly/exa/commit/49fdbafe1930ca5ba85cac5f20cef1df9740ed0c), [`2ecc57f`](https://github.com/exactly/exa/commit/2ecc57f5265244d7b440998bc77e49fee2b13bcf), [`c067391`](https://github.com/exactly/exa/commit/c067391830d49a1092d80e58ad2acf602981f4b1)]:
+  - @exactly/common@0.1.8
+  - @exactly/server@0.35.0
+
 ## 1.2.103
 
 ### Patch Changes
