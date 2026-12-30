@@ -253,7 +253,8 @@ describe("e2e", () => {
         endpoint: `/${string}`,
         method: "GET" | "PATCH" | "POST" = "GET",
         body?: object,
-      ) {
+        attempts = 3,
+      ): Promise<T> {
         const response = await fetch(`${env.PERSONA_URL}${endpoint}`, {
           method,
           headers: {
@@ -264,8 +265,13 @@ describe("e2e", () => {
           },
           body: body && JSON.stringify(body),
         });
-        if (!response.ok) throw new ServiceError("Persona", response.status, await response.text());
-        return response.json() as Promise<T>;
+        if (response.ok) return response.json() as Promise<T>;
+        const text = await response.text();
+        if (response.status === 409 && text.includes("Stale object error")) {
+          if (attempts > 1) return sandboxRequest<T>(endpoint, method, body, attempts - 1);
+          throw new Error(text);
+        }
+        throw new ServiceError("Persona", response.status, text);
       }
       const hostedFlow = new Hono()
         .get("/widget", (c) => {
