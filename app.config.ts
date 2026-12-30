@@ -62,9 +62,13 @@ export default {
     infoPlist: {
       ITSAppUsesNonExemptEncryption: false,
       CFBundleAllowMixedLocalizations: true,
-      NSCameraUsageDescription: "Exa uses the camera to scan QR codes and verify your identity.",
+      NSCameraUsageDescription:
+        "Exa uses the camera to scan QR codes and take photos of you or your documents, for example to verify your identity.",
       NSFaceIDUsageDescription: "Exa uses Face ID to unlock the app.",
       NSLocationWhenInUseUsageDescription: "Exa uses your location to verify your identity.",
+      NSMicrophoneUsageDescription:
+        "Exa uses the microphone to record your voice, for example in a message to support.",
+      NSPhotoLibraryUsageDescription: "Exa uses only the photos you choose, for example to send one to support.",
     },
     userInterfaceStyle: "automatic",
   },
