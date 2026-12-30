@@ -88,6 +88,7 @@ import useIsBusiness from "../../utils/useIsBusiness";
 import useSend from "../../utils/useSend";
 import useSimulateProposal from "../../utils/useSimulateProposal";
 import useSingleMutation from "../../utils/useSingleMutation";
+import useUpgrade from "../../utils/useUpgrade";
 import exa from "../../utils/wagmi/exa";
 import useEstimateContractGas from "../../utils/wagmi/useEstimateContractGas";
 import AnimatedView from "../shared/AnimatedView";
@@ -101,6 +102,7 @@ import ExaSpinner from "../shared/Spinner";
 import Button from "../shared/StyledButton";
 import Text from "../shared/Text";
 import TransactionDetails from "../shared/TransactionDetails";
+import UpgradeNote from "../shared/UpgradeNote";
 import View from "../shared/View";
 
 import type { ExtendedTransactionInfo } from "@lifi/sdk";
@@ -278,11 +280,12 @@ export default function Confirm() {
   const [longest, setLongest] = useState(0);
 
   const {
-    request: proposeSimulation,
+    calls: proposeCalls,
     error: proposeError,
     delay: proposeDelay,
     isPending: isProposePending,
     queued,
+    upgrade: proposeUpgrade,
     refetch: refetchPropose,
   } = useSimulateProposal({
     account: address,
@@ -378,9 +381,10 @@ export default function Confirm() {
   }, [payMarkets, payUnderlying]);
 
   const {
-    request: bridgePropose,
+    calls: bridgeCalls,
     error: bridgeProposeError,
     delay: bridgeDelay,
+    upgrade: bridgeUpgrade,
     refetch: refetchBridgePropose,
   } = useSimulateProposal({
     account: address,
@@ -477,10 +481,8 @@ export default function Confirm() {
   });
   const calls = useMemo(() => {
     if (market) {
-      const proposal = routed ? bridgePropose : proposeSimulation;
-      if (sponsored || !proposal) return;
-      const { address: to, abi, functionName, args } = proposal;
-      return [{ to, data: encodeFunctionData({ abi, functionName, args }) }];
+      if (sponsored) return;
+      return routed ? bridgeCalls : proposeCalls;
     }
     if (!external || !address || fromAmount <= 0n) return;
     if (routed) {
@@ -541,14 +543,14 @@ export default function Confirm() {
   }, [
     address,
     approved,
-    bridgePropose,
+    bridgeCalls,
     external,
     externalAddress,
     fromAmount,
     isNativeTransfer,
     market,
     payUnderlying,
-    proposeSimulation,
+    proposeCalls,
     receiverHex,
     route,
     routed,
@@ -556,6 +558,8 @@ export default function Confirm() {
     wrap,
     zeroAddress,
   ]);
+  const { calls: batch, upgrade: externalUpgrade, isPending: isUpgradePending } = useUpgrade(payChain, calls);
+  const upgrade = market ? (routed ? bridgeUpgrade : proposeUpgrade) : externalUpgrade;
   const spend = external
     ? fromAmount > 0n
       ? routed
@@ -575,15 +579,15 @@ export default function Confirm() {
     queryKey: [
       "estimateCalls",
       payChain,
-      calls,
+      batch,
       spend,
       balances?.[payChain]?.map((token) => [token.address, token.amount]),
     ],
     queryFn: () => {
-      if (!calls) throw new Error("no calls ready");
-      return estimateCalls(exa, payChain, calls, spend);
+      if (!batch) throw new Error("no calls ready");
+      return estimateCalls(exa, payChain, batch, spend);
     },
-    enabled: () => enableSimulations && !!calls && (!route || Date.now() < routeUpdatedAt + quoteValidity),
+    enabled: () => enableSimulations && !!batch && (!route || Date.now() < routeUpdatedAt + quoteValidity),
     placeholderData: keepPreviousData,
   });
 
@@ -678,22 +682,12 @@ export default function Confirm() {
             });
           },
         };
-        if (bridgePropose) {
-          const { address: to, abi, functionName, args } = bridgePropose;
-          return sendCalls([{ to, data: encodeFunctionData({ abi, functionName, args }) }], callbacks);
-        }
+        if (bridgeCalls) return sendCalls(bridgeCalls, callbacks);
         const { data: allowed = 0n } = isNativeTransfer ? { data: maxUint256 } : await refetchAllowance();
-        return sendCalls(routeCalls(route, allowed), callbacks);
+        return sendCalls([...upgrade, ...routeCalls(route, allowed)], callbacks);
       }
-      if (proposeSimulation) {
-        const { address: to, abi, functionName, args } = proposeSimulation;
-        return sendCalls([{ to, data: encodeFunctionData({ abi, functionName, args }) }], { onSent });
-      }
-      if (isNativeTransfer && calls) return sendCalls(calls, { onSent });
-      if (erc20TransferSimulation) {
-        const { address: to, abi, functionName, args } = erc20TransferSimulation.request;
-        return sendCalls([{ to, data: encodeFunctionData({ abi, functionName, args }) }], { onSent });
-      }
+      if (proposeCalls) return sendCalls(proposeCalls, { onSent });
+      if (batch) return sendCalls(batch, { onSent });
       throw new Error("no simulation ready");
     },
     onError(error) {
@@ -742,13 +736,13 @@ export default function Confirm() {
     }
     const estimated = !!transferEstimate && !isTransferEstimateStale && networkCost !== undefined;
     const gasReady = sponsored || estimated;
-    if (routed) return !!route && (market ? !!bridgePropose && gasReady : !!payUnderlying && estimated);
+    if (routed) return !!route && (market ? !!bridgeCalls && gasReady : !!payUnderlying && estimated);
     return market
-      ? !!proposeSimulation && gasReady
+      ? !!proposeCalls && gasReady
       : !!external && estimated && (isNativeTransfer || !!erc20TransferSimulation);
   }, [
     blocked,
-    bridgePropose,
+    bridgeCalls,
     destination,
     external,
     fromAmount,
@@ -760,7 +754,7 @@ export default function Confirm() {
     market,
     networkCost,
     payUnderlying,
-    proposeSimulation,
+    proposeCalls,
     quoteExpired,
     route,
     routed,
@@ -1390,6 +1384,7 @@ export default function Confirm() {
                 </Text>
               </XStack>
             ) : null}
+            {upgrade.length > 0 && <UpgradeNote />}
             <Button
               primary
               disabled={!sendable}
@@ -1401,8 +1396,8 @@ export default function Confirm() {
                     ? !market && !transferEstimate && isTransferEstimating
                     : isRouteFetching || (!destination && isTokensFetching)
                   : market
-                    ? !proposeSimulation && !proposeError && isProposePending
-                    : isErc20TransferSimulating || isWrapFetching || isTransferEstimating)
+                    ? !proposeCalls && !proposeError && isProposePending
+                    : isErc20TransferSimulating || isWrapFetching || isUpgradePending || isTransferEstimating)
               }
               overflow="hidden"
               {...(web

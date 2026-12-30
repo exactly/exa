@@ -6,15 +6,11 @@ import { Redirect, useIsFocused, useLocalSearchParams, useRouter } from "expo-ro
 import { ScrollView, Separator, Square, XStack, YStack } from "tamagui";
 
 import { parse } from "valibot";
-import { encodeAbiParameters, encodeFunctionData, type Address, type Hex } from "viem";
+import { encodeFunctionData, type Address, type Hex } from "viem";
 import { useBytecode, useSendCalls } from "wagmi";
 
 import chain, { previewerAddress } from "@exactly/common/generated/chain";
-import {
-  exaPluginAbi,
-  upgradeableModularAccountAbi,
-  useReadPreviewerPreviewBorrowAtMaturity,
-} from "@exactly/common/generated/hooks";
+import { useReadPreviewerPreviewBorrowAtMaturity } from "@exactly/common/generated/hooks";
 import ProposalType from "@exactly/common/ProposalType";
 import shortenHex from "@exactly/common/shortenHex";
 import { MATURITY_INTERVAL, WAD } from "@exactly/lib";
@@ -36,7 +32,9 @@ import useInsets from "../../utils/useInsets";
 import useInstallments from "../../utils/useInstallments";
 import useMarkets from "../../utils/useMarkets";
 import useProposalManager from "../../utils/useProposalManager";
+import { encodeBorrowAtMaturity, proposeRequest } from "../../utils/useSimulateProposal";
 import useSingleMutation from "../../utils/useSingleMutation";
+import useUpgrade from "../../utils/useUpgrade";
 import exa from "../../utils/wagmi/exa";
 import waitForCalls from "../../utils/waitForCalls";
 import AssetLogo from "../shared/AssetLogo";
@@ -47,6 +45,7 @@ import SafeView from "../shared/SafeView";
 import ExaSpinner from "../shared/Spinner";
 import Button from "../shared/StyledButton";
 import Text from "../shared/Text";
+import UpgradeNote from "../shared/UpgradeNote";
 import View from "../shared/View";
 
 export default function Review() {
@@ -110,50 +109,55 @@ export default function Review() {
 
   const feeAmount = totalAmount === 0n ? 0n : totalAmount - (amount ?? 0n);
 
+  const {
+    calls,
+    upgrade,
+    isPending: isUpgradePending,
+  } = useUpgrade(
+    chain.id,
+    useMemo(() => {
+      if (!address || !bytecode || !count || !maturity) return;
+      const built: { data: Hex; to: Address }[] = [];
+      for (let index = 0; index < count; index++) {
+        const borrowAmount = singleInstallment ? amount : split?.amounts[index];
+        const repayAmount = singleInstallment ? borrow?.assets : split?.installments[index];
+        if (!borrowAmount || !repayAmount) return;
+        const request = proposeRequest(
+          address,
+          market,
+          borrowAmount,
+          ProposalType.BorrowAtMaturity,
+          encodeBorrowAtMaturity({
+            maturity: BigInt(Number(maturity) + index * MATURITY_INTERVAL),
+            maxAssets: repayAmount + (repayAmount - borrowAmount + 1n) / 2n,
+            receiver,
+          }),
+        );
+        if (!request) return;
+        built.push({ to: address, data: encodeFunctionData(request) });
+      }
+      return built;
+    }, [address, amount, borrow?.assets, bytecode, count, market, maturity, receiver, singleInstallment, split]),
+  );
+
   const { mutateAsync: mutateSendCalls } = useSendCalls();
   const {
     mutateAsync: propose,
+    data: upgraded,
     isPending: isProposingBorrowInstallments,
     isSuccess: isProposingBorrowInstallmentsSuccess,
     error: proposeBorrowInstallmentsError,
     reset: resetProposal,
   } = useSingleMutation({
     async mutationFn() {
-      if (!address) throw new Error("no account");
-      if (!market) throw new Error("no market");
-      if (!receiver) throw new Error("no receiver");
-      if (!singleInstallment && !split) throw new Error("no installment data");
-      const calls: { data: Hex; to: Address }[] = [];
-      for (let index = 0; index < (count ?? 0); index++) {
-        const borrowAmount = singleInstallment ? amount : split?.amounts[index];
-        const borrowMaturity = BigInt(Number(maturity) + index * MATURITY_INTERVAL);
-        const repayAmount = singleInstallment ? borrow?.assets : split?.installments[index];
-        if (!borrowAmount || !repayAmount) throw new Error("no installment amount");
-        const data = encodeFunctionData({
-          functionName: "propose",
-          abi: [...upgradeableModularAccountAbi, ...exaPluginAbi],
-          args: [
-            market,
-            borrowAmount,
-            ProposalType.BorrowAtMaturity,
-            encodeAbiParameters(
-              [
-                { name: "maturity", internalType: "uint256", type: "uint256" },
-                { name: "maxAssets", internalType: "uint256", type: "uint256" },
-                { name: "receiver", internalType: "address", type: "address" },
-              ],
-              [borrowMaturity, repayAmount + (repayAmount - borrowAmount + 1n) / 2n, receiver],
-            ),
-          ],
-        });
-        calls.push({ to: address, data });
-      }
+      if (!calls) throw new Error("no borrow calls");
       const { id } = await mutateSendCalls({
         chainId: chain.id,
         calls,
       });
       const { status } = await waitForCalls(exa, id);
       if (status === "failure") throw new Error("failed to submit borrow proposal");
+      return upgrade.length > 0;
     },
     onError(error) {
       if (reportError(error).authKnown) resetProposal();
@@ -181,18 +185,12 @@ export default function Review() {
     (isMarketsFetching && !isMarketsFetchedAfterMount) ||
     isBytecodeFetching ||
     (singleInstallment ? isBorrowFetching && !isBorrowFetchedAfterMount : isInstallmentsPending) ||
-    (singleInstallment ? isBorrowError : isMarketsError);
+    (singleInstallment ? isBorrowError : isMarketsError) ||
+    isUpgradePending;
   const processing = isProposingBorrowInstallments;
   const success = isProposingBorrowInstallmentsSuccess;
   const error = !!proposeBorrowInstallmentsError;
-  const disabled =
-    pending ||
-    !address ||
-    !receiver ||
-    !assetMarket ||
-    !bytecode ||
-    (!singleInstallment && !split) ||
-    (singleInstallment && !borrow);
+  const disabled = pending || !calls || !assetMarket;
   const statusMessage = error
     ? t("Funding failed")
     : success
@@ -200,6 +198,7 @@ export default function Review() {
       : t("Funding request processing");
 
   const proposalManager = useProposalManager(chain.id);
+  const queued = !!proposalManager || !!upgraded;
 
   const focused = useIsFocused();
   useCover(focused && (processing || success || error));
@@ -384,7 +383,8 @@ export default function Review() {
                 </Text>
               </XStack>
             </YStack>
-            <YStack>
+            <YStack gap="s4">
+              {upgrade.length > 0 && <UpgradeNote />}
               <Button
                 primary
                 onPress={() => {
@@ -418,7 +418,7 @@ export default function Review() {
     );
   }
   return (
-    <GradientScrollView variant={error ? "error" : success ? (proposalManager ? "info" : "success") : "neutral"}>
+    <GradientScrollView variant={error ? "error" : success ? (queued ? "info" : "success") : "neutral"}>
       <View flex={1}>
         <YStack gap="s7" paddingBottom="s9">
           <IconButton
@@ -443,15 +443,15 @@ export default function Review() {
                 error
                   ? "interactiveBaseErrorSoftDefault"
                   : success
-                    ? proposalManager
+                    ? queued
                       ? "interactiveBaseInformationSoftDefault"
                       : "interactiveBaseSuccessSoftDefault"
                     : "backgroundStrong"
               }
             >
               {processing && <ExaSpinner backgroundColor="transparent" color="uiNeutralPrimary" />}
-              {success && !!proposalManager && <Check size={48} color="uiInfoSecondary" strokeWidth={2} />}
-              {success && !proposalManager && <Check size={48} color="uiSuccessSecondary" strokeWidth={2} />}
+              {success && queued && <Check size={48} color="uiInfoSecondary" strokeWidth={2} />}
+              {success && !queued && <Check size={48} color="uiSuccessSecondary" strokeWidth={2} />}
               {error && <X size={48} color="uiErrorSecondary" strokeWidth={2} />}
             </Square>
           </XStack>

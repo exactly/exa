@@ -9,7 +9,7 @@ import { ScrollView, Square, styled, useTheme, XStack, YStack } from "tamagui";
 
 import { useQuery } from "@tanstack/react-query";
 import { safeParse } from "valibot";
-import { encodeFunctionData, formatUnits } from "viem";
+import { formatUnits } from "viem";
 
 import chain, { marketUSDCAddress } from "@exactly/common/generated/chain";
 import ProposalType from "@exactly/common/ProposalType";
@@ -44,6 +44,7 @@ import SafeView from "../shared/SafeView";
 import ExaSpinner from "../shared/Spinner";
 import Button from "../shared/StyledButton";
 import Text from "../shared/Text";
+import UpgradeNote from "../shared/UpgradeNote";
 import View from "../shared/View";
 
 function isFiatCurrency(value: string): value is (typeof bridgeFiatCurrencies)[number] {
@@ -98,7 +99,7 @@ export default function Review() {
   const missingTransfer = quoteError instanceof APIError && quoteError.text === "transfer not found";
 
   const { address: userAddress } = useAccount({ config: exa });
-  const { request: proposeSimulation } = useSimulateProposal({
+  const { calls, upgrade } = useSimulateProposal({
     account: userAddress,
     chainId: chain.id,
     amount: usdcAmount,
@@ -113,12 +114,8 @@ export default function Review() {
   });
   const transfer = useSingleMutation({
     mutationFn: async () => {
-      if (!submitted && !proposeSimulation) throw new Error("propose not ready");
-      const receipt = await sendCalls(
-        submitted || !proposeSimulation
-          ? []
-          : [{ to: proposeSimulation.address, data: encodeFunctionData(proposeSimulation) }],
-      );
+      if (!submitted && !calls) throw new Error("propose not ready");
+      const receipt = await sendCalls(submitted || !calls ? [] : calls);
       return receipt?.transactionHash;
     },
     onSuccess: () => {
@@ -415,12 +412,13 @@ export default function Review() {
           </XStack>
         )}
 
+        {upgrade.length > 0 && <UpgradeNote />}
         <Button
           onPress={() => {
             transfer.mutate();
           }}
           primary
-          disabled={!proposeSimulation || !recipientValid || !meetsMinimum || missingTransfer}
+          disabled={!calls || !recipientValid || !meetsMinimum || missingTransfer}
         >
           <Button.Text>{t("Confirm and send")}</Button.Text>
           <Button.Icon>

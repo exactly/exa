@@ -1,3 +1,4 @@
+import { keepPreviousData } from "@tanstack/react-query";
 import {
   encodeAbiParameters,
   encodeErrorResult,
@@ -10,9 +11,13 @@ import {
   type Address,
   type Hex,
 } from "viem";
-import { ChainNotConfiguredError, useReadContract, useReadContracts, type UseWriteContractReturnType } from "wagmi";
+import { ChainNotConfiguredError, useReadContract, useReadContracts } from "wagmi";
 
-import chain, { alchemyChains, appPreviewerDeployedCode } from "@exactly/common/generated/chain";
+import chain, {
+  alchemyChains,
+  appPreviewerDeployedCode,
+  proposalManagerAddress,
+} from "@exactly/common/generated/chain";
 import {
   appPreviewerAbi,
   auditorAbi,
@@ -25,7 +30,9 @@ import ProposalType, {
   outdatedCrossRepayAtMaturityParameters,
 } from "@exactly/common/ProposalType";
 
+import executeBatch from "./executeBatch";
 import { collectDebit, enterMarket, exaPlugin } from "./useExaPlugin";
+import { isWaiting, useUpgradeCalls, withdrawal } from "./useUpgrade";
 import useSimulateBlocks from "./wagmi/useSimulateBlocks";
 
 export default function useSimulateProposal({
@@ -82,7 +89,7 @@ export default function useSimulateProposal({
   | { proposalType: typeof ProposalType.Withdraw; receiver: Address | undefined }
 )) {
   const proposalPreview = useProposalPreview({ account, chainId, enabled, poll, fresh: true });
-  const { preview, delay, timestamp, blockNumber } = proposalPreview;
+  const { preview, delay, timestamp, blockNumber, plugin } = proposalPreview;
   const nonce = preview?.queueNonce;
   const executed = preview?.nonce;
   const proposalData =
@@ -99,17 +106,58 @@ export default function useSimulateProposal({
               : encodeAddress(proposal.receiver);
   const request = proposeRequest(account, market, amount, proposal.proposalType, proposalData);
   const calldata = request && encodeFunctionData(request);
-  const execution =
-    nonce === undefined
-      ? undefined
-      : encodeFunctionData({ abi: exaPluginAbi, functionName: "executeProposal", args: [nonce] });
+  const { upgrade, outdated: stale, isLoading: isUpgradeLoading } = useUpgradeCalls(account, chainId, plugin);
+  const upgradable = upgrade.length > 0;
+  const managed = preview?.proposalManager === proposalManagerAddress;
+  const manager = useReadContracts({
+    contracts: [
+      {
+        address: proposalManagerAddress,
+        abi: proposalManagerAbi,
+        chainId,
+        functionName: "queueNonces",
+        args: account && [account],
+      },
+      { address: proposalManagerAddress, abi: proposalManagerAbi, chainId, functionName: "delay" },
+    ],
+    allowFailure: false,
+    query: { enabled: enabled && stale && !managed, gcTime: 0 },
+  });
+  const [upgradedNonce, upgradedDelay] = managed ? [nonce, delay] : (manager.data ?? []);
+  const upgraded = useSimulateBlocks({
+    chainId,
+    blockNumber,
+    blocks: blocks(
+      account,
+      upgradable && account && calldata ? executeBatch([...upgrade, { to: account, data: calldata }]) : undefined,
+      executeProposal(upgradedNonce),
+      timestamp,
+      upgradedDelay,
+      account && plugin && [withdrawal(account, plugin)],
+    ),
+    query: {
+      enabled: () =>
+        enabled && upgradable && calldata !== undefined && upgradedNonce !== undefined && (fresh?.() ?? true),
+      placeholderData: keepPreviousData,
+    },
+  });
+  const [upgradedPropose, upgradedExecute] = upgraded.data?.map(({ calls }) => calls.at(-1)) ?? [];
+  const upgrades =
+    upgradedPropose?.status === "success" &&
+    upgradedExecute?.status === "success" &&
+    !isWaiting(upgraded.data?.[0]?.calls[0]);
+  const isUpgradePending =
+    isUpgradeLoading ||
+    (upgradable && !manager.error && !upgraded.error && (upgraded.data === undefined || upgraded.isPlaceholderData));
+  const direct = enabled && !isUpgradePending && !upgrades;
+  const execution = executeProposal(nonce);
   const simulation = useSimulateBlocks({
     chainId,
     blockNumber,
     blocks: blocks(account, calldata, execution, timestamp, delay),
     query: {
       enabled: () =>
-        enabled &&
+        direct &&
         calldata !== undefined &&
         execution !== undefined &&
         blockNumber !== undefined &&
@@ -138,30 +186,24 @@ export default function useSimulateProposal({
       ? { ...request, abi: outdatedAbi, args: [request.args[0], legacyAmount, proposal.receiver] as const }
       : undefined;
   const fallback = missing(propose, calldata)
-    ? legacy && {
-        request: legacy,
-        calls: [encodeFunctionData(legacy), encodeFunctionData({ abi: outdatedAbi, functionName: "withdraw" })],
-      }
+    ? legacy && [encodeFunctionData(legacy), encodeFunctionData({ abi: outdatedAbi, functionName: "withdraw" })]
     : missing(execute, execution)
-      ? outdated && {
-          request: outdated,
-          calls: [
-            encodeFunctionData(outdated),
-            encodeFunctionData({ abi: outdatedAbi, functionName: "executeProposal" }),
-          ],
-        }
+      ? outdated && [
+          encodeFunctionData(outdated),
+          encodeFunctionData({ abi: outdatedAbi, functionName: "executeProposal" }),
+        ]
       : proposal.proposalType === ProposalType.CrossRepayAtMaturity &&
           execute?.status === "failure" &&
           execute.data === "0x"
-        ? outdated && { request: outdated, calls: [encodeFunctionData(outdated), execution] }
+        ? outdated && [encodeFunctionData(outdated), execution]
         : undefined;
   const retry = useSimulateBlocks({
     chainId,
     blockNumber,
-    blocks: blocks(account, fallback?.calls[0], fallback?.calls[1], timestamp, delay),
+    blocks: blocks(account, fallback?.[0], fallback?.[1], timestamp, delay),
     query: {
       enabled: () =>
-        enabled &&
+        direct &&
         fallback !== undefined &&
         blockNumber !== undefined &&
         delay !== undefined &&
@@ -170,10 +212,11 @@ export default function useSimulateProposal({
     },
   });
   const [retryPropose, retryExecute] = retry.data?.map(({ calls: [call] }) => call) ?? [];
-  const settled =
-    fallback === undefined || (propose?.status === "success" && retryPropose?.status === "failure")
-      ? { simulation, request, propose, execute }
-      : { simulation: retry, request: fallback.request, propose: retryPropose, execute: retryExecute };
+  const settled = upgrades
+    ? { simulation: upgraded, data: calldata, propose: upgradedPropose, execute: upgradedExecute }
+    : fallback === undefined || (propose?.status === "success" && retryPropose?.status === "failure")
+      ? { simulation, data: calldata, propose, execute }
+      : { simulation: retry, data: fallback[0], propose: retryPropose, execute: retryExecute };
   const queued = enabled && nonce !== undefined && executed !== undefined && nonce > executed;
   const error =
     proposalPreview.error ??
@@ -181,17 +224,24 @@ export default function useSimulateProposal({
     (settled.propose?.status === "failure" ? settled.propose.error : null) ??
     (settled.execute?.status === "failure" ? settled.execute.error : null);
   return {
-    request:
-      settled.propose?.status === "success" && settled.execute?.status === "success"
-        ? (settled.request as Parameters<UseWriteContractReturnType["mutate"]>[0])
+    calls:
+      account &&
+      settled.data &&
+      !isUpgradePending &&
+      settled.propose?.status === "success" &&
+      settled.execute?.status === "success"
+        ? [...(upgrades ? upgrade : []), { to: account, data: settled.data }]
         : undefined,
-    isPending: !error && settled.simulation.isPending,
+    upgrade: upgrades ? upgrade : [],
+    isPending: !error && (isUpgradePending || settled.simulation.isPending),
     error,
-    delay,
+    delay: upgrades ? upgradedDelay : delay,
     queued,
     refetch: () =>
       Promise.all([
         proposalPreview.refetch(),
+        manager.error && manager.refetch(),
+        upgraded.error && upgraded.refetch(),
         simulation.error && simulation.refetch(),
         retry.error && retry.refetch(),
       ]),
@@ -287,13 +337,20 @@ export function useProposalPreview({
     delay: outdated ? outdatedDelay.data : preview?.delay,
     timestamp: data?.[1],
     blockNumber: data?.[2],
+    plugin,
     isLoading: reads.isLoading || outdatedDelay.isLoading,
     error: enabled && !multicall3Address ? chainNotConfigured : (reads.error ?? outdatedDelay.error),
     refetch: () => Promise.all([reads.refetch(), outdatedDelay.error && outdatedDelay.refetch()]),
   };
 }
 
-function proposeRequest(
+function executeProposal(nonce: bigint | undefined) {
+  return nonce === undefined
+    ? undefined
+    : encodeFunctionData({ abi: exaPluginAbi, functionName: "executeProposal", args: [nonce] });
+}
+
+export function proposeRequest(
   account: Address | undefined,
   market: Address | undefined,
   amount: bigint | undefined,
@@ -321,11 +378,12 @@ function blocks(
   execute: Hex | undefined,
   timestamp: bigint | undefined,
   delay: bigint | undefined,
+  reads: { data: Hex; to: Address }[] = [],
 ) {
   return [
     {
       blockOverrides: timestamp === undefined ? undefined : { time: timestamp + 1n },
-      calls: account === undefined || propose === undefined ? [] : [{ account, to: account, data: propose }],
+      calls: account === undefined || propose === undefined ? [] : [...reads, { account, to: account, data: propose }],
     },
     {
       blockOverrides: timestamp === undefined || delay === undefined ? undefined : { time: timestamp + delay + 1n },
@@ -347,7 +405,7 @@ function missing(call: undefined | { data: Hex; status: "failure" | "success" },
   );
 }
 
-function encodeBorrowAtMaturity({
+export function encodeBorrowAtMaturity({
   maturity,
   maxAssets,
   receiver,

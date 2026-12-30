@@ -83,6 +83,7 @@ import useKYC from "../../utils/useKYC";
 import usePortfolio from "../../utils/usePortfolio";
 import useReserve from "../../utils/useReserve";
 import useSingleMutation from "../../utils/useSingleMutation";
+import useUpgrade from "../../utils/useUpgrade";
 import exaConfig from "../../utils/wagmi/exa";
 import ownerConfig from "../../utils/wagmi/owner";
 import useEstimateContractGas from "../../utils/wagmi/useEstimateContractGas";
@@ -96,6 +97,7 @@ import Skeleton from "../shared/Skeleton";
 import ExaSpinner from "../shared/Spinner";
 import Button from "../shared/StyledButton";
 import Text from "../shared/Text";
+import UpgradeNote from "../shared/UpgradeNote";
 import View from "../shared/View";
 import TokenInput from "../swaps/TokenInput";
 
@@ -676,10 +678,12 @@ export default function Bridge() {
 
   const reserveInSource = !!sourceToken && erc20GasReserve > 0n;
   const spend = isExaSender ? quote?.spend : undefined;
-  const batch =
+  const { calls: batch, upgrade } = useUpgrade(
+    source?.chain ?? chain.id,
     isExaSender && quote && source
       ? routeCalls(quote, canReadAllowance ? (allowanceData ?? 0n) : maxUint256)
-      : undefined;
+      : undefined,
+  );
   const {
     data: exaEstimate,
     isPlaceholderData: stale,
@@ -854,7 +858,7 @@ export default function Bridge() {
             ? sendCallsTx({
                 chainId: source.chain,
                 forceAtomic,
-                calls,
+                calls: [...upgrade, ...calls],
                 capabilities: {
                   spend: from.spend,
                   retry: () => setBridgeStatus(t("Retrying bridge transaction...")),
@@ -1061,7 +1065,7 @@ export default function Bridge() {
     !sourceToken ||
     sourceAmount === 0n ||
     insufficientBalance ||
-    (!!batch && (!exaEstimate || stale)) ||
+    (isExaSender && !!quote && (!exaEstimate || stale)) ||
     (isRemoteDestination && !isKYCFetched) ||
     (!isTransfer && (!bridgeQuoteReady || quoteExpired));
 
@@ -1514,6 +1518,7 @@ export default function Bridge() {
                 </XStack>
               )
             )}
+            {upgrade.length > 0 && <UpgradeNote />}
             <Button
               primary
               width="100%"

@@ -278,7 +278,7 @@ queryClient.setQueryDefaults(["readContract"], {
   },
 });
 queryClient.setQueryDefaults(["readContract", { functionName: "getExecutionFunctionConfig" }], {
-  meta: { reportOnce: true },
+  meta: { events: ["activity", "proposal"], reportOnce: true },
 });
 queryClient.setQueryDefaults(["plugin", "proposalManager"], { meta: { reportOnce: true } });
 queryClient.setQueryDefaults(["ramp", "onboarding-intent"], { gcTime: Infinity, queryFn: skipToken });

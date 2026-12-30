@@ -1,5 +1,6 @@
 import { decodeEventLog, encodeEventTopics, isAddressEqual } from "viem";
 
+import { proposalManagerAddress } from "@exactly/common/generated/chain";
 import { proposalManagerAbi } from "@exactly/common/generated/hooks";
 
 import type { Address, Hex } from "viem";
@@ -13,7 +14,12 @@ export default function decodeProposal(
 ) {
   return receipt.logs
     .flatMap(({ address: proposalManager, data, topics: [signature, ...rest] }) => {
-      if (signature !== topic || !manager || !isAddressEqual(proposalManager, manager)) return [];
+      if (
+        signature !== topic ||
+        ![manager, proposalManagerAddress].some((trusted) => trusted && isAddressEqual(proposalManager, trusted))
+      ) {
+        return [];
+      }
       try {
         return [
           {

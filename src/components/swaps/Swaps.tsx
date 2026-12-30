@@ -93,6 +93,7 @@ import useReserve from "../../utils/useReserve";
 import useSend from "../../utils/useSend";
 import useSimulateProposal from "../../utils/useSimulateProposal";
 import useSingleMutation from "../../utils/useSingleMutation";
+import useUpgrade from "../../utils/useUpgrade";
 import exaConfig from "../../utils/wagmi/exa";
 import useEstimateContractGas from "../../utils/wagmi/useEstimateContractGas";
 import AnimatedView from "../shared/AnimatedView";
@@ -104,6 +105,7 @@ import SafeView from "../shared/SafeView";
 import Button from "../shared/StyledButton";
 import Tabs from "../shared/Tabs";
 import Text from "../shared/Text";
+import UpgradeNote from "../shared/UpgradeNote";
 import View from "../shared/View";
 
 import type { Credential } from "@exactly/common/validation";
@@ -615,10 +617,11 @@ export default function Swaps() {
   }, [fromMarkets, fromToken]);
 
   const {
-    request: swapPropose,
+    calls: swapCalls,
     error: swapExecuteProposalError,
     delay: proposalDelay,
     isPending: isSimulatingSwap,
+    upgrade: proposalUpgrade,
     queued,
   } = useSimulateProposal({
     account,
@@ -754,11 +757,16 @@ export default function Swaps() {
     meta: { dropError: () => true },
   });
 
-  const proposalCalls = useMemo(() => {
-    if (fromToken?.external !== false || !swapPropose) return;
-    const { address, abi, functionName, args } = swapPropose;
-    return [{ to: address, data: encodeFunctionData({ abi, functionName, args }) }];
-  }, [fromToken?.external, swapPropose]);
+  const proposalCalls = fromToken?.external === false ? swapCalls : undefined;
+  const { calls: externalCalls, upgrade: externalUpgrade } = useUpgrade(
+    fromChain,
+    routed
+      ? routedSwap?.calls
+      : fromToken?.external && externalSwap
+        ? [{ to: externalSwap.request.address, data: encodeFunctionData(externalSwap.request) }]
+        : undefined,
+  );
+  const upgrade = fromToken?.external ? externalUpgrade : proposalUpgrade;
   const proposalSpend = useMemo(() => {
     if (fromToken?.external !== false) return;
     const deposit = findDeposit(fromToken.token);
@@ -815,9 +823,7 @@ export default function Swaps() {
 
   const [verified, setVerified] = useState<typeof prepareError>(null);
   const isSimulating = fromToken?.external
-    ? routed
-      ? isSimulatingRouted
-      : isSimulatingExternalSwap
+    ? (routed ? isSimulatingRouted : isSimulatingExternalSwap) || (!externalCalls && !prepareError)
     : (isSimulatingSwap && !queued) || isEstimatingProposal || (overdrawn && verified !== prepareError);
 
   useEffect(() => {
@@ -933,19 +939,8 @@ export default function Swaps() {
       const root = traceRef.current;
       stageRef.current = "sending";
       root?.setAttribute("swap.quote.age", Date.now() - routeUpdatedAt);
-      const calls = (() => {
-        if (!fromToken?.external) {
-          if (!proposalCalls) throw new Error("no swap proposal simulation");
-          return proposalCalls;
-        }
-        if (!routed) {
-          if (!externalSwap) throw new Error("no external swap simulation");
-          const { address, abi, functionName, args } = externalSwap.request;
-          return [{ to: address, data: encodeFunctionData({ abi, functionName, args }) }];
-        }
-        if (!routedSwap) throw new Error("no routed swap simulation");
-        return routedSwap.calls;
-      })();
+      const calls = externalCalls ?? proposalCalls;
+      if (!calls) throw new Error("no swap simulation");
       return sendCalls(calls, {
         parent: root,
         onSent: (bundle) => {
@@ -1636,6 +1631,7 @@ export default function Swaps() {
                   <Separator borderColor="borderNeutralSoft" />
                 </YStack>
               )}
+              {upgrade.length > 0 && <UpgradeNote />}
               <Button
                 primary={!(caution && acknowledged)}
                 dangerSecondary={caution && acknowledged}

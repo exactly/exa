@@ -49,6 +49,7 @@ import usePortfolio from "../../utils/usePortfolio";
 import useProposalManager from "../../utils/useProposalManager";
 import useSimulateProposal, { useProposalPreview } from "../../utils/useSimulateProposal";
 import useSingleMutation from "../../utils/useSingleMutation";
+import useUpgrade from "../../utils/useUpgrade";
 import exa from "../../utils/wagmi/exa";
 import waitForCalls from "../../utils/waitForCalls";
 import AssetLogo from "../shared/AssetLogo";
@@ -57,6 +58,7 @@ import IconButton from "../shared/IconButton";
 import Pending from "../shared/Pending";
 import Skeleton from "../shared/Skeleton";
 import Success from "../shared/Success";
+import UpgradeNote from "../shared/UpgradeNote";
 
 export default function Repay() {
   const insets = useInsets();
@@ -374,6 +376,7 @@ export default function Repay() {
           },
         ]
       : undefined;
+  const { calls: batch, upgrade: externalUpgrade } = useUpgrade(chainId, externalCalls);
   const { data: balances } = useQuery(balancesOptions(account));
   const {
     data: estimate,
@@ -384,13 +387,13 @@ export default function Repay() {
     queryKey: [
       "estimateCalls",
       chainId,
-      externalCalls,
+      batch,
       route?.fromAmount,
       selectedAsset.address,
       balances?.[chainId]?.map((token) => [token.address, token.amount]),
     ],
     queryFn: () => {
-      if (!externalCalls || !route?.fromAmount || !selectedAsset.address) throw new Error("no calls ready");
+      if (!batch || !route?.fromAmount || !selectedAsset.address) throw new Error("no calls ready");
       const spend = { amount: route.fromAmount, token: selectedAsset.address };
       return startSpan(
         {
@@ -399,10 +402,10 @@ export default function Repay() {
           parentSpan: prepareRef.current?.isRecording() ? prepareRef.current : null,
           onlyIfParent: true,
         },
-        () => estimateCalls(exa, chainId, externalCalls, spend),
+        () => estimateCalls(exa, chainId, batch, spend),
       );
     },
-    enabled: enableSimulations && !!externalCalls && positionAssets > 0n,
+    enabled: enableSimulations && !!batch && positionAssets > 0n,
     placeholderData: keepPreviousData,
   });
   const deficit = isEstimateStale ? undefined : estimate?.shortfall;
@@ -425,9 +428,10 @@ export default function Repay() {
     : undefined;
 
   const {
-    request: repayPropose,
+    calls: repayCalls,
     error: repayExecuteProposalError,
     isPending: isSimulatingRepay,
+    upgrade: repayUpgrade,
   } = useSimulateProposal({
     account,
     chainId,
@@ -440,9 +444,10 @@ export default function Repay() {
   });
 
   const {
-    request: crossRepayPropose,
+    calls: crossRepayCalls,
     error: crossRepayExecuteProposalError,
     isPending: isSimulatingCrossRepay,
+    upgrade: crossRepayUpgrade,
   } = useSimulateProposal({
     account,
     chainId,
@@ -460,8 +465,9 @@ export default function Repay() {
 
   const pressed = {
     amount: withUSDC ? repayAssets : route?.fromAmount,
-    proposal: mode === "repay" ? repayPropose : mode === "crossRepay" ? crossRepayPropose : undefined,
+    calls: mode === "repay" ? repayCalls : mode === "crossRepay" ? crossRepayCalls : undefined,
   };
+  const upgrade = mode === "repay" ? repayUpgrade : mode === "crossRepay" ? crossRepayUpgrade : externalUpgrade;
   const {
     mutate: repay,
     isPending: isRepaying,
@@ -470,17 +476,16 @@ export default function Repay() {
     error: writeContractError,
     reset: resetRepay,
   } = useSingleMutation({
-    async mutationFn({ amount, proposal }: typeof pressed) {
+    async mutationFn({ amount, calls }: typeof pressed) {
       const root = traceRef.current;
       if (route) root?.setAttribute("repay.quote.age", Date.now() - routeUpdatedAt);
       if (!repayMarket) throw new Error("no repay market");
       if (!amount) throw new Error("no route");
-      if (!proposal) throw new Error(mode === "crossRepay" ? "no cross repay simulation" : "no repay simulation");
-      const { address, abi, functionName, args } = proposal;
+      if (!calls) throw new Error(mode === "crossRepay" ? "no cross repay simulation" : "no repay simulation");
       const { id } = await startSpan({ name: "wallet.send", op: "wallet.send", parentSpan: root }, () =>
         mutateSendCalls({
           chainId,
-          calls: [{ to: address, data: encodeFunctionData({ abi, functionName, args }) }],
+          calls,
           capabilities: { spend: { amount, token: repayMarket.market } },
         }),
       );
@@ -535,13 +540,13 @@ export default function Repay() {
       if (!selectedAsset.external) throw new Error("not external asset");
       if (!route?.fromAmount) throw new Error("no route from amount");
       if (!positionAssets) throw new Error("no position assets");
-      if (!externalCalls) throw new Error("no calls");
+      if (!batch) throw new Error("no calls");
       const root = traceRef.current;
       root?.setAttribute("repay.quote.age", Date.now() - routeUpdatedAt);
       const { id } = await startSpan({ name: "wallet.send", op: "wallet.send", parentSpan: root }, () =>
         mutateSendCalls({
           chainId,
-          calls: externalCalls,
+          calls: batch,
           capabilities: { spend: { amount: route.fromAmount, token: selectedAsset.address } },
         }),
       );
@@ -646,7 +651,7 @@ export default function Repay() {
     repayAssets === 0n ||
     isSimulating ||
     !!simulationError ||
-    (mode !== "external" && !pressed.proposal) ||
+    (mode !== "external" && !pressed.calls) ||
     (needsRoute && (!route || quoteExpired)) ||
     !!shortfall;
   const loading =
@@ -1050,6 +1055,7 @@ export default function Repay() {
                   {shortfall}
                 </Text>
               )}
+              {upgrade.length > 0 && <UpgradeNote />}
               <Button
                 primary
                 loading={loading && positionAssets > 0n}
@@ -1094,7 +1100,7 @@ export default function Repay() {
   if (isSuccess && displayValues.repayAssets)
     return (
       <Success
-        queued={mode !== "external" && !!proposalManager}
+        queued={mode !== "external" && (!!proposalManager || !!proposal)}
         chainId={chainId}
         fee={
           fee === null

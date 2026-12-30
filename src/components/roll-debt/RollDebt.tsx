@@ -7,7 +7,6 @@ import { toast } from "@tamagui/toast";
 import { ScrollView, Separator, XStack, YStack } from "tamagui";
 
 import { digits, nonEmpty, pipe, safeParse, string, transform } from "valibot";
-import { encodeFunctionData } from "viem";
 import { useSendCalls } from "wagmi";
 
 import { useReadPreviewerPreviewBorrowAtMaturity } from "@exactly/common/generated/hooks";
@@ -35,6 +34,7 @@ import waitForCalls from "../../utils/waitForCalls";
 import Skeleton from "../shared/Skeleton";
 import ExaSpinner from "../shared/Spinner";
 import Button from "../shared/StyledButton";
+import UpgradeNote from "../shared/UpgradeNote";
 
 export default function Pay() {
   const {
@@ -244,7 +244,11 @@ function RolloverButton({
   const maxRepayAssets = (borrow.previewValue * slippage) / WAD;
   const percentage = WAD;
 
-  const { request: proposeSimulation, error: executeProposalError } = useSimulateProposal({
+  const {
+    calls,
+    error: executeProposalError,
+    upgrade,
+  } = useSimulateProposal({
     account: address,
     chainId,
     amount: maxRepayAssets,
@@ -270,11 +274,10 @@ function RolloverButton({
   } = useSingleMutation({
     async mutationFn() {
       if (!address) throw new Error("no address");
-      if (!proposeSimulation) throw new Error("no propose roll debt simulation");
-      const { address: to, abi, functionName, args } = proposeSimulation;
+      if (!calls) throw new Error("no propose roll debt simulation");
       const { id } = await mutateSendCalls({
         chainId,
-        calls: [{ to, data: encodeFunctionData({ abi, functionName, args }) }],
+        calls,
         capabilities: { spend: { amount: maxRepayAssets, token: marketUSDC } },
       });
       const { status } = await waitForCalls(exa, id);
@@ -304,15 +307,18 @@ function RolloverButton({
     !!executeProposalError ||
     isProposeRollDebtPending ||
     isProposalsPendingOn(chainId) ||
-    !proposeSimulation ||
+    !calls ||
     hasProposed;
   return (
-    <Button secondary disabled={disabled} loading={isProposeRollDebtPending} onPress={() => proposeRollDebt()}>
-      <Button.Text>{t("Confirm rollover")}</Button.Text>
-      <Button.Icon>
-        <ArrowRight />
-      </Button.Icon>
-    </Button>
+    <YStack gap="s4">
+      {upgrade.length > 0 && <UpgradeNote />}
+      <Button secondary disabled={disabled} loading={isProposeRollDebtPending} onPress={() => proposeRollDebt()}>
+        <Button.Text>{t("Confirm rollover")}</Button.Text>
+        <Button.Icon>
+          <ArrowRight />
+        </Button.Icon>
+      </Button>
+    </YStack>
   );
 }
 
