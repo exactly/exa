@@ -1,6 +1,7 @@
 {
   "ios": {
     "NSCameraUsageDescription": "Exa usa a câmera para escanear códigos QR e tirar fotos suas ou dos seus documentos, por exemplo para verificar sua identidade.",
+    "NSContactsUsageDescription": "Exa usa o contato que você escolhe para nomear um endereço.",
     "NSFaceIDUsageDescription": "Exa usa o Face ID para desbloquear o app.",
     "NSLocationWhenInUseUsageDescription": "Exa usa sua localização para verificar sua identidade.",
     "NSMicrophoneUsageDescription": "Exa usa o microfone para gravar sua voz, por exemplo em uma mensagem ao suporte.",
