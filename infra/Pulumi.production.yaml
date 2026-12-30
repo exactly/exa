@@ -7,7 +7,7 @@ config:
   exa:bridgeMinimum: 1
   exa:databases:
     database: { connections: 200, tier: db-custom-2-7680 }
-  exa:disabled: [business, chat, pax]
+  exa:disabled: [business, pax]
   exa:domain: web.exactly.app
   exa:mantecaMinimum: 1
   exa:pandaMinimum: 1
@@ -16,4 +16,3 @@ config:
   exa:pokeMinimum: 1
   exa:rampMinimum: 1
   exa:valkey: { nodeType: CUSTOM_PICO } # cspell:ignore pico
-  exa:whatsappPhoneNumberId: "1287864854409817"

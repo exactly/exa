@@ -62,11 +62,6 @@ export default define({
       ],
       shared: ["bridge-api-url", "persona-api-url", "redis-url", "sardine-api-url"],
     },
-    chat: {
-      env: { WHATSAPP_PHONE_NUMBER_ID: "whatsappPhoneNumberId" },
-      secrets: ["whatsapp-app-secret", "whatsapp-verify-token"],
-      shared: ["redis-url"],
-    },
     manteca: {
       secrets: [
         "manteca-api-key",
@@ -114,11 +109,6 @@ export default define({
   },
   workers: {
     allow: { secrets: ["postgres-url"], shared: ["redis-url"], signers: ["allower"], timeout: "300s" },
-    chat: {
-      env: { WHATSAPP_PHONE_NUMBER_ID: "whatsappPhoneNumberId" },
-      secrets: ["anthropic-api-key", "whatsapp-access-token"],
-      shared: ["redis-url"],
-    },
     credit: { secrets: ["onesignal-api-key", "onesignal-api-keys", "postgres-url"], shared: ["redis-url"] },
     hook: { secrets: ["panda-api-key", "postgres-url"], shared: ["panda-api-url", "redis-url"] },
     poke: {
