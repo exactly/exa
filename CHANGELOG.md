@@ -1,5 +1,25 @@
 # @exactly/mobile
 
+## 1.2.105
+
+### Patch Changes
+
+- [#2685](https://github.com/exactly/exa/pull/2685) [`4124729`](https://github.com/exactly/exa/commit/4124729335965c9dae31a93cde5ad553ace22b08) Thanks [@franm91](https://github.com/franm91)! - ✨ show offramps in activity
+
+- [#2685](https://github.com/exactly/exa/pull/2685) [`7ea050a`](https://github.com/exactly/exa/commit/7ea050a5e02569e16543e8dc60f206f39746f2d5) Thanks [@franm91](https://github.com/franm91)! - ✨ list recent offramp recipients
+
+- [#2685](https://github.com/exactly/exa/pull/2685) [`5a92187`](https://github.com/exactly/exa/commit/5a921875068d19aad03d99bb7737165f36b41e7d) Thanks [@franm91](https://github.com/franm91)! - ✨ offramp fiat through manteca
+
+- [#2685](https://github.com/exactly/exa/pull/2685) [`668def8`](https://github.com/exactly/exa/commit/668def8938399aba5bf2ee6f32966db80f453c56) Thanks [@franm91](https://github.com/franm91)! - 💄 move activity support to header
+
+- [#2685](https://github.com/exactly/exa/pull/2685) [`e14f843`](https://github.com/exactly/exa/commit/e14f843b88fa1d179d25b032e80a0988d28789b6) Thanks [@franm91](https://github.com/franm91)! - 🐛 stop clipping amount digits on ios
+
+- [#2685](https://github.com/exactly/exa/pull/2685) [`cf79373`](https://github.com/exactly/exa/commit/cf793733b9a46f453369281d1f13a128d121809e) Thanks [@franm91](https://github.com/franm91)! - 🐛 keep scroll end above android navigation bar
+
+- Updated dependencies [[`79ab580`](https://github.com/exactly/exa/commit/79ab58066c47d57555542fb24081f9b22cf901cd), [`9a44ae4`](https://github.com/exactly/exa/commit/9a44ae4b6dd359146f8319d5c236b6e85e170e06), [`500c528`](https://github.com/exactly/exa/commit/500c528bfec7471f5948fc9b50103b415b8a8310)]:
+  - @exactly/server@0.36.0
+  - @exactly/common@0.1.9
+
 ## 1.2.104
 
 ### Patch Changes

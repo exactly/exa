@@ -1,5 +1,11 @@
 # @exactly/common
 
+## 0.1.9
+
+### Patch Changes
+
+- [#2685](https://github.com/exactly/exa/pull/2685) [`500c528`](https://github.com/exactly/exa/commit/500c528bfec7471f5948fc9b50103b415b8a8310) Thanks [@franm91](https://github.com/franm91)! - ✨ add offramp keys
+
 ## 0.1.8
 
 ### Patch Changes

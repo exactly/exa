@@ -1,5 +1,15 @@
 # @exactly/server
 
+## 0.36.0
+
+### Minor Changes
+
+- [#2424](https://github.com/exactly/exa/pull/2424) [`9a44ae4`](https://github.com/exactly/exa/commit/9a44ae4b6dd359146f8319d5c236b6e85e170e06) Thanks [@pikonha](https://github.com/pikonha)! - ✨ return manteca liveness link on onboarding
+
+### Patch Changes
+
+- [#2902](https://github.com/exactly/exa/pull/2902) [`79ab580`](https://github.com/exactly/exa/commit/79ab58066c47d57555542fb24081f9b22cf901cd) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🥅 handle forbidden manteca virtual accounts
+
 ## 0.35.0
 
 ### Minor Changes
