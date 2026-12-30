@@ -387,6 +387,9 @@ importers:
       '@exactly/server':
         specifier: workspace:^0.36.0
         version: link:server
+      '@expo/app-integrity':
+        specifier: ~59.0.0
+        version: 59.0.0(expo@59.0.5)(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))
       '@expo/metro-runtime':
         specifier: ~59.0.3
         version: 59.0.3(expo@59.0.5)(react-dom@19.3.0(react@19.3.0))(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0)
@@ -3722,6 +3725,12 @@ packages:
 
   '@expo-google-fonts/material-symbols@0.4.57':
     resolution: {integrity: sha512-LMvHJBq8WUwSUOTJsO8Q18gJHnnY/IYwMgcNxMPZc6p3z2EhGOPKM1fBjwdz38Y6ce+Wgr6ZBLfTPGkqb5/sGw==}
+
+  '@expo/app-integrity@59.0.0':
+    resolution: {integrity: sha512-TEf+5k4tqcI/0wyAbx/HTokDhP2CtQOos9p+QRwjnSt75ckCrYYSbbtbyxuQNO+xgmAkzhrGHdmoJWCaDkrYFA==}
+    peerDependencies:
+      expo: '*'
+      react-native: '*'
 
   '@expo/cli@59.0.5':
     resolution: {integrity: sha512-mAIsqUD6a8RuWxDyU2b3RwfzDgzMy8wadlp7O/E4H9mgo4BpsvL0AaRA81pL/+eusf2M6UnsARdIktEF/Hc3lw==}
@@ -18772,6 +18781,11 @@ snapshots:
       solady: 0.1.26
 
   '@expo-google-fonts/material-symbols@0.4.57': {}
+
+  '@expo/app-integrity@59.0.0(expo@59.0.5)(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))':
+    dependencies:
+      expo: 59.0.5(@babel/core@7.29.20)(@expo/metro-runtime@59.0.3)(bufferutil@4.1.0)(expo-router@59.0.5)(react-dom@19.3.0(react@19.3.0))(react-native-web@0.22.0(@types/react@19.3.4)(react-dom@19.3.0(react@19.3.0))(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0))(react-native-webview@17.1.0(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0))(react-native-worklets@0.14.1(@babel/core@7.29.20)(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0))(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0)(typescript@6.0.3)(utf-8-validate@5.0.10)
+      react-native: 0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10)
 
   '@expo/cli@59.0.5(@expo/metro-runtime@59.0.3)(bufferutil@4.1.0)(expo-constants@59.0.1)(expo-font@59.0.1)(expo-router@59.0.5)(expo@59.0.5)(react-dom@19.3.0(react@19.3.0))(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0)(typescript@6.0.3)(utf-8-validate@5.0.10)':
     dependencies:
