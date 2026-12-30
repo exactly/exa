@@ -323,6 +323,7 @@ export default defineConfig([
                 exa: loadDeployment("EXA", false)?.address,
                 flashLoanAdapter: loadDeployment("FlashLoanAdapter", false)?.address,
                 mockPlugin: loadBroadcast("Legacy", chainId, undefined, false)?.returns?.mockPlugin?.value,
+                v0Plugin: loadBroadcast("Legacy", chainId, undefined, false)?.returns?.v0Plugin?.value,
               }).map(
                 ([key, address]) =>
                   `export const ${key}Address = ${address ? `"${getAddress(address)}"` : "undefined"} as \`0x\${string}\` | undefined`,
