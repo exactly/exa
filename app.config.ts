@@ -48,6 +48,7 @@ export default {
         data: [{ scheme: "https", host: domain }],
       },
     ],
+    blockedPermissions: ["android.permission.WRITE_SETTINGS"],
     permissions: ["android.permission.CAMERA"],
     userInterfaceStyle: "automatic",
     versionCode,
