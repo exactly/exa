@@ -122,7 +122,7 @@ import alchemyGasPolicyId from "@exactly/common/alchemyGasPolicyId";
 import { dataSuffix } from "@exactly/common/attribution";
 import deriveAddress from "@exactly/common/deriveAddress";
 import domain from "@exactly/common/domain";
-import chain, { alchemyChains, upgradeableModularAccountAbi } from "@exactly/common/generated/chain";
+import chain, { alchemyChains } from "@exactly/common/generated/chain";
 import multicall3 from "@exactly/common/multicall3";
 import {
   LONGEST_ORIGIN,
@@ -134,6 +134,7 @@ import {
 } from "@exactly/common/userOp";
 import { sum } from "@exactly/lib";
 
+import executeBatch from "./executeBatch";
 import {
   balancesOptions,
   bridgePolicyId,
@@ -502,12 +503,6 @@ export default async function createAccountClient({ credentialId, factory, x, y,
             const nonceKey = isHex(capabilities?.nonceKey) ? hexToBigInt(capabilities.nonceKey) : undefined;
             const deadline = typeof capabilities?.deadline === "number" ? capabilities.deadline : undefined;
             const uo = calls.map(({ to, data = "0x", value }) => ({ from: accountAddress, target: to, data, value }));
-            const execute = {
-              to: accountAddress,
-              functionName: "executeBatch",
-              args: [calls.map(({ to, data = "0x", value = 0n }) => ({ target: to, data, value }))],
-              abi: upgradeableModularAccountAbi,
-            } as const;
             if (targetChainId !== chain.id) {
               const targetChain = smartAccountChain(targetChainId);
               const remote = await getCrossChainAccount(targetChain);
@@ -537,7 +532,7 @@ export default async function createAccountClient({ credentialId, factory, x, y,
                 return sendOwnerCalls({
                   account: getAddress(credentialId),
                   chainId: targetChainId,
-                  calls: [{ to: accountAddress, data: encodeFunctionData(execute), dataSuffix: suffix }],
+                  calls: [{ to: accountAddress, data: executeBatch(calls), dataSuffix: suffix }],
                   experimental_fallback: true,
                 });
               }
@@ -610,7 +605,7 @@ export default async function createAccountClient({ credentialId, factory, x, y,
                 account: getAddress(credentialId),
                 id,
                 chainId: chain.id,
-                calls: [{ to: accountAddress, data: encodeFunctionData(execute) }],
+                calls: [{ to: accountAddress, data: executeBatch(calls) }],
                 capabilities: {
                   ...(suffix ? { dataSuffix: { optional: true, ...capabilities?.dataSuffix, value: suffix } } : {}),
                   paymasterService: {
