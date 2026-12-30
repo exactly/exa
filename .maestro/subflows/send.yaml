@@ -140,6 +140,9 @@ onFlowComplete:
 - runFlow:
     when: { true: "${!!destination}" }
     commands: [{ runFlow: { file: scrollTo.yaml, env: { element: "~\\d+ min" } } }]
+- runFlow:
+    when: { true: "${!!upgrade}" }
+    commands: [{ assertVisible: This will also upgrade your account. }]
 - runFlow: confirmSend.yaml
 - assertVisible: (Processing send|Sent) to .*
 - runFlow: getAccount.yaml

@@ -41,6 +41,10 @@ if (count !== undefined && !(Number.isSafeInteger(Number(count)) && Number(count
 if (receiver !== undefined && !isAddress(receiver)) throw new Error("bad receiver");
 if ((receiver ?? beneficiary) !== undefined && !amount && !max) throw new Error("bad amount");
 
+let proposals = pending(account);
+for (const deadline = Date.now() + 30_000; proposals.length < Number(count ?? "1"); proposals = pending(account)) {
+  if (Date.now() >= deadline) throw new Error("timeout waiting for queued proposals");
+}
 const { plugin } = readContract({
   address: account,
   functionName: "getExecutionFunctionConfig",
@@ -50,10 +54,6 @@ const { plugin } = readContract({
 if (plugin === zeroAddress) throw new Error("no plugin");
 const proposalManager = readContract({ address: plugin, functionName: "proposalManager", abi: exaPluginAbi });
 const proposalDelay = readContract({ address: proposalManager, functionName: "delay", abi: proposalManagerAbi });
-let proposals = pending(account);
-for (const deadline = Date.now() + 30_000; proposals.length < Number(count ?? "1"); proposals = pending(account)) {
-  if (Date.now() >= deadline) throw new Error("timeout waiting for queued proposals");
-}
 if (market !== undefined) {
   const expected = `exa${market === "ETH" ? "WETH" : market}`;
   const markets = proposals
