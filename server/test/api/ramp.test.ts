@@ -34,13 +34,14 @@ import {
   hexToBytes,
   InvalidParamsRpcError,
   isAddressEqual,
+  maxUint256,
   padHex,
   parseEventLogs,
   zeroAddress,
   zeroHash,
 } from "viem";
 import { entryPoint06Abi, entryPoint06Address, getUserOperationHash } from "viem/account-abstraction";
-import { generatePrivateKey, privateKeyToAccount, privateKeyToAddress } from "viem/accounts";
+import { generatePrivateKey, privateKeyToAccount, privateKeyToAddress, type PrivateKeyAccount } from "viem/accounts";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import deriveAddress from "@exactly/common/deriveAddress";
@@ -4184,69 +4185,7 @@ describe("ramp api", () => {
       await database.insert(transactions).values({ id: row, credentialId: credential, hashes: [], payload: quote });
       const key = BigInt(encodeOfframpNonceKey(row));
       for (const [sequence, success] of [[7n, false] as const, ...outcomes.map((outcome) => [key, outcome] as const)]) {
-        const userOperation = {
-          sender: spender,
-          nonce: await publicClient.readContract({
-            address: entryPoint06Address,
-            abi: entryPoint06Abi,
-            functionName: "getNonce",
-            args: [spender, sequence],
-          }),
-          initCode: "0x",
-          callData: encodeFunctionData({
-            abi: upgradeableModularAccountAbi,
-            functionName: "executeBatch",
-            args: [
-              success
-                ? []
-                : [
-                    {
-                      target: usdcAddress,
-                      value: 0n,
-                      data: encodeFunctionData({ abi: erc20Abi, functionName: "transfer", args: [receiver, 1n] }),
-                    },
-                  ],
-            ],
-          }),
-          callGasLimit: 1_000_000n,
-          verificationGasLimit: 1_000_000n,
-          preVerificationGas: 100_000n,
-          maxFeePerGas: 1_000_000_000n,
-          maxPriorityFeePerGas: 1_000_000n,
-          paymasterAndData: "0x",
-          signature: "0x",
-        } as const;
-        const hash = getUserOperationHash({
-          chainId: chain.id,
-          entryPointAddress: entryPoint06Address,
-          entryPointVersion: "0.6",
-          userOperation,
-        });
-        const receipt = await keeper.exaSend(
-          { name: "handle ops", op: "exa.ops" },
-          {
-            address: entryPoint06Address,
-            abi: entryPoint06Abi,
-            functionName: "handleOps",
-            args: [
-              [
-                {
-                  ...userOperation,
-                  signature: encodePacked(
-                    ["uint8", "bytes"],
-                    [0, await signer.signMessage({ message: { raw: hash } })],
-                  ),
-                },
-              ],
-              keeper.account.address,
-            ],
-          },
-        );
-        expect(
-          parseEventLogs({ abi: entryPoint06Abi, eventName: "UserOperationEvent", logs: receipt?.logs ?? [] }).map(
-            ({ args }) => args.success,
-          ),
-        ).toStrictEqual([success]);
+        await operate(signer, spender, sequence, success);
       }
       return { account: spender, credential };
     }
@@ -8954,6 +8893,800 @@ describe("ramp api", () => {
       });
     });
 
+    describe("transfer", () => {
+      const cvu = "0000003100010000000001";
+      const holder = {
+        exchange: "ARGENTINA",
+        asset: "ARS",
+        destination: cvu,
+        recipientName: "GOMEZ PEDRO",
+        recipientLegalId: "27*******81",
+        accountType: "CVU",
+      };
+      const priceLock = { code: "d2990a79-fdd1-4c66-b9e2-70c84d7905c3", price: "1020.97", expireAt: lock.expireAt };
+      const headers = { "test-credential-id": "ramp-test", "time-zone": "America/Argentina/Buenos_Aires" };
+      const userOp = {
+        sender: account,
+        nonce: "0x6f666600000000005b1f6f9e2c0a4d4e9a8b1c2d3e4f5a6b0000000000000000",
+        initCode: "0x",
+        callData: "0xca1d",
+        callGasLimit: "0x1",
+        verificationGasLimit: "0x2",
+        preVerificationGas: "0x3",
+        maxFeePerGas: "0x4",
+        maxPriorityFeePerGas: "0x5",
+        paymasterAndData: "0x9a",
+        signature: "0x",
+      } as const;
+
+      beforeEach(() => {
+        vi.spyOn(manteca, "getPayCountries").mockResolvedValue(["AR", "BR"]);
+        vi.spyOn(manteca, "getMinimum").mockResolvedValue("0.1");
+        vi.spyOn(manteca, "getRemittance").mockResolvedValue("2499.01");
+        vi.spyOn(manteca, "getSettlement").mockResolvedValue(settlement);
+        vi.spyOn(manteca, "getDestination").mockResolvedValue(holder);
+        vi.spyOn(manteca, "createPriceLock").mockResolvedValue(priceLock);
+        vi.spyOn(manteca, "lockPayment").mockRejectedValue(new Error("invalid pay"));
+      });
+
+      afterEach(() => database.delete(transactions).where(eq(transactions.credentialId, "ramp-test")));
+
+      it("locks a transfer to the holder of a typed cvu from the argentine company account", async () => {
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
+
+        const response = await appClient.pay.$post({ json: { to: ` ${cvu} `, amount: "1000" } }, { headers });
+
+        expect(response.status).toBe(200);
+        const body = await response.json();
+        const id = "code" in body ? body.code : "";
+        expect(id).toMatch(/^offramp-[\da-f-]{36}$/);
+        expect(body).toStrictEqual({
+          code: id,
+          nonceKey: encodeOfframpNonceKey(id),
+          currency: "ARS",
+          amount: "1000",
+          assets: "0.979461",
+          expireAt: lock.expireAt,
+          recipient: "GOMEZ PEDRO",
+          receiver: settlement,
+        });
+        await expect(
+          database.query.transactions.findFirst({
+            where: eq(transactions.id, id),
+            columns: { hashes: true, payload: true },
+          }),
+        ).resolves.toStrictEqual({
+          hashes: [],
+          payload: {
+            type: "offramp",
+            currency: "ARS",
+            usdc: "0.979461",
+            to: cvu,
+            holder: { name: "GOMEZ PEDRO", legalId: "27*******81" },
+            price: "1020.97",
+            priceCode: priceLock.code,
+            priceExpireAt: lock.expireAt,
+            sender: { legalId: "30123456", name: "Jane", surname: "Doe", nationality: "ARGENTINA" },
+            pay: { amount: "1000" },
+            raw: { destination: holder },
+          },
+        });
+        expect(manteca.getDestination).toHaveBeenCalledExactlyOnceWith(cvu, "ARGENTINA");
+        expect(manteca.createPriceLock).toHaveBeenCalledExactlyOnceWith("Exactly-argentina", "ARS");
+        expect(manteca.getRemittance).toHaveBeenCalledExactlyOnceWith("ARGENTINA", "30123456");
+        expect(manteca.getSettlement).toHaveBeenCalledExactlyOnceWith("ARS");
+        expect(manteca.lockPayment).toHaveBeenCalledExactlyOnceWith({
+          paymentDestination: ` ${cvu} `,
+          amount: "1000",
+          against: "USDC",
+          sender: { legalId: "30123456", legalIdNationality: "AR", name: "Jane", surname: "Doe" },
+        });
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("answers the transfer with the user operation that pays it", async () => {
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
+        buildUserOp.mockResolvedValueOnce(userOp);
+
+        const response = await appClient.pay.$post(
+          { json: { to: "pedro.gomez.mp", amount: "1000.5", userOp: true } },
+          { headers },
+        );
+
+        expect(response.status).toBe(200);
+        const body = await response.json();
+        const id = "code" in body ? body.code : "";
+        expect(body).toStrictEqual({
+          code: id,
+          nonceKey: encodeOfframpNonceKey(id),
+          currency: "ARS",
+          amount: "1000.5",
+          assets: "0.979951",
+          expireAt: lock.expireAt,
+          recipient: "GOMEZ PEDRO",
+          receiver: settlement,
+          operations: [{ chainId: chain.id, receiver: settlement, assets: "0.979951", userOp }],
+        });
+        expect(buildUserOp).toHaveBeenCalledExactlyOnceWith({
+          amount: "0.979951",
+          nonceKey: encodeOfframpNonceKey(id),
+          receiver: settlement,
+        });
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("locks the transfer without operations when they can't be prepared", async () => {
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
+        buildUserOp.mockRejectedValueOnce(new Error("pay userOp undeployed"));
+
+        const response = await appClient.pay.$post({ json: { to: cvu, amount: "1000", userOp: true } }, { headers });
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.not.toHaveProperty("operations");
+        expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("pay userOp undeployed"), {
+          level: "warning",
+          fingerprint: ["pay userOp undeployed"],
+          contexts: { pay: { code: expect.stringMatching(/^offramp-/) as string } },
+        });
+      });
+
+      it("reports an unexpected failure to prepare the operations", async () => {
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
+        buildUserOp.mockRejectedValueOnce(new Error("bundler down"));
+
+        const response = await appClient.pay.$post({ json: { to: cvu, amount: "1000", userOp: true } }, { headers });
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.not.toHaveProperty("operations");
+        expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("bundler down"), {
+          level: "error",
+          fingerprint: undefined,
+          contexts: { pay: { code: expect.stringMatching(/^offramp-/) as string } },
+        });
+      });
+
+      it("pays a typed key that manteca locks as a merchant destination as any other", async () => {
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
+        vi.spyOn(manteca, "lockPayment").mockResolvedValueOnce(lock);
+
+        const response = await appClient.pay.$post({ json: { to: cvu } }, { headers });
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toMatchObject({ code, currency: "ARS", amount: "1706.37" });
+        expect(manteca.getDestination).not.toHaveBeenCalled();
+        expect(manteca.createPriceLock).not.toHaveBeenCalled();
+      });
+
+      it("returns invalid pay for a destination that is no key without a lookup", async () => {
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
+
+        const response = await appClient.pay.$post({ json: { to: "not a key" } }, { headers });
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "invalid pay" });
+        expect(manteca.getDestination).not.toHaveBeenCalled();
+      });
+
+      it("returns invalid pay for a key in the legacy pay field without a lookup", async () => {
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
+
+        const response = await appClient.pay.$post({ json: { pay: cvu, amount: "1000" } }, { headers });
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "invalid pay" });
+        expect(manteca.getDestination).not.toHaveBeenCalled();
+      });
+
+      it("returns invalid pay for an invalid emv qr that looks like no key", async () => {
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
+
+        const response = await appClient.pay.$post(
+          { json: { to: "00020101021153030325802AR5904Test6304ABCD" } },
+          { headers },
+        );
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "invalid pay" });
+        expect(manteca.getDestination).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        ["the market price", { buy: "1030", sell: "1020.97" }, { price: "1020.97" }],
+        ["no price when manteca doesn't quote", undefined, {}],
+      ])("returns the holder with %s without an amount", async (_, quoted, price) => {
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
+        vi.spyOn(manteca, "getQuote").mockResolvedValueOnce(quoted);
+
+        const response = await appClient.pay.$post({ json: { to: cvu } }, { headers });
+
+        expect(response.status).toBe(206);
+        await expect(response.json()).resolves.toStrictEqual({ recipient: "GOMEZ PEDRO", currency: "ARS", ...price });
+        expect(manteca.getQuote).toHaveBeenCalledExactlyOnceWith("USDC_ARS");
+        expect(manteca.createPriceLock).not.toHaveBeenCalled();
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        ["a key manteca can't pay", null],
+        ["a key in another currency", { ...holder, asset: "USD" }],
+        ["a holder without a name", { ...holder, recipientName: undefined }],
+        ["a holder without a tax id", { ...holder, recipientLegalId: undefined }],
+      ])("returns invalid pay for %s", async (_, destination) => {
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
+        vi.spyOn(manteca, "getDestination").mockResolvedValueOnce(destination);
+
+        const response = await appClient.pay.$post({ json: { to: cvu, amount: "1000" } }, { headers });
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "invalid pay" });
+        expect(manteca.createPriceLock).not.toHaveBeenCalled();
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("fails when the holder can't be read", async () => {
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
+        vi.spyOn(manteca, "getDestination").mockRejectedValueOnce(new Error("manteca down"));
+
+        const response = await appClient.pay.$post({ json: { to: cvu, amount: "1000" } }, { headers });
+
+        expect(response.status).toBe(500);
+        expect(manteca.createPriceLock).not.toHaveBeenCalled();
+      });
+
+      it.each(["1000.123", "0", "1e3"])("returns invalid amount for %s ars", async (amount) => {
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
+
+        const response = await appClient.pay.$post({ json: { to: cvu, amount } }, { headers });
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "invalid amount" });
+        expect(manteca.getDestination).not.toHaveBeenCalled();
+      });
+
+      it("returns no document for a document that can't send to argentina", async () => {
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(passportAccount);
+
+        const response = await appClient.pay.$post(
+          { json: { to: cvu, amount: "1000" } },
+          { headers: { ...headers, "time-zone": "America/Sao_Paulo" } },
+        );
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "no document", currency: "ARS", country: "BR" });
+        expect(manteca.getDestination).toHaveBeenCalledExactlyOnceWith(cvu, "ARGENTINA");
+      });
+
+      it("returns payer rejected for a foreign passport", async () => {
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce({
+          ...basicAccount,
+          attributes: {
+            ...basicAccount.attributes,
+            fields: {
+              ...basicAccount.attributes.fields,
+              documents: {
+                value: [{ value: { ...passport.value, id_issuing_country: { value: "CL" } } }],
+              },
+            },
+          },
+        });
+
+        const response = await appClient.pay.$post({ json: { to: cvu, amount: "1000" } }, { headers });
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "payer rejected", currency: "ARS" });
+        expect(manteca.createPriceLock).not.toHaveBeenCalled();
+      });
+
+      it("returns payer rejected for a document of a country manteca can't send from", async () => {
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce({
+          ...basicAccount,
+          attributes: {
+            ...basicAccount.attributes,
+            fields: {
+              ...basicAccount.attributes.fields,
+              documents: {
+                value: [
+                  {
+                    value: {
+                      id_class: { value: "id" },
+                      id_number: { value: "123456789" },
+                      id_issuing_country: { value: "US" },
+                      id_document_id: { value: "doc_us" },
+                    },
+                  },
+                ],
+              },
+            },
+          },
+        });
+
+        const response = await appClient.pay.$post({ json: { to: cvu, amount: "1000" } }, { headers });
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "payer rejected", currency: "ARS" });
+      });
+
+      it("returns invalid pay for text that names no account before checking the documents", async () => {
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(
+          withDocuments([{ ...passport.value, id_issuing_country: { value: "CL" } }]),
+        );
+        vi.spyOn(manteca, "getDestination").mockResolvedValueOnce(null);
+
+        const response = await appClient.pay.$post({ json: { to: "MESA-12", amount: "1000" } }, { headers });
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "invalid pay" });
+        expect(manteca.getDestination).toHaveBeenCalledExactlyOnceWith("MESA-12", "ARGENTINA");
+      });
+
+      it.each([
+        [
+          "the cpf of a brazilian user",
+          [
+            {
+              id_class: { value: "id" },
+              id_number: { value: "123456789" },
+              id_issuing_country: { value: "BR" },
+              id_document_id: { value: "doc_rg" },
+            },
+            {
+              id_class: { value: "cpf" },
+              id_number: { value: "12345678909" },
+              id_issuing_country: { value: "BR" },
+              id_document_id: { value: "doc_cpf" },
+            },
+          ],
+          { legalId: "12345678909", nationality: "BRAZIL" },
+        ],
+        [
+          "the national id of a user with a passport of the same number",
+          [
+            { ...passport.value, id_number: { value: "123456785" }, id_issuing_country: { value: "CL" } },
+            {
+              id_class: { value: "id" },
+              id_number: { value: "123456785" },
+              id_issuing_country: { value: "CL" },
+              id_document_id: { value: "doc_cl" },
+            },
+          ],
+          { legalId: "123456785", nationality: "CHILE" },
+        ],
+        [
+          "the cpf of a user with a national id of a country manteca can't send from",
+          [
+            {
+              id_class: { value: "id" },
+              id_number: { value: "123456789" },
+              id_issuing_country: { value: "US" },
+              id_document_id: { value: "doc_us" },
+            },
+            {
+              id_class: { value: "cpf" },
+              id_number: { value: "12345678909" },
+              id_issuing_country: { value: "BR" },
+              id_document_id: { value: "doc_cpf" },
+            },
+          ],
+          { legalId: "12345678909", nationality: "BRAZIL" },
+        ],
+        [
+          "the cpf of the driver license of a brazilian user with a national id",
+          [
+            {
+              id_class: { value: "id" },
+              id_number: { value: "123456789" },
+              id_issuing_country: { value: "BR" },
+              id_document_id: { value: "doc_rg" },
+            },
+            {
+              id_class: { value: "dl" },
+              id_number: { value: "01234567890" },
+              id_issuing_country: { value: "BR" },
+              id_document_id: { value: "doc_cnh" },
+            },
+          ],
+          { legalId: "52998224725", nationality: "BRAZIL" },
+        ],
+      ])("sends %s", async (_, documents, sender) => {
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(withDocuments(documents));
+        vi.spyOn(persona, "getDocument").mockImplementation(licenseDocument);
+
+        const response = await appClient.pay.$post({ json: { to: cvu, amount: "1000" } }, { headers });
+
+        expect(response.status).toBe(200);
+        const body = await response.json();
+        const id = "code" in body ? body.code : "";
+        await expect(
+          database.query.transactions.findFirst({ where: eq(transactions.id, id), columns: { payload: true } }),
+        ).resolves.toMatchObject({ payload: { sender } });
+        expect(manteca.getRemittance).toHaveBeenCalledExactlyOnceWith(sender.nationality, sender.legalId);
+      });
+
+      it("fails when the driver license of a brazilian user with a national id can't be read", async () => {
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(
+          withDocuments([
+            {
+              id_class: { value: "id" },
+              id_number: { value: "123456789" },
+              id_issuing_country: { value: "BR" },
+              id_document_id: { value: "doc_rg" },
+            },
+            {
+              id_class: { value: "dl" },
+              id_number: { value: "01234567890" },
+              id_issuing_country: { value: "BR" },
+              id_document_id: { value: "doc_cnh" },
+            },
+          ]),
+        );
+        vi.spyOn(persona, "getDocument").mockRejectedValue(new Error("persona down"));
+
+        const response = await appClient.pay.$post({ json: { to: cvu, amount: "1000" } }, { headers });
+
+        expect(response.status).toBe(500);
+        expect(manteca.createPriceLock).not.toHaveBeenCalled();
+      });
+
+      it("returns payer rejected for a brazilian user without a cpf", async () => {
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(
+          withDocuments([
+            {
+              id_class: { value: "id" },
+              id_number: { value: "123456789" },
+              id_issuing_country: { value: "BR" },
+              id_document_id: { value: "doc_rg" },
+            },
+          ]),
+        );
+
+        const response = await appClient.pay.$post({ json: { to: cvu, amount: "1000" } }, { headers });
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "payer rejected", currency: "ARS" });
+        expect(manteca.createPriceLock).not.toHaveBeenCalled();
+      });
+
+      it("returns payer rejected in brazil without reading a brazilian driver license next to a passport", async () => {
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(
+          withDocuments([
+            {
+              id_class: { value: "pp" },
+              id_number: { value: "P1234567" },
+              id_issuing_country: { value: "CL" },
+              id_document_id: { value: "doc_pp" },
+            },
+            {
+              id_class: { value: "dl" },
+              id_number: { value: "01234567890" },
+              id_issuing_country: { value: "BR" },
+              id_document_id: { value: "doc_cnh" },
+            },
+          ]),
+        );
+        const getDocument = vi.spyOn(persona, "getDocument").mockRejectedValue(new Error("persona down"));
+
+        const response = await appClient.pay.$post(
+          { json: { to: cvu, amount: "1000" } },
+          { headers: { ...headers, "time-zone": "America/Sao_Paulo" } },
+        );
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "payer rejected", currency: "ARS" });
+        expect(getDocument).not.toHaveBeenCalled();
+        expect(manteca.createPriceLock).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        ["the user's name", "DOE JANE"],
+        ["the user's name and a middle name", "DOE JANE MARIA"],
+      ])("returns own account for an account of the user with %s", async (_, recipientName) => {
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
+        vi.spyOn(manteca, "getDestination").mockResolvedValueOnce({
+          ...holder,
+          recipientName,
+          recipientLegalId: "27*******65",
+        });
+
+        const response = await appClient.pay.$post({ json: { to: cvu, amount: "1000" } }, { headers });
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "own account" });
+        expect(manteca.createPriceLock).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        ["a namesake with another tax id", basicAccount, "DOE JANE", "27*******71"],
+        ["a relative with part of the user's name", basicAccount, "DOE MARIA", "27*******65"],
+        ["a holder with a short tax id", basicAccount, "DOE JANE", "27****65"],
+        [
+          "a namesake of a user without an argentine document",
+          withDocuments([
+            {
+              id_class: { value: "cpf" },
+              id_number: { value: "12345678909" },
+              id_issuing_country: { value: "BR" },
+              id_document_id: { value: "doc_cpf" },
+            },
+          ]),
+          "DOE JANE",
+          "27*******65",
+        ],
+      ])("locks a transfer to %s", async (_, user, recipientName, recipientLegalId) => {
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(user);
+        vi.spyOn(manteca, "getDestination").mockResolvedValueOnce({ ...holder, recipientName, recipientLegalId });
+
+        const response = await appClient.pay.$post({ json: { to: cvu, amount: "1000" } }, { headers });
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toMatchObject({ recipient: recipientName, currency: "ARS" });
+      });
+
+      it("locks without the remittance limit of the sender when manteca can't read it", async () => {
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
+        vi.spyOn(manteca, "getRemittance").mockRejectedValueOnce(new Error("timeout"));
+
+        const response = await appClient.pay.$post({ json: { to: cvu, amount: "1000" } }, { headers });
+
+        expect(response.status).toBe(200);
+        expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("timeout"), {
+          level: "warning",
+          fingerprint: ["pay remittance unavailable"],
+        });
+      });
+
+      it("returns not available when pay isn't live in argentina", async () => {
+        vi.spyOn(manteca, "getPayCountries").mockResolvedValue(["BR"]);
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
+
+        const response = await appClient.pay.$post(
+          { json: { to: cvu, amount: "1000" } },
+          { headers: { ...headers, "time-zone": "America/Sao_Paulo" } },
+        );
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "not available", currency: "ARS" });
+        expect(manteca.createPriceLock).not.toHaveBeenCalled();
+      });
+
+      it("returns amount too high above the remittance limit of the sender", async () => {
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
+        vi.spyOn(manteca, "getRemittance").mockResolvedValueOnce("0.979460");
+
+        const response = await appClient.pay.$post({ json: { to: cvu, amount: "1000" } }, { headers });
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "amount too high" });
+        await expect(
+          database.query.transactions.findFirst({ where: eq(transactions.credentialId, "ramp-test") }),
+        ).resolves.toBeUndefined();
+      });
+
+      it("locks without a remittance limit", async () => {
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
+        vi.spyOn(manteca, "getRemittance").mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined
+
+        const response = await appClient.pay.$post({ json: { to: cvu, amount: "1000" } }, { headers });
+
+        expect(response.status).toBe(200);
+      });
+
+      it("returns invalid order size below the minimum order", async () => {
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
+        vi.spyOn(manteca, "getMinimum").mockResolvedValue("0.979462");
+
+        const response = await appClient.pay.$post({ json: { to: cvu, amount: "1000" } }, { headers });
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "invalid order size" });
+      });
+
+      it("returns no quote without the minimum order", async () => {
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
+        vi.spyOn(manteca, "getMinimum").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
+
+        const response = await appClient.pay.$post({ json: { to: cvu, amount: "1000" } }, { headers });
+
+        expect(response.status).toBe(503);
+        await expect(response.json()).resolves.toStrictEqual({ code: "no quote" });
+      });
+
+      it.each([
+        ["has no operation yet", {}, new Date()],
+        ["completed", { status: "COMPLETED" }, new Date()],
+        ["was cancelled", { status: "CANCELLED" }, new Date()],
+        ["paid out an hour ago", { status: "ACTIVE" }, new Date(Date.now() - 3_600_000)],
+        [
+          "went to another holder",
+          { status: "ACTIVE", holder: { name: "PEREZ JUAN", legalId: "20*******89" } },
+          new Date(),
+        ],
+      ])("locks a key whose transfer of the same amount %s", async (_, state, expiry) => {
+        await database.insert(transactions).values({
+          id: "offramp-pending",
+          credentialId: "ramp-test",
+          hashes: [],
+          payload: {
+            type: "offramp",
+            to: cvu,
+            holder: { name: "GOMEZ PEDRO", legalId: "27*******81" },
+            pay: { amount: "1000" },
+            priceExpireAt: expiry.toISOString(),
+            ...("status" in state && { operation: userOpHash }),
+            ...state,
+          },
+        });
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
+
+        const response = await appClient.pay.$post({ json: { to: cvu, amount: "1000" } }, { headers });
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toMatchObject({ currency: "ARS", amount: "1000" });
+      });
+
+      it.each([
+        ["1000", cvu],
+        ["1000.00", cvu],
+        ["1000", "Pedro.Gomez.MP"],
+      ])(
+        "returns payment pending for %s ars to %s while a transfer of 1000 ars to the same holder pays out",
+        async (amount, to) => {
+          await database.insert(transactions).values({
+            id: "offramp-pending",
+            credentialId: "ramp-test",
+            hashes: [],
+            payload: {
+              type: "offramp",
+              to: cvu,
+              holder: { name: "GOMEZ PEDRO", legalId: "27*******81" },
+              pay: { amount: "1000" },
+              priceExpireAt: new Date().toISOString(),
+              operation: userOpHash,
+              status: "ACTIVE",
+            },
+          });
+          vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
+
+          const response = await appClient.pay.$post({ json: { to, amount } }, { headers });
+
+          expect(response.status).toBe(409);
+          await expect(response.json()).resolves.toStrictEqual({ code: "payment pending", userOpHash });
+          expect(manteca.createPriceLock).toHaveBeenCalledOnce();
+        },
+      );
+
+      describe("status", () => {
+        const transferId = "offramp-5b1f6f9e-2c0a-4d4e-9a8b-1c2d3e4f5a6b";
+
+        function transfer(success: boolean) {
+          return operate(
+            privateKeyToAccount(padHex("0xdef")),
+            account,
+            BigInt(encodeOfframpNonceKey(transferId)),
+            success,
+          );
+        }
+
+        it.each([
+          ["paying out", { status: "ACTIVE" }, { id: transferId, status: "ACTIVE" }],
+          ["completed", { status: "COMPLETED" }, { id: transferId, status: "COMPLETED" }],
+          ["refused", { rejected: "payer rejected", status: "CANCELLED" }, { status: "REFUNDING" }],
+          ["cancelled", { status: "CANCELLED" }, { status: "REFUNDING" }],
+          ["left to support", { status: "CANCELLED", support: "no funds" }, { status: "EXPIRED" }],
+        ])("returns a transfer %s", async (_, state, payment) => {
+          const operation = await transfer(true);
+          await database.insert(transactions).values({
+            id: transferId,
+            credentialId: "ramp-test",
+            hashes: [],
+            payload: { type: "offramp", pay: { amount: "1000" }, operation, ...state },
+          });
+
+          const response = await appClient.pay[":userOpHash"].$get(
+            { param: { userOpHash: operation } },
+            { headers: { "test-credential-id": "ramp-test" } },
+          );
+
+          expect(response.status).toBe(200);
+          await expect(response.json()).resolves.toStrictEqual(payment);
+          expect(captureException).not.toHaveBeenCalled();
+        });
+
+        it.each([
+          ["refunding while its refund is pending", "PENDING" as const, "REFUNDING"],
+          ["refunded once its refund is sent", "EXECUTED" as const, "REFUNDED"],
+          ["expired when its refund is cancelled", "CANCELLED" as const, "EXPIRED"],
+          ["refunding while its refund can't be found", undefined, "REFUNDING"],
+        ])("returns a transfer %s", async (_, withdraw, status) => {
+          const operation = await transfer(true);
+          await database.insert(transactions).values({
+            id: transferId,
+            credentialId: "ramp-test",
+            hashes: [],
+            payload: {
+              type: "offramp",
+              pay: { amount: "1000" },
+              operation,
+              status: "CANCELLED",
+              refund: "refund",
+            },
+          });
+          const getRefund = vi
+            .spyOn(manteca, "getRefund")
+            .mockResolvedValueOnce(
+              withdraw ? { id: "refund", numberId: "100069658", amount: "0.979461", status: withdraw } : null,
+            );
+
+          const response = await appClient.pay[":userOpHash"].$get(
+            { param: { userOpHash: operation } },
+            { headers: { "test-credential-id": "ramp-test" } },
+          );
+
+          expect(response.status).toBe(200);
+          await expect(response.json()).resolves.toStrictEqual({ status });
+          expect(getRefund).toHaveBeenCalledExactlyOnceWith(transferId);
+        });
+
+        it("returns a reverted transfer as failed", async () => {
+          const operation = await transfer(false);
+          await database.insert(transactions).values({
+            id: transferId,
+            credentialId: "ramp-test",
+            hashes: [],
+            payload: { type: "offramp", pay: { amount: "1000" } },
+          });
+
+          const response = await appClient.pay[":userOpHash"].$get(
+            { param: { userOpHash: operation } },
+            { headers: { "test-credential-id": "ramp-test" } },
+          );
+
+          expect(response.status).toBe(200);
+          await expect(response.json()).resolves.toStrictEqual({ status: "FAILED" });
+        });
+
+        it("returns 404 for a reverted operation of an offramp that is no payment", async () => {
+          const operation = await transfer(false);
+          await database
+            .insert(transactions)
+            .values({ id: transferId, credentialId: "ramp-test", hashes: [], payload: { type: "offramp" } });
+
+          const response = await appClient.pay[":userOpHash"].$get(
+            { param: { userOpHash: operation } },
+            { headers: { "test-credential-id": "ramp-test" } },
+          );
+
+          expect(response.status).toBe(404);
+          await expect(response.json()).resolves.toStrictEqual({ code: "payment not found" });
+        });
+
+        it.each([
+          ["has no record", undefined, "payment not found"],
+          ["is no transfer", { type: "offramp" }, "payment not found"],
+          [
+            "was paid by another operation",
+            { type: "offramp", pay: { amount: "1000" }, operation: zeroHash },
+            "payment not executed",
+          ],
+          ["isn't claimed yet", { type: "offramp", pay: { amount: "1000" } }, "payment not executed"],
+        ])("returns 404 for a transfer that %s", async (_, payload, expected) => {
+          const operation = await transfer(true);
+          if (payload) {
+            await database
+              .insert(transactions)
+              .values({ id: transferId, credentialId: "ramp-test", hashes: [], payload });
+          }
+
+          const response = await appClient.pay[":userOpHash"].$get(
+            { param: { userOpHash: operation } },
+            { headers: { "test-credential-id": "ramp-test" } },
+          );
+
+          expect(response.status).toBe(404);
+          await expect(response.json()).resolves.toStrictEqual({ code: expected });
+        });
+      });
+    });
+
     describe("status", () => {
       describe("with a pay record", () => {
         afterEach(() => database.delete(transactions).where(eq(transactions.id, userOpHash)));
@@ -10447,6 +11180,75 @@ function setBridgeCredential(values: { bridgeId?: null | string; salt?: string }
   return database.update(credentials).set(values).where(eq(credentials.id, "ramp-bridge"));
 }
 
+async function operate(signer: PrivateKeyAccount, sender: Address, sequence: bigint, success: boolean) {
+  const keeper = wallet(privateKeyToAccount(padHex("0x69")));
+  const userOperation = {
+    sender,
+    nonce: await publicClient.readContract({
+      address: entryPoint06Address,
+      abi: entryPoint06Abi,
+      functionName: "getNonce",
+      args: [sender, sequence],
+    }),
+    initCode: "0x",
+    callData: encodeFunctionData({
+      abi: upgradeableModularAccountAbi,
+      functionName: "executeBatch",
+      args: [
+        success
+          ? []
+          : [
+              {
+                target: usdcAddress,
+                value: 0n,
+                data: encodeFunctionData({
+                  abi: erc20Abi,
+                  functionName: "transfer",
+                  args: [padHex("0x5e77", { size: 20 }), maxUint256],
+                }),
+              },
+            ],
+      ],
+    }),
+    callGasLimit: 1_000_000n,
+    verificationGasLimit: 1_000_000n,
+    preVerificationGas: 100_000n,
+    maxFeePerGas: 1_000_000_000n,
+    maxPriorityFeePerGas: 1_000_000n,
+    paymasterAndData: "0x",
+    signature: "0x",
+  } as const;
+  const hash = getUserOperationHash({
+    chainId: chain.id,
+    entryPointAddress: entryPoint06Address,
+    entryPointVersion: "0.6",
+    userOperation,
+  });
+  const receipt = await keeper.exaSend(
+    { name: "handle ops", op: "exa.ops" },
+    {
+      address: entryPoint06Address,
+      abi: entryPoint06Abi,
+      functionName: "handleOps",
+      args: [
+        [
+          {
+            ...userOperation,
+            signature: encodePacked(["uint8", "bytes"], [0, await signer.signMessage({ message: { raw: hash } })]),
+          },
+        ],
+        keeper.account.address,
+      ],
+    },
+  );
+  expect(
+    parseEventLogs({ abi: entryPoint06Abi, eventName: "UserOperationEvent", logs: receipt?.logs ?? [] }).map(
+      ({ args }) => args.success,
+    ),
+  ).toStrictEqual([success]);
+  return hash;
+}
+
 const fixture = await publicClient.getContractEvents({
   address: entryPoint06Address,
   abi: entryPoint06Abi,
@@ -10531,6 +11333,16 @@ const basicAccount = {
     },
   },
 };
+
+function withDocuments(documents: (typeof passport.value)[]) {
+  return {
+    ...basicAccount,
+    attributes: {
+      ...basicAccount.attributes,
+      fields: { ...basicAccount.attributes.fields, documents: { value: documents.map((value) => ({ value })) } },
+    },
+  };
+}
 
 const startedAccount = {
   id: "act_pay",

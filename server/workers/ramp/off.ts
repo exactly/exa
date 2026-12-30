@@ -7,6 +7,7 @@ import { formatUnits, isAddressEqual, parseUnits } from "viem";
 
 import { chains } from "@exactly/common/generated/chain";
 
+import { refundStatus } from "./job";
 import { transactions } from "../../database/schema";
 import t, { f } from "../../i18n";
 import { emit } from "../../utils/events";
@@ -18,11 +19,14 @@ import {
   OfframpQuote,
   offramps,
   outflows,
+  payCountry,
+  principal,
   recoverFiat,
   refundOfframp,
   topUpOfframp,
   words,
 } from "../../utils/ramps/manteca";
+import ServiceError from "../../utils/ServiceError";
 
 import type db from "../../database";
 import type createOnesignal from "../../utils/onesignal";
@@ -105,7 +109,7 @@ export default async function off(
     });
     return;
   }
-  const { currency, to, holder, tin, sender: payer } = quote.output;
+  const { currency, usdc, to, holder, tin, sender: payer, pay } = quote.output;
   const giveBack = async () => {
     const existing = await manteca.getOfframp(offrampId);
     if (existing) {
@@ -146,16 +150,23 @@ export default async function off(
       });
     }
     emit(bullmq, sender, "activity");
+    if (pay) {
+      emit(bullmq, sender, "pay", {
+        data: { userOpHash, status: refund instanceof Error ? "EXPIRED" : refundStatus[refund.status] },
+      });
+    }
     onesignal
       .sendPushNotification({
         userId: sender,
-        headings: t("Withdraw canceled"),
+        headings: pay ? t("The payment failed") : t("Withdraw canceled"),
         contents:
           refund instanceof Error
             ? t("Contact support to recover your funds.")
-            : t("{{amount}} USDC is on its way back to your account.", {
-                amount: f(formatUnits(assets, 6)),
-              }),
+            : pay
+              ? t("Your funds are on the way back to your account.")
+              : t("{{amount}} USDC is on its way back to your account.", {
+                  amount: f(formatUnits(assets, 6)),
+                }),
         idempotencyKey: v5(`https://exact.ly/offramp/${offrampId}/rejected`, v5.URL),
       })
       .catch((error_: unknown) => captureException(error_, { level: "error" }));
@@ -200,12 +211,14 @@ export default async function off(
     return;
   }
   emit(bullmq, sender, "activity");
+  if (pay && !retried) emit(bullmq, sender, "pay", { data: { userOpHash, id: offrampId, status: "ACTIVE" } });
+  const company = pay && principal(payCountry(currency));
   const ramp: Parameters<typeof manteca.createOfframp>[0] = {
     externalId: offrampId,
-    userAnyId: sender.replace("0x", ""),
+    userAnyId: company ?? sender.replace("0x", ""),
     asset: "USDC",
     against: currency,
-    assetAmount: formatUnits(assets, 6),
+    assetAmount: pay ? usdc : formatUnits(assets, 6),
     skipDeposit: true,
     disallowBalance: true,
     ...(tin !== undefined && {
@@ -217,7 +230,12 @@ export default async function off(
     }),
     destination: { address: to, network },
     ...(payer && {
-      sender: { legalIdNationality: exchange, ...payer },
+      sender: {
+        legalIdNationality: payer.nationality ?? exchange,
+        legalId: payer.legalId,
+        name: payer.name,
+        surname: payer.surname,
+      },
       recipient: { legalIdNationality: exchange },
     }),
   };
@@ -248,6 +266,19 @@ export default async function off(
         if (await manteca.getOfframp(offrampId)) return;
         throw new Error("invalid destination");
       }
+      if (pay) {
+        if (!company) throw new Error("no principal");
+        if (
+          withdraws.some(
+            ({ eventName, args: { receiver } }) =>
+              eventName === "BorrowAtMaturity" && targets.some((settlement) => isAddressEqual(settlement, receiver)),
+          )
+        ) {
+          throw new Error("borrowed");
+        }
+        if (assets !== parseUnits(usdc, 6)) throw new Error("wrong amount");
+        return create({ ...ramp, priceCode: claimed.priceCode });
+      }
       const market = async () => {
         span.setAttribute("offramp.price", "market");
         await database
@@ -268,15 +299,38 @@ export default async function off(
     .then(
       () => span.setAttribute("offramp.outcome", overlapped ? "rejected" : "executed"),
       async (error: unknown) => {
-        if (
-          !(
-            error instanceof Error &&
-            ["blocked uif", "invalid destination", "invalid order size", "third party refused"].includes(error.message)
-          )
-        ) {
+        const status =
+          pay &&
+          error instanceof ServiceError &&
+          error.status >= 400 &&
+          error.status < 500 &&
+          ![401, 403, 408, 429].includes(error.status)
+            ? error
+            : undefined;
+        const refusal =
+          status &&
+          v.safeParse(v.pipe(v.string(), v.parseJson(), v.object({ internalStatus: v.string() })), status.cause);
+        const denial =
+          error instanceof Error &&
+          [
+            "blocked uif",
+            "invalid destination",
+            "invalid order size",
+            "third party refused",
+            "payer rejected",
+            "wrong amount",
+            ...(pay ? ["borrowed", "expired lock", "offramp unfunded"] : []),
+          ].includes(error.message)
+            ? error.message
+            : refusal && (refusal.success ? refusal.output.internalStatus : `manteca ${String(status.status)}`);
+        if (pay ? (retried || !denial) && Date.now() < Date.parse(quote.output.priceExpireAt) + 300_000 : !denial) {
           throw error;
         }
-        const reason = error.message;
+        if (!denial && (await manteca.getOfframp(offrampId))) {
+          span.setAttribute("offramp.outcome", "executed");
+          return;
+        }
+        const reason = denial ?? "unresolved";
         span.setAttribute("offramp.outcome", "rejected");
         captureException(error, {
           level: "error",
@@ -314,7 +368,7 @@ export default async function off(
           }
           return;
         }
-        if (refused.held) {
+        if (refused.held && !pay) {
           await recoverFiat(
             database,
             manteca,

@@ -234,6 +234,7 @@ function scrub(data, to = Object.values(data).some((value) => rampTo(value))) {
 function clean(value, to) {
   const filtered = value
     .replaceAll(/(email=)[^&#]*/g, "$1[Filtered]")
+    .replaceAll(/((?:^|[?&])legalId=)[^&#]*/g, "$1[Filtered]")
     .replaceAll(/(withdraw-destination\/)[^/?#]*/g, "$1[Filtered]");
   return to ? filtered.replaceAll(/((?:^|[?&])(?:k|%6b)(?:e|%65)(?:y|%79)=)[^&#]*/gi, "$1[Filtered]") : filtered;
 }

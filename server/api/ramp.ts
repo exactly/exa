@@ -14,6 +14,7 @@ import { and, desc, eq, sql } from "drizzle-orm";
 import { Hono, type Next } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { describeRoute, resolver } from "hono-openapi";
+import { randomUUID } from "node:crypto";
 import { v5 } from "uuid";
 import {
   array,
@@ -87,14 +88,17 @@ import {
 } from "../utils/ramps/bridge";
 import {
   classify,
+  countryExchange,
   currencies,
   currenciesOf,
   decodeNonceKey,
+  decodeOfframpNonceKey,
   encodeNonceKey,
   encodeOfframpNonceKey,
   findOperation,
   getPayAccount,
   isSender,
+  licenseDocuments,
   licenseWins,
   offramp,
   offrampFiats,
@@ -102,10 +106,13 @@ import {
   offramps,
   payAvailability,
   PayAvailability,
+  payClass,
   payCountry,
   payCurrencies,
   payDocument,
+  principal,
   quoteExpiry,
+  syntheticStatuses,
   TimeZone,
   userStatuses,
   withLicenses,
@@ -117,7 +124,7 @@ import ServiceError from "../utils/ServiceError";
 import prepareUserOp, { UserOp } from "../utils/userOp";
 import vValidator from "../utils/validator";
 import validatorHook from "../utils/validatorHook";
-import { checkDelay, getPayment, PayCompleted, Payment } from "../workers/ramp/job";
+import { checkDelay, getPayment, PayCompleted, Payment, refundStatus } from "../workers/ramp/job";
 
 import type * as schema from "../database/schema";
 import type { Auth } from "../middleware/auth";
@@ -1529,6 +1536,8 @@ Lock the payment to the merchant destination \`to\` for the authenticated user, 
 
 Send the \`amount\` in the currency of the destination when the destination has none. Without it, such a destination returns \`206\` with the recipient, the currency of the destination as \`currency\` and the price of one USDC in it as \`price\`, when manteca quotes it. A destination in a country where manteca has payments disabled, or in a currency manteca hasn't enabled for exa, returns \`400\` with \`unsupported currency\`. A destination whose amount the merchant hasn't entered yet returns \`400\` with \`missing amount\` until it does, and an expired one \`400\` with \`expired pay\`. A merchant manteca blocks returns \`400\` with \`merchant blocked\`, and an amount above manteca's maximum \`400\` with \`amount too high\`. When manteca can't decode destinations for a while, it returns \`503\` with \`pay unavailable\`, so the app can try again.
 
+\`to\` may also be an Argentine CBU, CVU or alias, typed by the user when the payee has no QR. The payment is then a bank transfer in ARS to the holder of that account, sent by the company with a document of the user as sender: the same document choice as above, for the country of the time zone and Argentina. When pay isn't live in Argentina it returns \`400\` with \`not available\` and \`ARS\` in \`currency\`, and without such a document \`400\` with \`no document\`, \`ARS\` in \`currency\` and the country of the time zone in \`country\`. A passport, which manteca doesn't take as the sender of a transfer to Argentina, or a document of a country manteca can't send from, returns \`400\` with \`payer rejected\` and \`ARS\` in \`currency\`. A key manteca can't pay in ARS, or one it returns without a holder name or tax id, returns \`400\` with \`invalid pay\`. A key of the user's own account, one whose holder has every word of the user's name and a tax id that can hold an Argentine document of the user, returns \`400\` with \`own account\`. Without \`amount\`, it returns \`206\` with the name of the holder as \`recipient\`, \`ARS\` as \`currency\` and the market price of one USDC in ARS as \`price\`, when manteca quotes it. \`amount\` is in ARS with at most two decimals, otherwise it returns \`400\` with \`invalid amount\`. An amount above what manteca still lets the sender transfer today, this month or this year returns \`400\` with \`amount too high\`. The lock has the same shape as a merchant's, with \`ARS\` as \`currency\`, the amount in ARS as \`amount\` and the holder as \`recipient\`, at a price locked until \`expireAt\`. Its user operation withdraws exactly \`assets\` USDC, without borrowing, and the server starts the transfer once it is onchain. Only the first user operation with its \`nonceKey\` pays the transfer: support returns the USDC of any later one. When the lock expired before the server reaches manteca, the user operation sent another amount or borrowed, or manteca refuses the transfer, the USDC goes back to the account from the company. A lock to the same key for the same amount while a transfer of the account to it still pays out returns \`409\` with \`payment pending\` and the \`userOpHash\` of that transfer. A key sent in the legacy \`pay\` field returns \`400\` with \`invalid pay\`, as before.
+
 The locked payment charges \`assets\` USDC, a decimal string, for \`amount\` in \`currency\`, the currency of the destination. Pay the lock with a user operation that sends at least \`assets\` USDC to \`receiver\` before \`expireAt\`, using \`nonceKey\` as the key of its nonce, by withdrawing it, by borrowing it at a fixed rate in installments, or both. The server executes the payment once the user operation is onchain. With \`userOp\` set to \`true\` in the body, the lock carries the plan that pays it in \`operations\`: each entry names its \`chainId\`, \`receiver\` and the USDC it sends as \`assets\`, with its user operation in \`userOp\`, sponsored and ready to sign with an empty \`signature\`: sign each hash, set the signature and send it on its chain before its sponsorship expires. Today the plan has one entry, the whole payment withdrawn on the network its \`chainId\` names. Without \`operations\`, the server couldn't prepare them, its failure is reported, and the client locks again or prepares the operation itself.
 
 A lock whose \`assets\` are below the minimum order returns \`400\` with \`invalid order size\`, since its payment could never execute. When the minimum order is unavailable, it returns \`503\` with \`no quote\`.
@@ -1885,6 +1894,192 @@ A lock to the same recipient for the same \`amount\` in \`currency\` as a paymen
             200,
           );
         } catch (error) {
+          const typed = qr || legacy ? undefined : safeParse(OfframpDestination, payment.to);
+          if (error instanceof Error && error.message === "invalid pay" && typed?.success) {
+            const to = typed.output;
+            activeSpan?.setAttributes({ "pay.transfer": true });
+            const company = principal("AR");
+            if (!company) throw new Error("no principal");
+            const ars = payment.amount === undefined ? undefined : safeParse(PesoAmount, payment.amount);
+            if (ars && !ars.success) {
+              activeSpan?.setAttributes({ "pay.exit": "invalid amount" });
+              return c.json({ code: "invalid amount" }, 400);
+            }
+            const [holderRead, quoteRead] = await Promise.allSettled([
+              manteca.getDestination(to, "ARGENTINA"),
+              ars ? Promise.resolve() : manteca.getQuote("USDC_ARS"),
+            ]);
+            if (holderRead.status === "rejected") throw holderRead.reason;
+            const holder = holderRead.value;
+            if (holder?.asset !== "ARS" || !holder.recipientName || !holder.recipientLegalId) {
+              activeSpan?.setAttributes({ "pay.exit": "invalid pay" });
+              return c.json({ code: "invalid pay" }, 400);
+            }
+            if (!countries.value.includes("AR")) {
+              activeSpan?.setAttributes({ "pay.exit": "not available" });
+              return c.json({ code: "not available", currency: "ARS" }, 400);
+            }
+            const transferable = (list: typeof documents) =>
+              list.filter(
+                ({ value }) =>
+                  payClass(value) !== "pp" &&
+                  (value.id_issuing_country.value !== "BR" || payClass(value) === "cpf") &&
+                  countryExchange(value.id_issuing_country.value) !== undefined,
+              );
+            const sender =
+              payDocument(transferable(documents), [country, "AR"]) ??
+              (country === "BR" || documents.some(({ value }) => value.id_class.value === "cpf")
+                ? undefined
+                : payDocument(
+                    transferable(
+                      await licenseDocuments(persona, documents).catch((error_: unknown) => {
+                        throw new Error("license read failed", { cause: error_ });
+                      }),
+                    ),
+                    [country, "AR"],
+                  ));
+            const nationality = sender && countryExchange(sender.legalIdNationality);
+            if (!sender || !nationality) {
+              if (licenses.status === "rejected" && licenseWins(verified, [country, "AR"])) {
+                throw new Error("license read failed", { cause: licenses.reason });
+              }
+              const rejected = sender ?? payDocument(documents, [country, "AR"]);
+              activeSpan?.setAttributes({ "pay.exit": rejected ? "payer rejected" : "no document" });
+              return rejected
+                ? c.json({ code: "payer rejected", currency: "ARS" }, 400)
+                : c.json({ code: "no document", currency: "ARS", country }, 400);
+            }
+            if (licenses.status === "rejected") captureException(licenses.reason, { level: "warning" });
+            const masked = /^\d+\*+(\d{2,})$/.exec(holder.recipientLegalId);
+            const recipient = new Set(words(holder.recipientName));
+            const { first, last } = personaAccount.attributes.fields.name.value;
+            if (
+              masked?.input.length === 11 &&
+              [...words(first.value), ...words(last.value)].every((word) => recipient.has(word)) &&
+              documents.some(
+                ({ value }) =>
+                  value.id_issuing_country.value === "AR" &&
+                  value.id_number.value
+                    .replaceAll(/\D/g, "")
+                    .padStart(8, "0")
+                    .endsWith(masked[1]?.slice(0, -1) ?? ""),
+              )
+            ) {
+              activeSpan?.setAttributes({ "pay.exit": "own account" });
+              return c.json({ code: "own account" }, 400);
+            }
+            if (!ars) {
+              activeSpan?.setAttributes({ "pay.exit": "no amount" });
+              return c.json(
+                {
+                  recipient: holder.recipientName,
+                  currency: "ARS",
+                  ...(quoteRead.status === "fulfilled" && quoteRead.value && { price: quoteRead.value.sell }),
+                },
+                206,
+              );
+            }
+            const amount = formatUnits(parseUnits(ars.output, 2), 2);
+            const [lock, min, remittance, receiver, pending] = await Promise.all([
+              manteca.createPriceLock(company, "ARS"),
+              manteca.getMinimum(),
+              manteca.getRemittance(nationality, sender.legalId).catch((error_: unknown) => {
+                captureException(error_, { level: "warning", fingerprint: ["pay remittance unavailable"] });
+              }),
+              manteca.getSettlement("ARS"),
+              database.query.transactions.findFirst({
+                where: and(
+                  eq(transactions.credentialId, credentialId),
+                  sql`${transactions.payload}->>'type' = 'offramp'`,
+                  sql`${transactions.payload}->'holder'->>'legalId' = ${holder.recipientLegalId}`,
+                  sql`${transactions.payload}->'holder'->>'name' = ${holder.recipientName}`,
+                  sql`${transactions.payload}->'pay'->>'amount' = ${amount}`,
+                  sql`${transactions.payload} ? 'operation'`,
+                  sql`coalesce(${transactions.payload}->>'status', '') NOT IN ('COMPLETED', 'CANCELLED')`,
+                  sql`(${transactions.payload}->>'priceExpireAt')::timestamptz > ${new Date(Date.now() - (checkDelay + 300) * 1000).toISOString()}::timestamptz`, // cspell:ignore timestamptz
+                ),
+                columns: { payload: true },
+              }),
+            ]);
+            const operation = safeParse(object({ operation: Hash }), pending?.payload);
+            if (operation.success) {
+              activeSpan?.setAttributes({ "pay.exit": "payment pending" });
+              return c.json(
+                { code: "payment pending", userOpHash: operation.output.operation } satisfies InferOutput<
+                  typeof PayPending
+                >,
+                409,
+              );
+            }
+            const usdc = formatUnits(
+              (parseUnits(amount, 18) + parseUnits(lock.price, 12) - 1n) / parseUnits(lock.price, 12),
+              6,
+            );
+            if (!min) {
+              activeSpan?.setAttributes({ "pay.exit": "no quote" });
+              return c.json({ code: "no quote" }, 503);
+            }
+            if (parseUnits(usdc, 8) < parseUnits(min, 8)) {
+              activeSpan?.setAttributes({ "pay.exit": "invalid order size" });
+              return c.json({ code: "invalid order size" }, 400);
+            }
+            if (remittance !== undefined && parseUnits(usdc, 18) > parseUnits(remittance, 18)) {
+              activeSpan?.setAttributes({ "pay.exit": "amount too high" });
+              return c.json({ code: "amount too high" }, 400);
+            }
+            const code = `${offramp}${randomUUID()}`;
+            const quote = {
+              type: "offramp",
+              currency: "ARS",
+              usdc,
+              to,
+              holder: { name: holder.recipientName, legalId: holder.recipientLegalId },
+              price: lock.price,
+              priceCode: lock.code,
+              priceExpireAt: lock.expireAt,
+              sender: { legalId: sender.legalId, name: name.first.value, surname: name.last.value, nationality },
+              pay: { amount },
+            } satisfies InferOutput<typeof OfframpQuote>;
+            await database
+              .insert(transactions)
+              .values({ id: code, credentialId, hashes: [], payload: { ...quote, raw: { destination: holder } } });
+            const nonceKey = encodeOfframpNonceKey(code);
+            const attributes = {
+              "pay.code": code,
+              "pay.asset": "ARS",
+              "pay.amount": amount,
+              "pay.usdc": usdc,
+              "pay.expiry": lock.expireAt,
+            };
+            activeSpan?.setAttributes(attributes);
+            logger.info("pay transfer lock", attributes);
+            const userOp = buildUserOp
+              ? await startSpan({ name: "pay userOp", op: "pay.userOp", attributes: { "pay.code": code } }, () =>
+                  buildUserOp({ amount: usdc, nonceKey, receiver }),
+                ).catch((error_: unknown): undefined => {
+                  const known = error_ instanceof Error && MISSES.has(error_.message) ? error_.message : undefined;
+                  captureException(error_, {
+                    level: known ? "warning" : "error",
+                    fingerprint: known ? [known] : undefined,
+                    contexts: { pay: { code } },
+                  });
+                })
+              : undefined;
+            return c.json(
+              {
+                code,
+                nonceKey,
+                currency: "ARS",
+                amount,
+                assets: usdc,
+                expireAt: lock.expireAt,
+                recipient: holder.recipientName,
+                receiver,
+                ...(userOp && { operations: [{ chainId: chain.id, receiver, assets: usdc, userOp }] }),
+              } satisfies InferOutput<typeof PayLock>,
+              200,
+            );
+          }
           if (
             error instanceof Error &&
             (error.message === "invalid amount" ||
@@ -1925,7 +2120,7 @@ A lock to the same recipient for the same \`amount\` in \`currency\` as a paymen
         description: `
 Retrieve the status of the payment made by the user operation \`userOpHash\` of the authenticated user.
 
-Returns the synthetic of the payment once the server executed it, or \`FAILED\` when the user operation reverted. When the lock expired before the execution, manteca refused the execution or the merchant cancelled the synthetic, the server refunds to the account the USDC that went to the settlement of the currency of the lock, when that currency is ARS, or any other while the server can still read the lock, and returns \`REFUNDING\` while the refund is pending, \`REFUNDED\` once it is sent, or \`EXPIRED\` if it is cancelled. When nothing is refunded, like for a payment whose lock is unknown or expired outside the ARS settlement, it returns the cancelled synthetic, or \`EXPIRED\` when the lock expired or manteca refused the execution. When the synthetic was cancelled after manteca tried to pay the merchant, \`reason\` carries manteca's code for why the payment failed (\`P1\` to \`P8\`). Returns 404 with \`payment not executed\` while the server has not processed the payment yet.
+Returns the synthetic of the payment once the server executed it, or \`FAILED\` when the user operation reverted. When the lock expired before the execution, manteca refused the execution or the merchant cancelled the synthetic, the server refunds to the account the USDC that went to the settlement of the currency of the lock, when that currency is ARS, or any other while the server can still read the lock, and returns \`REFUNDING\` while the refund is pending, \`REFUNDED\` once it is sent, or \`EXPIRED\` if it is cancelled. When nothing is refunded, like for a payment whose lock is unknown or expired outside the ARS settlement, it returns the cancelled synthetic, or \`EXPIRED\` when the lock expired or manteca refused the execution. When the synthetic was cancelled after manteca tried to pay the merchant, \`reason\` carries manteca's code for why the payment failed (\`P1\` to \`P8\`). Returns 404 with \`payment not executed\` while the server has not processed the payment yet. For a bank transfer to a CBU, CVU or alias, it returns the \`code\` of its lock as \`id\` with the status of the transfer as the server last recorded it, \`REFUNDING\` once the transfer was refused or cancelled and until manteca sends the refund, \`REFUNDED\` once it sent it, or \`EXPIRED\` when the refund couldn't go out or manteca cancelled it, and support returns the funds.
         `,
         tags: ["Pay"],
         security: [{ credentialAuth: [] }],
@@ -1981,6 +2176,32 @@ Returns the synthetic of the payment once the server executed it, or \`FAILED\` 
           return c.json({ code: "payment not found" }, 404);
         }
         const code = decodeNonceKey(BigInt(operation.nonce)); // eslint-disable-line @typescript-eslint/no-unnecessary-type-conversion -- viem keeps the rpc hex
+        const transfer = code ? undefined : decodeOfframpNonceKey(BigInt(operation.nonce)); // eslint-disable-line @typescript-eslint/no-unnecessary-type-conversion -- viem keeps the rpc hex
+        if (transfer) {
+          const row = await database.query.transactions.findFirst({
+            where: and(eq(transactions.id, transfer), eq(transactions.credentialId, credentialId)),
+            columns: { payload: true },
+          });
+          const state = safeParse(TransferState, row?.payload);
+          if (!state.success) return c.json({ code: "payment not found" }, 404);
+          if (!operation.success) return c.json({ status: "FAILED" } satisfies InferOutput<typeof Payment>, 200);
+          const { status, operation: paid, refund, rejected, support } = state.output;
+          if (paid !== userOpHash || status === undefined) return c.json({ code: "payment not executed" }, 404);
+          if (support !== undefined) return c.json({ status: "EXPIRED" } satisfies InferOutput<typeof Payment>, 200);
+          if (refund !== undefined) {
+            const withdraw = await manteca.getRefund(transfer);
+            return c.json(
+              { status: withdraw ? refundStatus[withdraw.status] : "REFUNDING" } satisfies InferOutput<typeof Payment>,
+              200,
+            );
+          }
+          return c.json(
+            (rejected === undefined && status !== "CANCELLED"
+              ? { id: transfer, status }
+              : { status: "REFUNDING" }) satisfies InferOutput<typeof Payment>,
+            200,
+          );
+        }
         if (!code) return c.json({ code: "payment not found" }, 404);
         const payment = await getPayment(manteca, (id) => pay.getJob(id), {
           timestamp: () =>
@@ -2410,6 +2631,8 @@ function quoteQuery<const On extends PicklistOptions, const Off extends Picklist
 
 const Amount = pipe(string(), maxLength(24), regex(/^\d+$|^\d+\.\d{1,6}$/), regex(/[1-9]/));
 
+const PesoAmount = pipe(string(), maxLength(24), regex(/^\d+$|^\d+\.\d{1,2}$/), regex(/[1-9]/));
+
 const OfframpDestination = pipe(string(), trim(), regex(/^(?:(?!000)\d{22}|000\d{19}|[\d.a-z-]{6,20})$/i));
 
 const OfframpCurrency = picklist(offrampFiats);
@@ -2466,6 +2689,7 @@ const PayRefusal = picklist([
   "not available",
   "unsupported currency",
   "payer rejected",
+  "own account",
 ]);
 
 const PayCountry = pipe(string(), regex(/^[A-Z]{2}$/));
@@ -2483,6 +2707,15 @@ const PayDestination = pipe(
 const PayRequest = { amount: optional(pipe(string(), nonEmpty())), userOp: optional(boolean()) };
 
 const MISSES = new Set(["pay userOp undeployed", "pay userOp nonce used", "pay userOp insufficient"]);
+
+const TransferState = object({
+  pay: object({ amount: string() }),
+  operation: optional(string()),
+  status: optional(picklist(syntheticStatuses)),
+  rejected: optional(string()),
+  refund: optional(string()),
+  support: optional(string()),
+});
 
 const PayBodies = object({
   bodies: array(

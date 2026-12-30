@@ -114,6 +114,7 @@ export default function manteca(key: string, url: string) {
     getFullWithdraw,
     getRampSynthetic,
     getRefund,
+    getRemittance,
     getQuote,
     getSettlement,
     getSettlements,
@@ -355,6 +356,14 @@ export default function manteca(key: string, url: string) {
         if (error.status < 500) {
           const refusal = safeParse(pipe(string(), parseJson(), object({ internalStatus: string() })), error.cause);
           if (refusal.success && refusal.output.internalStatus === "BLOCKED_UIF") throw new Error("blocked uif");
+          if (
+            ramp.recipient &&
+            refusal.success &&
+            (refusal.output.internalStatus === "SENDER_BLOCKED" ||
+              refusal.output.internalStatus === "INVALID_COUNTERPARTY_LEGAL_ID")
+          ) {
+            throw new Error("payer rejected", { cause: error });
+          }
           if (refusal.success && refusal.output.internalStatus === "DEBT_BLOCKED") {
             throw new Error("offramp unfunded", { cause: error });
           }
@@ -370,8 +379,13 @@ export default function manteca(key: string, url: string) {
         }
         const cause = String(error.cause);
         if (cause.includes("SYNTHETIC_EXISTS") || cause.includes("DUPLICATE_REQUEST")) {
-          const synthetic = await getOfframp(ramp.externalId);
+          const synthetic = await getOfframp(ramp.externalId).catch((error_: unknown) => {
+            throw error_ instanceof ServiceError && error_.status < 500
+              ? new Error("offramp exists", { cause: error_ })
+              : error_;
+          });
           if (synthetic) return { ...synthetic, existing: true as const };
+          throw new Error("offramp exists");
         }
         if (cause.includes("MIN_SIZE")) throw new Error("invalid order size");
         if (cause.includes("EXPIRED_LOCK") || cause.includes("PRICE_LOCK_NF")) {
@@ -379,6 +393,12 @@ export default function manteca(key: string, url: string) {
         }
         if (cause.includes("WITHDRAW_DESTINATION") || cause.includes("ADDRESS_LOOP")) {
           throw new Error("invalid destination");
+        }
+        const code = error.status < 500 ? internalStatus(error) : undefined;
+        if (code) {
+          throw Object.assign(new ServiceError(error.service, error.status, JSON.stringify({ internalStatus: code })), {
+            name: error.name,
+          });
         }
         return shapeless(error);
       },
@@ -484,6 +504,26 @@ export default function manteca(key: string, url: string) {
   }
   async function getLimits(userNumberId: string) {
     return await request(LimitsResponse, `/crypto/v2/limits/${userNumberId}`, {}, undefined, "GET", 10_000);
+  }
+  async function getRemittance(legalIdNationality: (typeof exchanges)[number], document: string) {
+    const limits = await request(
+      SenderLimits,
+      `/crypto/v2/limits?${String(new URLSearchParams({ legalIdNationality, legalId: document }))}`,
+      {},
+      undefined,
+      "GET",
+      10_000,
+    );
+    const available = limits
+      .filter(({ type, asset }) => type === "REMITTANCE" && (asset === "USDT" || asset === "USDC"))
+      .flatMap(({ availableDailyLimit, availableMonthlyLimit, availableYearlyLimit }) => [
+        availableDailyLimit,
+        availableMonthlyLimit,
+        availableYearlyLimit,
+      ])
+      .filter((value) => value !== undefined);
+    if (available.length === 0) return;
+    return available.reduce((lowest, value) => (Number(value) < Number(lowest) ? value : lowest));
   }
   function getNationality(countryCode: string): string {
     if (isDevelopment()) return "Argentina";
@@ -1546,6 +1586,7 @@ export async function lastOfframp(
     where: and(
       eq(transactions.credentialId, credentialId),
       sql`${transactions.payload}->>'type' = 'offramp'`,
+      sql`NOT ${transactions.payload} ? 'pay'`,
       sql`(${transactions.payload} ? 'expireAt' OR ${transactions.payload} ? 'operation')`,
     ),
     orderBy: sql`((${transactions.payload} ? 'claim' OR ${transactions.payload} ? 'operation') AND coalesce(${transactions.payload}->>'status', '') NOT IN ('COMPLETED', 'CANCELLED')) DESC, CASE WHEN ${transactions.payload} ? 'operation' AND coalesce(${transactions.payload}->>'status', '') NOT IN ('COMPLETED', 'CANCELLED') THEN (${transactions.payload}->>'priceExpireAt')::timestamptz END ASC NULLS LAST, (${transactions.payload} ? 'reclaimable' AND NOT ${transactions.payload} ? 'reclaimed') DESC, coalesce((${transactions.payload}->>'expireAt')::bigint, (extract(epoch from (${transactions.payload}->>'priceExpireAt')::timestamptz) * 1000)::bigint) DESC, ${transactions.id} COLLATE "C" DESC`, // cspell:ignore timestamptz
@@ -1562,6 +1603,7 @@ export async function lastOfframp(
             eq(transactions.credentialId, credentialId),
             ne(transactions.id, row.id),
             sql`${transactions.payload}->>'type' = 'offramp'`,
+            sql`NOT ${transactions.payload} ? 'pay'`,
             sql`(${transactions.payload} ? 'claim' OR ${transactions.payload} ? 'operation')`,
             sql`coalesce(${transactions.payload}->>'status', '') NOT IN ('COMPLETED', 'CANCELLED')`,
           ),
@@ -1883,7 +1925,19 @@ export const Amount = pipe(
   check((value) => Number.isFinite(Number(value)) && Number(value) > 0),
 );
 
-const Nationality = picklist(["ARGENTINA", "BRAZIL", "COLOMBIA"]);
+export const exchanges = [
+  "ARGENTINA",
+  "CHILE",
+  "BRAZIL",
+  "COLOMBIA",
+  "PANAMA",
+  "COSTA_RICA", // cspell:ignore rica
+  "GUATEMALA",
+  "MEXICO",
+  "PHILIPPINES",
+  "BOLIVIA",
+] as const;
+
 export const Offramp = object({
   externalId: string(),
   userAnyId: string(),
@@ -1903,13 +1957,13 @@ export const Offramp = object({
   destination: object({ address: string(), network: picklist(["BANK_TRANSFER", "BREB", "PIX"]) }),
   sender: optional(
     object({
-      legalIdNationality: Nationality,
+      legalIdNationality: picklist(exchanges),
       legalId: string(),
       name: string(),
       surname: string(),
     }),
   ),
-  recipient: optional(object({ legalIdNationality: Nationality })),
+  recipient: optional(object({ legalIdNationality: picklist(exchanges) })),
 });
 
 export const offramps = {
@@ -1946,7 +2000,10 @@ export const OfframpQuote = object({
   priceCode: string(),
   priceExpireAt: string(),
   tin: optional(string()),
-  sender: optional(object({ legalId: string(), name: string(), surname: string() })),
+  sender: optional(
+    object({ legalId: string(), name: string(), surname: string(), nationality: optional(picklist(exchanges)) }),
+  ),
+  pay: optional(object({ amount: string() })),
 });
 
 export const OfframpSynthetic = object({
@@ -2256,7 +2313,7 @@ const entities = ["WALLET_ARG", "CRYPTO_GLOBAL", "CRYPTO_ARG"] as const;
 export function entityOf(currency: string) {
   return currency === "ARS" ? "WALLET_ARG" : "CRYPTO_GLOBAL";
 }
-function principal(country: string) {
+export function principal(country: string) {
   return [...Principals].find(([, code]) => code === country)?.[0];
 }
 export const CompanyUser = custom<`Exactly-${string}`>((value) => typeof value === "string" && Principals.has(value));
@@ -2271,6 +2328,16 @@ export function refundCurrency(
 export const QuoteResponse = object({ ticker: string(), timestamp: string(), buy: string(), sell: string() });
 
 export const limitTypes = ["EXCHANGE", "REMITTANCE", "VIRTUAL_ACCOUNTS"] as const;
+const SenderLimits = array(
+  object({
+    type: string(),
+    asset: optional(string()),
+    availableDailyLimit: optional(string()),
+    availableMonthlyLimit: optional(string()),
+    availableYearlyLimit: optional(string()),
+  }),
+);
+
 export const LimitsResponse = array(
   object({
     exchangeCountry: string(),
@@ -2343,19 +2410,6 @@ export const UserOnboardingTasks = object({
   EXTERNAL_LIVENESS_VALIDATION: OnboardingTaskInfo,
   IDENTITY_VALIDATION: OnboardingTaskInfo,
 });
-
-export const exchanges = [
-  "ARGENTINA",
-  "CHILE",
-  "BRAZIL",
-  "COLOMBIA",
-  "PANAMA",
-  "COSTA_RICA", // cspell:ignore rica
-  "GUATEMALA",
-  "MEXICO",
-  "PHILIPPINES",
-  "BOLIVIA",
-] as const;
 
 type CountryCode = (typeof mantecaCountries)[number];
 

@@ -97,7 +97,15 @@ import { tenant } from "../utils/segment";
 import ServiceError from "../utils/ServiceError";
 import validatorHook from "../utils/validatorHook";
 import verifySignature from "../utils/verifySignature";
-import { announce, describe, getPayment, refundedByMerchant, refunding, type Job } from "../workers/ramp/job";
+import {
+  announce,
+  describe,
+  getPayment,
+  refundedByMerchant,
+  refunding,
+  refundStatus,
+  type Job,
+} from "../workers/ramp/job";
 
 import type * as schema from "../database/schema";
 import type createOnesignal from "../utils/onesignal";
@@ -1000,8 +1008,9 @@ export default function hook({
               contexts: { offramp: { id: externalId, provider: "manteca" } },
             });
           }
-          const account = safeParse(Address, `0x${synthetic.userExternalId}`);
+          let account = safeParse(Address, `0x${synthetic.userExternalId}`);
           if (account.success) setUser({ id: account.output });
+          let company = false;
           let waiting: InferOutput<typeof Waiting> = [];
           const settle = async (status: string, reclaimable?: Record<string, string>) => {
             const withdraw = await receipt;
@@ -1032,13 +1041,33 @@ export default function hook({
               .where(and(eq(transactions.id, previous.id), sql`${transactions.payload}->>'type' = 'offramp'`))
               .returning({
                 credentialId: transactions.credentialId,
+                operation: sql<null | string>`${transactions.payload}->>'operation'`,
                 reclaimed: sql<boolean | null>`(${transactions.payload}->>'reclaimed')::boolean`,
+                refund: sql<boolean>`${transactions.payload} ? 'refund'`,
+                support: sql<boolean>`${transactions.payload} ? 'support'`,
                 waiting: previous.waiting,
               });
             const deposits = safeParse(Waiting, row?.waiting);
             if (deposits.success) waiting = deposits.output;
             if (account.success) emit(redis, account.output, "activity");
-            if (row?.credentialId && !reclaimable)
+            const operation = safeParse(Hash, row?.operation);
+            if (
+              company &&
+              account.success &&
+              operation.success &&
+              is(picklist(syntheticStatuses), status) &&
+              !(status === "CANCELLED" && row?.refund && !row.support)
+            ) {
+              emit(redis, account.output, "pay", {
+                data: {
+                  userOpHash: operation.output,
+                  ...(status === "CANCELLED"
+                    ? { status: row?.support ? "EXPIRED" : "REFUNDING" }
+                    : { id: externalId, status }),
+                },
+              });
+            }
+            if (row?.credentialId && !reclaimable && !company)
               recovery = { credentialId: row.credentialId, refused, user: synthetic.userNumberId, waiting };
             return row;
           };
@@ -1093,13 +1122,31 @@ export default function hook({
           const quoted = await database.query.transactions.findFirst({
             where: eq(transactions.id, externalId),
             columns: { payload: true },
+            with: { credential: { columns: { account: true } } },
           });
+          const typed = safeParse(
+            object({ pay: object({ amount: string() }), holder: object({ name: string() }) }),
+            quoted?.payload,
+          );
+          if (typed.success && quoted) {
+            company = true;
+            account = safeParse(Address, quoted.credential?.account);
+            if (account.success) setUser({ id: account.output });
+          }
           const fallbackEntity =
             funding?.legalEntity ?? stages.find(({ stageType }) => stageType === "ORDER")?.legalEntity ?? undefined;
           if (is(OfframpQuote, quoted?.payload)) {
             if (details.status === "COMPLETED") {
               await settle(details.status);
-              if (paid.success && payout?.asset) {
+              if (typed.success) {
+                notify(
+                  t("Payment completed"),
+                  t("You paid {{amount}} to {{merchant}}", {
+                    amount: f(typed.output.pay.amount, quoted.payload.currency),
+                    merchant: typed.output.holder.name.trim(),
+                  }),
+                );
+              } else if (paid.success && payout?.asset) {
                 notify(
                   t("Withdraw completed"),
                   t("{{amount}} {{asset}} withdrawn", { amount: f(paid.output), asset: payout.asset }),
@@ -1108,6 +1155,13 @@ export default function hook({
               return c.json({ code: "ok" }, 200);
             }
             await settle(details.status);
+            if (
+              company &&
+              stages.some(({ stageType }) => stageType === "ORDER") &&
+              !stages.some(({ stageType }) => stageType === "ORDER_REVERSAL")
+            ) {
+              captureEvent({ message: "MantecaPayCanceledAfterOrder", level: "error", contexts: { details } });
+            }
             const assets = safeParse(
               object({ assets: pipe(string(), regex(/^\d+$/)), chainId: number() }),
               quoted.payload,
@@ -1120,6 +1174,11 @@ export default function hook({
                 .where(and(eq(transactions.id, externalId), sql`NOT ${transactions.payload} ? 'refund'`))
                 .returning({ id: transactions.id });
               if (!stored) return c.json({ code: "ok" }, 200);
+              if (account.success && is(Transferring, quoted.payload)) {
+                emit(redis, account.output, "pay", {
+                  data: { userOpHash: quoted.payload.operation, status: "EXPIRED" },
+                });
+              }
               captureEvent({
                 message: "MantecaOfframpCanceledAfterWithdraw",
                 level: "error",
@@ -1142,7 +1201,11 @@ export default function hook({
                   }),
                 },
               });
-              notify(t("Withdraw canceled"), t("Contact support to recover your funds."), "support");
+              notify(
+                company ? t("The payment failed") : t("Withdraw canceled"),
+                t("Contact support to recover your funds."),
+                "support",
+              );
               if (reason === "no funds" && account.success && assets.success) {
                 await topUpOfframp(manteca, externalId, account.output, BigInt(assets.output.assets), currency);
               }
@@ -1166,14 +1229,21 @@ export default function hook({
                 payload: sql`(${transactions.payload} - 'support') || ${JSON.stringify({ refund: refund.id })}::jsonb`,
               })
               .where(eq(transactions.id, externalId));
+            if (refund.status !== "PENDING" && is(Transferring, quoted.payload)) {
+              emit(redis, account.output, "pay", {
+                data: { userOpHash: quoted.payload.operation, status: refundStatus[refund.status] },
+              });
+            }
             captureEvent({
               message: "MantecaOfframpCanceledAfterWithdraw",
               level: "warning",
               contexts: { details, refund: { currency, amount: formatUnits(amount, 6), withdraw: refund.id } },
             });
             notify(
-              t("Withdraw canceled"),
-              t("{{amount}} USDC is on its way back to your account.", { amount: f(formatUnits(amount, 6)) }),
+              company ? t("The payment failed") : t("Withdraw canceled"),
+              company
+                ? t("Your funds are on the way back to your account.")
+                : t("{{amount}} USDC is on its way back to your account.", { amount: f(formatUnits(amount, 6)) }),
             );
             return c.json({ code: "ok" }, 200);
           }
@@ -1426,13 +1496,19 @@ export default function hook({
       }
 
       if (payload.event === "WITHDRAW_STATUS_UPDATE" && payload.data.externalId?.startsWith(`refund-${offramp}`)) {
-        if (payload.data.status === "CANCELLED") {
-          const id = payload.data.externalId.slice("refund-".length);
-          const row = await database.query.transactions.findFirst({
-            where: eq(transactions.id, id),
-            columns: {},
-            with: { credential: { columns: { account: true } } },
+        const id = payload.data.externalId.slice("refund-".length);
+        const row = await database.query.transactions.findFirst({
+          where: eq(transactions.id, id),
+          columns: { payload: true },
+          with: { credential: { columns: { account: true } } },
+        });
+        const user = safeParse(Address, row?.credential?.account);
+        if (user.success && is(Transferring, row?.payload) && payload.data.status !== "PENDING") {
+          emit(redis, user.output, "pay", {
+            data: { userOpHash: row.payload.operation, status: refundStatus[payload.data.status] },
           });
+        }
+        if (payload.data.status === "CANCELLED") {
           const owner = row?.credential?.account;
           if (owner) setUser({ id: owner });
           captureEvent({
@@ -1444,7 +1520,7 @@ export default function hook({
             onesignal
               .sendPushNotification({
                 userId: owner,
-                headings: t("Withdraw canceled"),
+                headings: is(Paying, row.payload) ? t("The payment failed") : t("Withdraw canceled"),
                 contents: t("Contact support to recover your funds."),
                 idempotencyKey: v5(`https://exact.ly/offramp/${id}/refund/${payload.data.id}`, v5.URL),
               })
@@ -1577,6 +1653,11 @@ export default function hook({
             payload: sql`(${transactions.payload} - 'support') || ${JSON.stringify({ refund: refund.id })}::jsonb`,
           })
           .where(eq(transactions.id, id));
+        if (is(Transferring, row.payload)) {
+          emit(redis, parse(Address, owner), "pay", {
+            data: { userOpHash: row.payload.operation, status: refundStatus[refund.status] },
+          });
+        }
         captureEvent({
           message: "MantecaOfframpRefundedAfterTopUp",
           level: "warning",
@@ -1585,8 +1666,17 @@ export default function hook({
         onesignal
           .sendPushNotification({
             userId: owner,
-            headings: t("Withdraw canceled"),
-            contents: t("{{amount}} USDC is on its way back to your account.", { amount: f(formatUnits(amount, 6)) }),
+            ...(is(Paying, row.payload)
+              ? {
+                  headings: t("The payment failed"),
+                  contents: t("Your funds are on the way back to your account."),
+                }
+              : {
+                  headings: t("Withdraw canceled"),
+                  contents: t("{{amount}} USDC is on its way back to your account.", {
+                    amount: f(formatUnits(amount, 6)),
+                  }),
+                }),
             idempotencyKey: v5(`https://exact.ly/offramp/${id}/refund/${refund.id}/sent`, v5.URL),
           })
           .catch((error: unknown) => captureException(error, { level: "error" }));
@@ -2202,3 +2292,7 @@ function headerValidator(signingKey: string) {
     return c.json({ code: "unauthorized" }, 401);
   });
 }
+
+const Paying = object({ pay: object({ amount: string() }) });
+
+const Transferring = object({ ...Paying.entries, operation: Hash });
