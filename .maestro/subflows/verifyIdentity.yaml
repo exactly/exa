@@ -1,80 +1,95 @@
 appId: ${APP_ID ?? "app.exactly"}
 ---
 - runFlow:
-    when: { true: false } # HACK
+    when: { true: "${maestro.platform != 'web' && persona == 'sandbox'}" }
     commands:
       - tapOn: View all steps
       - tapOn: Begin verifying
       - assertVisible: We need some information to help us confirm your identity.
       - tapOn: Begin verifying
+      - tapOn: { id: checkbox|input_checkbox.* }
       - tapOn: Select
       - tapOn: Passport
+      - tapOn: { text: take picture|Take Photo, enabled: true }
+      - tapOn: Use this photo
+      - assertVisible: Your address
+      - tapOn: Apt / Suite.*
+      - inputText: "5"
+      - runFlow: { when: { platform: ios }, commands: [{ assertVisible: delete }] }
+      - tapOn: Continue
+      - tapOn: Get started
+      - assertVisible: Center yourself.*
+      - tapOn: { id: button|selfie-shutter-button, enabled: true }
+      - assertVisible: Look slightly left
+      - tapOn: { id: button|selfie-shutter-button, enabled: true }
+      - assertVisible: Look slightly right
+      - tapOn: { id: button|selfie-shutter-button, enabled: true }
+      - assertVisible: What is your email address\?
+      - tapOn: { id: edit_text|input_text }
+      - inputText: ${Date.now()}@e2e.exa
+      - runFlow: { when: { platform: ios }, commands: [{ assertVisible: delete }] }
+      - tapOn: Continue
+      - assertVisible: Confirm your email address
+      - tapOn: { id: edit_text|input_confirmation_code }
+      - inputText: "12345"
+      - runFlow: { when: { platform: ios }, commands: [{ assertVisible: delete }] }
+      - tapOn: Continue
+      - assertVisible: What is your phone number\?
+      - runFlow:
+          when: { platform: android }
+          commands: [{ tapOn: { containsChild: { containsChild: { id: textinput_prefix_text } } } }] # cspell:ignore textinput
+      - inputText: "1199999999"
+      - runFlow: { when: { platform: ios }, commands: [{ assertVisible: delete }] }
+      - tapOn: Continue
+      - assertVisible: Confirm your phone number
+      - runFlow:
+          when: { platform: android }
+          commands: [{ tapOn: { point: "15%,42%" } }]
+      - inputText: "1234"
+      - runFlow:
+          when: { platform: android }
+          commands:
+            - tapOn: Economic activity
+            - waitForAnimationToEnd
+            - tapOn: Science
+            - waitForAnimationToEnd
+            - tapOn: Account purpose
+            - waitForAnimationToEnd
+            - tapOn: Travel
+            - waitForAnimationToEnd
+            - tapOn: Annual salary
+            - waitForAnimationToEnd
+            - tapOn: \s*< US\$ 30\.000
+            - waitForAnimationToEnd
+            - tapOn: Expected monthly volume.*
+            - waitForAnimationToEnd
+            - tapOn: \s*< US\$ 3\.000
+            - waitForAnimationToEnd
       - runFlow:
           when: { platform: ios }
           commands:
-            - runFlow:
-                when: { visible: Couldn't access camera }
-                commands: [{ tapOn: Continue }]
-      - tapOn: "${maestro.platform == 'android' ? 'take picture' : 'Take Photo'}"
-      - tapOn: Use this photo
-      - assertVisible: Address
-      - runFlow: # HACK
-          when: { platform: ios }
-          commands: [{ tapOn: Address }]
-      - scrollUntilVisible: { element: Continue }
+            - tapOn: Economic activity
+            - tapOn: Science
+            - tapOn: Travel
+            - tapOn: \s*< US\$ 30\.000
+            - tapOn: \s*< US\$ 3\.000
       - tapOn: Continue
-      - assertVisible: Let's make sure you’re you
-      - tapOn: Get started
-      - assertVisible: Center yourself on the screen
-      - tapOn: { below: Auto capture on, enabled: true }
-      - assertVisible: Look slightly left
-      - tapOn: { below: Auto capture on, enabled: true }
-      - assertVisible: Look slightly right
-      - tapOn: { below: Auto capture on, enabled: true }
-      - assertVisible: What is your email address?
-      - runFlow:
-          when: { platform: android }
-          commands: [{ tapOn: Email address }]
-      - inputText: test@test.com
-      - hideKeyboard
-      - tapOn: Continue
-      - assertVisible: Confirm your email address
-      - runFlow:
-          when: { platform: android }
-          commands: [{ tapOn: Confirmation Code }]
-      - inputText: "12345"
-      - hideKeyboard
-      - tapOn: Continue
-      - assertVisible: What is your phone number?
-      - tapOn: { id: textinput_prefix_text } # cspell:ignore textinput
-      - scrollUntilVisible: { element: 🇦🇷 Argentina +54 }
-      - tapOn: 🇦🇷 Argentina +54
-      - tapOn:
-          containsChild: { containsChild: { id: textinput_prefix_text } } # cspell:ignore textinput
-      - inputText: "1199999999"
-      - hideKeyboard
-      - tapOn: Continue
-      - assertVisible: Confirm your phone number
-      - runFlow: # HACK
-          when: { platform: android }
-          commands: [{ tapOn: { id: first } }]
-      - inputText: "1234"
-      - hideKeyboard
-      - extendedWaitUntil: { visible: Economic activity }
-      - tapOn: Economic activity
-      - tapOn: Science
-      - tapOn: Travel Usage
-      - tapOn: .*US\$.*
-      - tapOn: .*US\$.*
-      - tapOn: Continue
-      - assertVisible: Do you engage in any of the following activities?
+      - assertVisible: Do you engage in any of the following activities\?
+      - scrollUntilVisible: { element: Select }
       - tapOn: Select
       - tapOn: \s*No\s*
       - tapOn: Continue
-      - repeat: { times: 6, commands: [{ tapOn: square }] }
+      - tapOn: { id: checkbox|input_checkbox.*, index: 0 }
+      - tapOn: { id: checkbox|input_checkbox.*, index: 1 }
+      - tapOn: { id: checkbox|input_checkbox.*, index: 2 }
+      - tapOn: { id: checkbox|input_checkbox.*, index: 3 }
+      - scrollUntilVisible: { element: Continue }
+      - runFlow: { when: { platform: android }, commands: [{ tapOn: { id: checkbox, checked: false } }] }
+      - runFlow: { when: { platform: ios }, commands: [{ tapOn: { id: input_checkbox.*, index: 4 } }] }
       - tapOn: Continue
+      - assertVisible: Congratulations.*
+      - assertTrue: '${http.post("http://localhost:3000/e2e/review", { body: "persona" }).ok}'
       - tapOn: Done
-      - runFlow: { file: tapAria.yaml, env: { aria: Back } }
 - runFlow:
     when: { true: "${maestro.platform == 'web' && persona == 'sandbox'}" }
     commands:
