@@ -50,6 +50,7 @@ export default {
     ],
     blockedPermissions: [
       "android.permission.READ_CALENDAR",
+      "android.permission.READ_MEDIA_IMAGES",
       "android.permission.WRITE_CALENDAR",
       "android.permission.WRITE_SETTINGS",
     ],
