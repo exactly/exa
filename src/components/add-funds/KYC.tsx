@@ -7,10 +7,11 @@ import { ScrollView, YStack } from "tamagui";
 
 import { spanToJSON, startNewTrace } from "@sentry/browser";
 import { startInactiveSpan, type Span } from "@sentry/react-native";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 
 import BridgeDisclaimer from "./BridgeDisclaimer";
 import MantecaDisclaimer from "./MantecaDisclaimer";
+import documents from "../../assets/images/documents.webp";
 import faceId from "../../assets/images/face-id.svg";
 import { ArrowLeft } from "../../generated/icons/ArrowLeft";
 import { ArrowRight } from "../../generated/icons/ArrowRight";
@@ -19,8 +20,10 @@ import { isValidCurrency } from "../../utils/currencies";
 import { startAddressKYC, startMantecaKYC } from "../../utils/persona";
 import queryClient, { APIError } from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
+import { getRampProviders, origin } from "../../utils/server";
 import useBack from "../../utils/useBack";
 import IconButton from "../shared/IconButton";
+import Image from "../shared/Image";
 import SafeView from "../shared/SafeView";
 import Button from "../shared/StyledButton";
 import Text from "../shared/Text";
@@ -47,6 +50,15 @@ export default function KYC() {
         directionKey,
       ])
     : undefined;
+  const { data: countryCode } = useQuery<string>({ queryKey: ["user", "country"] });
+  const redirectURL = `${origin}/${offramp ? "send-funds" : "add-funds"}`;
+  const declarable = !isBridge && kycCode === "missing fields";
+  const { data: providers } = useQuery({
+    queryKey: ["ramp", "providers", countryCode, redirectURL],
+    queryFn: () => getRampProviders(countryCode, redirectURL),
+    enabled: declarable && !!countryCode,
+  });
+  const declaration = declarable ? providers?.manteca.declaration : undefined;
   const update = !!kycCode && kycCode !== "missing fields";
   const undocumented = kycCode === "no document";
   const abortRef = useRef<AbortController>(undefined);
@@ -115,7 +127,7 @@ export default function KYC() {
       let reason = kycCode;
       let tokens = storedTokens;
       if (!tokens && kycCode) {
-        if (!queryClient.getQueryData(intentKey)) {
+        if (!declaration && !queryClient.getQueryData(intentKey)) {
           root.setStatus({ code: 2, message: "permission_denied" }).end();
           fail();
           return;
@@ -146,6 +158,7 @@ export default function KYC() {
       root.setAttribute("ramp.inquiry", result.status);
       if (result.status === "cancel") {
         root.setStatus({ code: 2, message: "cancelled" }).end();
+        if (declaration) await queryClient.invalidateQueries({ queryKey: ["ramp", "providers"] });
         return;
       }
       if (result.status !== "complete") {
@@ -154,12 +167,46 @@ export default function KYC() {
         return;
       }
       queryClient.removeQueries({ queryKey: ["ramp", "kyc-tokens", provider, directionKey] });
+      if (declaration) {
+        root.setStatus({ code: 1 }).end();
+        await queryClient.invalidateQueries({ queryKey: ["ramp", "providers"] });
+        return;
+      }
       await onboard();
       root.end();
     },
   });
 
   if (!validCurrency && !isCrypto) return <Redirect href={offramp ? "/send-funds" : "/add-funds"} />;
+  if (declaration === "review") {
+    return (
+      <Redirect
+        href={{
+          pathname: offramp ? "/send-funds/status" : "/add-funds/status",
+          params: { status: "ONBOARDING", currency, provider, direction },
+        }}
+      />
+    );
+  }
+  const copy =
+    declaration &&
+    (declaration === "rejected"
+      ? {
+          title: t("Your declaration needs a change"),
+          body: t("Manteca couldn’t accept it. Check the reason and sign it again."),
+          action: t("Review declaration"),
+        }
+      : {
+          title: t("Sign your declaration"),
+          body: offramp
+            ? t("Manteca needs a sworn statement about your work. Complete it in a minute to send {{currency}}.", {
+                currency,
+              })
+            : t("Manteca needs a sworn statement about your work. Complete it in a minute to receive {{currency}}.", {
+                currency,
+              }),
+          action: t("Complete declaration"),
+        });
 
   function handlePress() {
     handleContinue().catch(reportError);
@@ -188,7 +235,11 @@ export default function KYC() {
             <YStack flex={1} padding="s4" gap="s6">
               <YStack flex={1} justifyContent="center">
                 <View width="100%" aspectRatio={1} justifyContent="center" alignItems="center">
-                  <ThemedSvg xml={faceId} width="100%" height="100%" />
+                  {declaration ? (
+                    <Image source={documents} contentFit="contain" width="100%" height="100%" paddingHorizontal="s7" />
+                  ) : (
+                    <ThemedSvg xml={faceId} width="100%" height="100%" />
+                  )}
                 </View>
                 <YStack gap="s4" alignSelf="center">
                   <Text title emphasized textAlign="center" color="interactiveTextBrandDefault">
@@ -198,7 +249,7 @@ export default function KYC() {
                         : undocumented
                           ? t("Verify your identity")
                           : t("Your ID needs to be updated")
-                      : t("We need more information about you")}
+                      : (copy?.title ?? t("We need more information about you"))}
                   </Text>
                   <Text color="uiNeutralPlaceholder" footnote textAlign="center">
                     {update
@@ -207,7 +258,7 @@ export default function KYC() {
                         : undocumented
                           ? t("We need a passport, national ID or driver’s license. Please verify one to continue.")
                           : t("There was an issue with your tax ID. Please update your information to continue.")
-                      : t("You’ll be able to add funds soon.")}
+                      : (copy?.body ?? t("You’ll be able to add funds soon."))}
                   </Text>
                 </YStack>
               </YStack>
@@ -221,7 +272,7 @@ export default function KYC() {
               ? t("Starting...")
               : update && !undocumented
                 ? t("Update information")
-                : t("Continue verification")}
+                : (copy?.action ?? t("Continue verification"))}
           </Button.Text>
           <Button.Icon>
             <ArrowRight />

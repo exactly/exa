@@ -16,6 +16,7 @@ import View from "../shared/View";
 
 export default function RampButton({
   currency,
+  declaration,
   direction,
   network,
   provider,
@@ -23,6 +24,7 @@ export default function RampButton({
   verification,
 }: {
   currency: string;
+  declaration?: "rejected" | "required" | "review";
   direction: "offramp" | "onramp";
   network?: string;
   provider: "bridge" | "manteca";
@@ -45,6 +47,13 @@ export default function RampButton({
     const params = { currency, provider, ...(network && { network }) };
     switch (status) {
       case "NOT_STARTED":
+        if (declaration) {
+          router.navigate({
+            pathname: offramp ? "/send-funds/kyc" : "/add-funds/kyc",
+            params: { ...params, kycCode: "missing fields", direction },
+          });
+          break;
+        }
         router.navigate({ pathname: offramp ? "/send-funds/onboard" : "/add-funds/onboard", params });
         break;
       case "ONBOARDING":
@@ -123,9 +132,9 @@ export default function RampButton({
       icon={<Text>{emoji}</Text>}
       title={title}
       subtitle={
-        verification === "needed"
+        verification === "needed" || (declaration && declaration !== "review")
           ? t("Verification needed")
-          : verification === "review"
+          : verification === "review" || declaration === "review"
             ? t("Verification in review")
             : offramp
               ? t("Send USDC")

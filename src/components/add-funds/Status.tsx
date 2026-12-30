@@ -142,6 +142,8 @@ export default function Status() {
   const bridge = providers?.bridge;
   const kycLink = bridge && "kycLink" in bridge ? bridge.kycLink : undefined;
   const providerStatus = providers?.[typedProvider].status;
+  const declaration = isOnboarding && typedProvider === "manteca" ? providers?.manteca.declaration : undefined;
+  const received = declaration === "review";
   const blocking = blocked(providers);
   const inReview = !!blocking && (blocking.review || (repair === "review" && blocking.kyc));
   const needsMoreInfo =
@@ -199,7 +201,10 @@ export default function Status() {
   const { data: onboarding } = useQuery({
     queryKey: ["ramp", "onboarding", typedProvider, acceptedTermsId, currency, network, offramp],
     queryFn:
-      ((poll === "true" && !!intent) || (opening && providerStatus === "NOT_STARTED")) && currency && timedOut
+      !declaration &&
+      ((poll === "true" && !!intent) || (opening && providerStatus === "NOT_STARTED")) &&
+      currency &&
+      timedOut
         ? async ({ signal }) => {
             const result =
               (await completeOnboarding(
@@ -275,7 +280,7 @@ export default function Status() {
   const ready = !isPending || (timedOut && (!isFetching || isFetchedAfterMount));
   const shown = needsMoreInfo
     ? "needs info"
-    : inReview
+    : inReview || received
       ? "in review"
       : needsSupport
         ? "support"
@@ -327,6 +332,16 @@ export default function Status() {
   });
 
   if (!validCurrency && !isCrypto) return <Redirect href={offramp ? "/send-funds" : "/add-funds"} />;
+  if (declaration && !received && isFetchedAfterMount) {
+    return (
+      <Redirect
+        href={{
+          pathname: offramp ? "/send-funds/kyc" : "/add-funds/kyc",
+          params: { currency, provider: typedProvider, kycCode: "missing fields", direction: ramp },
+        }}
+      />
+    );
+  }
 
   function handleClose() {
     queryClient.removeQueries({ queryKey: intentKey });
@@ -381,7 +396,7 @@ export default function Status() {
             <YStack flex={1} padding="s4" gap="s6">
               <YStack flex={1} justifyContent="center">
                 <View width="100%" aspectRatio={1} justifyContent="center" alignItems="center">
-                  {needsMoreInfo ? (
+                  {needsMoreInfo || received ? (
                     <Image source={documents} contentFit="contain" width="100%" height="100%" paddingHorizontal="s7" />
                   ) : isOnboarding || needsSupport ? (
                     <ThemedSvg xml={faceId} width="100%" height="100%" />
@@ -400,7 +415,9 @@ export default function Status() {
                           : needsSupport
                             ? t("We couldn’t complete your verification")
                             : isOnboarding
-                              ? t("Almost there!")
+                              ? received
+                                ? t("We got your declaration")
+                                : t("Almost there!")
                               : t("Verification failed")}
                   </Text>
                   <Text
@@ -429,13 +446,22 @@ export default function Status() {
                           : needsSupport
                             ? t("Reach out to our support team and we’ll get you back on track.")
                             : isOnboarding
-                              ? opening && !!liveness
+                              ? received
                                 ? offramp
-                                  ? t("We’re opening your account in your name. You’ll be able to send funds soon.")
-                                  : t("We’re opening your account in your name. You’ll be able to add funds soon.")
-                                : offramp
-                                  ? t("We’re verifying your information. You’ll be able to send funds soon.")
-                                  : t("We’re verifying your information. You’ll be able to add funds soon.")
+                                  ? t("Manteca is reviewing it. We’ll let you know when you can send {{currency}}.", {
+                                      currency,
+                                    })
+                                  : t(
+                                      "Manteca is reviewing it. We’ll let you know when you can receive {{currency}}.",
+                                      { currency },
+                                    )
+                                : opening && !!liveness
+                                  ? offramp
+                                    ? t("We’re opening your account in your name. You’ll be able to send funds soon.")
+                                    : t("We’re opening your account in your name. You’ll be able to add funds soon.")
+                                  : offramp
+                                    ? t("We’re verifying your information. You’ll be able to send funds soon.")
+                                    : t("We’re verifying your information. You’ll be able to add funds soon.")
                               : t("There was an error verifying your information.")}
                   </Text>
                 </YStack>

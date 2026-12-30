@@ -10,7 +10,7 @@ import queryClient, { hydrated, persist } from "./queryClient";
 import reportError from "./reportError";
 import { cover } from "./update";
 
-const { enablePrompt, login, logout } = (
+const { enablePrompt, login, logout, onOpen } = (
   Platform.OS === "web"
     ? () => {
         const OneSignal = require("react-onesignal") as typeof OneSignalWeb; // eslint-disable-line unicorn/prefer-module
@@ -69,6 +69,18 @@ const { enablePrompt, login, logout } = (
           },
           logout: () => {
             init?.then((ready) => (ready ? OneSignal.logout() : undefined)).catch(reportError);
+          },
+          onOpen: (open: (data: unknown) => void) => {
+            const listener = (event: { notification: { additionalData?: object } }) =>
+              open(event.notification.additionalData);
+            init
+              ?.then((ready) => (ready ? OneSignal.Notifications.addEventListener("click", listener) : undefined))
+              .catch(reportError);
+            return () => {
+              init
+                ?.then((ready) => (ready ? OneSignal.Notifications.removeEventListener("click", listener) : undefined))
+                .catch(reportError);
+            };
           },
         };
       }
@@ -177,11 +189,17 @@ const { enablePrompt, login, logout } = (
           logout: () => {
             if (appId) OneSignal.logout();
           },
+          onOpen: (open: (data: unknown) => void) => {
+            if (!appId) return;
+            const listener = (event: OneSignalNative.NotificationClickEvent) => open(event.notification.additionalData);
+            OneSignal.Notifications.addEventListener("click", listener);
+            return () => OneSignal.Notifications.removeEventListener("click", listener);
+          },
         };
       }
 )();
 
-export { enablePrompt, login, logout };
+export { enablePrompt, login, logout, onOpen };
 
 export function mute(userOpHash: string) {
   const key = userOpHash.toLowerCase();

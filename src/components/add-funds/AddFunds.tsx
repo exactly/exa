@@ -238,6 +238,7 @@ export default function AddFunds() {
                             <RampButton
                               key={item}
                               currency={item}
+                              declaration={"declaration" in provider ? provider.declaration : undefined}
                               direction="onramp"
                               provider={key}
                               status={provider.status}

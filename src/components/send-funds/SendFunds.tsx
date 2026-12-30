@@ -97,6 +97,7 @@ export default function SendFunds() {
                   <RampButton
                     key={`${providerKey}-${currency}-${network ?? "fiat"}`}
                     currency={currency}
+                    declaration={"declaration" in provider ? provider.declaration : undefined}
                     direction="offramp"
                     network={network}
                     provider={providerKey as "bridge" | "manteca"}
