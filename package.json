@@ -207,6 +207,13 @@
   },
   "packageManager": "pnpm@12.16.1",
   "expo": {
+    "autolinking": {
+      "android": {
+        "buildFromSource": [
+          "expo-screen-capture"
+        ]
+      }
+    },
     "doctor": {
       "reactNativeDirectoryCheck": {
         "enabled": true

@@ -1,0 +1,82 @@
+diff --git a/android/src/main/java/expo/modules/screencapture/ScreenCaptureModule.kt b/android/src/main/java/expo/modules/screencapture/ScreenCaptureModule.kt
+index e76da2f2f74f89b45000922400266b830da35f20..5cf9a5b9b891c9d4e8483238b804ccb6093d5ead 100644
+--- a/android/src/main/java/expo/modules/screencapture/ScreenCaptureModule.kt
++++ b/android/src/main/java/expo/modules/screencapture/ScreenCaptureModule.kt
+@@ -32,6 +32,7 @@ class ScreenCaptureModule : Module() {
+   private var screenCaptureCallback: Activity.ScreenCaptureCallback? = null
+   private var screenshotEventEmitter: ScreenshotEventEmitter? = null
+   private var isRegistered = false
++  private var isObserving = false
+ 
+   private fun emitEvent() {
+     try {
+@@ -51,8 +52,6 @@ class ScreenCaptureModule : Module() {
+         screenCaptureCallback = Activity.ScreenCaptureCallback {
+           emitEvent()
+         }
+-        // Let's try to register the callback
+-        registerCallback()
+       } else {
+         screenshotEventEmitter = ScreenshotEventEmitter(context) {
+           emitEvent()
+@@ -60,6 +59,17 @@ class ScreenCaptureModule : Module() {
+       }
+     }
+ 
++    // Android tells the user about every screenshot while the callback is registered
++    OnStartObserving {
++      isObserving = true
++      registerCallback()
++    }
++
++    OnStopObserving {
++      isObserving = false
++      unregisterCallback()
++    }
++
+     AsyncFunction("getPermissionsAsync") { promise: Promise ->
+       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+         promise.resolve(grantedPermissions)
+@@ -93,7 +103,7 @@ class ScreenCaptureModule : Module() {
+     }.runOnQueue(Queues.MAIN)
+ 
+     OnActivityEntersForeground {
+-      // Call registerCallback once more as a fallback if activity wasn't available in onCreate
++      // Call registerCallback once more as a fallback if activity wasn't available in OnStartObserving
+       registerCallback()
+       screenshotEventEmitter?.onHostResume()
+     }
+@@ -104,16 +114,12 @@ class ScreenCaptureModule : Module() {
+ 
+     OnDestroy {
+       screenshotEventEmitter?.onHostDestroy()
+-      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+-        screenCaptureCallback?.let {
+-          safeCurrentActivity?.unregisterScreenCaptureCallback(it)
+-        }
+-      }
++      unregisterCallback()
+     }
+   }
+ 
+   private fun registerCallback() {
+-    if (isRegistered) {
++    if (isRegistered || !isObserving) {
+       return
+     }
+     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+@@ -121,4 +127,14 @@ class ScreenCaptureModule : Module() {
+       isRegistered = true
+     }
+   }
++
++  private fun unregisterCallback() {
++    if (!isRegistered) {
++      return
++    }
++    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
++      safeCurrentActivity?.unregisterScreenCaptureCallback(screenCaptureCallback!!)
++      isRegistered = false
++    }
++  }
+ }
