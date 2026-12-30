@@ -9751,12 +9751,14 @@ describe("manteca hook", () => {
 
     it("reports an owner conflict without retrying", async () => {
       const error = new Error("owner conflict");
-      vi.spyOn(manteca, "assignVirtualAccount").mockRejectedValue(error);
+      const assign = vi.spyOn(manteca, "assignVirtualAccount").mockRejectedValue(error);
 
       await expect(deliver({ event: "USER_WALLET_STATUS_UPDATE", data: profile(brazilian) })).resolves.toStrictEqual({
         code: "ok",
       });
 
+      expect(assign).toHaveBeenCalledOnce();
+      expect(sendPushNotificationMock).not.toHaveBeenCalled();
       expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
         level: "error",
         contexts: { details: { currency: "BRL" } },
