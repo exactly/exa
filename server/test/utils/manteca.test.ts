@@ -4562,6 +4562,29 @@ describe("manteca utils", () => {
       });
     });
 
+    it.each([
+      ["SENDER_BLOCKED", { internalStatus: "SENDER_BLOCKED", message: "Sender is blocked for remittances." }],
+      ["INVALID_COUNTERPARTY_LEGAL_ID", { internalStatus: "INVALID_COUNTERPARTY_LEGAL_ID" }],
+    ])("throws payer rejected when manteca answers %s to a transfer", async (_, body) => {
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchError(400, JSON.stringify(body)));
+
+      await expect(
+        manteca.createOfframp({
+          ...request,
+          sender: { legalIdNationality: "CHILE", legalId: "123456785", name: "Ana", surname: "Lopez" },
+          recipient: { legalIdNationality: "ARGENTINA" },
+        }),
+      ).rejects.toThrow(new Error("payer rejected", { cause: expect.any(ServiceError) }));
+    });
+
+    it("throws SENDER_BLOCKED on an own payout as a manteca error", async () => {
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+        mockFetchError(400, JSON.stringify({ internalStatus: "SENDER_BLOCKED" })),
+      );
+
+      await expect(manteca.createOfframp(request)).rejects.toThrow(ServiceError);
+    });
+
     it("throws PERMISSIONS on an own payout as a manteca error", async () => {
       vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
         mockFetchError(403, JSON.stringify({ internalStatus: "PERMISSIONS" })),
@@ -4590,7 +4613,7 @@ describe("manteca utils", () => {
 
     it("throws another refusal of a third-party payout as a manteca error", async () => {
       vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-        mockFetchError(400, JSON.stringify({ internalStatus: "INVALID_COUNTERPARTY_LEGAL_ID" })),
+        mockFetchError(400, JSON.stringify({ internalStatus: "BAD_REQUEST" })),
       );
 
       await expect(
@@ -4602,12 +4625,42 @@ describe("manteca utils", () => {
       ).rejects.toThrow(ServiceError);
     });
 
-    it("throws a used external id without its offramp", async () => {
+    it.each(["SYNTHETIC_EXISTS", "DUPLICATE_REQUEST"])(
+      "throws a used external id without its offramp on %s",
+      async (internalStatus) => {
+        vi.spyOn(globalThis, "fetch")
+          .mockResolvedValueOnce(mockFetchError(409, JSON.stringify({ internalStatus })))
+          .mockResolvedValueOnce(mockFetchError(404, JSON.stringify({ internalStatus: "SYNTHETIC_NF" })));
+
+        await expect(manteca.createOfframp(request)).rejects.toStrictEqual(new Error("offramp exists"));
+      },
+    );
+
+    it.each([
+      ["a refusal without a code", 400, "bad request"],
+      ["a missing synthetic without a code", 404, "not found"],
+      ["a conflict", 409, "conflict"],
+    ])("throws a used external id when its lookup answers %s", async (_, status, body) => {
       vi.spyOn(globalThis, "fetch")
         .mockResolvedValueOnce(mockFetchError(409, JSON.stringify({ internalStatus: "SYNTHETIC_EXISTS" })))
-        .mockResolvedValueOnce(mockFetchError(404, JSON.stringify({ internalStatus: "SYNTHETIC_NF" })));
+        .mockResolvedValueOnce(mockFetchError(status, body));
 
-      await expect(manteca.createOfframp(request)).rejects.toThrow(ServiceError);
+      await expect(manteca.createOfframp(request)).rejects.toThrow(new Error("offramp exists"));
+    });
+
+    it("throws another refusal with only its code", async () => {
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+        mockFetchError(400, JSON.stringify({ internalStatus: "RECIPIENT_BLOCKED", message: "perez.mp blocked" })),
+      );
+
+      const error = await manteca.createOfframp(request).catch((error_: unknown) => error_);
+
+      expect(error).toBeInstanceOf(ServiceError);
+      expect(error).toMatchObject({
+        status: 400,
+        cause: JSON.stringify({ internalStatus: "RECIPIENT_BLOCKED" }),
+      });
+      expect(JSON.stringify(error, Object.getOwnPropertyNames(error))).not.toContain("perez");
     });
 
     it.each([
@@ -4635,6 +4688,82 @@ describe("manteca utils", () => {
       );
 
       await expect(manteca.getOfframp("offramp-missing")).resolves.toBeNull();
+    });
+  });
+
+  describe("getRemittance", () => {
+    it("returns the lowest remittance limit the sender has left", async () => {
+      const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+        mockFetchResponse([
+          {
+            exchangeCountry: "BRA",
+            type: "EXCHANGE",
+            asset: "USDT",
+            yearlyLimit: "30000",
+            availableYearlyLimit: "1",
+            monthlyLimit: "5000",
+            availableMonthlyLimit: "1",
+          },
+          {
+            exchangeCountry: "BRA",
+            type: "REMITTANCE",
+            legalEntity: "GLOBAL_API",
+            asset: "USDT",
+            yearlyLimit: "40000",
+            availableYearlyLimit: "39998.30145620436",
+            monthlyLimit: "10000",
+            availableMonthlyLimit: "9998.301456204357",
+            dailyLimit: "2500",
+            availableDailyLimit: "2499.019723169823",
+          },
+        ]),
+      );
+
+      await expect(manteca.getRemittance("BRAZIL", "12345678909")).resolves.toBe("2499.019723169823");
+      expect(fetchSpy.mock.calls[0]?.[0]).toBe(
+        "https://manteca.test/crypto/v2/limits?legalIdNationality=BRAZIL&legalId=12345678909",
+      );
+    });
+
+    it("returns the monthly limit when it's the lowest and the daily one is missing", async () => {
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+        mockFetchResponse([
+          { type: "REMITTANCE", asset: "USDC", availableYearlyLimit: "300", availableMonthlyLimit: "20" },
+        ]),
+      );
+
+      await expect(manteca.getRemittance("CHILE", "123456785")).resolves.toBe("20");
+    });
+
+    it("returns nothing for a remittance limit without amounts", async () => {
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchResponse([{ type: "REMITTANCE", asset: "USDT" }]));
+
+      await expect(manteca.getRemittance("ARGENTINA", "30123456")).resolves.toBeUndefined();
+    });
+
+    it("returns the lowest limit across the remittance limits of every legal entity", async () => {
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+        mockFetchResponse([
+          { type: "REMITTANCE", legalEntity: "GLOBAL_API", asset: "USDT", availableDailyLimit: "2400" },
+          { type: "REMITTANCE", legalEntity: "ARGENTINA", asset: "USDT", availableDailyLimit: "900" },
+        ]),
+      );
+
+      await expect(manteca.getRemittance("ARGENTINA", "30123456")).resolves.toBe("900");
+    });
+
+    it("returns nothing for a remittance limit in another asset", async () => {
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+        mockFetchResponse([{ type: "REMITTANCE", asset: "ARS", availableDailyLimit: "100000" }]),
+      );
+
+      await expect(manteca.getRemittance("ARGENTINA", "30123456")).resolves.toBeUndefined();
+    });
+
+    it("returns nothing without a remittance limit", async () => {
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchResponse([{ type: "EXCHANGE" }]));
+
+      await expect(manteca.getRemittance("ARGENTINA", "30123456")).resolves.toBeUndefined();
     });
   });
 

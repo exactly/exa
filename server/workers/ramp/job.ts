@@ -181,7 +181,7 @@ export function refundedByMerchant(
   );
 }
 
-const refundStatus = { PENDING: "REFUNDING", EXECUTED: "REFUNDED", CANCELLED: "EXPIRED" } as const;
+export const refundStatus = { PENDING: "REFUNDING", EXECUTED: "REFUNDED", CANCELLED: "EXPIRED" } as const;
 
 export async function getPayment(
   manteca: Pick<ReturnType<typeof createManteca>, "getPaymentLock"> & {

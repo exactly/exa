@@ -49,6 +49,7 @@ const mock = vi.hoisted(() => {
       getRampSynthetic: (...parameters: Parameters<Manteca["getRampSynthetic"]>) =>
         current().getRampSynthetic(...parameters),
       getRefund: (...parameters: Parameters<Manteca["getRefund"]>) => current().getRefund(...parameters),
+      getRemittance: (...parameters: Parameters<Manteca["getRemittance"]>) => current().getRemittance(...parameters),
       getQuote: (...parameters: Parameters<Manteca["getQuote"]>) => current().getQuote(...parameters),
       getSettlement: (...parameters: Parameters<Manteca["getSettlement"]>) => current().getSettlement(...parameters),
       getSettlements: (...parameters: Parameters<Manteca["getSettlements"]>) => current().getSettlements(...parameters),

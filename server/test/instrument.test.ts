@@ -59,6 +59,33 @@ describe("instrument", () => {
     });
   });
 
+  it("filters the legal id out of spans and breadcrumbs", () => {
+    const span = {
+      data: {
+        "url.full": "https://manteca.test/crypto/v2/limits?legalIdNationality=ARGENTINA&legalId=30123456",
+        "url.path": "/crypto/v2/limits",
+        "url.query": "?legalIdNationality=ARGENTINA&legalId=30123456",
+      },
+    };
+
+    expect(config.beforeSendSpan?.(span as never)).toStrictEqual({
+      data: {
+        "url.full": "https://manteca.test/crypto/v2/limits?legalIdNationality=ARGENTINA&legalId=[Filtered]",
+        "url.path": "/crypto/v2/limits",
+        "url.query": "?legalIdNationality=ARGENTINA&legalId=[Filtered]",
+      },
+    });
+    expect(
+      config.beforeBreadcrumb?.({
+        category: "http",
+        data: { "http.query": "legalId=30123456&legalIdNationality=ARGENTINA" },
+      }),
+    ).toStrictEqual({
+      category: "http",
+      data: { "http.query": "legalId=[Filtered]&legalIdNationality=ARGENTINA" },
+    });
+  });
+
   it("filters the withdraw destination out of breadcrumbs and spans", () => {
     const url = "https://manteca.test/crypto/v2/info/withdraw-destination/mi.alias?country=ARGENTINA";
     const filtered = "https://manteca.test/crypto/v2/info/withdraw-destination/[Filtered]?country=ARGENTINA";
