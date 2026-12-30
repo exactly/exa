@@ -528,6 +528,9 @@ importers:
       expo-asset:
         specifier: ~59.0.2
         version: 59.0.2(expo@59.0.5)(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0)(typescript@6.0.3)
+      expo-battery:
+        specifier: ~59.0.0
+        version: 59.0.0(expo@59.0.5)(react@19.3.0)
       expo-blur:
         specifier: ~59.0.1
         version: 59.0.1(patch_hash=7435bb96c0ffa8bc0c0994543adeb3222463b009158a97a7ba92be1932c7c88a)(expo@59.0.5)(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0)
@@ -11061,6 +11064,12 @@ packages:
       expo: '*'
       react: '*'
       react-native: '*'
+
+  expo-battery@59.0.0:
+    resolution: {integrity: sha512-k6FmqDDbonh56yXWwMYLIsIKA/ThvD1Ml17b1JCfG35DbIFE0l3zjpqByV2VhGaxh+DM5YkCwXvAEfyaRU/Baw==}
+    peerDependencies:
+      expo: '*'
+      react: '*'
 
   expo-blur@59.0.1:
     resolution: {integrity: sha512-AiYFNLXE/MvhXlTmE5mmPjeF4f1CCsxDIq+/VfMjMBjBfslwMKr6ibGY52rs0Xzrx/u5kYE1XpcE5Lcw76yrVw==}
@@ -28393,6 +28402,11 @@ snapshots:
       react-native: 0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10)
     transitivePeerDependencies:
       - typescript
+
+  expo-battery@59.0.0(expo@59.0.5)(react@19.3.0):
+    dependencies:
+      expo: 59.0.5(@babel/core@7.29.20)(@expo/metro-runtime@59.0.3)(bufferutil@4.1.0)(expo-router@59.0.5)(react-dom@19.3.0(react@19.3.0))(react-native-web@0.22.0(@types/react@19.3.4)(react-dom@19.3.0(react@19.3.0))(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0))(react-native-webview@17.1.0(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0))(react-native-worklets@0.14.1(@babel/core@7.29.20)(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0))(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0)(typescript@6.0.3)(utf-8-validate@5.0.10)
+      react: 19.3.0
 
   expo-blur@59.0.1(patch_hash=7435bb96c0ffa8bc0c0994543adeb3222463b009158a97a7ba92be1932c7c88a)(expo@59.0.5)(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0):
     dependencies:
