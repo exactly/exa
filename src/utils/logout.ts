@@ -18,6 +18,7 @@ export default async function logout() {
   resetSegment();
   queryClient.getMutationCache().clear();
   queryClient.removeQueries({ queryKey: ["auth"] });
+  queryClient.removeQueries({ queryKey: ["contacts", "offramp"] });
   queryClient.removeQueries({ queryKey: ["ramp", "kyc-tokens"] });
   queryClient.removeQueries({ queryKey: ["ramp", "onboarding-intent"] });
   queryClient.removeQueries({ queryKey: ["user", "name"] });

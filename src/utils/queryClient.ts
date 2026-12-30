@@ -381,6 +381,15 @@ queryClient.setQueryDefaults(["contacts", "recent"], {
     throw new Error("don't refetch");
   },
 });
+queryClient.setQueryDefaults(["contacts", "offramp"], {
+  initialData: undefined,
+  retry: false,
+  staleTime: Infinity,
+  gcTime: Infinity,
+  queryFn: () => {
+    throw new Error("don't refetch");
+  },
+});
 queryClient.setQueryDefaults(["sends"], {
   initialData: undefined,
   retry: false,

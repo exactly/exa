@@ -9,10 +9,11 @@ import { getTokens, ScrollView, XStack, YStack } from "tamagui";
 
 import { startSpan } from "@sentry/react-native";
 import { useQuery } from "@tanstack/react-query";
-import { is, object, pipe, regex, string } from "valibot";
+import { is, object, pipe, regex, safeParse, string } from "valibot";
 import { BaseError, encodeFunctionData, formatUnits, HttpRequestError, TimeoutError } from "viem";
 
 import { chains, marketAbi } from "@exactly/common/generated/chain";
+import { BreBKey, CBUKey, PixKey } from "@exactly/common/validation";
 import { WAD } from "@exactly/lib";
 
 import OfframpReceipt, { receiptOf, shareable as receiptShareable, useShareReceipt } from "./OfframpReceipt";
@@ -42,6 +43,7 @@ import {
   useRetainedOrder,
   type OfframpAttempt,
   type OfframpCurrency,
+  type OfframpRecent,
   type OfframpUnsure,
 } from "../../utils/offramp";
 import parseAmount from "../../utils/parseAmount";
@@ -470,6 +472,20 @@ export default function OfframpReview() {
     lockedRef.current = lockKey;
     start.mutate({ id });
   }, [lockable, lockKey, id, start]);
+  useEffect(() => {
+    if (!done || !currency || !recipientName || !userAddress) return;
+    const schema = { ARS: CBUKey, BRL: PixKey, COP: BreBKey }[currency];
+    const keyOf = (value: string) => {
+      const parsed = safeParse(schema, value);
+      return (parsed.success ? parsed.output : value).toLowerCase();
+    };
+    const key = keyOf(to);
+    queryClient.setQueryData<OfframpRecent[]>(["contacts", "offramp", userAddress], (old = []) => [
+      { currency, to, name: recipientName, date: done.at },
+      ...old.filter((item) => item.currency === currency && keyOf(item.to) !== key).slice(0, 2),
+      ...old.filter((item) => item.currency !== currency),
+    ]);
+  }, [done, currency, to, recipientName, userAddress]);
 
   const [checking, setChecking] = useState(false);
   const screenId = useId();

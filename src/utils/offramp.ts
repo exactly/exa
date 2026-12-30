@@ -103,6 +103,13 @@ export type OfframpUnsure = {
   until?: number;
 };
 
+export type OfframpRecent = {
+  currency: OfframpCurrency;
+  date: number;
+  name: string;
+  to: string;
+};
+
 const refresh = 30_000;
 
 export function useOfframpOffered(currency: OfframpCurrency | undefined) {

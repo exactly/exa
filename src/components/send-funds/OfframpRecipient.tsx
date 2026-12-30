@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 
 import { Redirect, useLocalSearchParams, useRouter } from "expo-router";
 
+import { toast } from "@tamagui/toast";
 import { getTokens, ScrollView, XStack, YStack } from "tamagui";
 
 import { useMutation, useQuery } from "@tanstack/react-query";
@@ -12,8 +13,10 @@ import { ArrowLeft } from "../../generated/icons/ArrowLeft";
 import { ArrowRight } from "../../generated/icons/ArrowRight";
 import { ChevronRight } from "../../generated/icons/ChevronRight";
 import { CircleHelp } from "../../generated/icons/CircleHelp";
+import { Contact as ContactIcon } from "../../generated/icons/Contact";
 import { Landmark } from "../../generated/icons/Landmark";
 import { TriangleAlert } from "../../generated/icons/TriangleAlert";
+import { X } from "../../generated/icons/X";
 import { presentArticle } from "../../utils/intercom";
 import {
   isKey,
@@ -22,6 +25,7 @@ import {
   recipientQuery,
   useOfframpOffered,
   type OfframpCurrency,
+  type OfframpRecent,
   type OfframpUnsure,
 } from "../../utils/offramp";
 import queryClient from "../../utils/queryClient";
@@ -39,7 +43,10 @@ import Text from "../shared/Text";
 import View from "../shared/View";
 
 export default function OfframpRecipient() {
-  const { t } = useTranslation();
+  const {
+    t,
+    i18n: { language },
+  } = useTranslation();
   const router = useRouter();
   const back = useBack();
   const { currency: currencyParameter } = useLocalSearchParams();
@@ -75,10 +82,8 @@ export default function OfframpRecipient() {
   const lookup = useMutation({
     mutationFn: ({ input, code }: { code: OfframpCurrency; input: string; search: number }) =>
       getRecipient(input, code),
-    onSuccess: (recipient, { input, code, search }) => {
-      if (search !== searchRef.current) return;
+    onSuccess: (recipient, { input, code }) => {
       queryClient.setQueryData(recipientQuery(input, code).queryKey, recipient);
-      setFound({ to: input, name: recipient.name, legalId: recipient.legalId });
     },
     onError: (error) => {
       if (error instanceof APIError && error.text === "invalid key") return;
@@ -89,6 +94,7 @@ export default function OfframpRecipient() {
   const { address } = useAccount({ config: exa });
   const { data: unsure } = useQuery<null | OfframpUnsure>({ queryKey: ["offramp", "unsure", address] });
   const { offered } = useOfframpOffered(currency);
+  const { data: history } = useQuery<OfframpRecent[] | undefined>({ queryKey: ["contacts", "offramp", address] });
 
   if (unsure) {
     return (
@@ -106,6 +112,23 @@ export default function OfframpRecipient() {
     : to && !valid
       ? copy[currency].invalid
       : undefined;
+
+  const recent = history?.filter((item) => item.currency === currency) ?? [];
+
+  function search(input: string, known?: string) {
+    if (!currency) return;
+    searchRef.current += 1;
+    lookup.mutate(
+      { input, code: currency, search: searchRef.current },
+      {
+        onSuccess: (recipient, { search: current }) => {
+          if (current !== searchRef.current) return;
+          if (recipient.name === known) choose(input);
+          else setFound({ to: input, name: recipient.name, legalId: recipient.legalId });
+        },
+      },
+    );
+  }
 
   function choose(chosen: string) {
     setFound(undefined);
@@ -141,7 +164,7 @@ export default function OfframpRecipient() {
           />
         </XStack>
 
-        <ScrollView flex={1}>
+        <ScrollView flex={1} keyboardShouldPersistTaps="handled">
           <YStack gap="s3">
             <Text emphasized footnote color="uiNeutralSecondary">
               {t("Search recipient")}
@@ -170,6 +193,79 @@ export default function OfframpRecipient() {
               </XStack>
             )}
           </YStack>
+          {!to && recent.length > 0 && (
+            <YStack gap="s5" paddingTop="s6">
+              <XStack gap="s3" alignItems="center">
+                <ContactIcon size={getTokens().size.s4.val} color="uiNeutralSecondary" />
+                <Text flex={1} subHeadline color="uiNeutralSecondary">
+                  {t("Recent")}
+                </Text>
+                <XStack
+                  gap="s2"
+                  alignItems="center"
+                  cursor="pointer"
+                  opacity="press:0.7"
+                  role="button"
+                  aria-label={t("Clear all")}
+                  onPress={() => {
+                    queryClient.setQueryData<OfframpRecent[]>(["contacts", "offramp", address], (old) =>
+                      old?.filter((item) => item.currency !== currency),
+                    );
+                    toast.success(t("Recent contacts cleared"), { duration: 2000 });
+                  }}
+                >
+                  <Text emphasized footnote brand>
+                    {t("Clear all")}
+                  </Text>
+                  <X size={getTokens().size.s4.val} color="interactiveBaseBrandDefault" />
+                </XStack>
+              </XStack>
+              {recent.map((item) => (
+                <XStack
+                  key={item.to}
+                  gap="s3_5"
+                  alignItems="center"
+                  cursor="pointer"
+                  opacity="press:0.7"
+                  role="button"
+                  tabIndex={0}
+                  onPress={() => {
+                    search(item.to, item.name);
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key !== "Enter" && event.key !== " ") return;
+                    event.preventDefault();
+                    search(item.to, item.name);
+                  }}
+                >
+                  <View
+                    width="s7"
+                    height="s7"
+                    borderRadius="r3"
+                    justifyContent="center"
+                    alignItems="center"
+                    backgroundColor="backgroundSoft"
+                  >
+                    <Landmark size={getTokens().iconSize.md.val} color="iconBrandDefault" />
+                  </View>
+                  <YStack gap="s2" flex={1}>
+                    <Text subHeadline primary numberOfLines={1}>
+                      {item.name}
+                    </Text>
+                    <Text caption secondary numberOfLines={1}>
+                      {keyLabel(item.to, currency)} {item.to}
+                    </Text>
+                    <Text caption secondary numberOfLines={1}>
+                      {t("Sent on {{date}}", {
+                        date: new Date(item.date).toLocaleDateString(language, { month: "long", day: "numeric" }),
+                      })}
+                    </Text>
+                  </YStack>
+                  <ChevronRight size={getTokens().iconSize.md.val} color="iconBrandDefault" />
+                </XStack>
+              ))}
+            </YStack>
+          )}
         </ScrollView>
 
         <Button
@@ -177,8 +273,7 @@ export default function OfframpRecipient() {
           loading={lookup.isPending}
           disabled={!valid || lookup.isPending}
           onPress={() => {
-            searchRef.current += 1;
-            lookup.mutate({ input: to, code: currency, search: searchRef.current });
+            search(to);
           }}
         >
           <Button.Text>{to ? t("Search account") : t("Enter recipient's information")}</Button.Text>
