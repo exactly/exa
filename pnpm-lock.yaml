@@ -600,6 +600,9 @@ importers:
       expo-router:
         specifier: ~59.0.5
         version: 59.0.5(patch_hash=a4eda446b05a2f3bf3406b523429eb308aaececd5192a3d12357bbb370176f58)(c9b45f0956b288cb9800262903f40fe3)
+      expo-screen-capture:
+        specifier: ~59.0.0
+        version: 59.0.0(expo@59.0.5)(react@19.3.0)
       expo-secure-store:
         specifier: ~59.0.1
         version: 59.0.1(expo@59.0.5)
@@ -11354,6 +11357,12 @@ packages:
         optional: true
       react-server-dom-webpack:
         optional: true
+
+  expo-screen-capture@59.0.0:
+    resolution: {integrity: sha512-lBg0n6buDMWTcdGzP19Q2oYgkTSmBG/PZdd+14MvGJgZnDNM2hwneM5fc/QioC5VFr+zuGpCW3IO7rP+Jj2yIg==}
+    peerDependencies:
+      expo: '*'
+      react: '*'
 
   expo-secure-store@59.0.1:
     resolution: {integrity: sha512-iIre7qpIjP12BqCCR9nZZPWVYCHn3Pe3GoqSBrW0+ebyv5EagFATiENodVZTxo3XACjb0x8KTtzpL84v9ck0Aw==}
@@ -28702,6 +28711,11 @@ snapshots:
     transitivePeerDependencies:
       - '@types/react'
       - '@types/react-dom'
+
+  expo-screen-capture@59.0.0(expo@59.0.5)(react@19.3.0):
+    dependencies:
+      expo: 59.0.5(@babel/core@7.29.20)(@expo/metro-runtime@59.0.3)(bufferutil@4.1.0)(expo-router@59.0.5)(react-dom@19.3.0(react@19.3.0))(react-native-web@0.22.0(@types/react@19.3.4)(react-dom@19.3.0(react@19.3.0))(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0))(react-native-webview@17.1.0(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0))(react-native-worklets@0.14.1(@babel/core@7.29.20)(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0))(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0)(typescript@6.0.3)(utf-8-validate@5.0.10)
+      react: 19.3.0
 
   expo-secure-store@59.0.1(expo@59.0.5):
     dependencies:

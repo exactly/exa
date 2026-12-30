@@ -112,6 +112,7 @@
     "expo-localization": "~59.0.0",
     "expo-network": "~59.0.0",
     "expo-router": "~59.0.5",
+    "expo-screen-capture": "~59.0.0",
     "expo-secure-store": "~59.0.1",
     "expo-sharing": "~59.0.2",
     "expo-splash-screen": "~59.0.3",
