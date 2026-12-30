@@ -92,6 +92,7 @@
     "expo-battery": "~59.0.0",
     "expo-blur": "~59.0.1",
     "expo-brightness": "~59.0.0",
+    "expo-calendar": "~59.0.2",
     "expo-camera": "~59.0.1",
     "expo-clipboard": "~59.0.0",
     "expo-constants": "~59.0.1",
