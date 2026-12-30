@@ -126,6 +126,7 @@
     "react-i18next": "^17.0.0",
     "react-native": "0.89.1",
     "react-native-gesture-handler": "~3.5.1",
+    "react-native-keyboard-controller": "1.25.0",
     "react-native-nitro-modules": "^0.37.2",
     "react-native-onesignal": "^5.7.1",
     "react-native-passkeys": "^0.4.2",
