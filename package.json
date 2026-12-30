@@ -23,7 +23,7 @@
     "e2e:android:proxy": "adb start-server && adb reverse tcp:3000 tcp:3000 && adb reverse tcp:8545 tcp:8545 && adb reverse tcp:8969 tcp:8969 && adb reverse tcp:9944 tcp:9944",
     "e2e:android:wallet": "a=.maestro/node_modules/.cache/gem-wallet-2.114.115.apk p=com.gemwallet.android && if [ \"$(adb shell settings get global e2e_wallet)\" != gem ]; then { [ -s $a ] || { curl -fsSL --create-dirs -o $a.part https://github.com/gemwalletcom/wallet/releases/download/2.114.115/gem_wallet_universal_2.114.115.apk && mv $a.part $a; }; } && { ! adb shell pm path $p || adb uninstall $p; } && adb install $a && adb shell pm set-app-links --package $p 2 gemwallet.com && .maestro/build/bin/maestro test .maestro/subflows/gemWallet.yaml && adb shell settings put global e2e_wallet gem; fi",
     "e2e:ios:passkeys": "{ xcrun simctl list devices booted | grep -q Booted || open -a Simulator; } && until xcrun simctl list devices booted | grep -q Booted; do sleep 1; done && p=${HTTPS_PORT:-443} c=$(mktemp) && curl -fks --retry 900 --retry-delay 1 --retry-all-errors -o /dev/null https://exa.localhost:$p/api/auth/authentication && openssl s_client -connect exa.localhost:$p -servername exa.localhost < /dev/null 2> /dev/null | openssl x509 > $c && xcrun simctl keychain booted add-root-cert $c",
-    "e2e:maestro": "maestro test .maestro/flows --include-tags=critical",
+    "e2e:maestro": "maestro test .maestro/flows --include-tags=critical -e persona=${PERSONA_API_KEY:+sandbox}",
     "test": "nx test mobile",
     "test:spell": "cspell --gitignore '**' '.agents/**' '.changeset/**' '.eas/**' '.github/**' '.maestro/**'",
     "test:deps": "pnpm audit",
