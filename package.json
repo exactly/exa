@@ -88,6 +88,7 @@
     "expo-app-intents": "~0.6.4",
     "expo-application": "~59.0.0",
     "expo-asset": "~59.0.2",
+    "expo-audio": "~59.0.3",
     "expo-battery": "~59.0.0",
     "expo-blur": "~59.0.1",
     "expo-brightness": "~59.0.0",
