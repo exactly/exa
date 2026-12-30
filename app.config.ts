@@ -48,7 +48,11 @@ export default {
         data: [{ scheme: "https", host: domain }],
       },
     ],
-    blockedPermissions: ["android.permission.WRITE_SETTINGS"],
+    blockedPermissions: [
+      "android.permission.READ_CALENDAR",
+      "android.permission.WRITE_CALENDAR",
+      "android.permission.WRITE_SETTINGS",
+    ],
     permissions: ["android.permission.CAMERA"],
     userInterfaceStyle: "automatic",
     versionCode,
@@ -63,6 +67,8 @@ export default {
     infoPlist: {
       ITSAppUsesNonExemptEncryption: false,
       CFBundleAllowMixedLocalizations: true,
+      NSCalendarsUsageDescription: "Exa uses your calendar to add your due dates.",
+      NSCalendarsWriteOnlyAccessUsageDescription: "Exa uses your calendar to add your due dates.",
       NSCameraUsageDescription:
         "Exa uses the camera to scan QR codes and take photos of you or your documents, for example to verify your identity.",
       NSContactsUsageDescription: "Exa uses the contact you choose to name an address.",
@@ -71,6 +77,8 @@ export default {
       NSMicrophoneUsageDescription:
         "Exa uses the microphone to record your voice, for example in a message to support.",
       NSPhotoLibraryUsageDescription: "Exa uses only the photos you choose, for example to send one to support.",
+      NSRemindersFullAccessUsageDescription: "Exa uses your reminders to add your due dates.",
+      NSRemindersUsageDescription: "Exa uses your reminders to add your due dates.",
     },
     userInterfaceStyle: "automatic",
   },
@@ -89,6 +97,7 @@ export default {
       backgroundColor: "#FBFDFC",
       dark: { image: "src/assets/splash-dark.png", backgroundColor: "#171918" },
     }),
+    ["expo-calendar", { writeOnlyAccess: true }],
     "expo-camera",
     ["expo-contacts", { readContactsAndroid: false, writeContactsAndroid: false }],
     [
