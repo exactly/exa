@@ -14,6 +14,15 @@ appId: ${APP_ID ?? "app.exactly"}
 - assertVisible: "Min ARS 2,900 - ?"
 - runFlow: { file: tapAria.yaml, env: { aria: Back } }
 - runFlow: { file: tapAria.yaml, env: { aria: Back } }
+- assertTrue: '${http.post("http://localhost:3000/e2e/declaration/required", { body: output.account }).ok}'
+- assertVisible: Verification needed
+- tapOn: Pesos
+- assertVisible: Sign your declaration
+- assertTrue: '${http.post("http://localhost:3000/e2e/declaration/review", { body: output.account }).ok}'
+- assertVisible: We got your declaration
+- assertTrue: '${http.post("http://localhost:3000/e2e/declaration/approved", { body: output.account }).ok}'
+- assertVisible: .*ARS account details
+- runFlow: { file: tapAria.yaml, env: { aria: Back } }
 - tapOn: Dollars from Argentina
 - assertVisible: USD 1 = USDC 0.93
 - runFlow: { file: tapAria.yaml, env: { aria: Back } }

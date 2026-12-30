@@ -59,6 +59,7 @@ import { describe, expect, it, vi } from "vitest";
 import domain from "@exactly/common/domain";
 import chain, { marketAbi, marketUSDCAddress, usdcAddress } from "@exactly/common/generated/chain";
 import { PLATINUM_PRODUCT_ID } from "@exactly/common/panda";
+import { Address as AccountAddress } from "@exactly/common/validation";
 
 import { chains } from "./anvil";
 import lifi from "./lifi";
@@ -68,6 +69,7 @@ import auth from "../middleware/auth";
 import createAlchemy from "../utils/alchemy";
 import appOrigin, { origins, related } from "../utils/appOrigin";
 import authSecret from "../utils/authSecret";
+import { emit } from "../utils/events";
 import createOnesignal from "../utils/onesignal";
 import createPanda from "../utils/panda";
 import {
@@ -424,6 +426,14 @@ describe("e2e", () => {
           app.post("/e2e/argentina", async (c) => {
             const id = await c.req.text();
             argentina.add(id.toLowerCase());
+            return c.json({ code: "ok" });
+          });
+          app.post("/e2e/declaration/:status{required|review|approved}", async (c) => {
+            const account = parse(AccountAddress, await c.req.text());
+            const status = c.req.param("status");
+            if (status === "required" || status === "review") declarations.set(account, status);
+            else declarations.delete(account);
+            emit(bullmq, account, "ramp");
             return c.json({ code: "ok" });
           });
           app.post("/e2e/document", async (c) => {
@@ -825,6 +835,8 @@ type Inquiry = {
 const inquiries = vi.hoisted(() => new Map<string, Inquiry>());
 
 const countries = vi.hoisted(() => new Map<string, string>());
+
+const declarations = vi.hoisted(() => new Map<string, "required" | "review">());
 
 const virtualAccounts = vi.hoisted(
   () => new Map<string, { externalId: string; qrCode?: string; status: "ACTIVE" | "PENDING" }>(),
@@ -1776,6 +1788,11 @@ vi.mock("../utils/ramps/manteca", async (importOriginal: () => Promise<typeof ma
         }
         const currencies = original.currenciesByExchange[user];
         const offramp = { currencies: original.offrampCurrencies(user) };
+        const declaration = declarations.get(account);
+        if (declaration) {
+          const status = declaration === "review" ? "ONBOARDING" : "NOT_STARTED";
+          return Promise.resolve({ onramp: { currencies }, offramp, status, declaration });
+        }
         for (const currency of currencies.filter((item) => original.isVirtual(item))) {
           const virtual = virtualAccounts.get(original.virtualAccountId(account, currency));
           if (!virtual) return Promise.resolve({ onramp: { currencies }, offramp, status: "NOT_STARTED" });
