@@ -1,16 +1,16 @@
 import "../expect";
 
 import sardineCustomer from "../mocks/sardine";
-import { identify } from "../mocks/segment";
+import { identify, track } from "../mocks/segment";
 import "../mocks/sentry";
 
 import { captureException, getActiveSpan } from "@sentry/node";
 import { verifyAuthenticationResponse, verifyRegistrationResponse } from "@simplewebauthn/server";
 import { decodeCredentialPublicKey, isoCBOR } from "@simplewebauthn/server/helpers";
 import { DrizzleQueryError, eq } from "drizzle-orm";
+import { Hono } from "hono";
 import { hc } from "hono/client";
 import { testClient } from "hono/testing";
-import { parseSigned } from "hono/utils/cookie";
 import { decodeJwt, decodeProtectedHeader, jwtVerify } from "jose";
 import assert from "node:assert";
 import { createHash } from "node:crypto";
@@ -30,9 +30,10 @@ import { Address } from "@exactly/common/validation";
 
 import authentication, { Authentication, LegacyAuthentication } from "../../api/auth/authentication";
 import registration from "../../api/auth/registration";
-import database, { credentials } from "../../database";
+import database, { credentials, sessions, users } from "../../database";
 import androidOrigins from "../../utils/android/origins";
 import appOrigin, { origins } from "../../utils/appOrigin";
+import createBetterAuth, { signIn as createSignIn, credentialSession } from "../../utils/auth";
 import authSecret from "../../utils/authSecret";
 import createCredentialFactory from "../../utils/createCredential";
 import decodePublicKey from "../../utils/decodePublicKey";
@@ -73,19 +74,14 @@ const sardine = createSardine(
   parse(pipe(string(), nonEmpty()), env.SARDINE_API_URL),
 );
 const segment = createSegment(parse(pipe(string(), nonEmpty()), env.SEGMENT_WRITE_KEY));
-const createCredential = createCredentialFactory({
-  authSecret,
-  database,
-  redis,
-  sardine,
-  segment,
-  subscribe,
-});
+const betterAuth = createBetterAuth(database, authSecret);
+const signIn = createSignIn(betterAuth);
+const find = credentialSession(betterAuth, database);
+const createCredential = createCredentialFactory({ database, redis, sardine, segment, signIn, subscribe });
 const intercomKey = parse(pipe(string(), nonEmpty()), env.INTERCOM_IDENTITY_KEY);
 const intercom = createIntercom(intercomKey);
 const appClient = testClient(
   authentication({
-    authSecret,
     business: true,
     createCredential,
     database,
@@ -93,6 +89,7 @@ const appClient = testClient(
     redis,
     sardine,
     segment,
+    signIn,
     walletExtension,
   }),
 );
@@ -457,6 +454,49 @@ describe("authentication", () => {
     await expect(redis.exists("session:test-session")).resolves.toBe(0);
   });
 
+  it("skips login tracking when sign-in fails", async () => {
+    const error = new Error("session down");
+    vi.spyOn(betterAuth.api, "signInCredential").mockRejectedValueOnce(error);
+    await redis.del(session("dGVzdC1jcmVkLWlk"));
+    const app = new Hono()
+      .onError((thrown, c) => c.json({ code: thrown === error ? "session down" : "other" }, 500))
+      .route(
+        "/",
+        authentication({
+          business: true,
+          createCredential,
+          database,
+          intercom,
+          redis,
+          sardine,
+          segment,
+          signIn,
+          walletExtension,
+        }),
+      );
+
+    const response = await app.request("/", {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: "session_id=test-session", origin: consumer },
+      body: JSON.stringify({
+        method: "webauthn",
+        id: "dGVzdC1jcmVkLWlk",
+        rawId: "dGVzdC1jcmVkLWlk",
+        response: { clientDataJSON: "dGVzdA", authenticatorData: "dGVzdA", signature: "dGVzdA" },
+        clientExtensionResults: {},
+        type: "public-key",
+      }),
+    });
+
+    expect(response.status).toBe(500);
+    await expect(response.json()).resolves.toStrictEqual({ code: "session down" });
+    expect(response.headers.getSetCookie()).toStrictEqual([]);
+    expect(sardineCustomer).not.toHaveBeenCalled();
+    expect(identify).not.toHaveBeenCalled();
+    await expect(redis.exists(session("dGVzdC1jcmVkLWlk"))).resolves.toBe(0);
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
   it("keeps the session for three days", async () => {
     const before = Date.now();
     const response = await appClient.index.$post(
@@ -478,13 +518,11 @@ describe("authentication", () => {
     const { auth, expires } = parse(LegacyAuthentication, await response.json());
     expect(auth).toBeGreaterThanOrEqual(before + 3 * 86_400_000);
     expect(auth).toBeLessThanOrEqual(after + 3 * 86_400_000);
+    const name = await cookieName();
     expect(
-      Date.parse(
-        /expires=([^;]+)/i.exec(
-          response.headers.getSetCookie().find((value) => value.startsWith("credential_id=")) ?? "",
-        )?.[1] ?? "",
-      ),
-    ).toBe(Math.floor(auth / 1000) * 1000);
+      /max-age=(\d+)/i.exec(response.headers.getSetCookie().find((value) => value.startsWith(`${name}=`)) ?? "")?.[1],
+    ).toBe(String(3 * 86_400));
+    await expect(signedIn(response)).resolves.toStrictEqual({ id: "dGVzdC1jcmVkLWlk", expires: auth });
     expect(expires).toBe(auth);
     await vi.waitFor(() => expect(redis.ttl(session("dGVzdC1jcmVkLWlk"))).resolves.toBeGreaterThan(3 * 86_400 - 60));
     expect(captureException).not.toHaveBeenCalled();
@@ -524,7 +562,7 @@ describe("authentication", () => {
     );
 
     expect(response.status).toBe(200);
-    expect(response.headers.get("set-cookie")).toContain("credential_id=");
+    expect(response.headers.get("set-cookie")).toContain(`${await cookieName()}=`);
     assert.ok(parse(Authentication, await response.json()).intercomToken);
     await vi.waitFor(() => expect(captureException).toHaveBeenCalledExactlyOnceWith(error, { level: "error" }));
     const sessionKey = sardineCustomer.mock.calls[0]?.[0].sessionKey;
@@ -753,7 +791,6 @@ describe("authentication", () => {
     const { default: create } = await import("../../api/auth/authentication");
     const client = testClient(
       create({
-        authSecret,
         business: true,
         createCredential,
         database,
@@ -761,6 +798,7 @@ describe("authentication", () => {
         redis,
         sardine,
         segment,
+        signIn,
         walletExtension,
       }),
     );
@@ -1130,6 +1168,41 @@ describe("authentication", () => {
     await expect(redis.exists("session:test-session")).resolves.toBe(0);
   });
 
+  it("refuses siwe signup when another user holds the credential id", async () => {
+    vi.spyOn(publicClient.default, "verifySiweMessage").mockResolvedValue(true);
+    const id = own(parse(Address, slice(keccak256(toBytes("auth:siwe-collision")), 12)));
+    await database.insert(users).values({ id, name: "other", email: "other@example.com" });
+    onTestFinished(async () => {
+      await database.delete(users).where(eq(users.id, id));
+    });
+
+    const response = await appClient.index.$post(
+      { json: { method: "siwe", id, signature: "0xdeadbeef" } },
+      { headers: { cookie: "session_id=test-session", origin: consumer } },
+    );
+
+    expect(response.status).toBe(500);
+    await expect(response.json()).resolves.toStrictEqual({ code: "ouch" });
+    expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("credential id taken"), {
+      level: "error",
+      tags: { unhandled: true },
+    });
+    expect(sardineCustomer).not.toHaveBeenCalled();
+    expect(subscribe.enqueue).not.toHaveBeenCalled();
+    expect(identify).not.toHaveBeenCalled();
+    expect(track).not.toHaveBeenCalled();
+    expect(response.headers.getSetCookie()).toStrictEqual([]);
+    await expect(
+      database.query.credentials.findFirst({ where: eq(credentials.id, id), columns: { id: true } }),
+    ).resolves.toBeUndefined();
+    await expect(
+      database.query.sessions.findFirst({ where: eq(sessions.userId, id), columns: { id: true } }),
+    ).resolves.toBeUndefined();
+    await expect(
+      database.query.users.findFirst({ where: eq(users.id, id), columns: { email: true } }),
+    ).resolves.toStrictEqual({ email: "other@example.com" });
+  });
+
   it("requires the owner key on siwe sign-in", async () => {
     vi.spyOn(publicClient.default, "verifySiweMessage").mockResolvedValue(true);
     const id = own(parse(Address, slice(keccak256(toBytes("auth:siwe-owner-key")), 12)));
@@ -1260,7 +1333,6 @@ describe("authentication", () => {
 
     const response = await testClient(
       authentication({
-        authSecret,
         business: false,
         createCredential,
         database,
@@ -1268,6 +1340,7 @@ describe("authentication", () => {
         redis,
         sardine,
         segment,
+        signIn,
         walletExtension,
       }),
     ).index.$post(
@@ -1291,7 +1364,6 @@ describe("authentication", () => {
     vi.spyOn(publicClient.default, "verifySiweMessage").mockResolvedValue(true);
     const id = own(parse(Address, slice(keccak256(toBytes("auth:siwe-tenant-host")), 12)));
     const app = authentication({
-      authSecret,
       business: true,
       createCredential,
       database,
@@ -1299,6 +1371,7 @@ describe("authentication", () => {
       redis,
       sardine,
       segment,
+      signIn,
       walletExtension,
     });
 
@@ -1344,27 +1417,22 @@ describe("authentication", () => {
       .insert(credentials)
       .values([{ id, publicKey, factory, salt: tenant, account: deriveAddress(factory, { ...owner, salt: tenant }) }]);
 
-    async function signIn(header: Record<string, string>) {
+    async function authenticate(header: Record<string, string>) {
       await redis.set("session:test-session", "test-challenge");
       const response = await appClient.index.$post(
         { json: { method: "siwe", id, signature: "0xdeadbeef" } },
         { headers: { cookie: "session_id=test-session", ...header } },
       );
       expect(response.status).toBe(200);
-      const cookie = await parseSigned(
-        response.headers.getSetCookie().find((value) => value.startsWith("credential_id=")) ?? "",
-        authSecret,
-        "credential_id",
-      );
       const json = parse(Authentication, await response.json());
-      const [credentialId, expires] = String(cookie.credential_id).split(".");
-      expect(Number(expires)).toBe(json.auth);
+      const found = await signedIn(response);
+      expect(found?.expires).toBe(json.auth);
       assert.ok(json.intercomToken);
       const { payload } = await jwtVerify(json.intercomToken, new TextEncoder().encode(intercomKey));
-      return { cookie: credentialId, json, profile: payload.exa_profile };
+      return { cookie: found?.id, json, profile: payload.exa_profile };
     }
 
-    const created = await signIn({});
+    const created = await authenticate({});
     expect(created).toStrictEqual({
       cookie: personal,
       json: expect.objectContaining({ credentialId: id, factory, ...owner, salt: zeroAddress }) as unknown,
@@ -1376,12 +1444,12 @@ describe("authentication", () => {
       expect.objectContaining({ sessionKey, customer: expect.objectContaining({ id: personal }) as unknown }),
     );
     await expect(redis.exists(session(id))).resolves.toBe(0);
-    await expect(signIn({ origin: business })).resolves.toStrictEqual({
+    await expect(authenticate({ origin: business })).resolves.toStrictEqual({
       cookie: id,
       json: expect.objectContaining({ credentialId: id, factory, ...owner, salt: tenant }) as unknown,
       profile: "business",
     });
-    await expect(signIn({ origin: consumer })).resolves.toStrictEqual({
+    await expect(authenticate({ origin: consumer })).resolves.toStrictEqual({
       cookie: personal,
       json: expect.objectContaining({ credentialId: id, factory, ...owner, salt: zeroAddress }) as unknown,
       profile: undefined,
@@ -1574,12 +1642,10 @@ describe("authentication", () => {
       expires: expect.any(Number) as number,
       intercomToken: expect.any(String) as string,
     });
-    const { credential_id: signed } = await parseSigned(
-      response.headers.getSetCookie().find((cookie) => cookie.startsWith("credential_id=")) ?? "",
-      authSecret,
-      "credential_id",
-    );
-    expect(String(signed).split(".")).toStrictEqual([account, String("expires" in body && body.expires)]);
+    await expect(signedIn(response)).resolves.toStrictEqual({
+      id: account,
+      expires: "expires" in body && body.expires,
+    });
     await expect(
       database.query.credentials.findMany({
         where: eq(credentials.publicKey, publicKey),
@@ -1648,12 +1714,7 @@ describe("authentication", () => {
       expires: expect.any(Number) as number,
       intercomToken: expect.any(String) as string,
     });
-    const { credential_id: signed } = await parseSigned(
-      response.headers.getSetCookie().find((cookie) => cookie.startsWith("credential_id=")) ?? "",
-      authSecret,
-      "credential_id",
-    );
-    expect(String(signed).split(".")).toStrictEqual([id, expect.stringMatching(/^\d+$/)]);
+    await expect(signedIn(response)).resolves.toStrictEqual({ id, expires: expect.any(Number) as number });
     expect(verify).toHaveBeenCalledTimes(2);
     await expect(
       database.query.credentials.findMany({
@@ -1699,12 +1760,7 @@ describe("authentication", () => {
 
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toEqual(expect.objectContaining({ credentialId: id, salt: zeroAddress }));
-    const { credential_id: signed } = await parseSigned(
-      response.headers.getSetCookie().find((cookie) => cookie.startsWith("credential_id=")) ?? "",
-      authSecret,
-      "credential_id",
-    );
-    expect(String(signed).split(".")).toStrictEqual([personal, expect.stringMatching(/^\d+$/)]);
+    await expect(signedIn(response)).resolves.toStrictEqual({ id: personal, expires: expect.any(Number) as number });
     expect(captureException).not.toHaveBeenCalled();
   });
 
@@ -1857,6 +1913,37 @@ describe("registration", () => {
     await expect(redis.get(`session:${sessionId}`)).resolves.toBe(
       body.method === "siwe" ? body.message : body.challenge,
     );
+  });
+
+  it("refuses passkey registration when another user holds the credential id", async () => {
+    const id = own(Buffer.from("registration-collision").toString("base64url"));
+    await database.insert(users).values({ id, name: "other", email: "registration-other@example.com" });
+    onTestFinished(async () => {
+      await database.delete(users).where(eq(users.id, id));
+    });
+
+    const response = await registrationAppClient.index.$post(
+      { json: registrationWebauthnAssertion({ id, rawId: id }) },
+      { headers: { origin: appOrigin, cookie: "session_id=test-session" } },
+    );
+
+    expect(response.status).toBe(500);
+    await expect(response.json()).resolves.toStrictEqual({ code: "ouch" });
+    expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("credential id taken"), {
+      level: "error",
+      tags: { unhandled: true },
+    });
+    expect(sardineCustomer).not.toHaveBeenCalled();
+    expect(subscribe.enqueue).not.toHaveBeenCalled();
+    expect(identify).not.toHaveBeenCalled();
+    expect(track).not.toHaveBeenCalled();
+    expect(response.headers.getSetCookie()).toStrictEqual([]);
+    await expect(
+      database.query.credentials.findFirst({ where: eq(credentials.id, id), columns: { id: true } }),
+    ).resolves.toBeUndefined();
+    await expect(
+      database.query.sessions.findFirst({ where: eq(sessions.userId, id), columns: { id: true } }),
+    ).resolves.toBeUndefined();
   });
 
   it("requires user verification in webauthn registration options", async () => {
@@ -2886,6 +2973,24 @@ function postRegistrationWebauthn(override: RegistrationWebauthnAssertionOverrid
     { json: registrationWebauthnAssertion(override) },
     { headers: { cookie: "session_id=test-session", origin: consumer } },
   );
+}
+
+async function signedIn(response: Response) {
+  const cookie = response.headers
+    .getSetCookie()
+    .filter((value) => !value.startsWith("credential_id=") && !value.startsWith("session_id="))
+    .map((value) => value.split(";")[0])
+    .join("; ");
+  const found = await new Hono()
+    .get("/", async (c) => c.json((await find(c)) ?? null))
+    .request("/", { headers: { cookie } });
+  const body = (await found.json()) as null | { credentialId: string; expires: number };
+  return body && { id: body.credentialId, expires: body.expires };
+}
+
+async function cookieName() {
+  const { authCookies } = await betterAuth.$context;
+  return authCookies.sessionToken.name;
 }
 
 function own<T extends string>(id: T) {

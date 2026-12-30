@@ -97,7 +97,7 @@ const persona = createPersona(
 );
 const walletExtension = createWalletExtension(WALLET_EXTENSION_SECRET);
 const dependencies = {
-  auth: authenticate(""),
+  auth: authenticate("", {} as never),
   credit,
   database,
   panda,
@@ -3684,7 +3684,7 @@ describe("authenticated", () => {
 
     const response = await testClient(
       route({
-        auth: authenticate(""),
+        auth: authenticate("", {} as never),
         credit,
         database,
         panda,

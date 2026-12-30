@@ -30,14 +30,16 @@ const panda = createPanda({
   url: parse(pipe(string(), nonEmpty()), env.PANDA_API_URL),
 });
 const analytics = createSegment(parse(pipe(string(), nonEmpty()), env.SEGMENT_WRITE_KEY));
-const appClient = testClient(route({ auth: authenticate(""), database, panda, segment: analytics }));
+const appClient = testClient(route({ auth: authenticate("", {} as never), database, panda, segment: analytics }));
 const { default: createPrograms } = await vi.importActual<typeof PandaModule>("../../utils/panda");
 const programs = createPrograms(
   { key: "panda", url: "https://panda.test" },
   { key: "base", url: "https://base.panda.test" },
 );
 const baseProgram = programs.program("BASE");
-const programsClient = testClient(route({ auth: authenticate(""), database, panda: programs, segment: analytics }));
+const programsClient = testClient(
+  route({ auth: authenticate("", {} as never), database, panda: programs, segment: analytics }),
+);
 
 describe("authenticated", () => {
   beforeAll(async () => {

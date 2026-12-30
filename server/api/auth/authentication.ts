@@ -7,7 +7,7 @@ import {
 } from "@simplewebauthn/server";
 import { and, DrizzleQueryError, eq, inArray, or } from "drizzle-orm";
 import { Hono } from "hono";
-import { setCookie, setSignedCookie } from "hono/cookie";
+import { setCookie } from "hono/cookie";
 import { describeRoute, resolver } from "hono-openapi";
 import { randomBytes, randomUUID } from "node:crypto";
 import {
@@ -40,7 +40,6 @@ import {
 import { hexToBytes, isAddress, zeroAddress } from "viem";
 import { createSiweMessage, parseSiweMessage, validateSiweMessage } from "viem/siwe";
 
-import AUTH_EXPIRY from "@exactly/common/AUTH_EXPIRY";
 import deriveAddress from "@exactly/common/deriveAddress";
 import domain from "@exactly/common/domain";
 import chain, { factories } from "@exactly/common/generated/chain";
@@ -59,6 +58,7 @@ import vValidator from "../../utils/validator";
 import validatorHook from "../../utils/validatorHook";
 
 import type * as schema from "../../database/schema";
+import type { signIn as createSignIn } from "../../utils/auth";
 import type createCredentialFactory from "../../utils/createCredential";
 import type createIntercom from "../../utils/intercom";
 import type createSardine from "../../utils/sardine";
@@ -160,7 +160,6 @@ export const LegacyAuthentication = object({
 });
 
 export default function route({
-  authSecret,
   business,
   createCredential,
   database,
@@ -168,9 +167,9 @@ export default function route({
   redis,
   sardine,
   segment,
+  signIn,
   walletExtension,
 }: {
-  authSecret: string;
   business: boolean;
   createCredential: ReturnType<typeof createCredentialFactory>;
   database: NodePgDatabase<typeof schema>;
@@ -178,6 +177,7 @@ export default function route({
   redis: Redis;
   sardine: ReturnType<typeof createSardine>;
   segment: ReturnType<typeof createSegment>;
+  signIn: ReturnType<typeof createSignIn>;
   walletExtension: ReturnType<typeof createWalletExtension>;
 }) {
   return new Hono()
@@ -297,11 +297,11 @@ When called with an Ethereum address as \`credentialId\`, this endpoint creates 
       describeRoute({
         summary: "Authenticate",
         description: `
-Authenticates a user using a WebAuthn credential. This endpoint verifies the authentication response from the client and sets a signed cookie for the authenticated session.
+Authenticates a user using a WebAuthn credential. This endpoint verifies the authentication response from the client and sets an HTTP-only session cookie that the server can revoke.
 
 **SIWE Authentication**
 
-Submit the signed SIWE message to prove ownership of an Ethereum address. The server validates the signature against the original challenge message, verifies the domain and nonce match the session, and checks the message hasn't expired. On successful verification, a signed HTTP-only \`credential_id\` cookie is set for authenticated API access.
+Submit the signed SIWE message to prove ownership of an Ethereum address. The server validates the signature against the original challenge message, verifies the domain and nonce match the session, and checks the message hasn't expired. On successful verification, an HTTP-only session cookie is set for authenticated API access.
 
 `,
         responses: {
@@ -599,6 +599,7 @@ Submit the signed SIWE message to prove ownership of an Ethereum address. The se
           return c.json({ code: "ouch" }, 500);
         }
 
+        const expires = await signIn(c, credential.id);
         const sessionKey = randomUUID();
         const device = signals(c, headers?.ip);
         Promise.all([
@@ -619,17 +620,11 @@ Submit the signed SIWE message to prove ownership of an Ethereum address. The se
         ]).catch((error: unknown) => captureException(error, { level: "error" }));
 
         segment.identify(parse(Address, credential.account), parse(Address, credential.salt));
-        const expires = new Date(Date.now() + AUTH_EXPIRY);
-        const [intercomToken] = await Promise.all([
-          intercom(parse(Address, credential.account), expires, parse(Address, credential.salt)),
-          setSignedCookie(c, "credential_id", `${credential.id}.${expires.getTime()}`, authSecret, {
-            expires,
-            httpOnly: true,
-            ...(domain === "localhost"
-              ? { sameSite: "lax", secure: false }
-              : { sameSite: "none", secure: true, partitioned: true }),
-          }),
-        ]);
+        const intercomToken = await intercom(
+          parse(Address, credential.account),
+          expires,
+          parse(Address, credential.salt),
+        );
 
         return c.json(
           {

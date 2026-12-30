@@ -18,7 +18,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, expectTypeOf, it, onT
 
 import chain from "@exactly/common/generated/chain";
 
-import database, { organizations, sources, users } from "../../database";
+import database, { organizations, sessions, sources, users } from "../../database";
 import androidFingerprints from "../../utils/android/fingerprints";
 import authSecret from "../../utils/authSecret";
 
@@ -343,6 +343,53 @@ describe("api", () => {
     },
   );
 
+  it("accepts credential sessions on credential routes", async () => {
+    const [{ default: api }, { default: createBetterAuth, signIn }] = await Promise.all([
+      import("../../api"),
+      import("../../utils/auth"),
+    ]);
+    const id = "api-credential-session";
+    onTestFinished(async () => {
+      await database.delete(sessions).where(eq(sessions.userId, id));
+      await database.delete(users).where(eq(users.id, id));
+    });
+    const { app } = api({
+      authSecret,
+      database,
+      bridge: undefined as never,
+      business: true,
+      credit: undefined as never,
+      intercom: undefined as never,
+      manteca: undefined as never,
+      panda: undefined as never,
+      pax: undefined as never,
+      persona: undefined as never,
+      pay: undefined as never,
+      redis: undefined as never,
+      sardine: undefined as never,
+      segment: undefined as never,
+      subscribe: undefined as never,
+      views: database,
+      walletExtension: undefined as never,
+    });
+    const signedIn = await new Hono()
+      .post("/", async (c) => {
+        await signIn(createBetterAuth(database, authSecret))(c, id);
+        return c.body(null);
+      })
+      .request("/", { method: "POST" });
+    const cookie = signedIn.headers
+      .getSetCookie()
+      .filter((value) => !value.startsWith("credential_id="))
+      .map((value) => value.split(";")[0])
+      .join("; ");
+
+    const response = await app.request("/passkey", { headers: { cookie } });
+
+    expect(response.status).toBe(500);
+    await expect(response.json()).resolves.toStrictEqual({ code: "no credential" });
+  });
+
   it("preserves every client response type", () => {
     expectTypeOf<AnyResponses<ReturnType<typeof hc<ExaAPI>>>>().toBeNever();
   });
@@ -371,7 +418,7 @@ describe("api", () => {
       views: database,
       walletExtension: undefined as never,
     });
-    const authentication = createAuth(authSecret);
+    const authentication = createAuth(authSecret, {} as never);
     const shared = uniqueSymbol in authentication ? authentication[uniqueSymbol] : undefined;
     const documented = new Set(
       app.routes

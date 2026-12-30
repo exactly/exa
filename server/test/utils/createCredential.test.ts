@@ -1,4 +1,4 @@
-import "../mocks/sardine";
+import { customer } from "../mocks/sardine";
 import "../mocks/sentry";
 
 import { captureException } from "@sentry/node";
@@ -16,11 +16,10 @@ import redis from "../../utils/redis";
 import createSardine from "../../utils/sardine";
 import createSubscribe from "../../workers/subscribe/queue";
 
-vi.mock("hono/cookie", () => ({ setSignedCookie: vi.fn() }));
-
 const credentialId = "0x1234567890123456789012345678901234567888";
 const subscribe = createSubscribe(redis);
 const enqueue = vi.fn(subscribe.enqueue);
+const signIn = vi.fn<(c: unknown, id: string) => Promise<Date>>().mockResolvedValue(new Date(Date.now() + 60_000));
 const segment = { close: vi.fn<() => Promise<void>>().mockResolvedValue(), identify: vi.fn(), track: vi.fn() };
 
 afterAll(async () => {
@@ -53,6 +52,7 @@ describe("createCredential", () => {
       columns: { account: true, factory: true, id: true, source: true },
     });
     if (!row) throw new Error("missing credential");
+    expect(signIn).toHaveBeenCalledExactlyOnceWith(expect.anything(), credentialId);
     expect(enqueue).toHaveBeenCalledExactlyOnceWith(row.account);
     await expect(enqueue.mock.results[0]?.value).resolves.toBeUndefined();
     expect(row).toStrictEqual({
@@ -99,6 +99,7 @@ describe("createCredential", () => {
       columns: { account: true },
     });
     if (!row) throw new Error("missing credential");
+    expect(signIn).toHaveBeenCalledExactlyOnceWith(expect.anything(), credentialId);
     expect(enqueue).toHaveBeenCalledExactlyOnceWith(row.account);
     expect(segment.identify).toHaveBeenCalledExactlyOnceWith(row.account, zeroAddress);
     expect(vi.mocked(captureException)).not.toHaveBeenCalled();
@@ -116,17 +117,59 @@ describe("createCredential", () => {
     ).resolves.toStrictEqual({ id: credentialId });
     expect(vi.mocked(captureException)).toHaveBeenCalledExactlyOnceWith(error, { level: "error" });
   });
+
+  it("removes the credential when sign-in fails", async () => {
+    signIn.mockRejectedValueOnce(new Error("session down"));
+
+    const response = await request();
+
+    expect(response.status).toBe(500);
+    await expect(
+      database.query.credentials.findFirst({ where: eq(credentials.id, credentialId), columns: { id: true } }),
+    ).resolves.toBeUndefined();
+    expect(customer).not.toHaveBeenCalled();
+    expect(enqueue).not.toHaveBeenCalled();
+    expect(segment.identify).not.toHaveBeenCalled();
+    expect(segment.track).not.toHaveBeenCalled();
+    expect(vi.mocked(captureException)).not.toHaveBeenCalled();
+  });
+
+  it("reports the cleanup failure and keeps the sign-in error", async () => {
+    const error = new Error("session down");
+    const cleanup = new Error("cleanup down");
+    signIn.mockRejectedValueOnce(error);
+    const remove = vi
+      .spyOn(database, "delete")
+      .mockReturnValueOnce({ where: () => Promise.reject(cleanup) } as unknown as ReturnType<typeof database.delete>);
+    const failed = Promise.withResolvers<unknown>();
+
+    const response = await request(undefined, (thrown) => failed.resolve(thrown));
+
+    expect(response.status).toBe(500);
+    await expect(failed.promise).resolves.toBe(error);
+    expect(remove).toHaveBeenCalledExactlyOnceWith(credentials);
+    expect(vi.mocked(captureException)).toHaveBeenCalledExactlyOnceWith(cleanup, { level: "error" });
+    expect(customer).not.toHaveBeenCalled();
+    expect(enqueue).not.toHaveBeenCalled();
+  });
 });
 
-function request(options?: Parameters<ReturnType<typeof createCredentialFactory>>[2]) {
+function request(
+  options?: Parameters<ReturnType<typeof createCredentialFactory>>[2],
+  onError?: (error: unknown) => void,
+) {
   return new Hono()
+    .onError((error, c) => {
+      onError?.(error);
+      return c.body(null, 500);
+    })
     .post("/", async (c) => {
       await createCredentialFactory({
-        authSecret: "secret",
         database,
         redis,
         sardine: createSardine("sardine", "https://api.sardine.ai"),
         segment,
+        signIn,
         subscribe: { ...subscribe, enqueue },
       })(c, credentialId, options);
       return c.body(null);

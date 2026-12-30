@@ -110,7 +110,7 @@ const persona = createPersona(
 
 const pay = createRamp(redis);
 const app = route({
-  auth: authenticate(""),
+  auth: authenticate("", {} as never),
   bridge,
   database,
   manteca,

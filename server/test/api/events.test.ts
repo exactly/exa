@@ -21,7 +21,7 @@ import authenticate from "../../middleware/auth";
 import { drain, emit, listen, subscribe } from "../../utils/events";
 import redis from "../../utils/redis";
 
-const app = route({ auth: authenticate("auth"), database });
+const app = route({ auth: authenticate("auth", {} as never), database });
 const owner = privateKeyToAddress(padHex("0xe7e"));
 const account = deriveAddress(exaAccountFactoryAddress, { x: padHex(owner), y: zeroHash });
 const other = deriveAddress(exaAccountFactoryAddress, { x: padHex(privateKeyToAddress(padHex("0xe7f"))), y: zeroHash });

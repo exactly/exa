@@ -1,13 +1,10 @@
 import { captureException, setUser } from "@sentry/node";
 import { eq, inArray, or } from "drizzle-orm";
-import { setSignedCookie } from "hono/cookie";
 import crypto from "node:crypto";
 import { parse } from "valibot";
 import { hexToBytes, isAddress, zeroAddress } from "viem";
 
-import AUTH_EXPIRY from "@exactly/common/AUTH_EXPIRY";
 import deriveAddress from "@exactly/common/deriveAddress";
-import domain from "@exactly/common/domain";
 import { exaAccountFactoryAddress, factories } from "@exactly/common/generated/chain";
 import { Address } from "@exactly/common/validation";
 
@@ -16,6 +13,7 @@ import { session, SESSION_TTL, signals } from "./sardine";
 import { tenant } from "./segment";
 import { credentials } from "../database/schema";
 
+import type { signIn as createSignIn } from "./auth";
 import type { IPAddress } from "./clientIP";
 import type { passkey } from "./sardine";
 import type createSardine from "./sardine";
@@ -28,18 +26,18 @@ import type { Context } from "hono";
 import type { Redis } from "ioredis";
 
 export default function createCredential({
-  authSecret,
   database,
   redis,
   sardine,
   segment,
+  signIn,
   subscribe,
 }: {
-  authSecret: string;
   database: NodePgDatabase<typeof schema>;
   redis: Redis;
   sardine: ReturnType<typeof createSardine>;
   segment: ReturnType<typeof createSegment>;
+  signIn: ReturnType<typeof createSignIn>;
   subscribe: ReturnType<typeof createSubscribe>;
 }) {
   return async function credential<C extends string>(
@@ -76,7 +74,6 @@ export default function createCredential({
     const id = owned.find((row) => row.salt === salt)?.id ?? (owned.length > 0 ? account : credentialId);
 
     setUser({ id: account });
-    const expires = new Date(Date.now() + AUTH_EXPIRY);
     await database.insert(credentials).values([
       {
         account,
@@ -88,16 +85,16 @@ export default function createCredential({
         source: options?.source,
       },
     ]);
+    const expires = await signIn(c, id).catch(async (error: unknown) => {
+      await database
+        .delete(credentials)
+        .where(eq(credentials.id, id))
+        .catch((error_: unknown) => captureException(error_, { level: "error" }));
+      throw error;
+    });
 
     const device = signals(c, options?.ip);
     const sessionKey = crypto.randomUUID();
-    await setSignedCookie(c, "credential_id", `${id}.${expires.getTime()}`, authSecret, {
-      expires,
-      httpOnly: true,
-      ...(domain === "localhost"
-        ? { sameSite: "lax", secure: false }
-        : { sameSite: "none", secure: true, partitioned: true }),
-    });
     sardine
       .customer({
         flow: { name: "signup", type: "signup" },

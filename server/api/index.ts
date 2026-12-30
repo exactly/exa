@@ -28,7 +28,7 @@ import createAuth from "../middleware/auth";
 import createOrg from "../middleware/org";
 import androidFingerprints from "../utils/android/fingerprints";
 import appOrigin, { origins, related } from "../utils/appOrigin";
-import createBetterAuth from "../utils/auth";
+import createBetterAuth, { signIn as createSignIn, credentialSession } from "../utils/auth";
 import createCredential from "../utils/createCredential";
 
 import type * as schema from "../database/schema";
@@ -87,9 +87,10 @@ export default function api({
   walletExtension: ReturnType<typeof createWalletExtension>;
 }) {
   const betterAuth = createBetterAuth(database, authSecret);
-  const auth = createAuth(authSecret);
+  const auth = createAuth(authSecret, credentialSession(betterAuth, database));
+  const signIn = createSignIn(betterAuth);
   const org = createOrg(betterAuth);
-  const credential = createCredential({ authSecret, database, redis, sardine, segment, subscribe });
+  const credential = createCredential({ database, redis, sardine, segment, signIn, subscribe });
   const app = new Hono()
     .use(
       cors({
@@ -110,7 +111,6 @@ export default function api({
     .route(
       "/auth/authentication",
       authentication({
-        authSecret,
         business,
         createCredential: credential,
         database,
@@ -118,6 +118,7 @@ export default function api({
         redis,
         sardine,
         segment,
+        signIn,
         walletExtension,
       }),
     )

@@ -66,6 +66,7 @@ import mockfi from "../hooks/mockfi";
 import auth from "../middleware/auth";
 import createAlchemy from "../utils/alchemy";
 import appOrigin, { origins, related } from "../utils/appOrigin";
+import createBetterAuth, { credentialSession } from "../utils/auth";
 import authSecret from "../utils/authSecret";
 import createOnesignal from "../utils/onesignal";
 import createPanda from "../utils/panda";
@@ -399,7 +400,10 @@ describe("e2e", () => {
             headers.delete("content-length");
             headers.delete("set-cookie");
             for (const cookie of response.headers.getSetCookie()) {
-              headers.append("set-cookie", cookie.replace(/expires=[^;]+/i, `Expires=${expires.toUTCString()}`));
+              headers.append(
+                "set-cookie",
+                cookie.startsWith("credential_id=") ? cookie : cookie.replace(/max-age=\d+/i, "Max-Age=5"),
+              );
             }
             return Response.json(
               { ...json, auth: expires.getTime(), expires: expires.getTime() },
@@ -514,7 +518,11 @@ describe("e2e", () => {
             });
             return c.json({ code: "ok" });
           });
-          app.get("/e2e/session", auth(authSecret), (c) => c.json(c.req.valid("cookie")));
+          app.get(
+            "/e2e/session",
+            auth(authSecret, credentialSession(createBetterAuth(database, authSecret), database)),
+            (c) => c.json(c.req.valid("cookie")),
+          );
           app.post("/e2e/lifi/outage", async (c) => {
             outage = (await c.req.text()) === "on";
             return c.json({ code: "ok" });
