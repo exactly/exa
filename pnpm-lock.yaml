@@ -528,6 +528,9 @@ importers:
       expo-asset:
         specifier: ~59.0.2
         version: 59.0.2(expo@59.0.5)(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0)(typescript@6.0.3)
+      expo-audio:
+        specifier: ~59.0.3
+        version: 59.0.4(expo-asset@59.0.2(expo@59.0.5)(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0)(typescript@6.0.3))(expo@59.0.5)(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0)
       expo-battery:
         specifier: ~59.0.0
         version: 59.0.0(expo@59.0.5)(react@19.3.0)
@@ -11065,6 +11068,14 @@ packages:
       react: '*'
       react-native: '*'
 
+  expo-audio@59.0.4:
+    resolution: {integrity: sha512-6+DhJ+yOg7xATKdtm/kPondN1QVQ82h4nNQvUNWGWxKfDXoGhNTNzJbaQ7r4UC/tDylD3a9bc2pQ68grh4XnfQ==}
+    peerDependencies:
+      expo: '*'
+      expo-asset: '*'
+      react: '*'
+      react-native: '*'
+
   expo-battery@59.0.0:
     resolution: {integrity: sha512-k6FmqDDbonh56yXWwMYLIsIKA/ThvD1Ml17b1JCfG35DbIFE0l3zjpqByV2VhGaxh+DM5YkCwXvAEfyaRU/Baw==}
     peerDependencies:
@@ -11249,6 +11260,13 @@ packages:
     resolution: {integrity: sha512-XPO6iiM4lNiJhKPFY2LMXWZ3u3NxYqGv71vAGxreBS9kucBlmxuEJbxXSSem54Q3CW817bdc/pvyEudr7h91zw==}
     peerDependencies:
       expo: '*'
+
+  expo-media-session@59.0.1:
+    resolution: {integrity: sha512-bVGgAgZrIY9TQ59iIFuXDX5jjLinjf0HjUhC7WzpXoeW1W8Jf7F2kD5LWUG0/Xg9/qKT0uKG6e786u40o0QE3A==}
+    peerDependencies:
+      expo: '*'
+      react: '*'
+      react-native: '*'
 
   expo-modules-autolinking@59.0.5:
     resolution: {integrity: sha512-0eEPysZ6XtzVqpd6tTYuhwMw9DX7FWzQ0+bq3MY2Cj/deQ1yl/e5yDGJCC9/JqyPA4DS9TuIWbIB9WniherHeA==}
@@ -28403,6 +28421,14 @@ snapshots:
     transitivePeerDependencies:
       - typescript
 
+  expo-audio@59.0.4(expo-asset@59.0.2(expo@59.0.5)(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0)(typescript@6.0.3))(expo@59.0.5)(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0):
+    dependencies:
+      expo: 59.0.5(@babel/core@7.29.20)(@expo/metro-runtime@59.0.3)(bufferutil@4.1.0)(expo-router@59.0.5)(react-dom@19.3.0(react@19.3.0))(react-native-web@0.22.0(@types/react@19.3.4)(react-dom@19.3.0(react@19.3.0))(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0))(react-native-webview@17.1.0(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0))(react-native-worklets@0.14.1(@babel/core@7.29.20)(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0))(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0)(typescript@6.0.3)(utf-8-validate@5.0.10)
+      expo-asset: 59.0.2(expo@59.0.5)(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0)(typescript@6.0.3)
+      expo-media-session: 59.0.1(expo@59.0.5)(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0)
+      react: 19.3.0
+      react-native: 0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10)
+
   expo-battery@59.0.0(expo@59.0.5)(react@19.3.0):
     dependencies:
       expo: 59.0.5(@babel/core@7.29.20)(@expo/metro-runtime@59.0.3)(bufferutil@4.1.0)(expo-router@59.0.5)(react-dom@19.3.0(react@19.3.0))(react-native-web@0.22.0(@types/react@19.3.4)(react-dom@19.3.0(react@19.3.0))(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0))(react-native-webview@17.1.0(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0))(react-native-worklets@0.14.1(@babel/core@7.29.20)(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0))(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0)(typescript@6.0.3)(utf-8-validate@5.0.10)
@@ -28580,6 +28606,12 @@ snapshots:
     dependencies:
       expo: 59.0.5(@babel/core@7.29.20)(@expo/metro-runtime@59.0.3)(bufferutil@4.1.0)(expo-router@59.0.5)(react-dom@19.3.0(react@19.3.0))(react-native-web@0.22.0(@types/react@19.3.4)(react-dom@19.3.0(react@19.3.0))(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0))(react-native-webview@17.1.0(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0))(react-native-worklets@0.14.1(@babel/core@7.29.20)(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0))(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0)(typescript@6.0.3)(utf-8-validate@5.0.10)
       expo-json-utils: 59.0.0
+
+  expo-media-session@59.0.1(expo@59.0.5)(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0):
+    dependencies:
+      expo: 59.0.5(@babel/core@7.29.20)(@expo/metro-runtime@59.0.3)(bufferutil@4.1.0)(expo-router@59.0.5)(react-dom@19.3.0(react@19.3.0))(react-native-web@0.22.0(@types/react@19.3.4)(react-dom@19.3.0(react@19.3.0))(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0))(react-native-webview@17.1.0(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0))(react-native-worklets@0.14.1(@babel/core@7.29.20)(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0))(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0)(typescript@6.0.3)(utf-8-validate@5.0.10)
+      react: 19.3.0
+      react-native: 0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10)
 
   expo-modules-autolinking@59.0.5(patch_hash=8b94fa3d14360e5b8a025e799d4a6b1131d85ddc7287dee77554e3679a554a19)(typescript@6.0.3):
     dependencies:
