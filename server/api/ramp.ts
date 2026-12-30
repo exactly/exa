@@ -65,6 +65,7 @@ import clientIP from "../utils/clientIP";
 import { inPayTrace, linked } from "../utils/payTrace";
 import {
   ADDRESS_TEMPLATE,
+  DECLARATION_TEMPLATE,
   getAllowedMantecaIds,
   idClassToBridge,
   identificationClasses,
@@ -73,6 +74,7 @@ import {
   MANTECA_TEMPLATE_WITH_ID_CLASS,
   PANDA_TEMPLATE,
   PAY_TEMPLATE,
+  reviewing,
   syncing,
 } from "../utils/persona";
 import publicClient from "../utils/publicClient";
@@ -208,7 +210,7 @@ export default function route({
         const mantecaInfo = () =>
           accountType === "business"
             ? { onramp: { currencies: [] }, offramp: { currencies: [] }, status: "NOT_AVAILABLE" as const }
-            : manteca.getProvider(account, countryCode).catch((error: unknown) => {
+            : manteca.getProvider(account, countryCode, credentialId, persona).catch((error: unknown) => {
                 captureException(error, { level: "error", contexts: { credential, params: { countryCode } } });
                 return { onramp: { currencies: [] }, offramp: { currencies: [] }, status: "NOT_AVAILABLE" as const };
               });
@@ -262,6 +264,7 @@ export default function route({
                 ...(sides.has("manteca-on") && { on: mantecaProvider.onramp }),
                 ...(sides.has("manteca-off") && { off: mantecaProvider.offramp }),
                 status: mantecaProvider.status,
+                ...("declaration" in mantecaProvider && { declaration: mantecaProvider.declaration }),
               },
             }),
             ...(bridgeProvider && {
@@ -689,7 +692,10 @@ Returns \`pending\` while a verification is in review. When manteca needs a live
               if (
                 !(
                   error instanceof Error &&
-                  is(picklist(["missing fields", "no document", "not supported chain id"]), error.message)
+                  is(
+                    picklist(["missing declaration", "missing fields", "no document", "not supported chain id"]),
+                    error.message,
+                  )
                 )
               ) {
                 captureException(error, { level: "error", contexts: { credential } });
@@ -730,6 +736,22 @@ Returns \`pending\` while a verification is in review. When manteca needs a live
                       inquiry,
                     );
                     return c.json({ code: error.message, inquiryId, sessionToken }, 400);
+                  }
+                  case "missing declaration": {
+                    const declaration = await persona.getLatestInquiry(credentialId, DECLARATION_TEMPLATE);
+                    if (reviewing(declaration)) return c.json({ code: "pending" }, 200);
+                    const { inquiryId, sessionToken } = await getOrCreateInquiry(
+                      credentialId,
+                      DECLARATION_TEMPLATE,
+                      persona,
+                      declaration,
+                      () =>
+                        persona.createDeclaration(
+                          credentialId,
+                          typeof error.cause === "string" ? error.cause : undefined,
+                        ),
+                    );
+                    return c.json({ code: "missing fields", inquiryId, sessionToken }, 400);
                   }
                   case "owner conflict":
                     return c.json({ code: "not approved" }, 400);
@@ -2263,13 +2285,14 @@ async function getOrCreateInquiry(
   template: string,
   persona: ReturnType<typeof createPersona>,
   existing: Awaited<ReturnType<ReturnType<typeof createPersona>["getInquiry"]>>,
+  create = () => persona.createInquiry(credentialId, template),
 ) {
   const { data: inquiry } =
     existing?.attributes.status === "created" ||
     existing?.attributes.status === "pending" ||
     existing?.attributes.status === "expired"
       ? { data: { id: existing.id } }
-      : await persona.createInquiry(credentialId, template);
+      : await create();
   const { meta } = await persona.resumeInquiry(inquiry.id);
   return { inquiryId: inquiry.id, sessionToken: meta["session-token"] };
 }
@@ -2645,6 +2668,8 @@ const RampResponse = object({
 
 const ProviderStatus = picklist(["ACTIVE", "CONTACT_SUPPORT", "NOT_AVAILABLE", "NOT_STARTED", "ONBOARDING"]);
 
+const Declaration = picklist(["rejected", "required", "review"]);
+
 const MantecaOnramp = object({
   currencies: array(picklist(currencies)),
   limits: optional(
@@ -2708,6 +2733,7 @@ const ProviderSides = object({
       on: optional(MantecaOnramp),
       off: optional(object({ currencies: array(OfframpCurrency) })),
       status: ProviderStatus,
+      declaration: optional(Declaration),
     }),
   ),
   bridge: optional(

@@ -49,6 +49,7 @@ export const BUSINESS_PANDA_REPRESENTATIVE_TEMPLATE = "itmpl_AWN3X1Rf5Qg7tHSAsT6
 export const PANDA_BUSINESS_CHECKBOX_TEMPLATE = "itmpl_AWN3X1RFC36VkwnvPJzMF26DUMwmjV";
 export const MANTECA_TEMPLATE_EXTRA_FIELDS = "itmpl_gjYZshv7bc1DK8DNL8YYTQ1muejo";
 export const MANTECA_TEMPLATE_WITH_ID_CLASS = "itmpl_TjaqJdQYkht17v645zNFUfkaWNan";
+export const DECLARATION_TEMPLATE = "itmpl_AWN3X1RvTdimMZMeoKP5ezEvV4yC5J";
 export const ADDRESS_TEMPLATE = "itmpl_FTHNSXqJjoMvUTBc85QECGHogrZx";
 export const PAY_TEMPLATE = "itmpl_AWN3X1RgpHX9XdMybSZJcZuHopa9uh";
 
@@ -57,6 +58,7 @@ const PERSONA_API_VERSION = "2023-01-05";
 export default function persona(key: string, url: string) {
   return {
     addDocument,
+    createDeclaration,
     createInquiry,
     evaluateAccount,
     getAccount,
@@ -117,11 +119,33 @@ export default function persona(key: string, url: string) {
       10_000,
     );
   }
+  async function createDeclaration(referenceId: string, reason?: string, idempotencyKey?: string) {
+    const account = await getAccount(referenceId, "pay");
+    if (!account) throw new Error("account not found");
+    const { documents, name, tin } = account.attributes.fields;
+    return createInquiry(
+      referenceId,
+      DECLARATION_TEMPLATE,
+      undefined,
+      {
+        "name-first": name.value.first.value,
+        "name-last": name.value.last.value,
+        "identification-number":
+          documents.value.findLast(
+            ({ value }) => value.id_class.value === "id" && value.id_issuing_country.value === "AR",
+          )?.value.id_number.value ??
+          /^(?=\d{11}$)\d{2}0?(\d+)\d$/.exec(tin?.value?.replaceAll(/\D/g, "") ?? "")?.[1] ??
+          "",
+        "rejection-reason": reason ?? "",
+      },
+      idempotencyKey,
+    );
+  }
   function createInquiry(
     referenceId: string,
     templateId: string,
     redirectURI?: string,
-    fields?: { "name-first": string; "name-last": string },
+    fields?: Record<string, string>,
     idempotencyKey?: string,
   ) {
     const create = () =>
@@ -561,6 +585,7 @@ const PayAccount = object({
     fields: object({
       name: object({ value: object({ first: object({ value: string() }), last: object({ value: string() }) }) }),
       documents: Documents,
+      tin: nullish(object({ value: nullish(string()) })),
     }),
   }),
 });
@@ -684,6 +709,7 @@ export const Inquiry = object({
   type: literal("inquiry"),
   attributes: object({
     fields: optional(flat),
+    "completed-at": nullish(string()),
     "decisioned-at": nullish(string()),
     "reference-id": string(),
     status: picklist(["created", "pending", "expired", "failed", "needs_review", "declined", "completed", "approved"]),
@@ -733,6 +759,15 @@ export function syncing(inquiry: undefined | { attributes: { "decisioned-at"?: n
     decisionedAt != null &&
     Date.now() - new Date(decisionedAt).getTime() < 300_000
   );
+}
+
+export function signed(inquiry: undefined | { attributes: { status: string } }) {
+  return is(picklist(["approved", "completed", "needs_review"]), inquiry?.attributes.status);
+}
+
+export function reviewing(inquiry: undefined | { attributes: { "completed-at"?: null | string; status: string } }) {
+  const completedAt = inquiry?.attributes["completed-at"];
+  return signed(inquiry) && (completedAt == null || Date.now() - new Date(completedAt).getTime() < 86_400_000);
 }
 
 export function isMissingOrNull<TInput>(issue: BaseIssue<TInput>): boolean {

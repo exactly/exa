@@ -61,7 +61,7 @@ import { Address, type Hash } from "@exactly/common/validation";
 
 import { credentials, transactions } from "../../database/schema";
 import t from "../../i18n";
-import { getAllowedMantecaIds, isMissingOrNull, mantecaCountries } from "../persona";
+import { DECLARATION_TEMPLATE, getAllowedMantecaIds, isMissingOrNull, mantecaCountries, reviewing } from "../persona";
 import publicClient from "../publicClient";
 import ServiceError from "../ServiceError";
 
@@ -131,6 +131,7 @@ export default function manteca(key: string, url: string) {
     rampOn,
     refundPayment,
     topUp,
+    uploadDeclaration,
     uploadIdentityFile,
     withdrawBalance,
     withdrawOrder,
@@ -443,14 +444,7 @@ export default function manteca(key: string, url: string) {
         signal: abort.signal,
       });
 
-      if (!destination.ok) {
-        const errorText = await destination.text().catch(() => "no error text");
-        throw new Error(
-          `Destination upload failed: ${destination.status} ${destination.statusText}${
-            errorText ? ` – ${errorText}` : ""
-          }`,
-        );
-      }
+      await uploaded(destination);
     } finally {
       clearTimeout(timeout);
     }
@@ -573,7 +567,12 @@ export default function manteca(key: string, url: string) {
     });
     return lock && { ...lock, paymentAsset: localDollars.get(lock.paymentAsset) ?? lock.paymentAsset };
   }
-  async function getProvider(account: Address, countryCode?: string) {
+  async function getProvider(
+    account: Address,
+    countryCode: string | undefined,
+    credentialId: string,
+    persona: ReturnType<typeof createPersona>,
+  ) {
     if (supportedChains[chain.id] !== "OPTIMISM") {
       return { onramp: { currencies: [] }, offramp: { currencies: [] }, status: "NOT_AVAILABLE" as const };
     }
@@ -585,13 +584,22 @@ export default function manteca(key: string, url: string) {
       status === "INACTIVE"
         ? []
         : (mantecaUser ? currenciesByExchange[mantecaUser.exchange] : currencies).filter(isVirtual);
-    const accounts = await Promise.all(
-      accountCurrencies.map((currency) =>
-        getVirtualAccount(account, currency).catch((error: unknown) => {
-          captureException(error, { level: "error" });
-        }),
+    const flagged = mantecaUser && declaring(mantecaUser);
+    const declaration = flagged && onboarded(mantecaUser) ? flagged : undefined;
+    const [accounts, reviewed] = await Promise.all([
+      Promise.all(
+        accountCurrencies.map((currency) =>
+          getVirtualAccount(account, currency).catch((error: unknown) => {
+            captureException(error, { level: "error" });
+          }),
+        ),
       ),
-    );
+      declaration &&
+        (declaration.status === "IN_PROGRESS" ||
+          persona.getLatestInquiry(credentialId, DECLARATION_TEMPLATE).then(reviewing, (error: unknown) => {
+            captureException(error, { level: "error" });
+          })),
+    ]);
     const hidden = new Set<string>(accountCurrencies.filter((_, index) => accounts[index] === false));
     if (!mantecaUser) {
       return {
@@ -669,6 +677,22 @@ export default function manteca(key: string, url: string) {
     }
     if (status === "UNKNOWN")
       return { onramp: { currencies: known }, offramp: sells, status: "CONTACT_SUPPORT" as const };
+    if (declaration) {
+      if (reviewed !== false) {
+        return {
+          onramp: { currencies: known },
+          offramp: sells,
+          status: "ONBOARDING" as const,
+          ...(reviewed && { declaration: "review" as const }),
+        };
+      }
+      return {
+        onramp: { currencies: known },
+        offramp: sells,
+        status: "NOT_STARTED" as const,
+        declaration: declaration.status === "FAILED" ? ("rejected" as const) : ("required" as const),
+      };
+    }
     const statuses = new Map<string, (typeof onboardingTaskStatus)[number]>();
     const tasks: { required?: boolean; status: (typeof onboardingTaskStatus)[number]; step: string }[] = [];
     for (const [step, { required, status: value }] of Object.entries(mantecaUser.onboarding)) {
@@ -679,34 +703,11 @@ export default function manteca(key: string, url: string) {
       }
       tasks.push({ step, required, status: taskStatus });
     }
-    const hasFailedTasks = tasks.some((task) => task.required && task.status === "FAILED");
-    if (hasFailedTasks) {
-      captureException(new Error("manteca onboarding failed"), {
+    const reason = flagged ? undefined : halted(mantecaUser.onboarding);
+    if (reason) {
+      captureException(new Error(reason), {
         level: "warning",
-        fingerprint: ["{{ default }}", "manteca onboarding failed"],
-        contexts: { onboarding: mantecaUser.onboarding },
-      });
-      return { onramp: { currencies: known }, offramp: sells, status: "CONTACT_SUPPORT" as const };
-    }
-    const repeatable = new Set<string>(["IDENTITY_VALIDATION", "TYC_ACCEPTANCE"] satisfies (keyof InferOutput<
-      typeof UserOnboardingTasks
-    >)[]);
-    if (tasks.some((task) => task.required && task.status === "EXPIRED" && !repeatable.has(task.step))) {
-      captureException(new Error("manteca onboarding expired"), {
-        level: "warning",
-        fingerprint: ["{{ default }}", "manteca onboarding expired"],
-        contexts: { onboarding: mantecaUser.onboarding },
-      });
-      return { onramp: { currencies: known }, offramp: sells, status: "CONTACT_SUPPORT" as const };
-    }
-    const documentation = new Set<string>([
-      "FEP_DOCUMENTATION_VALIDATION",
-      "PEP_DOCUMENTATION_VALIDATION",
-    ] satisfies (keyof InferOutput<typeof UserOnboardingTasks>)[]);
-    if (tasks.some((task) => task.required && task.status === "PENDING" && documentation.has(task.step))) {
-      captureException(new Error("manteca documentation pending"), {
-        level: "warning",
-        fingerprint: ["{{ default }}", "manteca documentation pending"],
+        fingerprint: ["{{ default }}", reason],
         contexts: { onboarding: mantecaUser.onboarding },
       });
       return { onramp: { currencies: known }, offramp: sells, status: "CONTACT_SUPPORT" as const };
@@ -1079,6 +1080,9 @@ export default function manteca(key: string, url: string) {
       return await activate(account, mantecaUser, credentialId, persona, redis);
     }
     if (status === "INACTIVE" || status === "UNKNOWN") throw new Error("manteca user inactive");
+    const declaration = mantecaUser && onboarded(mantecaUser) ? declaring(mantecaUser) : undefined;
+    if (declaration?.status === "IN_PROGRESS") return "pending";
+    if (declaration) throw new Error("missing declaration", { cause: declaration.reason });
     const personaAccount = await getPersonaAccount(persona, credentialId);
     if (!personaAccount) throw new Error("no persona account");
     const countryCode = personaAccount.attributes["country-code"];
@@ -1462,6 +1466,23 @@ export default function manteca(key: string, url: string) {
       }
     })();
     return parse(schema, payload);
+  }
+  async function uploadDeclaration(account: Address, file: Uint8Array<ArrayBuffer>) {
+    const { url: destination } = await request(
+      UploadIdentityFileResponse,
+      "/crypto/v2/onboarding-actions/upload-fep-documentation",
+      {},
+      { userAnyId: account.replace("0x", ""), fileName: "declaration.pdf" },
+      "POST",
+      10_000,
+    );
+    const response = await fetch(destination, {
+      method: "PUT",
+      headers: { "content-type": "application/pdf" },
+      body: file,
+      signal: AbortSignal.timeout(10_000),
+    });
+    await uploaded(response);
   }
   async function uploadIdentityFile(
     userAnyId: string,
@@ -2419,6 +2440,53 @@ function onboarded({
     if (status !== "COMPLETED" && status !== "IN_PROGRESS") return false;
   }
   return true;
+}
+
+async function uploaded(response: Response) {
+  if (response.ok) return;
+  const errorText = await response.text().catch(() => "no error text");
+  throw new Error(
+    `Destination upload failed: ${response.status} ${response.statusText}${errorText ? ` – ${errorText}` : ""}`,
+  );
+}
+
+export function declaring({
+  exchange,
+  onboarding: { FEP_DOCUMENTATION_VALIDATION: declaration, ...tasks },
+  status,
+}: {
+  exchange: string;
+  onboarding: InferInput<typeof UserOnboardingTasks>;
+  status: string;
+}) {
+  if (status !== "ONBOARDING" || exchange !== "ARGENTINA" || !declaration?.required || halted(tasks)) return;
+  if (!is(picklist(["FAILED", "IN_PROGRESS", "PENDING"]), declaration.status)) return;
+  return {
+    status: declaration.status,
+    reason: declaration.rejectionReason?.trim()
+      ? declaration.rejectionReason
+      : declaration.status === "FAILED"
+        ? "Manteca no nos dio el motivo. Revisá tus respuestas y firmá de nuevo." // cspell:ignore motivo Revisá respuestas firmá nuevo
+        : undefined,
+  };
+}
+
+const repeatable = new Set<string>(["IDENTITY_VALIDATION", "TYC_ACCEPTANCE"] satisfies (keyof InferOutput<
+  typeof UserOnboardingTasks
+>)[]);
+const documentation = new Set<string>([
+  "FEP_DOCUMENTATION_VALIDATION",
+  "PEP_DOCUMENTATION_VALIDATION",
+] satisfies (keyof InferOutput<typeof UserOnboardingTasks>)[]);
+function halted(onboarding: InferInput<typeof UserOnboardingTasks>) {
+  const tasks = Object.entries(onboarding).filter(([, { required }]) => required);
+  if (tasks.some(([, { status }]) => status === "FAILED")) return "manteca onboarding failed";
+  if (tasks.some(([step, { status }]) => status === "EXPIRED" && !repeatable.has(step))) {
+    return "manteca onboarding expired";
+  }
+  if (tasks.some(([step, { status }]) => status === "PENDING" && documentation.has(step))) {
+    return "manteca documentation pending";
+  }
 }
 
 const onboardingTaskStatus = ["PENDING", "COMPLETED", "FAILED", "IN_PROGRESS", "EXPIRED"] as const;

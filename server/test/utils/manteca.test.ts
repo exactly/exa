@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { Address } from "@exactly/common/validation";
 
-import createPersona from "../../utils/persona";
+import createPersona, { DECLARATION_TEMPLATE } from "../../utils/persona";
 import createManteca, {
   currenciesOf,
   decodeNonceKey,
@@ -59,6 +59,8 @@ const persona = createPersona("persona", "https://persona.test");
 const ramp = createManteca("manteca", "https://manteca.test");
 const manteca = {
   ...ramp,
+  getProvider: (account: Parameters<typeof ramp.getProvider>[0], countryCode?: string) =>
+    ramp.getProvider(account, countryCode, "credential", persona),
   onboarding: (account: Parameters<typeof ramp.onboarding>[0], credentialId: string) =>
     ramp.onboarding(account, credentialId, persona, redis),
 };
@@ -2559,16 +2561,10 @@ describe("manteca utils", () => {
 
     it.each([
       [
-        "fep documentation",
+        "fep and pep documentation",
         {
-          BASIC_PERSONAL_DATA_DEFINITION: { required: true, status: "COMPLETED" },
           FEP_DOCUMENTATION_VALIDATION: { required: true, status: "PENDING" },
-          IDENTITY_DECLARATION: { required: true, status: "COMPLETED" },
-          IDENTITY_VALIDATION: { required: true, status: "COMPLETED" },
-          PEP_DOCUMENTATION_VALIDATION: { required: false, status: "PENDING" },
-          POLITICAL_CONSTRAINTS_VALIDATION: { required: true, status: "COMPLETED" },
-          SECURITY_VALIDATION: { required: true, status: "COMPLETED" },
-          TYC_ACCEPTANCE: { required: false, status: "COMPLETED" },
+          PEP_DOCUMENTATION_VALIDATION: { required: true, status: "PENDING" },
         },
       ],
       [
@@ -2594,18 +2590,126 @@ describe("manteca utils", () => {
       });
     });
 
-    it.each([
-      ["fep", { FEP_DOCUMENTATION_VALIDATION: { required: true, status: "IN_PROGRESS" } }],
-      ["pep", { PEP_DOCUMENTATION_VALIDATION: { required: true, status: "IN_PROGRESS" } }],
-    ])("returns ONBOARDING with %s documentation in review", async (_, onboarding) => {
-      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchResponse({ ...mockOnboardingUser, onboarding }));
+    it.each([["pep", { PEP_DOCUMENTATION_VALIDATION: { required: true, status: "IN_PROGRESS" } }]])(
+      "returns ONBOARDING with %s documentation in review",
+      async (_, onboarding) => {
+        vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchResponse({ ...mockOnboardingUser, onboarding }));
 
-      await expect(manteca.getProvider(account, "AR")).resolves.toStrictEqual({
-        onramp: { currencies: ["ARS", "USD"] },
-        offramp: { currencies: ["ARS"] },
-        status: "ONBOARDING",
+        await expect(manteca.getProvider(account, "AR")).resolves.toStrictEqual({
+          onramp: { currencies: ["ARS", "USD"] },
+          offramp: { currencies: ["ARS"] },
+          status: "ONBOARDING",
+        });
+        expect(captureException).not.toHaveBeenCalled();
+      },
+    );
+
+    describe("with a declaration", () => {
+      const flagged = {
+        BASIC_PERSONAL_DATA_DEFINITION: { required: true, status: "COMPLETED" },
+        FEP_DOCUMENTATION_VALIDATION: { required: true, status: "PENDING" },
+        IDENTITY_DECLARATION: { required: true, status: "COMPLETED" },
+        IDENTITY_VALIDATION: { required: true, status: "COMPLETED" },
+        PEP_DOCUMENTATION_VALIDATION: { required: false, status: "PENDING" },
+        POLITICAL_CONSTRAINTS_VALIDATION: { required: true, status: "COMPLETED" },
+        TYC_ACCEPTANCE: { required: true, status: "COMPLETED" },
+      };
+      const provider = { onramp: { currencies: ["ARS", "USD"] }, offramp: { currencies: ["ARS"] } };
+
+      it.each([
+        ["PENDING", undefined, "NOT_STARTED", "required"],
+        ["PENDING", "created", "NOT_STARTED", "required"],
+        ["PENDING", "expired", "NOT_STARTED", "required"],
+        ["PENDING", "completed", "ONBOARDING", "review"],
+        ["PENDING", "needs_review", "ONBOARDING", "review"],
+        ["FAILED", undefined, "NOT_STARTED", "rejected"],
+        ["FAILED", "created", "NOT_STARTED", "rejected"],
+        ["FAILED", "approved", "ONBOARDING", "review"],
+      ] as const)("reads a %s task with a %s inquiry as %s", async (task, inquiry, status, declaration) => {
+        mockTasks({ ...flagged, FEP_DOCUMENTATION_VALIDATION: { required: true, status: task } });
+        const latest = vi.spyOn(persona, "getLatestInquiry").mockResolvedValueOnce(
+          inquiry && {
+            id: "inq_declaration",
+            type: "inquiry",
+            attributes: { "reference-id": "credential", status: inquiry },
+          },
+        );
+
+        await expect(manteca.getProvider(account, "AR")).resolves.toStrictEqual({ ...provider, status, declaration });
+        expect(latest).toHaveBeenCalledExactlyOnceWith("credential", DECLARATION_TEMPLATE);
+        expect(captureException).not.toHaveBeenCalled();
       });
-      expect(captureException).not.toHaveBeenCalled();
+
+      it("reads a task in progress as in review without asking persona", async () => {
+        mockTasks({ ...flagged, FEP_DOCUMENTATION_VALIDATION: { required: true, status: "IN_PROGRESS" } });
+        const latest = vi.spyOn(persona, "getLatestInquiry");
+
+        await expect(manteca.getProvider(account, "AR")).resolves.toStrictEqual({
+          ...provider,
+          status: "ONBOARDING",
+          declaration: "review",
+        });
+        expect(latest).not.toHaveBeenCalled();
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        [1, "ONBOARDING", "review"],
+        [25, "NOT_STARTED", "required"],
+      ])("reads a declaration signed %i hours ago as %s", async (hours, status, declaration) => {
+        mockTasks(flagged);
+        vi.spyOn(persona, "getLatestInquiry").mockResolvedValueOnce({
+          id: "inq_declaration",
+          type: "inquiry",
+          attributes: {
+            "completed-at": new Date(Date.now() - hours * 3_600_000).toISOString(),
+            "reference-id": "credential",
+            status: "completed",
+          },
+        });
+
+        await expect(manteca.getProvider(account, "AR")).resolves.toStrictEqual({ ...provider, status, declaration });
+      });
+
+      it.each(["PENDING", "EXPIRED"])("asks for the identity first when it is %s", async (status) => {
+        mockTasks({ ...flagged, IDENTITY_VALIDATION: { required: true, status } });
+        const latest = vi.spyOn(persona, "getLatestInquiry");
+
+        await expect(manteca.getProvider(account, "AR")).resolves.toStrictEqual({ ...provider, status: "NOT_STARTED" });
+        expect(latest).not.toHaveBeenCalled();
+        expect(captureException).toHaveBeenCalledExactlyOnceWith(
+          new Error("manteca onboarding incomplete"),
+          expect.objectContaining({ level: "warning" }),
+        );
+      });
+
+      it("claims nothing about it when persona fails", async () => {
+        const error = new Error("persona");
+        mockTasks(flagged);
+        vi.spyOn(persona, "getLatestInquiry").mockRejectedValueOnce(error);
+
+        await expect(manteca.getProvider(account, "AR")).resolves.toStrictEqual({
+          ...provider,
+          status: "ONBOARDING",
+        });
+        expect(captureException).toHaveBeenCalledExactlyOnceWith(error, { level: "error" });
+      });
+
+      it.each([
+        ["a failed task", "ARGENTINA", { SECURITY_VALIDATION: { required: true, status: "FAILED" } }],
+        ["an expired task", "ARGENTINA", { SECURITY_VALIDATION: { required: true, status: "EXPIRED" } }],
+        ["its own expiry", "ARGENTINA", { FEP_DOCUMENTATION_VALIDATION: { required: true, status: "EXPIRED" } }],
+        ["a brazilian exchange", "BRAZIL", {}],
+      ])("leaves %s to support", async (_, exchange, tasks) => {
+        mockTasks({ ...flagged, ...tasks }, exchange);
+        const latest = vi.spyOn(persona, "getLatestInquiry");
+
+        const result = await manteca.getProvider(account, "AR");
+
+        expect(result.status).toBe("CONTACT_SUPPORT");
+        expect(result).not.toHaveProperty("declaration");
+        expect(latest).not.toHaveBeenCalled();
+      });
     });
 
     it.each([
@@ -2992,6 +3096,61 @@ describe("manteca utils", () => {
         userAnyId: account.slice(2),
         asset: "BRL",
         externalId: `${account.slice(2)}-BRL`,
+      });
+    });
+
+    describe("with a declaration left", () => {
+      const flagged = {
+        FEP_DOCUMENTATION_VALIDATION: { required: true, status: "PENDING" },
+        IDENTITY_VALIDATION: { required: true, status: "COMPLETED" },
+        TYC_ACCEPTANCE: { required: true, status: "COMPLETED" },
+      };
+
+      it.each([
+        ["PENDING", undefined, undefined],
+        ["FAILED", "Falta la firma", "Falta la firma"], // cspell:ignore falta firma
+        ["FAILED", undefined, "Manteca no nos dio el motivo. Revisá tus respuestas y firmá de nuevo."], // cspell:ignore motivo Revisá respuestas firmá nuevo
+        ["FAILED", " ", "Manteca no nos dio el motivo. Revisá tus respuestas y firmá de nuevo."],
+      ])("asks for it with a %s task and %j as its reason", async (status, rejectionReason, cause) => {
+        const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+          mockFetchResponse({
+            ...mockOnboardingUser,
+            onboarding: { ...flagged, FEP_DOCUMENTATION_VALIDATION: { required: true, status, rejectionReason } },
+          }),
+        );
+        const getAccount = vi.spyOn(persona, "getAccount");
+
+        await expect(manteca.onboarding(account, credentialId)).rejects.toStrictEqual(
+          new Error("missing declaration", { cause }),
+        );
+        expect(getAccount).not.toHaveBeenCalled();
+        expect(fetchSpy).toHaveBeenCalledOnce();
+      });
+
+      it("answers pending while manteca reviews it", async () => {
+        vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+          mockFetchResponse({
+            ...mockOnboardingUser,
+            onboarding: { ...flagged, FEP_DOCUMENTATION_VALIDATION: { required: true, status: "IN_PROGRESS" } },
+          }),
+        );
+
+        await expect(manteca.onboarding(account, credentialId)).resolves.toBe("pending");
+      });
+
+      it("sends the identity again before asking for it", async () => {
+        const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+          mockFetchResponse({
+            ...mockOnboardingUser,
+            onboarding: { ...flagged, IDENTITY_VALIDATION: { required: true, status: "PENDING" } },
+          }),
+        );
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(mockPersonaAccount);
+        vi.spyOn(persona, "getDocumentForManteca").mockResolvedValueOnce(mockIdentityDocument);
+        vi.spyOn(persona, "getDocument").mockResolvedValueOnce(mockDocument);
+
+        await expect(manteca.onboarding(account, credentialId)).resolves.toBeUndefined();
+        expect(fetchSpy).toHaveBeenCalledWith(expect.stringContaining("accept-tyc"), expect.anything());
       });
     });
 
@@ -7216,6 +7375,54 @@ describe("manteca utils", () => {
     });
   });
 
+  describe("uploadDeclaration", () => {
+    const account = parse(Address, padHex("0x1", { size: 20 }));
+    const file = new Uint8Array([1, 2, 3]);
+
+    it("puts the file in the url manteca gives", async () => {
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchResponse({ url: "https://presigned.url/upload" }))
+        .mockResolvedValueOnce({ ok: true, status: 200 } as Response);
+
+      await expect(manteca.uploadDeclaration(account, file)).resolves.toBeUndefined();
+
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+      expect(fetchSpy.mock.calls[0]?.[0]).toBe(
+        "https://manteca.test/crypto/v2/onboarding-actions/upload-fep-documentation",
+      );
+      expect(JSON.parse(fetchSpy.mock.calls[0]?.[1]?.body as string)).toStrictEqual({
+        userAnyId: account.slice(2),
+        fileName: "declaration.pdf",
+      });
+      expect(fetchSpy.mock.calls[1]).toStrictEqual([
+        "https://presigned.url/upload",
+        {
+          method: "PUT",
+          headers: { "content-type": "application/pdf" },
+          body: file,
+          signal: expect.any(AbortSignal) as AbortSignal,
+        },
+      ]);
+    });
+
+    it.each([
+      ["its reason", () => Promise.resolve("expired"), "Destination upload failed: 403 Forbidden – expired"],
+      ["no reason", () => Promise.resolve(""), "Destination upload failed: 403 Forbidden"],
+      [
+        "an unreadable reason",
+        () => Promise.reject(new Error("aborted")),
+        "Destination upload failed: 403 Forbidden – no error text",
+      ],
+    ])("throws when the storage refuses the file with %s", async (_, body, message) => {
+      vi.spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchResponse({ url: "https://presigned.url/upload" }))
+        .mockResolvedValueOnce({ ok: false, status: 403, statusText: "Forbidden", text: body } as Response);
+
+      await expect(manteca.uploadDeclaration(account, file)).rejects.toStrictEqual(new Error(message));
+    });
+  });
+
   describe("uploadIdentityFile", () => {
     it("retries file upload on failure and succeeds", async () => {
       let forwardAttempt = 0;
@@ -7648,4 +7855,10 @@ function fetchURL(input: Parameters<typeof fetch>[0]) {
 function matches(sender: { legalId: string; legalIdNationality: string }) {
   return ({ value }: ReturnType<typeof document>) =>
     value.id_number.value === sender.legalId && value.id_issuing_country.value === sender.legalIdNationality;
+}
+
+function mockTasks(onboarding: object, exchange = "ARGENTINA") {
+  vi.spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(mockFetchResponse({ ...mockOnboardingUser, exchange, onboarding }))
+    .mockResolvedValueOnce(mockFetchError(404, JSON.stringify({ status: 404, internalStatus: "ACCOUNT_NF" })));
 }

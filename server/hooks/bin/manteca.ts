@@ -5,6 +5,7 @@ import { Redis } from "ioredis";
 import * as schema from "../../database/schema";
 import supervise, { own } from "../../supervise";
 import createOnesignal from "../../utils/onesignal";
+import createPersona from "../../utils/persona";
 import postgres from "../../utils/postgres";
 import createManteca from "../../utils/ramps/manteca";
 import createSardine from "../../utils/sardine";
@@ -24,6 +25,9 @@ supervise(
     ),
     secret("manteca-webhooks-key", secrets),
     secret("manteca-onesignal-api-keys", secrets).then(createOnesignal),
+    Promise.all([secret("manteca-persona-api-key", secrets), secret("persona-api-url", secrets)]).then(([key, url]) =>
+      createPersona(key, url),
+    ),
     secret("redis-url", secrets)
       .then((url) => new Redis(url))
       .then((redis) => [redis, createRamp(redis)] as const),
@@ -31,9 +35,9 @@ supervise(
       createSardine(key, url),
     ),
     secret("manteca-segment-write-key", secrets).then((key) => createSegment(key)),
-  ]).then(([database, provider, mantecaWebhookKey, onesignal, [redis, pay], sardine, segment]) =>
+  ]).then(([database, provider, mantecaWebhookKey, onesignal, persona, [redis, pay], sardine, segment]) =>
     own(
-      manteca({ database, manteca: provider, mantecaWebhookKey, onesignal, pay, redis, sardine, segment }),
+      manteca({ database, manteca: provider, mantecaWebhookKey, onesignal, pay, persona, redis, sardine, segment }),
       () => database.$client.end(),
       async () => (redis.status === "ready" ? pay.close().finally(() => redis.quit()) : redis.disconnect()),
       () => secrets.close(),

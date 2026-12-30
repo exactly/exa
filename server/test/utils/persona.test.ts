@@ -16,6 +16,7 @@ import createPersona, {
   BUSINESS_TEMPLATE,
   CARD_LIMIT_CASE_TEMPLATE,
   CARD_LIMIT_TEMPLATE,
+  DECLARATION_TEMPLATE,
   getAllowedMantecaIds,
   headerValidator,
   isMissingOrNull,
@@ -214,6 +215,106 @@ describe("headerValidator", () => {
 
     expect(response.status).toBe(401);
     await expect(response.text()).resolves.toBe("unauthorized");
+  });
+});
+
+function identity(idClass: string, country: string, dni: string) {
+  return {
+    value: {
+      id_class: { value: idClass },
+      id_number: { value: dni },
+      id_issuing_country: { value: country },
+      id_document_id: { value: `doc-${dni}` },
+    },
+  };
+}
+
+function answer(documents: ReturnType<typeof identity>[], tin?: null | string) {
+  return Response.json({
+    data: [
+      {
+        id: "account-id",
+        type: "account",
+        attributes: {
+          fields: {
+            name: { value: { first: { value: "Ana" }, last: { value: "Prueba" } } }, // cspell:ignore Prueba
+            documents: { value: documents },
+            ...(tin !== undefined && { tin: { value: tin } }),
+          },
+        },
+      },
+    ],
+  });
+}
+
+describe("createDeclaration", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it.each([
+    ["the latest argentine id", [identity("id", "AR", "1"), identity("id", "AR", "2"), identity("id", "BR", "3")], "2"],
+    ["the number in the tax id of a passport", [identity("pp", "AR", "4")], "12345678", "20-12345678-3"],
+    ["the short number in the tax id of a passport", [identity("pp", "AR", "4")], "5123456", "20051234563"],
+    ["no number with a passport and another tax id", [identity("pp", "AR", "4")], "", "12345678"],
+    ["no number with a passport and an empty tax id", [identity("pp", "AR", "4")], "", null],
+    ["no number with a passport and no tax id", [identity("pp", "AR", "4")], ""],
+  ])("fills the form with %s", async (_, documents, dni, tin?: null | string) => {
+    const inquiry = {
+      id: "inquiry-id",
+      type: "inquiry",
+      attributes: { status: "created", "reference-id": "reference-id" },
+    };
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(answer(documents, tin))
+      .mockResolvedValueOnce(Response.json({ data: inquiry }));
+
+    await expect(persona.createDeclaration("reference-id", "reason", "key")).resolves.toStrictEqual({ data: inquiry });
+
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    expect(fetchSpy.mock.calls[1]?.[1]?.headers).toHaveProperty("Idempotency-Key", "key");
+    expect(JSON.parse(fetchSpy.mock.calls[1]?.[1]?.body as string)).toStrictEqual({
+      data: {
+        attributes: {
+          "inquiry-template-id": DECLARATION_TEMPLATE,
+          "redirect-uri": `${appOrigin}/card`,
+          note: domain,
+          fields: {
+            "name-first": "Ana",
+            "name-last": "Prueba",
+            "identification-number": dni,
+            "rejection-reason": "reason",
+          },
+        },
+      },
+      meta: { "auto-create-account": true, "auto-create-account-reference-id": "reference-id" },
+    });
+  });
+
+  it("leaves the reason empty the first time", async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(answer([]))
+      .mockResolvedValueOnce(
+        Response.json({
+          data: { id: "id", type: "inquiry", attributes: { status: "created", "reference-id": "reference-id" } },
+        }),
+      );
+
+    await persona.createDeclaration("reference-id");
+
+    expect(JSON.parse(fetchSpy.mock.calls[1]?.[1]?.body as string)).toHaveProperty(
+      ["data", "attributes", "fields", "rejection-reason"],
+      "",
+    );
+  });
+
+  it("throws without an account", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json({ data: [] }));
+
+    await expect(persona.createDeclaration("reference-id")).rejects.toThrow("account not found");
+    expect(fetchSpy).toHaveBeenCalledOnce();
   });
 });
 

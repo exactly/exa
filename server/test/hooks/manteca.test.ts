@@ -47,6 +47,7 @@ import database, { cards, credentials, transactions } from "../../database";
 import createMantecaHook from "../../hooks/manteca";
 import t, { f } from "../../i18n";
 import createOnesignal from "../../utils/onesignal";
+import createPersona, { DECLARATION_TEMPLATE } from "../../utils/persona";
 import publicClient from "../../utils/publicClient";
 import createManteca from "../../utils/ramps/manteca";
 import redis from "../../utils/redis";
@@ -59,12 +60,14 @@ import listen from "../events";
 const provider = { key: "manteca", url: "https://manteca.test" };
 const manteca = createManteca(provider.key, provider.url);
 const pay = createRamp(redis);
+const persona = createPersona("persona", "https://persona.test");
 const mantecaHook = createMantecaHook({
   database,
   manteca,
   mantecaWebhookKey: "manteca",
   onesignal: createOnesignal('{"2f79a35c-8b11-4725-84d8-fc096f3f216e":"onesignal"}'),
   pay,
+  persona,
   redis,
   sardine: createSardine("sardine", "https://sardine.test"),
   segment: createSegment("segment"),
@@ -151,6 +154,17 @@ describe("manteca hook", () => {
       updatedAt: "2026-12-02T10:00:30.000-03:00",
       ...overrides,
     };
+  }
+
+  function flagged(status: string, overrides: object = {}) {
+    return profile({
+      status: "ONBOARDING",
+      onboarding: {
+        FEP_DOCUMENTATION_VALIDATION: { required: true, status, rejectionReason: "Falta la firma" }, // cspell:ignore Falta firma
+        IDENTITY_VALIDATION: { required: true, status: "COMPLETED" },
+      },
+      ...overrides,
+    });
   }
 
   it("returns 401 with invalid signature on valid payload", async () => {
@@ -1879,6 +1893,7 @@ describe("manteca hook", () => {
           mantecaWebhookKey: "manteca",
           onesignal: createOnesignal('{"2f79a35c-8b11-4725-84d8-fc096f3f216e":"onesignal"}'),
           pay: queue,
+          persona,
           redis,
           sardine: createSardine("sardine", "https://sardine.test"),
           segment: createSegment("segment"),
@@ -9552,6 +9567,131 @@ describe("manteca hook", () => {
       expect(captureException).not.toHaveBeenCalled();
       expect(segment.track).not.toHaveBeenCalled();
       expect(sendPushNotificationMock).not.toHaveBeenCalled();
+    });
+
+    describe("with a declaration", () => {
+      const inquiry = {
+        id: "inq_signed",
+        type: "inquiry" as const,
+        attributes: { "reference-id": "manteca-test", status: "completed" as const },
+      };
+
+      it("tells the user once manteca asks for it", async () => {
+        const latest = vi.spyOn(persona, "getLatestInquiry");
+        const events = await listen(account);
+
+        await expect(
+          deliver({
+            event: "USER_ONBOARDING_UPDATE",
+            data: { updatedTasks: ["POLITICAL_CONSTRAINTS_VALIDATION"], user: flagged("PENDING") },
+          }),
+        ).resolves.toStrictEqual({ code: "ok" });
+
+        expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith({
+          userId: account,
+          headings: t("One step left"),
+          contents: t("Sign your declaration to receive pesos in Exa."),
+          data: { declaration: "required" },
+          idempotencyKey: v5("https://exact.ly/manteca-declaration/user123/required", v5.URL),
+        });
+        await vi.waitFor(() => expect(events).toHaveBeenCalledExactlyOnceWith("ramp"));
+        expect(latest).not.toHaveBeenCalled();
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        ["after a signed one", inquiry, "inq_signed"],
+        ["without a previous one", undefined, "user123"],
+      ])("opens the next one %s when manteca rejects it", async (_, last, key) => {
+        const latest = vi.spyOn(persona, "getLatestInquiry").mockResolvedValueOnce(last);
+        const create = vi.spyOn(persona, "createDeclaration").mockResolvedValueOnce({
+          data: { id: "inq_next", type: "inquiry", attributes: { status: "created", "reference-id": "manteca-test" } },
+        });
+        const events = await listen(account);
+
+        await expect(
+          deliver({
+            event: "USER_ONBOARDING_UPDATE",
+            data: { updatedTasks: ["FEP_DOCUMENTATION_VALIDATION"], user: flagged("FAILED") },
+          }),
+        ).resolves.toStrictEqual({ code: "ok" });
+
+        const credentialId = latest.mock.calls[0]?.[0];
+        expect(latest).toHaveBeenCalledExactlyOnceWith(credentialId, DECLARATION_TEMPLATE);
+        expect(create).toHaveBeenCalledExactlyOnceWith(
+          credentialId,
+          "Falta la firma",
+          v5(`https://exact.ly/manteca-declaration/${key}`, v5.URL),
+        );
+        expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith({
+          userId: account,
+          headings: t("Your declaration needs a change"),
+          contents: t("Check the reason and sign it again."),
+          data: { declaration: "rejected" },
+          idempotencyKey: v5("https://exact.ly/manteca-declaration/inq_next/rejected", v5.URL),
+        });
+        await vi.waitFor(() => expect(events.mock.calls).toStrictEqual([["ramp"], ["ramp"]]));
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("keeps the open one when the rejection arrives again", async () => {
+        vi.spyOn(persona, "getLatestInquiry").mockResolvedValueOnce({
+          ...inquiry,
+          id: "inq_next",
+          attributes: { ...inquiry.attributes, status: "created" },
+        });
+        const create = vi.spyOn(persona, "createDeclaration");
+
+        await expect(
+          deliver({
+            event: "USER_ONBOARDING_UPDATE",
+            data: { updatedTasks: ["FEP_DOCUMENTATION_VALIDATION"], user: flagged("FAILED") },
+          }),
+        ).resolves.toStrictEqual({ code: "ok" });
+
+        expect(create).not.toHaveBeenCalled();
+        expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({
+            idempotencyKey: v5("https://exact.ly/manteca-declaration/inq_next/rejected", v5.URL),
+          }),
+        );
+      });
+
+      it.each([
+        ["PENDING", "POLITICAL_CONSTRAINTS_VALIDATION"],
+        ["FAILED", "FEP_DOCUMENTATION_VALIDATION"],
+      ])("reports a failed push with a %s task", async (status, task) => {
+        const error = new Error("onesignal");
+        sendPushNotificationMock.mockRejectedValueOnce(error);
+        vi.spyOn(persona, "getLatestInquiry").mockResolvedValueOnce({
+          ...inquiry,
+          attributes: { ...inquiry.attributes, status: "created" },
+        });
+
+        await expect(
+          deliver({ event: "USER_ONBOARDING_UPDATE", data: { updatedTasks: [task], user: flagged(status) } }),
+        ).resolves.toStrictEqual({ code: "ok" });
+
+        await vi.waitFor(() => expect(captureException).toHaveBeenCalledExactlyOnceWith(error, { level: "error" }));
+      });
+
+      it.each([
+        ["an unrelated task", "PENDING", ["IDENTITY_VALIDATION"], {}],
+        ["an unrelated task after a rejection", "FAILED", ["IDENTITY_VALIDATION"], {}],
+        ["a review", "IN_PROGRESS", ["FEP_DOCUMENTATION_VALIDATION"], {}],
+        ["an inactive user", "FAILED", ["FEP_DOCUMENTATION_VALIDATION"], { status: "INACTIVE" }],
+        ["a brazilian user", "FAILED", ["FEP_DOCUMENTATION_VALIDATION"], { exchange: "BRAZIL" }],
+      ])("stays silent with %s", async (_, status, updatedTasks, overrides) => {
+        const latest = vi.spyOn(persona, "getLatestInquiry");
+
+        await expect(
+          deliver({ event: "USER_ONBOARDING_UPDATE", data: { updatedTasks, user: flagged(status, overrides) } }),
+        ).resolves.toStrictEqual({ code: "ok" });
+
+        expect(latest).not.toHaveBeenCalled();
+        expect(sendPushNotificationMock).not.toHaveBeenCalled();
+        expect(captureException).not.toHaveBeenCalled();
+      });
     });
 
     it.each([

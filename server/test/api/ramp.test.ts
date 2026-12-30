@@ -58,6 +58,7 @@ import database, { credentials, transactions } from "../../database";
 import authenticate from "../../middleware/auth";
 import createPersona, {
   ADDRESS_TEMPLATE,
+  DECLARATION_TEMPLATE,
   MANTECA_TEMPLATE_EXTRA_FIELDS,
   MANTECA_TEMPLATE_WITH_ID_CLASS,
   PANDA_TEMPLATE,
@@ -270,6 +271,30 @@ describe("ramp api", () => {
       });
     });
 
+    it("adds the declaration to the sides", async () => {
+      vi.spyOn(manteca, "getProvider").mockResolvedValue({
+        onramp: { currencies: ["ARS"] },
+        offramp: { currencies: ["ARS"] },
+        status: "NOT_STARTED",
+        declaration: "required",
+      });
+
+      const response = await appClient.index.$get(
+        { query: { include: "manteca-on" } },
+        { headers: { "test-credential-id": "ramp-test" } },
+      );
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toStrictEqual({
+        manteca: {
+          provider: "manteca",
+          on: { currencies: ["ARS"] },
+          status: "NOT_STARTED",
+          declaration: "required",
+        },
+      });
+    });
+
     it("limits the response to include", async () => {
       const mantecaSpy = vi.spyOn(manteca, "getProvider").mockResolvedValue({
         onramp: { currencies: ["ARS"] },
@@ -287,7 +312,7 @@ describe("ramp api", () => {
       await expect(response.json()).resolves.toStrictEqual({
         manteca: { provider: "manteca", off: { currencies: ["ARS"] }, status: "ACTIVE" },
       });
-      expect(mantecaSpy).toHaveBeenCalledExactlyOnceWith(account, undefined); // eslint-disable-line unicorn/no-useless-undefined
+      expect(mantecaSpy).toHaveBeenCalledExactlyOnceWith(account, undefined, "ramp-test", persona);
       expect(bridgeSpy).not.toHaveBeenCalled();
     });
 
@@ -2238,6 +2263,72 @@ describe("ramp api", () => {
         });
         expect(persona.getPendingInquiryTemplate).toHaveBeenCalledExactlyOnceWith("ramp-test", "manteca");
         expect(persona.createInquiry).toHaveBeenCalledExactlyOnceWith("ramp-test", MANTECA_TEMPLATE_EXTRA_FIELDS);
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        ["Falta la firma", "Falta la firma"], // cspell:ignore Falta firma
+        [undefined, undefined],
+      ])("creates the declaration with %s as its reason", async (cause, reason) => {
+        vi.spyOn(manteca, "onboarding").mockRejectedValue(new Error("missing declaration", { cause }));
+        vi.spyOn(persona, "getLatestInquiry").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
+        const create = vi.spyOn(persona, "createDeclaration").mockResolvedValue({
+          data: {
+            id: "inq_declaration",
+            type: "inquiry" as const,
+            attributes: { status: "created" as const, "reference-id": "ramp-test" },
+          },
+        });
+        vi.spyOn(persona, "resumeInquiry").mockResolvedValue({
+          data: { id: "inq_declaration", type: "inquiry" as const },
+          meta: { "session-token": "token_declaration" },
+        });
+
+        const response = await appClient.index.$post(
+          { json: { provider: "manteca" } },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({
+          code: "missing fields",
+          inquiryId: "inq_declaration",
+          sessionToken: "token_declaration",
+        });
+        expect(persona.getLatestInquiry).toHaveBeenCalledExactlyOnceWith("ramp-test", DECLARATION_TEMPLATE);
+        expect(create).toHaveBeenCalledExactlyOnceWith("ramp-test", reason);
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        [
+          "resumes the open declaration",
+          "created",
+          400,
+          { code: "missing fields", inquiryId: "inq_open", sessionToken: "token" },
+        ],
+        ["returns pending with a signed declaration", "completed", 200, { code: "pending" }],
+      ] as const)("%s", async (_, status, code, body) => {
+        vi.spyOn(manteca, "onboarding").mockRejectedValue(new Error("missing declaration"));
+        vi.spyOn(persona, "getLatestInquiry").mockResolvedValue({
+          id: "inq_open",
+          type: "inquiry" as const,
+          attributes: { status, "reference-id": "ramp-test" },
+        });
+        const create = vi.spyOn(persona, "createDeclaration");
+        vi.spyOn(persona, "resumeInquiry").mockResolvedValue({
+          data: { id: "inq_open", type: "inquiry" as const },
+          meta: { "session-token": "token" },
+        });
+
+        const response = await appClient.index.$post(
+          { json: { provider: "manteca" } },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(code);
+        await expect(response.json()).resolves.toStrictEqual(body);
+        expect(create).not.toHaveBeenCalled();
         expect(captureException).not.toHaveBeenCalled();
       });
 

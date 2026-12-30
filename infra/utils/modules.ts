@@ -67,12 +67,13 @@ export default define({
         "manteca-api-key",
         "onesignal-api-key",
         "onesignal-api-keys",
+        "persona-api-key",
         "postgres-url",
         "sardine-api-key",
         "segment-write-key",
         "webhooks-key",
       ],
-      shared: ["manteca-api-url", "redis-url", "sardine-api-url"],
+      shared: ["manteca-api-url", "persona-api-url", "redis-url", "sardine-api-url"],
     },
     panda: {
       secrets: [
@@ -89,6 +90,7 @@ export default define({
     },
     persona: {
       secrets: [
+        "manteca-api-key",
         "panda-api-key",
         "pax-api-key",
         "persona-api-key",
@@ -98,6 +100,7 @@ export default define({
         "segment-write-key",
       ],
       shared: [
+        "manteca-api-url",
         "panda-api-url",
         "pax-api-url",
         "pax-associate-id-key",

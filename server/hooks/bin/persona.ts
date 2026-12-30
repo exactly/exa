@@ -8,6 +8,7 @@ import createPanda from "../../utils/panda";
 import createPax from "../../utils/pax";
 import createPersona from "../../utils/persona";
 import postgres from "../../utils/postgres";
+import createManteca from "../../utils/ramps/manteca";
 import createSardine from "../../utils/sardine";
 import secret from "../../utils/secret";
 import createSegment from "../../utils/segment";
@@ -21,6 +22,9 @@ supervise(
   "persona",
   Promise.all([
     postgres("persona", secrets).then((client) => drizzle({ client, schema })),
+    Promise.all([secret("persona-manteca-api-key", secrets), secret("manteca-api-url", secrets)]).then(([key, url]) =>
+      createManteca(key, url),
+    ),
     Promise.all([secret("persona-panda-api-key", secrets), secret("panda-api-url", secrets)]).then(([key, url]) =>
       createPanda({ key, url }),
     ),
@@ -42,25 +46,28 @@ supervise(
       createSardine(key, url),
     ),
     secret("persona-segment-write-key", secrets).then((key) => createSegment(key)),
-  ]).then(([database, panda, pax, provider, personaWebhookSecret, [redis, allow, credit], sardine, segment]) => {
-    const hook = persona({
-      allow,
-      credit,
-      database,
-      panda,
-      pax,
-      persona: provider,
-      personaWebhookSecret,
-      redis,
-      sardine,
-      segment,
-    });
-    return own(
-      { ...hook, ready: Promise.all([hook.ready, allow.ready(), credit.ready()]) },
-      () => database.$client.end(),
-      () => Promise.allSettled([allow.close(), credit.close()]).finally(() => redis.quit()),
-      () => secrets.close(),
-      () => segment.close(),
-    );
-  }),
+  ]).then(
+    ([database, manteca, panda, pax, provider, personaWebhookSecret, [redis, allow, credit], sardine, segment]) => {
+      const hook = persona({
+        allow,
+        credit,
+        database,
+        manteca,
+        panda,
+        pax,
+        persona: provider,
+        personaWebhookSecret,
+        redis,
+        sardine,
+        segment,
+      });
+      return own(
+        { ...hook, ready: Promise.all([hook.ready, allow.ready(), credit.ready()]) },
+        () => database.$client.end(),
+        () => Promise.allSettled([allow.close(), credit.close()]).finally(() => redis.quit()),
+        () => secrets.close(),
+        () => segment.close(),
+      );
+    },
+  ),
 );

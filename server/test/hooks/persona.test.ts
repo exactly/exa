@@ -29,6 +29,7 @@ import { business } from "@exactly/common/tenants";
 
 import database, { cards, credentials } from "../../database";
 import createPersonaHook from "../../hooks/persona";
+import Declaration from "../../utils/Declaration";
 import createPanda from "../../utils/panda";
 import createPax from "../../utils/pax";
 import createPersona, {
@@ -36,9 +37,11 @@ import createPersona, {
   BUSINESS_TEMPLATE,
   CARD_LIMIT_CASE_TEMPLATE,
   CARD_LIMIT_TEMPLATE,
+  DECLARATION_TEMPLATE,
   PANDA_BUSINESS_CHECKBOX_TEMPLATE,
   PANDA_TEMPLATE,
 } from "../../utils/persona";
+import createManteca from "../../utils/ramps/manteca";
 import redis from "../../utils/redis";
 import createSardine from "../../utils/sardine";
 import createSegment from "../../utils/segment";
@@ -56,6 +59,7 @@ const credit = { ...creditQueue, enqueue: vi.fn(creditQueue.enqueue.bind(creditQ
 const pandaConfig = { key: "panda", url: "https://panda.test" };
 const paxConfig = { associateKey: "pax", key: "pax", url: "https://pax.test" };
 const personaConfig = { key: "persona", url: "https://persona.test" };
+const manteca = createManteca("manteca", "https://manteca.test");
 const panda = createPanda(pandaConfig);
 const persona = createPersona(personaConfig.key, personaConfig.url);
 const sardineConfig = { key: "sardine", url: "https://api.sardine.ai" };
@@ -63,6 +67,7 @@ const personaHook = createPersonaHook({
   allow,
   credit,
   database,
+  manteca,
   panda,
   pax: createPax(paxConfig),
   persona,
@@ -76,6 +81,7 @@ const appClient = testClient(app);
 const mocks = vi.hoisted(() => ({ isBase: vi.fn<(base: boolean) => boolean>() }));
 
 vi.mock("@sentry/node", { spy: true });
+vi.mock("../../utils/Declaration", { spy: true });
 vi.mock("@exactly/common/generated/chain", async (importOriginal) => {
   const original = await importOriginal<typeof C>();
   return {
@@ -518,6 +524,99 @@ describe("with reference", () => {
     expect(panda.createUser).not.toHaveBeenCalled();
   });
 
+  describe("with a declaration", () => {
+    const header = { "persona-signature": "t=1,v1=signature" };
+    const fields = {
+      nameFirst: { value: "Ana" },
+      nameLast: { value: "Prueba" }, // cspell:ignore Prueba
+      identificationNumber: { value: "12345678" },
+      fepStatus: { value: "yes" },
+      fepReason: { value: "contadora" }, // cspell:ignore contadora
+      fepStartDate: { value: "03/2015" },
+    };
+
+    function declaration(attributes: object = {}) {
+      const data = {
+        id: "evt_declaration",
+        attributes: {
+          payload: {
+            data: {
+              id: "inq_declaration",
+              attributes: {
+                status: "completed",
+                referenceId,
+                completedAt: "2026-12-30T21:00:00.000Z",
+                fields,
+                ...attributes,
+              },
+              relationships: { inquiryTemplate: { data: { id: DECLARATION_TEMPLATE } } },
+            },
+          },
+        },
+      };
+      return { header, json: { data } } as unknown as Parameters<typeof appClient.index.$post>[0];
+    }
+
+    it.each([
+      ["yes", fields, "contadora"],
+      ["yes with a listed reason", { ...fields, fepReasonOther: { value: null } }, "contadora"],
+      [
+        "yes with another reason",
+        { ...fields, fepReason: { value: "Otra" }, fepReasonOther: { value: "fideicomisos" } }, // cspell:ignore Otra fideicomisos
+        "fideicomisos",
+      ],
+      ["no", { ...fields, fepStatus: { value: "no" }, fepReason: { value: null }, fepStartDate: undefined }, null],
+      ["no without the other answers", { ...fields, fepStatus: { value: "no" }, fepReason: undefined }, undefined],
+    ])("sends manteca the pdf of a %s", async (_, signedFields, reason) => {
+      const events = await listen(account);
+      const upload = vi.spyOn(manteca, "uploadDeclaration").mockResolvedValueOnce();
+
+      const response = await appClient.index.$post(declaration({ fields: signedFields }));
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+      expect(upload).toHaveBeenCalledExactlyOnceWith(account, expect.any(Uint8Array));
+      expect(new TextDecoder().decode(upload.mock.calls[0]?.[1].slice(0, 5))).toBe("%PDF-");
+      expect(Declaration).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ reason }));
+      await vi.waitFor(() => expect(events).toHaveBeenCalledExactlyOnceWith("ramp"));
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("fails when the upload fails so persona sends it again", async () => {
+      const events = await listen(account);
+      vi.spyOn(manteca, "uploadDeclaration").mockRejectedValueOnce(new Error("Destination upload failed: 500"));
+
+      const response = await appClient.index.$post(declaration());
+
+      expect(response.status).toBe(500);
+      expect(events).not.toHaveBeenCalled();
+    });
+
+    it("ignores an unknown credential", async () => {
+      const upload = vi.spyOn(manteca, "uploadDeclaration");
+
+      const response = await appClient.index.$post(declaration({ referenceId: "unknown" }));
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toStrictEqual({ code: "no credential" });
+      expect(upload).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["ok", { status: "created", fields: undefined }],
+      ["ok", { status: "approved" }],
+      ["bad persona", { fields: { ...fields, identificationNumber: { value: "" } } }],
+    ])("answers %s without an upload with %o", async (code, attributes) => {
+      const upload = vi.spyOn(manteca, "uploadDeclaration");
+
+      const response = await appClient.index.$post(declaration(attributes));
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toMatchObject({ code });
+      expect(upload).not.toHaveBeenCalled();
+    });
+  });
+
   it("ignores the inquiry of a business credential", async () => {
     const businessId = "hook-persona-business";
     const setAttribute = vi.fn();
@@ -845,6 +944,7 @@ describe("persona hook", () => {
           allow,
           credit,
           database,
+          manteca,
           panda,
           persona,
           personaWebhookSecret: "persona",
@@ -901,6 +1001,7 @@ describe("persona hook", () => {
         allow,
         credit,
         database: tenantDatabase,
+        manteca,
         panda,
         persona,
         personaWebhookSecret: "persona",

@@ -58,11 +58,13 @@ import { credentials, transactions } from "../database/schema";
 import t, { f } from "../i18n";
 import { emit } from "../utils/events";
 import { inPayTrace, linked } from "../utils/payTrace";
+import { DECLARATION_TEMPLATE, signed } from "../utils/persona";
 import {
   Amount,
   classify,
   CompanyUser,
   currenciesByExchange,
+  declaring,
   exchanges,
   extend,
   findOperation,
@@ -101,6 +103,7 @@ import { announce, describe, getPayment, refundedByMerchant, refunding, type Job
 
 import type * as schema from "../database/schema";
 import type createOnesignal from "../utils/onesignal";
+import type createPersona from "../utils/persona";
 import type createManteca from "../utils/ramps/manteca";
 import type createSardine from "../utils/sardine";
 import type createSegment from "../utils/segment";
@@ -379,6 +382,7 @@ export default function hook({
   mantecaWebhookKey,
   onesignal,
   pay,
+  persona,
   redis,
   sardine,
   segment,
@@ -388,6 +392,7 @@ export default function hook({
   mantecaWebhookKey: string;
   onesignal: ReturnType<typeof createOnesignal>;
   pay: ReturnType<typeof createRamp>;
+  persona: ReturnType<typeof createPersona>;
   redis: Redis;
   sardine: ReturnType<typeof createSardine>;
   segment: ReturnType<typeof createSegment>;
@@ -1845,6 +1850,44 @@ export default function hook({
                 "UNKNOWN",
               ) !== "ACTIVE"
             ) {
+              const { updatedTasks, user } = payload.data;
+              const declaration = declaring(user);
+              if (declaration?.status === "FAILED" && updatedTasks.includes("FEP_DOCUMENTATION_VALIDATION")) {
+                const last = await persona.getLatestInquiry(credential.id, DECLARATION_TEMPLATE);
+                const { id } =
+                  last && !signed(last)
+                    ? last
+                    : await persona
+                        .createDeclaration(
+                          credential.id,
+                          declaration.reason,
+                          v5(`https://exact.ly/manteca-declaration/${last?.id ?? user.id}`, v5.URL),
+                        )
+                        .then(({ data }) => data);
+                emit(redis, account, "ramp");
+                onesignal
+                  .sendPushNotification({
+                    userId: account,
+                    headings: t("Your declaration needs a change"),
+                    contents: t("Check the reason and sign it again."),
+                    data: { declaration: "rejected" },
+                    idempotencyKey: v5(`https://exact.ly/manteca-declaration/${id}/rejected`, v5.URL),
+                  })
+                  .catch((error: unknown) => captureException(error, { level: "error" }));
+              } else if (
+                declaration?.status === "PENDING" &&
+                updatedTasks.includes("POLITICAL_CONSTRAINTS_VALIDATION")
+              ) {
+                onesignal
+                  .sendPushNotification({
+                    userId: account,
+                    headings: t("One step left"),
+                    contents: t("Sign your declaration to receive pesos in Exa."),
+                    data: { declaration: "required" },
+                    idempotencyKey: v5(`https://exact.ly/manteca-declaration/${user.id}/required`, v5.URL),
+                  })
+                  .catch((error: unknown) => captureException(error, { level: "error" }));
+              }
               return c.json({ code: "ok" }, 200);
             }
             if (

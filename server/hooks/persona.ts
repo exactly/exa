@@ -1,3 +1,5 @@
+import { renderToBuffer } from "@react-pdf/renderer";
+
 import { vValidator } from "@hono/valibot-validator";
 import {
   captureException,
@@ -44,6 +46,7 @@ import { CLASSIC_PRODUCT_ID } from "@exactly/common/panda";
 import { Address } from "@exactly/common/validation";
 
 import { cards, credentials } from "../database/schema";
+import Declaration from "../utils/Declaration";
 import { emit } from "../utils/events";
 import { cardName } from "../utils/identity";
 import issueCard from "../utils/issueCard";
@@ -54,6 +57,7 @@ import {
   CARD_LIMIT_CASE_TEMPLATE,
   CARD_LIMIT_TEMPLATE,
   CRYPTOMATE_TEMPLATE,
+  DECLARATION_TEMPLATE,
   headerValidator,
   MANTECA_TEMPLATE_EXTRA_FIELDS,
   MANTECA_TEMPLATE_WITH_ID_CLASS,
@@ -70,6 +74,7 @@ import type * as schema from "../database/schema";
 import type createPanda from "../utils/panda";
 import type createPax from "../utils/pax";
 import type createPersona from "../utils/persona";
+import type createManteca from "../utils/ramps/manteca";
 import type createSardine from "../utils/sardine";
 import type createSegment from "../utils/segment";
 import type createAllow from "../workers/allow/queue";
@@ -103,6 +108,7 @@ export default function hook({
   allow,
   credit,
   database,
+  manteca,
   panda,
   pax,
   persona,
@@ -114,6 +120,7 @@ export default function hook({
   allow: ReturnType<typeof createAllow>;
   credit: ReturnType<typeof createCredit>;
   database: NodePgDatabase<typeof schema>;
+  manteca: ReturnType<typeof createManteca>;
   panda: ReturnType<typeof createPanda>;
   pax?: ReturnType<typeof createPax>;
   persona: ReturnType<typeof createPersona>;
@@ -350,6 +357,54 @@ export default function hook({
                 object({
                   data: object({
                     id: string(),
+                    attributes: object({
+                      status: literal("completed"),
+                      referenceId: string(),
+                      completedAt: pipe(string(), isoTimestamp()),
+                      fields: object({
+                        nameFirst: object({ value: pipe(string(), nonEmpty()) }),
+                        nameLast: object({ value: pipe(string(), nonEmpty()) }),
+                        identificationNumber: object({ value: pipe(string(), nonEmpty()) }),
+                        fepStatus: object({ value: picklist(["no", "yes"]) }),
+                        fepReason: optional(object({ value: nullish(string()) })),
+                        fepReasonOther: optional(object({ value: nullish(string()) })),
+                        fepStartDate: optional(object({ value: nullish(string()) })),
+                      }),
+                    }),
+                    relationships: object({
+                      inquiryTemplate: object({ data: object({ id: literal(DECLARATION_TEMPLATE) }) }),
+                    }),
+                  }),
+                }),
+                transform((payload) => ({ template: "declaration" as const, ...payload })),
+              ),
+              pipe(
+                object({
+                  data: object({
+                    id: string(),
+                    attributes: object({
+                      status: picklist([
+                        "approved",
+                        "created",
+                        "declined",
+                        "expired",
+                        "failed",
+                        "needs_review",
+                        "pending",
+                      ]),
+                      referenceId: string(),
+                    }),
+                    relationships: object({
+                      inquiryTemplate: object({ data: object({ id: literal(DECLARATION_TEMPLATE) }) }),
+                    }),
+                  }),
+                }),
+                transform((payload) => ({ template: "ignored" as const, ...payload })),
+              ),
+              pipe(
+                object({
+                  data: object({
+                    id: string(),
                     attributes: object({ status: string(), referenceId: string() }),
                     relationships: object({
                       inquiryTemplate: object({
@@ -410,6 +465,37 @@ export default function hook({
             });
           }
         }
+        return c.json({ code: "ok" }, 200);
+      }
+      if (payload.template === "declaration") {
+        getActiveSpan()?.setAttributes({
+          [SEMANTIC_ATTRIBUTE_SENTRY_OP]: "persona.inquiry.declaration",
+          "exa.inquiryId": payload.data.id,
+        });
+        const { completedAt, fields, referenceId } = payload.data.attributes;
+        const credential = await database.query.credentials.findFirst({
+          columns: { account: true },
+          where: eq(credentials.id, referenceId),
+        });
+        if (!credential) return c.json({ code: "no credential" }, 200);
+        const account = parse(Address, credential.account);
+        setUser({ id: account });
+        await manteca.uploadDeclaration(
+          account,
+          new Uint8Array(
+            await renderToBuffer(
+              Declaration({
+                document: fields.identificationNumber.value,
+                name: `${fields.nameFirst.value} ${fields.nameLast.value}`,
+                reason: fields.fepReason?.value === "Otra" ? fields.fepReasonOther?.value : fields.fepReason?.value, // cspell:ignore Otra
+                signedAt: new Date(completedAt),
+                since: fields.fepStartDate?.value,
+                subject: fields.fepStatus.value === "yes",
+              }),
+            ),
+          ),
+        );
+        emit(redis, account, "ramp");
         return c.json({ code: "ok" }, 200);
       }
       if (payload.template === "cardLimit") {
