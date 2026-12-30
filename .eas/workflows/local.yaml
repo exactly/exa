@@ -79,7 +79,7 @@ jobs:
         run: |
           sdkmanager --install "system-images;android-35;google_apis;x86_64" > /dev/null
           avdmanager -s create avd -n e2e -k "system-images;android-35;google_apis;x86_64" --force
-          printf '%s\n' "hw.ramSize=8192" "vm.heapSize=1024" >> $HOME/.android/avd/e2e.avd/config.ini
+          printf '%s\n' "hw.camera.front=emulated" "hw.ramSize=8192" "vm.heapSize=1024" >> $HOME/.android/avd/e2e.avd/config.ini
           setsid $ANDROID_HOME/emulator/emulator -avd e2e -no-snapshot -no-snapshot-save -no-window -no-audio -no-boot-anim -gpu swangle -memory 8192 -wipe-data > emulator-process.log 2>&1 &
       - uses: eas/restore_cache
         if: ${{ github.ref_type != 'tag' }}
@@ -308,6 +308,7 @@ jobs:
         run: |
           xcrun simctl bootstatus "${{ steps.simulator.outputs.udid }}" -b
           xcrun simctl spawn booted defaults write com.apple.Accessibility ReduceMotionEnabled -bool true
+          xcrun simctl spawn booted defaults write com.apple.keyboard.preferences AutomaticMinimizationEnabled -bool false
           xcrun simctl spawn booted log stream --predicate 'subsystem contains "app.exactly" or process == "Exa"' > simulator.log 2>&1 &
           for i in {1..420}; do
             curl -f http://localhost:3000/api/auth/authentication > /dev/null 2>&1 && break
