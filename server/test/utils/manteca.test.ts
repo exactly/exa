@@ -302,9 +302,9 @@ describe("manteca utils", () => {
       });
     });
 
-    it("refuses BRL when virtual accounts are not enabled", async () => {
+    it.each(["FORBIDDEN", "PERMISSIONS"])("refuses BRL when manteca answers %s", async (internalStatus) => {
       vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-        mockFetchError(403, JSON.stringify({ status: 403, internalStatus: "PERMISSIONS" })),
+        mockFetchError(403, JSON.stringify({ status: 403, internalStatus })),
       );
 
       await expect(manteca.getDepositDetails(account, "BRL", "BRAZIL")).rejects.toThrow("not supported currency");
@@ -438,9 +438,23 @@ describe("manteca utils", () => {
       await expect(manteca.assignVirtualAccount(account, "BRL")).rejects.toBe(error);
     });
 
-    it("answers false while virtual accounts are not enabled", async () => {
+    it.each(["FORBIDDEN", "PERMISSIONS"])(
+      "answers false when reading an existing account answers %s",
+      async (internalStatus) => {
+        vi.spyOn(globalThis, "fetch")
+          .mockResolvedValueOnce(
+            mockFetchError(409, JSON.stringify({ status: 409, internalStatus: "BANK_ACCOUNT_EXISTS" })),
+          )
+          .mockResolvedValueOnce(mockFetchError(403, JSON.stringify({ status: 403, internalStatus })));
+
+        await expect(manteca.assignVirtualAccount(account, "BRL")).resolves.toBe(false);
+        expect(captureException).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each(["FORBIDDEN", "PERMISSIONS"])("answers false when manteca answers %s", async (internalStatus) => {
       vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-        mockFetchError(403, JSON.stringify({ status: 403, internalStatus: "PERMISSIONS" })),
+        mockFetchError(403, JSON.stringify({ status: 403, internalStatus })),
       );
 
       await expect(manteca.assignVirtualAccount(account, "BRL")).resolves.toBe(false);
@@ -449,6 +463,8 @@ describe("manteca utils", () => {
 
     it.each([
       ["another conflict", mockFetchError(409, JSON.stringify({ status: 409, internalStatus: "OTHER" }))],
+      ["another 403", mockFetchError(403, JSON.stringify({ status: 403, internalStatus: "OTHER" }))],
+      ["a non-json 403", mockFetchError(403, "forbidden")],
       ["a non-json error", mockFetchError(500, "internal")],
     ])("fails on %s", async (_, response) => {
       vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(response);
@@ -2151,29 +2167,24 @@ describe("manteca utils", () => {
         expect(vi.mocked(captureException).mock.calls).toStrictEqual(reports);
       });
 
-      it.each(["ACTIVE", "ONBOARDING"])(
-        "hides BRL when virtual accounts are not enabled, with a %s wallet",
-        async (wallet) => {
-          mockReads(
-            { ...brazilian, platformStatus: { WALLET: wallet } },
-            mockFetchError(
-              403,
-              JSON.stringify({
-                status: 403,
-                internalStatus: "PERMISSIONS",
-                message: "Company has no such permission.",
-              }),
-            ),
-          );
+      it.each([
+        ["ACTIVE", "FORBIDDEN"],
+        ["ACTIVE", "PERMISSIONS"],
+        ["ONBOARDING", "FORBIDDEN"],
+        ["ONBOARDING", "PERMISSIONS"],
+      ])("hides BRL with a %s wallet when manteca answers %s", async (wallet, internalStatus) => {
+        mockReads(
+          { ...brazilian, platformStatus: { WALLET: wallet } },
+          mockFetchError(403, JSON.stringify({ status: 403, internalStatus })),
+        );
 
-          await expect(manteca.getProvider(account, "AR")).resolves.toStrictEqual({
-            onramp: { currencies: [] },
-            offramp: { currencies: ["BRL"] },
-            status: "ACTIVE",
-          });
-          expect(captureException).not.toHaveBeenCalled();
-        },
-      );
+        await expect(manteca.getProvider(account, "AR")).resolves.toStrictEqual({
+          onramp: { currencies: [] },
+          offramp: { currencies: ["BRL"] },
+          status: "ACTIVE",
+        });
+        expect(captureException).not.toHaveBeenCalled();
+      });
 
       it.each([
         ["PENDING", "ONBOARDING"],
@@ -2704,8 +2715,9 @@ describe("manteca utils", () => {
 
     it.each([
       ["offers BRL", mockFetchError(404, JSON.stringify({ status: 404, internalStatus: "ACCOUNT_NF" })), ["BRL"]],
+      ["hides BRL on FORBIDDEN", mockFetchError(403, JSON.stringify({ status: 403, internalStatus: "FORBIDDEN" })), []],
       [
-        "hides BRL while virtual accounts are not enabled",
+        "hides BRL on PERMISSIONS",
         mockFetchError(403, JSON.stringify({ status: 403, internalStatus: "PERMISSIONS" })),
         [],
       ],

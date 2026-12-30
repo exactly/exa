@@ -147,13 +147,11 @@ export default function manteca(key: string, url: string) {
       "POST",
       10_000,
     ).catch(async (error: unknown) => {
-      if (error instanceof ServiceError && error.status === 403 && internalStatus(error) === "PERMISSIONS") {
-        return false as const;
-      }
+      if (isDisabled(error)) return false as const;
       switch (internalStatus(error)) {
         case "BANK_ACCOUNT_EXISTS": {
           const existing = await getVirtualAccount(account, currency);
-          if (existing) return existing;
+          if (existing !== null) return existing;
           throw new Error("owner conflict", { cause: error });
         }
         case "USER_STATUS":
@@ -916,9 +914,7 @@ export default function manteca(key: string, url: string) {
       (virtual) => (virtual.externalId === virtualAccountId(account, currency) ? virtual : null),
       (error: unknown) => {
         if (internalStatus(error) === "ACCOUNT_NF") return null;
-        if (error instanceof ServiceError && error.status === 403 && internalStatus(error) === "PERMISSIONS") {
-          return false as const;
-        }
+        if (isDisabled(error)) return false as const;
         throw error;
       },
     );
@@ -2798,6 +2794,14 @@ function internalStatus(error: unknown) {
   if (!(error instanceof ServiceError)) return;
   const response = safeParse(pipe(string(), parseJson(), object({ internalStatus: string() })), error.cause);
   return response.success ? response.output.internalStatus : undefined;
+}
+
+function isDisabled(error: unknown) {
+  return (
+    error instanceof ServiceError &&
+    error.status === 403 &&
+    ["FORBIDDEN", "PERMISSIONS"].includes(internalStatus(error) ?? "")
+  );
 }
 
 function legalId(value: string) {
