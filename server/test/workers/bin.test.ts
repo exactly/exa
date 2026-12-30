@@ -20,11 +20,9 @@ const panda = {};
 const poker = privateKeyToAccount(padHex("0xb0b"));
 const sardine = {};
 const segment = { close: vi.fn<() => Promise<void>>() };
-const whatsapp = {};
 const mocks = {
   alchemy: vi.fn<(key: string) => object>(),
   allow: vi.fn<(config: { allower: typeof allower; bullmq: object; database: typeof database }) => Handle>(),
-  chat: vi.fn<(config: { anthropicKey: string; bullmq: object; whatsapp: object }) => Handle>(),
   close: vi.fn<() => Promise<void>>(),
   closeSecrets: vi.fn<() => Promise<void>>(),
   credit: vi.fn<(config: { bullmq: object; database: typeof database; onesignal: object }) => Handle>(),
@@ -55,7 +53,6 @@ const mocks = {
   sardine: vi.fn<(key: string, url: string) => object>(),
   subscribe: vi.fn<(config: { alchemy: object; bullmq: object; database: typeof database }) => Handle>(),
   supervise: vi.fn<(name: string, created: Promise<Handle>) => void>(),
-  whatsapp: vi.fn<(config: { from: string; token: string }) => object>(),
 };
 
 afterEach(() => {
@@ -76,7 +73,6 @@ beforeEach(() => {
   mocks.ramp.mockReset().mockReturnValue({ close: mocks.close, ready: Promise.resolve() });
   mocks.quit.mockReset().mockResolvedValue();
   mocks.poke.mockReset().mockReturnValue({ close: mocks.close, ready: Promise.resolve() });
-  mocks.chat.mockReset().mockReturnValue({ close: mocks.close, ready: Promise.resolve() });
   mocks.refund.mockReset().mockReturnValue({ close: mocks.close, ready: Promise.resolve() });
   mocks.sardine.mockReset().mockReturnValue(sardine);
   mocks.secret
@@ -88,7 +84,6 @@ beforeEach(() => {
     .mockImplementation((name) => Promise.resolve(name === "allower" ? allower : name === "poker" ? poker : refunder));
   mocks.subscribe.mockReset().mockReturnValue({ close: mocks.close, ready: Promise.resolve() });
   mocks.supervise.mockReset();
-  mocks.whatsapp.mockReset().mockReturnValue(whatsapp);
   vi.doMock("@google-cloud/secret-manager", () => ({
     SecretManagerServiceClient: class {
       close = mocks.closeSecrets;
@@ -114,9 +109,7 @@ beforeEach(() => {
   vi.doMock("../../utils/secret", () => ({ default: mocks.secret }));
   vi.doMock("../../utils/segment", () => ({ default: mocks.segment }));
   vi.doMock("../../utils/wallet", () => ({ signer: mocks.signer }));
-  vi.doMock("../../utils/whatsapp", () => ({ default: mocks.whatsapp }));
   vi.doMock("../../workers/allow/worker", () => ({ default: mocks.allow }));
-  vi.doMock("../../workers/chat/worker", () => ({ default: mocks.chat }));
   vi.doMock("../../workers/credit/worker", () => ({ default: mocks.credit }));
   vi.doMock("../../workers/hook/worker", () => ({ default: mocks.hook }));
   vi.doMock("../../utils/ramps/manteca", async (importOriginal) => ({
@@ -162,30 +155,6 @@ describe("bin", () => {
     await expect(created).rejects.toBe(error);
     expect(mocks.signer.mock.calls.map(([signer]) => signer)).toStrictEqual(["allower"]);
     expect(mocks.allow).not.toHaveBeenCalled();
-  });
-
-  it("resolves chat config before constructing and supervising its worker", async () => {
-    await import("../../workers/chat/bin");
-
-    const created = mocks.supervise.mock.calls[0]?.[1];
-    if (!created) throw new Error("missing worker");
-    expect(mocks.supervise).toHaveBeenCalledExactlyOnceWith("chat", created);
-    await created;
-    expect(mocks.secret.mock.calls.map(([secret]) => secret)).toStrictEqual([
-      "chat-anthropic-api-key",
-      "redis-url",
-      "chat-whatsapp-access-token",
-    ]);
-    expect(new Set(mocks.secret.mock.calls.map(([, secrets]) => secrets)).size).toBe(1);
-    expect(mocks.chat).toHaveBeenCalledExactlyOnceWith({
-      anthropicKey: "chat-anthropic-api-key",
-      bullmq: expect.objectContaining({ redisUrl: "redis-url", options: { maxRetriesPerRequest: null } }) as object,
-      whatsapp,
-    });
-    expect(mocks.whatsapp).toHaveBeenCalledExactlyOnceWith({
-      from: "whatsapp",
-      token: "chat-whatsapp-access-token",
-    });
   });
 
   it("resolves credit private config before constructing and supervising its worker", async () => {

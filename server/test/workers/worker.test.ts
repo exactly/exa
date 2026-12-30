@@ -313,7 +313,7 @@ describe("worker", () => {
             }) as unknown,
             description: "exhaust",
             op: "queue.process",
-            status: "exhausted",
+            status: "internal_error",
             trace_id: "0123456789abcdef0123456789abcdef", // cspell:ignore abcdef
           }) as unknown,
           user: { id: "exhausted" },
@@ -359,7 +359,7 @@ describe("worker", () => {
           span: expect.objectContaining({
             description: "unrecoverable",
             op: "queue.process",
-            status: "unrecoverable",
+            status: "internal_error",
           }) as unknown,
         },
       ]);

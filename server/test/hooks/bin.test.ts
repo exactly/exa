@@ -86,7 +86,6 @@ beforeEach(() => {
   vi.doMock("../../hooks/activity", () => ({ default: mocks.hook }));
   vi.doMock("../../hooks/block", () => ({ default: mocks.hook }));
   vi.doMock("../../hooks/bridge", () => ({ default: mocks.hook }));
-  vi.doMock("../../hooks/chat", () => ({ default: mocks.hook }));
   vi.doMock("../../hooks/manteca", () => ({ default: mocks.hook }));
   vi.doMock("../../hooks/panda", () => ({ default: mocks.hook }));
   vi.doMock("../../hooks/persona", () => ({ default: mocks.hook }));
@@ -274,18 +273,6 @@ describe("hook bin", () => {
         "sardine-api-url",
         "persona-segment-write-key",
       ],
-    },
-    {
-      accounts: [],
-      config: {
-        redis: expect.any(Redis) as Redis,
-        whatsappFrom: "whatsapp",
-        whatsappSecret: "chat-whatsapp-app-secret",
-        whatsappVerifyToken: "chat-whatsapp-verify-token",
-      },
-      load: () => import("../../hooks/bin/chat"),
-      name: "chat",
-      secrets: ["redis-url", "chat-whatsapp-app-secret", "chat-whatsapp-verify-token"],
     },
   ])(
     "resolves config before constructing and supervising the $name hook",

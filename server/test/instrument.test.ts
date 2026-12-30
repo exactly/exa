@@ -1067,7 +1067,7 @@ describe("instrument", () => {
 
   it("keeps spotlight and console logs off outside localhost", async () => {
     vi.stubEnv("APP_STACK", "sandbox");
-    vi.stubEnv("K_SERVICE", "sandbox-chat");
+    vi.stubEnv("K_SERVICE", "sandbox-panda");
     const init = vi.spyOn(require("@sentry/node") as typeof sentry, "init").mockImplementation(() => undefined);
     reload();
     vi.resetModules();
@@ -1076,7 +1076,7 @@ describe("instrument", () => {
 
       expect(init).toHaveBeenCalledExactlyOnceWith(sandbox);
       expect(sandbox.environment).toBe("sandbox");
-      expect(sandbox.serverName).toBe("sandbox-chat");
+      expect(sandbox.serverName).toBe("sandbox-panda");
       expect(sandbox.spotlight).toBe(false);
       expect((sandbox.integrations as Integration[]).map(({ name }) => name)).not.toContain("ConsoleLogs");
     } finally {
@@ -1086,13 +1086,13 @@ describe("instrument", () => {
   });
 
   it("adds the cloud run module to http transaction names", () => {
-    vi.stubEnv("K_SERVICE", "localhost-chat");
+    vi.stubEnv("K_SERVICE", "localhost-panda");
     const transaction = { contexts: { trace: { op: "http.server" } }, transaction: "POST /" };
 
     const result = config.beforeSendTransaction?.(transaction as never, {} as never);
 
     expect(result).toBe(transaction);
-    expect(transaction.transaction).toBe("POST / · chat");
+    expect(transaction.transaction).toBe("POST / · panda");
   });
 
   it("keeps names of transactions that are not http routes", () => {
@@ -1116,7 +1116,7 @@ describe("instrument", () => {
   });
 
   it("drops ignored transactions", () => {
-    vi.stubEnv("K_SERVICE", "sandbox-chat");
+    vi.stubEnv("K_SERVICE", "sandbox-panda");
     const transaction = { extra: { "exa.ignore": true }, transaction: "POST /" };
 
     const result = config.beforeSendTransaction?.(transaction as never, {} as never);

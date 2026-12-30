@@ -194,7 +194,7 @@ describe("server", () => {
   });
 
   it("rejects unknown modules before starting any", async () => {
-    vi.stubEnv("DISABLED_MODULES", "activity,chat");
+    vi.stubEnv("DISABLED_MODULES", "activity,unknown");
 
     await expect(import("../index")).rejects.toThrow("unknown module");
     for (const create of Object.values({ ...hooks, ...workers })) expect(create).not.toHaveBeenCalled();
