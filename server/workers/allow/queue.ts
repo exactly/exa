@@ -1,12 +1,12 @@
 import { concatHex, keccak256 } from "viem";
 
-import { attempts, name, type Batch, type Job } from "./job";
+import { attempts, name, type Batch, type Job, type Removal } from "./job";
 import createQueue from "../queue";
 
 import type { Redis } from "ioredis";
 
 export default function queue(redis: Redis) {
-  const instance = createQueue<Batch | Job>(name, attempts, redis);
+  const instance = createQueue<Batch | Job | Removal>(name, attempts, redis);
   return {
     close: () => instance.close(),
     ready: () => instance.ready(),
@@ -23,6 +23,9 @@ export default function queue(redis: Redis) {
         { account, assets, chainId, factory, publicKey, salt, source },
         [chainId, account].join("-"),
       );
+    },
+    async remove({ account, chainId }: Pick<Removal, "account" | "chainId">) {
+      await instance.enqueue({ account, accounts: [], chainId, remove: true }, [chainId, account, "remove"].join("-"));
     },
     async backfill(chainId: number, accounts: Batch["accounts"]) {
       await instance.bulk(

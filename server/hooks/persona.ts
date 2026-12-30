@@ -319,7 +319,14 @@ export default function hook({
                     }),
                     relationships: object({
                       inquiryTemplate: object({
-                        data: object({ id: picklist([MANTECA_TEMPLATE_WITH_ID_CLASS, PANDA_TEMPLATE, PAY_TEMPLATE]) }),
+                        data: object({
+                          id: picklist([
+                            BUSINESS_PANDA_REPRESENTATIVE_TEMPLATE,
+                            MANTECA_TEMPLATE_WITH_ID_CLASS,
+                            PANDA_TEMPLATE,
+                            PAY_TEMPLATE,
+                          ]),
+                        }),
                       }),
                     }),
                   }),
@@ -408,6 +415,15 @@ export default function hook({
                 tenant: tenant(credential.salt),
               },
             });
+          }
+          if (
+            payload.data.attributes.status === "declined" &&
+            (tenant(credential.salt) === "business"
+              ? [BUSINESS_TEMPLATE, BUSINESS_PANDA_REPRESENTATIVE_TEMPLATE]
+              : [PANDA_TEMPLATE]
+            ).includes(payload.data.relationships.inquiryTemplate.data.id)
+          ) {
+            await Promise.all([...chains.keys()].map((chainId) => allow.remove({ account, chainId })));
           }
         }
         return c.json({ code: "ok" }, 200);
@@ -568,7 +584,6 @@ export default function hook({
           },
         });
         try {
-          if (credential.cards.length > 0) return c.json({ code: "already created" }, 200);
           const application = await panda.getCompanyApplication(referenceId);
           if (application?.applicationStatus !== "approved") return c.json({ code: "not approved" }, 200);
           const { value: mail } = payload.data.attributes.fields.authUserEmail;
@@ -598,6 +613,7 @@ export default function hook({
               }),
             ),
           );
+          if (credential.cards.length > 0) return c.json({ code: "already created" }, 200);
           const pandaId: string =
             credential.pandaId ??
             (await panda

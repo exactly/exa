@@ -36,8 +36,10 @@ import createPersona, {
   BUSINESS_TEMPLATE,
   CARD_LIMIT_CASE_TEMPLATE,
   CARD_LIMIT_TEMPLATE,
+  MANTECA_TEMPLATE_WITH_ID_CLASS,
   PANDA_BUSINESS_CHECKBOX_TEMPLATE,
   PANDA_TEMPLATE,
+  PAY_TEMPLATE,
 } from "../../utils/persona";
 import redis from "../../utils/redis";
 import createSardine from "../../utils/sardine";
@@ -50,7 +52,11 @@ import listen, { flush } from "../events";
 import type * as C from "@exactly/common/generated/chain";
 
 const queue = createAllow(redis);
-const allow = { ...queue, enqueue: vi.fn(queue.enqueue.bind(queue)) };
+const allow = {
+  ...queue,
+  enqueue: vi.fn(queue.enqueue.bind(queue)),
+  remove: vi.fn(queue.remove.bind(queue)),
+};
 const creditQueue = createCredit(redis);
 const credit = { ...creditQueue, enqueue: vi.fn(creditQueue.enqueue.bind(creditQueue)) };
 const pandaConfig = { key: "panda", url: "https://panda.test" };
@@ -89,6 +95,7 @@ vi.mock("@exactly/common/generated/chain", async (importOriginal) => {
 beforeEach(() => {
   mocks.isBase.mockReset().mockImplementation((base) => base);
   allow.enqueue.mockReset();
+  allow.remove.mockReset();
   credit.enqueue.mockReset();
 });
 
@@ -115,7 +122,7 @@ describe("with reference", () => {
     await new Promise((resolve) => setImmediate(resolve));
     vi.resetAllMocks();
     await database.delete(cards).where(eq(cards.credentialId, referenceId));
-    await database.update(credentials).set({ pandaId: null }).where(eq(credentials.id, referenceId));
+    await database.update(credentials).set({ pandaId: null, salt: zeroAddress }).where(eq(credentials.id, referenceId));
   });
 
   it("creates a panda account", async () => {
@@ -276,6 +283,46 @@ describe("with reference", () => {
     await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
     await vi.waitFor(() => expect(events).toHaveBeenCalledExactlyOnceWith("kyc"));
     expect(segment.track).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["personal", zeroAddress, PANDA_TEMPLATE, "Test"],
+    ["business", business, BUSINESS_TEMPLATE, "Test"],
+    ["business representative", business, BUSINESS_PANDA_REPRESENTATIVE_TEMPLATE, "Test"],
+    ["business representative without a name", business, BUSINESS_PANDA_REPRESENTATIVE_TEMPLATE, null],
+  ])("queues the removal of a declined %s account", async (_, salt, template, name) => {
+    await database.update(credentials).set({ salt }).where(eq(credentials.id, referenceId));
+
+    const response = await decline(referenceId, template, name);
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    expect(allow.remove.mock.calls).toStrictEqual([...chains.keys()].map((chainId) => [{ account, chainId }]));
+    expect(allow.enqueue).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["personal", zeroAddress, BUSINESS_PANDA_REPRESENTATIVE_TEMPLATE],
+    ["personal", zeroAddress, BUSINESS_TEMPLATE],
+    ["personal", zeroAddress, MANTECA_TEMPLATE_WITH_ID_CLASS],
+    ["personal", zeroAddress, PAY_TEMPLATE],
+    ["business", business, PANDA_TEMPLATE],
+    ["business", business, PANDA_BUSINESS_CHECKBOX_TEMPLATE],
+  ])("keeps a %s account declined on another inquiry", async (_, salt, template) => {
+    await database.update(credentials).set({ salt }).where(eq(credentials.id, referenceId));
+
+    const response = await decline(referenceId, template);
+
+    expect(response.status).toBe(200);
+    expect(allow.remove).not.toHaveBeenCalled();
+  });
+
+  it("fails when the removal cannot be queued", async () => {
+    allow.remove.mockRejectedValueOnce(new Error("queue"));
+
+    const response = await decline(referenceId, PANDA_TEMPLATE);
+
+    expect(response.status).toBe(500);
   });
 
   it("traces the status of an inquiry", async () => {
@@ -2366,10 +2413,11 @@ describe("business representative", () => {
     expect(segment.track).not.toHaveBeenCalled();
   });
 
-  it("returns already created when an active card exists", async () => {
+  it("allows again without another card when an active one exists", async () => {
     await database
       .insert(cards)
       .values([{ id: "business-card", credentialId: referenceId, tenant: "BASE", lastFour: "4321" }]);
+    vi.mocked(panda.getCompanyApplication).mockResolvedValueOnce({ id: "company-id", applicationStatus: "approved" });
 
     const response = await appClient.index.$post({
       header: { "persona-signature": "t=1,v1=sha256" },
@@ -2379,12 +2427,14 @@ describe("business representative", () => {
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toStrictEqual({ code: "already created" });
     expect(setUser).toHaveBeenCalledExactlyOnceWith({ id: account });
-    expect(panda.getCompanyApplication).not.toHaveBeenCalled();
+    expect(panda.getCompanyApplication).toHaveBeenCalledExactlyOnceWith(referenceId);
     expect(panda.getCompanyUsers).not.toHaveBeenCalled();
     expect(panda.createCompanyUser).not.toHaveBeenCalled();
     expect(panda.createCard).not.toHaveBeenCalled();
     expect(panda.getCards).not.toHaveBeenCalled();
-    expect(allow.enqueue).not.toHaveBeenCalled();
+    expect(vi.mocked(allow.enqueue).mock.calls.map(([job]) => [job.account, job.chainId])).toStrictEqual(
+      [...chains.keys()].map((chainId) => [account, chainId]),
+    );
     expect(captureException).not.toHaveBeenCalled();
     await expect(
       database.query.credentials.findFirst({ columns: { pandaId: true }, where: eq(credentials.id, referenceId) }),
@@ -2767,6 +2817,34 @@ function representativePayload({
     },
   } as const;
 }
+function decline(referenceId: string, template: string, name: null | string = "Test") {
+  return appClient.index.$post({
+    header: { "persona-signature": "t=1,v1=sha256" },
+    json: {
+      data: {
+        id: "evt_declined_123",
+        attributes: {
+          payload: {
+            data: {
+              id: "inq_declined_123",
+              attributes: {
+                status: "declined",
+                referenceId,
+                fields: {
+                  authUserEmail: { value: "test@example.com" },
+                  authUserLastName: { value: "User" },
+                  authUserName: { value: name },
+                },
+              },
+              relationships: { inquiryTemplate: { data: { id: template } } },
+            },
+          },
+        },
+      },
+    } as never,
+  });
+}
+
 function ignoredPayload<T extends string>(templateId: T) {
   return {
     data: {

@@ -1043,6 +1043,69 @@ describe("refund worker", () => {
     ]);
   });
 
+  it("captures refunds to accounts that are not allowed once", async () => {
+    webhook("wh-not-allowed", { amount: 500, authorizedAmount: 1500, status: "pending" });
+    const track = vi.spyOn(segment, "track").mockReturnValue();
+    await anvilClient.setCode({
+      address: refunderAddress,
+      bytecode: `0x63${toFunctionSelector("NotAllowed(address)").slice(2)}60e01b60005260246000fd`,
+    });
+
+    const result = jobFinished("wh-not-allowed", { attempts: 2, backoff: { type: "fixed", delay: 1 } }).finally(() =>
+      anvilClient.setCode({ address: refunderAddress, bytecode: store }),
+    );
+
+    await expect(result).rejects.toThrow("NotAllowed");
+    await vi.waitUntil(() => track.mock.calls.length > 0);
+    expect(mocks.exaSend).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(captureException).mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.exaSend.mock.invocationCallOrder[1] ?? 0,
+    );
+    expect(hook.enqueue).not.toHaveBeenCalled();
+    expect(captures()).toStrictEqual([
+      [
+        expect.any(ContractFunctionExecutionError),
+        {
+          level: "error",
+          fingerprint: ["{{ default }}", "refund.blocked", "NotAllowed"],
+          tags: { queue: "refund", job: "refund" },
+          extra: { id: "wh-not-allowed" },
+        },
+      ],
+      [
+        expect.any(ContractFunctionExecutionError),
+        {
+          level: "fatal",
+          fingerprint: ["{{ default }}", "refund.exhausted", "NotAllowed"],
+          tags: { queue: "refund", job: "refund", "panda.reason": "NotAllowed", "panda.reasonName": "NotAllowed" },
+          extra: { attempts: 2, id: "wh-not-allowed", recipient: refunderAddress },
+        },
+      ],
+    ]);
+  });
+
+  it("captures refunds to accounts that are not allowed after another failure", async () => {
+    webhook("wh-blocked-later", { amount: 500, authorizedAmount: 1500, status: "pending" });
+    vi.spyOn(segment, "track").mockReturnValue();
+    mocks.exaSend.mockRejectedValueOnce(new Error("panda down"));
+    await anvilClient.setCode({
+      address: refunderAddress,
+      bytecode: `0x63${toFunctionSelector("NotAllowed(address)").slice(2)}60e01b60005260246000fd`,
+    });
+
+    const result = jobFinished("wh-blocked-later", { attempts: 3, backoff: { type: "fixed", delay: 1 } }).finally(() =>
+      anvilClient.setCode({ address: refunderAddress, bytecode: store }),
+    );
+
+    await expect(result).rejects.toThrow("NotAllowed");
+    await vi.waitUntil(() => captures().length > 1);
+    expect(mocks.exaSend).toHaveBeenCalledTimes(3);
+    expect(captures().map(([, context]) => context)).toStrictEqual([
+      expect.objectContaining({ fingerprint: ["{{ default }}", "refund.blocked", "NotAllowed"] }),
+      expect.objectContaining({ fingerprint: ["{{ default }}", "refund.exhausted", "NotAllowed"] }),
+    ]);
+  });
+
   it("reports panda withdrawal reverts", async () => {
     webhook("wh-custody", { amount: 500, authorizedAmount: 1500, status: "pending" });
     const selector = toFunctionSelector("Nope()");

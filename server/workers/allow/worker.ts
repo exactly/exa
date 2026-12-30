@@ -1,18 +1,29 @@
 import { captureException, withScope } from "@sentry/node";
 import { and, eq, isNotNull, notExists } from "drizzle-orm";
 import { parse, safeParse } from "valibot";
-import { bytesToHex, encodeFunctionData, keccak256, parseAbi, toHex, zeroAddress } from "viem";
+import {
+  bytesToHex,
+  encodeFunctionData,
+  isAddressEqual,
+  keccak256,
+  parseAbi,
+  toHex,
+  TransactionNotFoundError,
+  WaitForTransactionReceiptTimeoutError,
+  zeroAddress,
+} from "viem";
 
 import chain, {
   activityChains,
   chains,
   exaPreviewerAbi,
   firewallAbi,
+  marketAbi,
   simple7702AccountAddress,
 } from "@exactly/common/generated/chain";
-import { Address } from "@exactly/common/validation";
+import { Address, Hash } from "@exactly/common/validation";
 
-import { attempts, name, type Batch, type Job } from "./job";
+import { attempts, name, type Batch, type Job, type Removal } from "./job";
 import createAllow from "./queue";
 import { credentials, organizations } from "../../database/schema";
 import { own } from "../../supervise";
@@ -45,7 +56,7 @@ export default function worker({
   const allow = createAllow(bullmq);
   const poke = createPoke(bullmq);
   return own(
-    createWorker<Batch | Job>({
+    createWorker<Batch | Job | Removal>({
       attempts,
       bullmq,
       failed(job, error) {
@@ -96,7 +107,7 @@ export default function worker({
                   client.readContract({
                     address,
                     functionName: "hasRole",
-                    args: [keccak256(toHex("ALLOWER_ROLE")), client.account.address],
+                    args: [ALLOWER_ROLE, client.account.address],
                     abi: firewallAbi,
                   }),
                   client.getBalance({ address: client.account.address }),
@@ -148,6 +159,72 @@ export default function worker({
         const client = wallet(allower, network(job.data.chainId));
         const address = await firewall(client, job.data.chainId);
         if (!address) return;
+        if ("remove" in job.data) {
+          const { account, chainId } = job.data;
+          const last = typeof job.progress === "string" ? parse(Hash, job.progress) : undefined;
+          const settled =
+            last &&
+            (await client.waitForTransactionReceipt({ hash: last, confirmations: 0 }).catch(async (error: unknown) => {
+              if (!(error instanceof WaitForTransactionReceiptTimeoutError)) throw error;
+              const known = await client.getTransaction({ hash: last }).catch((error_: unknown) => {
+                if (!(error_ instanceof TransactionNotFoundError)) throw error_;
+              });
+              if (known) throw error;
+            }));
+          const credential = await find(account);
+          if (!credential) return;
+          const restore = async (removed?: bigint) => {
+            const blockNumber = await client.getBlockNumber({ cacheTime: 0 });
+            if (Number(blockNumber) < Number(removed)) throw new Error("rpc behind block");
+            const allowed = await client.readContract({
+              address,
+              functionName: "isAllowed",
+              args: [account],
+              abi: firewallAbi,
+              blockNumber,
+            });
+            if (allowed) return;
+            await client.exaSend(
+              { name: "firewall.allow", op: "exa.firewall", attributes: { account, chainId } },
+              { address, functionName: "allow", args: [account, true], abi: firewallAbi },
+              { fees: "auto" },
+            );
+          };
+          const declined = await rejected(credential);
+          const clean = await empty(client, account, chainId, settled?.blockNumber);
+          if (!declined || !clean) {
+            if (settled && (!clean || (await clear(account)))) await restore(settled.blockNumber);
+            if (declined) report(account, chainId);
+            return;
+          }
+          const owner = await client.readContract({
+            address,
+            functionName: "allowlist",
+            args: [account],
+            abi: firewallAbi,
+          });
+          if (owner === zeroAddress) return;
+          if (
+            !isAddressEqual(owner, client.account.address) &&
+            (await client.readContract({
+              address,
+              functionName: "hasRole",
+              args: [ALLOWER_ROLE, owner],
+              abi: firewallAbi,
+            }))
+          ) {
+            throw new Error("declined account allowed elsewhere");
+          }
+          const receipt = await client.exaSend(
+            { name: "firewall.remove", op: "exa.firewall", attributes: { account, chainId } },
+            { address, functionName: "allow", args: [account, false], abi: firewallAbi },
+            { fees: "auto", onHash: (hash) => job.updateProgress(hash) },
+          );
+          if (await empty(client, account, chainId, receipt?.blockNumber)) return;
+          await restore(receipt?.blockNumber);
+          report(account, chainId);
+          return;
+        }
         if ("accounts" in job.data) {
           const candidates = await pending(client, address, job.data.accounts);
           const checks = await Promise.allSettled(candidates.map(({ account }) => clear(account)));
@@ -251,10 +328,7 @@ export default function worker({
   );
 
   async function clear(account: Address) {
-    const credential = await database.query.credentials.findFirst({
-      columns: { id: true, salt: true },
-      where: eq(credentials.account, account),
-    });
+    const credential = await find(account);
     if (!credential) return false;
     const [risk, declined] = await Promise.all([
       sardine.customer({
@@ -276,7 +350,28 @@ export default function worker({
       ).map((template) => persona.getDecision(id, template)),
     ).then((decisions) => decisions.includes("declined"));
   }
+
+  function find(account: Address) {
+    return database.query.credentials.findFirst({
+      columns: { id: true, salt: true },
+      where: eq(credentials.account, account),
+    });
+  }
 }
+
+function report(account: Address, chainId: number) {
+  withScope((scope) => {
+    scope.setUser({ id: account });
+    captureException(new Error("declined account not empty"), {
+      extra: { account },
+      fingerprint: ["{{ default }}", account],
+      level: "warning",
+      tags: { queue: name, chainId },
+    });
+  });
+}
+
+const ALLOWER_ROLE = keccak256(toHex("ALLOWER_ROLE"));
 
 function firewall(client: ReturnType<typeof wallet>, chainId: number) {
   return client
@@ -287,6 +382,26 @@ function firewall(client: ReturnType<typeof wallet>, chainId: number) {
       abi: exaPreviewerAbi,
     })
     .then(({ firewall: address }) => (address === zeroAddress ? undefined : address));
+}
+
+async function empty(client: ReturnType<typeof wallet>, account: Address, chainId: number, blockNumber?: bigint) {
+  const assets = await client.readContract({
+    address: parse(Address, chains.get(chainId)?.exaPreviewer),
+    functionName: "assets",
+    abi: exaPreviewerAbi,
+    blockNumber,
+  });
+  const positions = await client.multicall({
+    contracts: assets.flatMap(({ market }) => [
+      { address: market, functionName: "balanceOf" as const, args: [account] as const, abi: marketAbi },
+      { address: market, functionName: "accounts" as const, args: [account] as const, abi: marketAbi },
+      { address: market, functionName: "lockedAssets" as const, args: [account] as const, abi: marketAbi },
+    ]),
+    allowFailure: false,
+    batchSize: 0,
+    blockNumber,
+  });
+  return positions.flat().every((balance) => balance === 0n);
 }
 
 async function pending<T extends { account: Address }>(
