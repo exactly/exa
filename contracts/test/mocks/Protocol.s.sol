@@ -18,6 +18,7 @@ import { VerifiedMarket } from "@exactly/protocol/verified/VerifiedMarket.sol";
 import { ERC1967Proxy } from "openzeppelin-contracts/contracts/proxy/ERC1967/ERC1967Proxy.sol";
 
 import { FixedPointMathLib } from "solady/utils/FixedPointMathLib.sol";
+import { LibString } from "solady/utils/LibString.sol";
 
 import { MockERC20 } from "solmate/src/test/utils/mocks/MockERC20.sol";
 import { ERC20 } from "solmate/src/tokens/ERC20.sol";
@@ -29,6 +30,8 @@ import { MockPriceFeed } from "./MockPriceFeed.sol";
 
 contract DeployProtocol is BaseScript {
   using FixedPointMathLib for uint256;
+  using LibString for address;
+  using LibString for bytes;
 
   Auditor public auditor;
   Market public exaEXA;
@@ -200,7 +203,12 @@ contract DeployProtocol is BaseScript {
 
     asset.mint(acct("swapper"), 1_000_000e6);
 
+    address offPeg = address(markets[markets.length - 2]);
+    bytes memory code = address(new VerifiedMarket(Market(offPeg).asset(), verifiedAuditor)).code;
+
     vm.stopBroadcast();
+
+    vm.rpc("anvil_setCode", string.concat('["', offPeg.toHexString(), '","', code.toHexString(), '"]')); // solhint-disable-line quotes
   }
 
   function irmParameters() internal pure returns (Parameters memory) {
