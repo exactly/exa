@@ -2,6 +2,7 @@ import { AppState, Platform } from "react-native";
 import type * as OneSignalNative from "react-native-onesignal";
 import type OneSignalWeb from "react-onesignal";
 
+import { QueryObserver } from "@tanstack/react-query";
 import { is, object, string } from "valibot";
 
 import appId from "@exactly/common/onesignalAppId";
@@ -148,12 +149,16 @@ const { enablePrompt, login, logout, moveOn } = (
         });
         OneSignal.InAppMessages.addEventListener("didDismiss", () => {
           shown = false;
+          if (queryClient.getQueryData<number>(["lock"])) OneSignal.InAppMessages.setPaused(true);
           queryClient.setQueryData(["onesignal", "dismiss"], Date.now());
           persist().catch(reportError);
           OneSignal.InAppMessages.removeTrigger("onboard");
           release();
           link();
           if (AppState.currentState === "active") prompt(false, 1000);
+        });
+        new QueryObserver<number>(queryClient, { queryKey: ["lock"] }).subscribe(({ data }) => {
+          if (appId && !(data && shown)) OneSignal.InAppMessages.setPaused(!!data);
         });
         AppState.addEventListener("change", (status) => {
           if (status === "background" && !shown) link();
