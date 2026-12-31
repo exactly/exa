@@ -194,10 +194,7 @@ export async function signIn(
   }
   const session = await adapter.createSession(owner, false, { credentialId: id });
   const { name, attributes } = context.authCookies.sessionToken;
-  await setSignedCookie(c, name, session.token, context.secret, {
-    ...attributes,
-    maxAge: context.sessionConfig.expiresIn,
-  });
+  await setSignedCookie(c, name, session.token, context.secret, attributes);
   if (getCookie(c, "credential_id") !== undefined) deleteCookie(c, "credential_id", attributes);
   return session.expiresAt;
 }
