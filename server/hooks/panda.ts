@@ -949,7 +949,19 @@ export default function hook({
                       .onConflictDoNothing()
                       .returning({ id: transactions.id })
                   : [];
-                if (repaired.length === 0) throw new Error("transaction not found");
+                if (
+                  repaired.length === 0 &&
+                  !(
+                    payload.action === "completed" &&
+                    payload.body.spend.amount === 0 &&
+                    !(await database.query.transactions.findFirst({
+                      columns: { id: true },
+                      where: eq(transactions.id, payload.body.id),
+                    }))
+                  )
+                ) {
+                  throw new Error("transaction not found");
+                }
               }
               collected = true;
 

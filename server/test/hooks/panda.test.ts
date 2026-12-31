@@ -5012,6 +5012,182 @@ describe("card operations", () => {
         ).resolves.toBeUndefined();
       });
 
+      it("fails a zero creation of an unknown transaction", async () => {
+        const cardId = "zero-creation-unknown";
+        await database
+          .insert(cards)
+          .values([{ id: cardId, credentialId: "cred", tenant: "OP", lastFour: "9999", mode: 0 }]);
+
+        const response = await appClient.index.$post({
+          ...authorization,
+          json: {
+            ...authorization.json,
+            action: "created",
+            body: {
+              ...authorization.json.body,
+              id: cardId,
+              spend: {
+                ...authorization.json.body.spend,
+                amount: 0,
+                authorizedAmount: 0,
+                localAmount: 0,
+                authorizedAt: new Date().toISOString(),
+                cardId,
+              },
+            },
+          },
+        });
+
+        expect(response.status).toBe(500);
+        expect(hookQueue.enqueue).not.toHaveBeenCalled();
+        await expect(
+          database.query.transactions.findFirst({ where: eq(transactions.id, cardId) }),
+        ).resolves.toBeUndefined();
+      });
+
+      it("settles a zero completion of an unknown transaction", async () => {
+        const cardId = "zero-completion-unknown";
+        await database
+          .insert(cards)
+          .values([{ id: cardId, credentialId: "cred", tenant: "OP", lastFour: "9999", mode: 0 }]);
+        const events = await listen(account);
+        const feedback = vi.spyOn(sardine, "feedback");
+
+        const response = await appClient.index.$post({
+          ...authorization,
+          json: {
+            ...authorization.json,
+            action: "completed",
+            body: {
+              ...authorization.json.body,
+              id: cardId,
+              spend: {
+                ...authorization.json.body.spend,
+                amount: 0,
+                authorizedAmount: 0,
+                localAmount: 0,
+                authorizedAt: new Date().toISOString(),
+                postedAt: new Date().toISOString(),
+                cardId,
+                status: "completed",
+              },
+            },
+          },
+        });
+
+        await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+        expect(response.status).toBe(200);
+        expect(captureException).not.toHaveBeenCalled();
+        expect(refund.enqueue).not.toHaveBeenCalled();
+        expect(sendPushNotificationMock).not.toHaveBeenCalled();
+        expect(hookQueue.enqueue).toHaveBeenCalledExactlyOnceWith({ account }, authorization.json.id);
+        expect(feedback).toHaveBeenCalledExactlyOnceWith({
+          kind: "issuing",
+          customer: { id: "cred" },
+          transaction: { id: cardId },
+          feedback: { type: "settlement", status: "settled" },
+        });
+        await vi.waitFor(() => expect(events).toHaveBeenCalledExactlyOnceWith("card"));
+        await expect(
+          database.query.transactions.findFirst({ where: eq(transactions.id, cardId) }),
+        ).resolves.toBeUndefined();
+      });
+
+      it("fails a zero completion of a transaction stored for another card", async () => {
+        const cardId = "zero-completion-mismatch";
+        await database.insert(cards).values([
+          { id: cardId, credentialId: "cred", tenant: "OP", lastFour: "9999", mode: 0 },
+          { id: `${cardId}-other`, credentialId: "cred", tenant: "OP", lastFour: "9998", mode: 0 },
+        ]);
+        await database
+          .insert(transactions)
+          .values([
+            { id: cardId, cardId: `${cardId}-other`, hashes: [zeroHash], payload: { bodies: [], type: "panda" } },
+          ]);
+
+        const response = await appClient.index.$post({
+          ...authorization,
+          json: {
+            ...authorization.json,
+            action: "completed",
+            body: {
+              ...authorization.json.body,
+              id: cardId,
+              spend: {
+                ...authorization.json.body.spend,
+                amount: 0,
+                authorizedAmount: 0,
+                localAmount: 0,
+                authorizedAt: new Date().toISOString(),
+                postedAt: new Date().toISOString(),
+                cardId,
+                status: "completed",
+              },
+            },
+          },
+        });
+
+        expect(response.status).toBe(500);
+        expect(hookQueue.enqueue).not.toHaveBeenCalled();
+        await expect(
+          database.query.transactions.findFirst({ where: eq(transactions.id, cardId) }),
+        ).resolves.toStrictEqual({
+          id: cardId,
+          cardId: `${cardId}-other`,
+          credentialId: null,
+          hashes: [zeroHash],
+          payload: { bodies: [], type: "panda" },
+        });
+      });
+
+      it("settles a zero completion of an unknown refund authorization", async () => {
+        const cardId = "zero-completion-refund";
+        await database
+          .insert(cards)
+          .values([{ id: cardId, credentialId: "cred", tenant: "OP", lastFour: "9999", mode: 0 }]);
+        const events = await listen(account);
+        const feedback = vi.spyOn(sardine, "feedback");
+
+        const response = await appClient.index.$post({
+          ...authorization,
+          json: {
+            ...authorization.json,
+            action: "completed",
+            body: {
+              ...authorization.json.body,
+              id: cardId,
+              spend: {
+                ...authorization.json.body.spend,
+                amount: 0,
+                authorizedAmount: -4800,
+                localAmount: 0,
+                authorizedAt: new Date().toISOString(),
+                postedAt: new Date().toISOString(),
+                cardId,
+                status: "completed",
+              },
+            },
+          },
+        });
+
+        await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+        expect(response.status).toBe(200);
+        expect(captureException).not.toHaveBeenCalled();
+        expect(refund.enqueue).not.toHaveBeenCalled();
+        expect(sendPushNotificationMock).not.toHaveBeenCalled();
+        expect(hookQueue.enqueue).toHaveBeenCalledExactlyOnceWith({ account }, authorization.json.id);
+        expect(feedback).toHaveBeenCalledExactlyOnceWith({
+          kind: "issuing",
+          customer: { id: "cred" },
+          transaction: { id: cardId },
+          feedback: { type: "settlement", status: "settled" },
+        });
+        await vi.waitFor(() => expect(events).toHaveBeenCalledExactlyOnceWith("card"));
+        await expect(
+          database.query.transactions.findFirst({ where: eq(transactions.id, cardId) }),
+        ).resolves.toBeUndefined();
+      });
+
       it("keeps the created body when the settlement repairs the row first", async () => {
         const cardId = "settlement-repair";
         const { json, authorizedAt } = await failCreated(cardId, 27);
