@@ -221,7 +221,18 @@ describe("auth middleware", () => {
       }),
     });
     await indexed(created.blockNumber);
+    const added = await anvilClient.waitForTransactionReceipt({
+      hash: await wallet.writeContract({
+        address: account,
+        abi: webauthnOwnerPluginAbi,
+        functionName: "updateOwners",
+        args: [[next.account.address], []],
+      }),
+    });
+    expect(added.status).toBe("success");
+    await indexed(added.blockNumber);
     const { cookie, token } = await session(wallet.account.address, undefined, account);
+    const elsewhere = await session(`middleware-elsewhere-${wallet.account.address}`, wallet.account.address);
     const accepted = await app.request("/", { headers: { cookie } });
     expect(accepted.status).toBe(200);
     const found = await database.query.sessions.findFirst({ where: eq(sessions.token, token) });
@@ -235,7 +246,7 @@ describe("auth middleware", () => {
         address: account,
         abi: webauthnOwnerPluginAbi,
         functionName: "updateOwners",
-        args: [[next.account.address], [wallet.account.address]],
+        args: [[], [wallet.account.address]],
       }),
     });
     expect(removed.status).toBe("success");
@@ -243,6 +254,15 @@ describe("auth middleware", () => {
     const response = await app.request("/", { headers: { cookie } });
     expect(response.status).toBe(401);
     await expect(response.json()).resolves.toStrictEqual({ code: "unauthorized" });
+    await expect(database.query.sessions.findFirst({ where: eq(sessions.token, token) })).resolves.toBeUndefined();
+
+    const kept = await app.request("/", { headers: { cookie: elsewhere.cookie } });
+    expect(kept.status).toBe(200);
+    const other = await database.query.sessions.findFirst({ where: eq(sessions.token, elsewhere.token) });
+    await expect(kept.json()).resolves.toStrictEqual({
+      credentialId: `middleware-elsewhere-${wallet.account.address}`,
+      expires: other?.expiresAt.getTime(),
+    });
   });
 
   it("accepts a passkey owner of a deployed account", async () => {

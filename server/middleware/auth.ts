@@ -38,6 +38,10 @@ export default function auth({
           });
         const credentialId = found?.session.credentialId;
         if (!found || (credentialId && !(await owns(found.user.id as Hex, credentialId)))) {
+          if (found) {
+            const { internalAdapter } = await betterAuth.$context;
+            await internalAdapter.deleteSession(found.session.token);
+          }
           c.res = c.json({ code: "unauthorized" }, 401);
           return;
         }
