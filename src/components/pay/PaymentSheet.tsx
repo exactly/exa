@@ -337,7 +337,9 @@ function DetailsView({
             </Button>
           </XStack>
         </YStack>
-        {statement && <StatementActions maturity={maturity} onBreakdown={onBreakdown} onClose={onClose} />}
+        {statement && (
+          <StatementActions calendar={isUpcoming} maturity={maturity} onBreakdown={onBreakdown} onClose={onClose} />
+        )}
       </YStack>
     </Frame>
   );
