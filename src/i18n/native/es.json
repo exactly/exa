@@ -1,7 +1,11 @@
 {
   "ios": {
+    "NSCalendarsUsageDescription": "Exa usa tu calendario para agregar tus fechas de vencimiento.",
+    "NSCalendarsWriteOnlyAccessUsageDescription": "Exa usa tu calendario para agregar tus fechas de vencimiento.",
     "NSCameraUsageDescription": "Exa usa la cámara para escanear códigos QR y verificar tu identidad.",
     "NSFaceIDUsageDescription": "Exa usa Face ID para desbloquear la app.",
-    "NSLocationWhenInUseUsageDescription": "Exa usa tu ubicación para verificar tu identidad."
+    "NSLocationWhenInUseUsageDescription": "Exa usa tu ubicación para verificar tu identidad.",
+    "NSRemindersFullAccessUsageDescription": "Exa usa tus recordatorios para agregar tus fechas de vencimiento.",
+    "NSRemindersUsageDescription": "Exa usa tus recordatorios para agregar tus fechas de vencimiento."
   }
 }
