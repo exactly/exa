@@ -49,7 +49,7 @@ import {
 import parseAmount from "../../utils/parseAmount";
 import queryClient, { persist } from "../../utils/queryClient";
 import reportError, { classifyError } from "../../utils/reportError";
-import { APIError, startOfframp, type CardDetails } from "../../utils/server";
+import { APIError, refreshActivity, startOfframp, type CardDetails } from "../../utils/server";
 import useAccount from "../../utils/useAccount";
 import useAsset from "../../utils/useAsset";
 import useBack from "../../utils/useBack";
@@ -243,7 +243,7 @@ export default function OfframpReview() {
         settledRef.current = attemptId;
         const placed = record?.attempt.order ?? (current?.id === attemptId ? current.order : undefined);
         setDone({ at: record?.signed ?? Date.now(), id: attemptId, usdc: placed && BigInt(placed.amount) });
-        queryClient.invalidateQueries({ queryKey: ["activity"] }).catch(reportError);
+        refreshActivity().catch(reportError);
       }
       if (!current || current.id === attemptId) {
         if (!mountedRef.current) {
@@ -404,7 +404,7 @@ export default function OfframpReview() {
     setDone({ at: signed?.signed ?? Date.now(), id: sentId, usdc: placed ? BigInt(placed.amount) : kept?.amount }); // eslint-disable-line @eslint-react/set-state-in-effect -- bundle landed while away
     queryClient.setQueryData<OfframpAttempt>(attemptKey, { id: crypto.randomUUID() });
     if (stored?.attempt.id === sentId) queryClient.setQueryData<null | OfframpUnsure>(unsureKey, null);
-    queryClient.invalidateQueries({ queryKey: ["activity"] }).catch(reportError);
+    refreshActivity().catch(reportError);
   }
   const startCode = start.error instanceof APIError ? start.error.text : undefined;
   const keyRefused = startCode === "invalid destination";
