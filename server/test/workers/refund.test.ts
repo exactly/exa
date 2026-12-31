@@ -27,7 +27,7 @@ import {
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { optimismSepolia } from "viem/chains";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import chain, {
   exaAccountFactoryAddress,
@@ -49,7 +49,6 @@ import createRefund from "../../workers/refund/queue";
 import refundWorker from "../../workers/refund/worker";
 import { connect } from "../../workers/worker";
 import anvilClient from "../anvilClient";
-import listen from "../events";
 import { finished, tip } from "../redis";
 
 import type * as P from "../../utils/panda";
@@ -316,7 +315,14 @@ describe("refund worker", () => {
     const requestBody = webhook("wh-authorized", { amount: 500, authorizedAmount: 1500, status: "pending" });
     const track = vi.spyOn(segment, "track").mockReturnValue();
     const feedback = vi.spyOn(sardine, "feedback");
-    const published = await listen(account);
+    const observer = redis.duplicate();
+    onTestFinished(() => observer.quit().then(() => undefined));
+    const published = vi.fn<(message: unknown) => void>();
+    observer.on("message", (_, message) => {
+      const event = JSON.parse(message) as { account: string };
+      if (event.account === account) published(event);
+    });
+    await observer.subscribe("card");
 
     await jobFinished("wh-authorized");
     const transaction = await database.query.transactions.findFirst({ where: eq(transactions.id, "wh-authorized") });
@@ -370,7 +376,9 @@ describe("refund worker", () => {
       "wh-authorized",
     );
     const block = String(hook.enqueue.mock.calls[0]?.[0].receipt?.blockNumber);
-    await vi.waitFor(() => expect(published).toHaveBeenCalledExactlyOnceWith("card", block));
+    await vi.waitFor(() =>
+      expect(published).toHaveBeenCalledExactlyOnceWith({ account, block, chainId: anvilClient.chain.id }),
+    );
     expect(sendPushNotification).toHaveBeenCalledExactlyOnceWith({
       userId: account,
       headings: t("Refund processed"),

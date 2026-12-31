@@ -36,6 +36,9 @@ const disabled = new Set(
     config.getObject("disabled"),
   ),
 );
+const stopped = new Set(
+  parse(optional(array(picklist(Object.keys(modules.services), "unknown service")), []), config.getObject("stopped")),
+);
 const memorystore = config.getBoolean("valkeyStandby")
   ? undefined
   : parse(
@@ -278,16 +281,20 @@ const targets = Object.fromEntries(
     const target = new cloudrunv2.Service(
       name,
       {
-        ingress:
-          name === "api" || enforced.has(name) ? "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER" : "INGRESS_TRAFFIC_ALL",
+        ingress: stopped.has(name)
+          ? "INGRESS_TRAFFIC_INTERNAL_ONLY"
+          : name === "api" || enforced.has(name)
+            ? "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER"
+            : "INGRESS_TRAFFIC_ALL",
         location,
         name: `${stack}-${name}`,
         scaling: {
-          minInstanceCount: config.getNumber(`${name}Minimum`),
+          minInstanceCount: stopped.has(name) ? 0 : config.getNumber(`${name}Minimum`),
           maxInstanceCount: config.getNumber(`${name}Maximum`) ?? 1,
         },
         template: {
           ...service.template,
+          ...(stopped.has(name) && { healthCheckDisabled: true }),
           containers: service.template.containers.map((container) => ({
             ...container,
             ports: { containerPort: 3000 },
