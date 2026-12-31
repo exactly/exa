@@ -1,0 +1,13 @@
+diff --git a/ios/Sovran.swift b/ios/Sovran.swift
+index abe0473..805b47f 100644
+--- a/ios/Sovran.swift
++++ b/ios/Sovran.swift
+@@ -21,7 +21,7 @@ public class Sovran: RCTEventEmitter {
+         Sovran.emitter = self
+     }
+     
+-    @objc public override func constantsToExport() -> [AnyHashable : Any]! {
++    @objc public override func constantsToExport() -> [AnyHashable : Any] {
+         return ["ON_STORE_ACTION": Sovran.onStoreActionEvent]
+     }
+ 
