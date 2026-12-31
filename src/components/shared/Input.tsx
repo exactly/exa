@@ -1,5 +1,7 @@
 import { Input, styled } from "tamagui";
 
+import { tabular } from "./Text";
+
 export default styled(Input, {
   size: false,
   // @ts-expect-error tamagui 3 types font variants as an impossible string and array intersection
@@ -15,4 +17,7 @@ export default styled(Input, {
   placeholderTextColor: "uiNeutralSecondary",
   outlineWidth: "focus-visible:0px",
   outlineColor: "focus-visible:borderBrandStrong",
+  variants: {
+    tabular: { true: { fontVariant: tabular as never } },
+  } as const,
 });

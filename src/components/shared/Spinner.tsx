@@ -2,6 +2,7 @@ import React, { useEffect } from "react";
 import { Easing, useAnimatedStyle, useSharedValue, withRepeat, withTiming } from "react-native-reanimated";
 
 import AnimatedView from "./AnimatedView";
+import Animation from "./Animation";
 import { Loader } from "../../generated/icons/Loader";
 
 export default function Spinner({
@@ -14,6 +15,31 @@ export default function Spinner({
   color?: string;
   containerSize?: number;
   size?: number;
+}) {
+  return (
+    <Animation
+      name="spinner"
+      colors={{ accent: color, soft: "transparent" }}
+      width={containerSize}
+      height={containerSize}
+      padding={Math.max(0, (containerSize - (size * 120) / 76) / 2)}
+      backgroundColor={backgroundColor}
+      borderRadius="r_0"
+      fallback={<Rotating backgroundColor={backgroundColor} color={color} containerSize={containerSize} size={size} />}
+    />
+  );
+}
+
+function Rotating({
+  backgroundColor,
+  color,
+  containerSize,
+  size,
+}: {
+  backgroundColor: string;
+  color: string;
+  containerSize: number;
+  size: number;
 }) {
   const rotation = useSharedValue(0);
   useEffect(() => {
