@@ -1220,6 +1220,8 @@ describe("ramp api", () => {
 
       it("returns 400 for unsupported currency", async () => {
         vi.spyOn(manteca, "getUser").mockResolvedValue(mantecaUser);
+        vi.spyOn(manteca, "getQuote").mockResolvedValue({ buy: "5.50", sell: "5.60" });
+        vi.spyOn(manteca, "getMinimum").mockResolvedValueOnce("0.1");
 
         const response = await appClient.quote.$get(
           { query: { provider: "manteca", currency: "BRL" } },
