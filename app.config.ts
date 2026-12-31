@@ -2,7 +2,14 @@ import buildProperties from "expo-build-properties/plugin";
 import type { FontProps } from "expo-font/plugin/build/withFonts";
 import splashScreen from "expo-splash-screen/plugin";
 
-import { AndroidConfig, withAndroidManifest, withAppBuildGradle, type ConfigPlugin } from "expo/config-plugins";
+import {
+  AndroidConfig,
+  CodeGenerator,
+  withAndroidManifest,
+  withAppBuildGradle,
+  withMainActivity,
+  type ConfigPlugin,
+} from "expo/config-plugins";
 import { env } from "node:process";
 
 import metadata from "./package.json";
@@ -133,6 +140,30 @@ export default {
         largeIcons: ["src/assets/notifications_default_large.png"],
       },
     ],
+    // @ts-expect-error inline plugin
+    ((config) =>
+      withMainActivity(config, (c) => {
+        c.modResults.contents = CodeGenerator.mergeContents({
+          src: c.modResults.contents,
+          newSrc: `  private var resumed = false
+
+  override fun onPostResume() {
+    super.onPostResume()
+    resumed = true
+  }
+
+  override fun onNewIntent(intent: android.content.Intent) {
+    if (!resumed) setIntent(intent)
+    super.onNewIntent(intent)
+  }
+`,
+          tag: "launch-intent",
+          anchor: /^class MainActivity : ReactActivity\(\) \{$/,
+          offset: 1,
+          comment: "  //",
+        }).contents;
+        return c;
+      })) satisfies ConfigPlugin,
     // @ts-expect-error inline plugin
     ((config) =>
       withAndroidManifest(
