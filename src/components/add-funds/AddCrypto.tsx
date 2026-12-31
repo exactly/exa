@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { PixelRatio, Pressable } from "react-native";
+import { Pressable, useWindowDimensions } from "react-native";
 
 import { setStringAsync } from "expo-clipboard";
 import { selectionAsync } from "expo-haptics";
@@ -46,7 +46,7 @@ import View from "../shared/View";
 export default function AddCrypto() {
   const business = useIsBusiness();
   const router = useRouter();
-  const fontScale = PixelRatio.getFontScale();
+  const { fontScale } = useWindowDimensions();
   const { address: accountAddress } = useAccount();
   const { supportedAssets, isPending } = useMarkets();
   const { t } = useTranslation();

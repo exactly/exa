@@ -1,6 +1,6 @@
 import React from "react";
 import { useTranslation } from "react-i18next";
-import { PixelRatio, Pressable } from "react-native";
+import { Pressable, useWindowDimensions } from "react-native";
 import { FadeIn, FadeOut, LinearTransition } from "react-native-reanimated";
 
 import { useRouter } from "expo-router";
@@ -36,6 +36,7 @@ export default function GettingStarted({
 }) {
   const router = useRouter();
   const { t } = useTranslation();
+  const { fontScale } = useWindowDimensions();
   const step = useOnboardingSteps({ kyc, isDeployed }).find(({ status }) => status !== "completed");
   function handleStepPress() {
     if (beginning) return;
@@ -82,16 +83,16 @@ export default function GettingStarted({
                 {t("View all steps")}
               </Text>
             </Pressable>
-            <ChevronRight size={14 * PixelRatio.getFontScale()} color="interactiveTextBrandDefault" />
+            <ChevronRight size={14 * fontScale} color="interactiveTextBrandDefault" />
           </XStack>
         </Pressable>
       </XStack>
       <XStack justifyContent="space-between" alignItems="center" padding="s4">
         <XStack gap="s3" alignItems="center" flex={1}>
           {step?.id === "add-funds" ? (
-            <ArrowDownToLine size={24 * PixelRatio.getFontScale()} color="uiBrandSecondary" />
+            <ArrowDownToLine size={24 * fontScale} color="uiBrandSecondary" />
           ) : (
-            <IdCard size={24 * PixelRatio.getFontScale()} color="uiBrandSecondary" />
+            <IdCard size={24 * fontScale} color="uiBrandSecondary" />
           )}
           <Text emphasized headline color="uiBrandSecondary" maxFontSizeMultiplier={1.3}>
             {step ? t(step.title, { chain: chain.name }) : ""}
@@ -109,7 +110,7 @@ export default function GettingStarted({
             {beginning ? (
               <Spinner color="interactiveOnBaseBrandDefault" size="small" />
             ) : (
-              <ArrowRight size={24 * PixelRatio.getFontScale()} color="interactiveOnBaseBrandDefault" />
+              <ArrowRight size={24 * fontScale} color="interactiveOnBaseBrandDefault" />
             )}
           </View>
         </Pressable>

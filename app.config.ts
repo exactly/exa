@@ -271,7 +271,7 @@ androidComponents {
         },
       )) satisfies ConfigPlugin,
   ],
-  experiments: { typedRoutes: true },
+  experiments: { reactCompiler: true, typedRoutes: true },
   extra: { eas: { projectId: "06bc0158-d23b-430b-a7e8-802df03c450b" } },
   updates: {
     url: local

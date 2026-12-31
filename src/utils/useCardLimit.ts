@@ -1,9 +1,10 @@
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { toast } from "@tamagui/toast";
 
 import { useQuery } from "@tanstack/react-query";
-import { isAfter, subHours, subYears } from "date-fns";
+import { addHours, addYears } from "date-fns";
 
 import { newMessage } from "./intercom";
 import { startCardLimitKYC } from "./persona";
@@ -14,10 +15,20 @@ import type { CardActivity, CardDetails, KYCStatus } from "./server";
 export default function useCardLimit(card?: CardDetails, enabled = false) {
   const { t } = useTranslation();
   const { cardId, limit: { amount, frequency } = {} } = card ?? {};
-  const { data: spent = 0 } = useQuery<CardActivity[], Error, number>({
+  const [now, setNow] = useState(Date.now);
+  const { data: { spent, expires } = { spent: 0 } } = useQuery<
+    CardActivity[],
+    Error,
+    { expires?: number; spent: number }
+  >({
     queryKey: ["activity", "card"],
-    select: (activity: CardActivity[]) => selectSpending(activity, cardId, frequency),
+    select: (activity: CardActivity[]) => selectSpending(activity, now, cardId, frequency),
   });
+  useEffect(() => {
+    if (expires === undefined) return;
+    const timer = setTimeout(() => setNow(Date.now()), Math.min(expires - Date.now(), 2 ** 31 - 1));
+    return () => clearTimeout(timer);
+  }, [expires, now]);
   const limit = amount ? amount / 100 : undefined;
   const usage = limit ? spent / limit : 0;
   const { data: status, isPending } = useQuery<KYCStatus>({
@@ -81,26 +92,26 @@ export default function useCardLimit(card?: CardDetails, enabled = false) {
 
 function selectSpending(
   activity: CardActivity[],
+  now: number,
   cardId?: string,
   frequency?: NonNullable<CardDetails>["limit"]["frequency"],
 ) {
-  if (!frequency || frequency === "perAuthorization") return 0;
-  const now = new Date();
-  const since = {
-    per24HourPeriod: subHours(now, 24),
-    per7DayPeriod: subHours(now, 7 * 24),
-    per30DayPeriod: subHours(now, 30 * 24),
-    perYearPeriod: subYears(now, 1),
+  if (!frequency || frequency === "perAuthorization") return { spent: 0 };
+  const until = {
+    per24HourPeriod: (time: Date) => addHours(time, 24),
+    per7DayPeriod: (time: Date) => addHours(time, 7 * 24),
+    per30DayPeriod: (time: Date) => addHours(time, 30 * 24),
+    perYearPeriod: (time: Date) => addYears(time, 1),
     allTime: undefined,
   }[frequency];
-  return activity.reduce(
-    (total, item) =>
-      item.type === "panda" &&
-      item.cardId === cardId &&
-      item.status !== "declined" &&
-      (!since || isAfter(new Date(item.timestamp), since))
-        ? total + item.usdAmount
-        : total,
-    0,
-  );
+  let spent = 0;
+  let expires: number | undefined;
+  for (const item of activity) {
+    if (item.type !== "panda" || item.cardId !== cardId || item.status === "declined") continue;
+    const end = until?.(new Date(item.timestamp)).getTime();
+    if (end !== undefined && end <= now) continue;
+    spent += item.usdAmount;
+    if (end !== undefined) expires = Math.min(expires ?? Infinity, end);
+  }
+  return { spent, expires };
 }
