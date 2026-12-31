@@ -3,7 +3,6 @@ import { processColor } from "react-native";
 
 import type { TamaguiElement, useTheme, Variable, ViewProps } from "tamagui";
 
-import failure from "../../assets/rive/failure.riv";
 import freeze from "../../assets/rive/freeze.riv";
 import icons from "../../assets/rive/icons.riv";
 import mode from "../../assets/rive/mode.riv";
@@ -22,7 +21,6 @@ import type config from "../../../tamagui.config";
 import type { RiveFileSource, SchemaOf } from "@rive-app/react-native";
 
 const animations = {
-  failure: entry(failure, { accent: "uiErrorSecondary", soft: "interactiveBaseErrorSoftDefault" }),
   freeze: entry(freeze),
   icons: entry(icons, { accent: "uiNeutralPrimary", soft: "backgroundStrong" }),
   mode: entry(mode, { debit: "cardDebitText", credit: "cardCreditText" }),

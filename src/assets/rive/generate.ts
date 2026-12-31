@@ -126,73 +126,6 @@ function success() {
   return file;
 }
 
-function failure() {
-  const file = new RivFile();
-  const accent = file.color("accent", argb("#E5484D"));
-  const soft = file.color("soft", argb("#E5484D", 0.14));
-  const ab = file.artboard("Failure", 120, 120);
-  const background = badge(ab, soft);
-  const group = ab.node({ x: C, y: C });
-  const first = line(
-    ab,
-    group,
-    [
-      [-13, -13],
-      [13, 13],
-    ],
-    accent,
-    7,
-    { x: 0, y: 0 },
-  );
-  const second = line(
-    ab,
-    group,
-    [
-      [13, -13],
-      [-13, 13],
-    ],
-    accent,
-    7,
-    { x: 0, y: 0 },
-  );
-  ab.play(
-    ab.animate("intro", 66, "oneShot", [
-      ...pop(background, 0, 24),
-      {
-        object: first.trim,
-        property: "trimEnd",
-        keys: [
-          [0, 0],
-          [12, 0, ease.out],
-          [26, 1],
-        ],
-      },
-      {
-        object: second.trim,
-        property: "trimEnd",
-        keys: [
-          [0, 0],
-          [20, 0, ease.out],
-          [34, 1],
-        ],
-      },
-      {
-        object: group,
-        property: "x",
-        keys: [
-          [36, C, ease.inOut],
-          [42, C - 6, ease.inOut],
-          [48, C + 5, ease.inOut],
-          [54, C - 3, ease.inOut],
-          [60, C + 1, ease.inOut],
-          [66, C],
-        ],
-      },
-    ]),
-  );
-  return file;
-}
-
 function spinner() {
   const file = new RivFile();
   const accent = file.color("accent", argb("#2E6BF2"));
@@ -1073,7 +1006,6 @@ function draw(trims: Shape[], start: number, length: number, step: number) {
 const animations = {
   status,
   success,
-  failure,
   spinner,
   pending,
   received: () => transfer(false),
