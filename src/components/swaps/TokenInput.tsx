@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useId, useRef } from "react";
+import React, { use, useCallback, useEffect, useId, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { InputAccessoryView, Keyboard, Platform } from "react-native";
 
@@ -12,8 +12,10 @@ import { WAD } from "@exactly/lib";
 
 import parseAmount from "../../utils/parseAmount";
 import precision, { trim } from "../../utils/precision";
+import OutcomeContext from "../context/OutcomeContext";
 import AmountInput from "../shared/AmountInput";
 import AssetLogo from "../shared/AssetLogo";
+import Sheen from "../shared/Sheen";
 import Skeleton from "../shared/Skeleton";
 import Text from "../shared/Text";
 import View from "../shared/View";
@@ -57,6 +59,7 @@ export default function TokenInput({
     defaultValues: { amountInput: token && amount > 0n ? formatUnits(amount, token.decimals) : "" },
   });
   const id = useId();
+  const faded = use(OutcomeContext)?.faded;
   const {
     t,
     i18n: { language },
@@ -120,13 +123,22 @@ export default function TokenInput({
   return (
     <YStack
       borderWidth={1}
-      borderColor={isDanger ? "borderErrorStrong" : isActive ? "borderBrandStrong" : "borderNeutralSoft"}
+      borderColor="transparent"
       borderRadius="r3"
       padding="s3_5"
       gap="s2"
       backgroundColor="backgroundSoft"
     >
-      <XStack alignItems="center" justifyContent="space-between">
+      <View
+        position="absolute"
+        inset={-1}
+        borderWidth={1}
+        borderColor={isDanger ? "borderErrorStrong" : isActive ? "borderBrandStrong" : "borderNeutralSoft"}
+        borderRadius="r3"
+        pointerEvents="none"
+        {...faded}
+      />
+      <XStack alignItems="center" justifyContent="space-between" {...faded}>
         <YStack gap="s1">
           <Text emphasized subHeadline color="uiNeutralPrimary">
             {label}
@@ -181,7 +193,7 @@ export default function TokenInput({
           <YStack flex={1}>
             <Field name="amountInput" validators={{ onChange: pipe(string(), nonEmpty("empty")) }}>
               {({ state: { value } }) => (
-                <View width="100%">
+                <Sheen backdrop="backgroundSoft" width="100%">
                   <AmountInput
                     value={max && token ? formatUnits(trim(amount, token.decimals), token.decimals) : value}
                     decimals={token?.decimals ?? 18}
@@ -237,10 +249,10 @@ export default function TokenInput({
                       </XStack>
                     </InputAccessoryView>
                   )}
-                </View>
+                </Sheen>
               )}
             </Field>
-            <XStack justifyContent="space-between" alignItems="flex-start">
+            <XStack justifyContent="space-between" alignItems="flex-start" {...faded}>
               {loading ? (
                 <View flex={1}>
                   <Skeleton height={16} width={120} />

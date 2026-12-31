@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type RefObject } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { Keyboard } from "react-native";
-import { FadeOut, LinearTransition } from "react-native-reanimated";
+import { LinearTransition } from "react-native-reanimated";
 
 import { selectionAsync } from "expo-haptics";
 import { router, useIsFocused, useLocalSearchParams } from "expo-router";
@@ -102,11 +102,13 @@ import IconButton from "../shared/IconButton";
 import MarketClosedBanner from "../shared/MarketClosedBanner";
 import { PriceSummary } from "../shared/PriceChart";
 import SafeView from "../shared/SafeView";
+import Stage from "../shared/Stage";
 import Button from "../shared/StyledButton";
 import Tabs from "../shared/Tabs";
 import Text from "../shared/Text";
-import useTakeover from "../shared/useTakeover";
+import useOutcome from "../shared/useOutcome";
 import View from "../shared/View";
+import Working from "../shared/Working";
 
 import type { Credential } from "@exactly/common/validation";
 import type { Estimate, ExtendedTransactionInfo, Token } from "@lifi/sdk";
@@ -1195,17 +1197,19 @@ export default function Swaps() {
   const focused = useIsFocused();
   useCover(focused && (isSwapping || isSwapSuccess || !!writeContractError));
   const swapped = isSwapSuccess && !undelivered;
-  const phase =
-    isSwapping || (swapped && !delivered)
-      ? "pending"
-      : swapped
+  const phase = isSwapping
+    ? "working"
+    : swapped
+      ? delivered
         ? "success"
-        : isSwapSuccess || writeContractError
-          ? "failure"
-          : "form";
+        : "pending"
+      : isSwapSuccess || writeContractError
+        ? "failure"
+        : "form";
   const completed = !!fromToken?.external || crossChain;
-  const takeover = useTakeover(
+  const outcome = useOutcome(
     phase,
+    t("Swapping"),
     phase === "failure" ? "error" : phase === "success" && completed ? "success" : undefined,
   );
 
@@ -1227,9 +1231,16 @@ export default function Swaps() {
       fallback={<TriangleAlert size={48} color="uiNeutralSecondary" />}
     />
   );
-  if (phase === "form")
+
+  function close() {
+    back(() => {
+      router.dismissTo("/(main)/(home)");
+    });
+  }
+
+  if (outcome.form)
     return (
-      <AnimatedView flex={1} exiting={FadeOut.duration(250)}>
+      <Stage outcome={outcome} onClose={close}>
         <SafeView fullScreen backgroundColor="backgroundSoft" keyboard>
           <View
             padded
@@ -1238,6 +1249,7 @@ export default function Swaps() {
             paddingBottom="s4"
             justifyContent="space-between"
             alignItems="center"
+            {...outcome.faded}
           >
             <IconButton
               icon={ArrowLeft}
@@ -1392,28 +1404,30 @@ export default function Swaps() {
           ) : (
             <>
               {tabs && (
-                <Tabs
-                  items={[
-                    { key: "crypto", label: t("Crypto"), Icon: Coins },
-                    {
-                      key: "stocks",
-                      label: t("Stocks"),
-                      Icon: ChartNoAxesCombined,
-                      badge: !stocksTabSeen && (
-                        <Text
-                          pill
-                          caption2
-                          color="interactiveOnBaseBrandDefault"
-                          backgroundColor="interactiveBaseBrandDefault"
-                        >
-                          {t("NEW")}
-                        </Text>
-                      ),
-                    },
-                  ]}
-                  value={stocks ? "stocks" : "crypto"}
-                  onChange={changeMode}
-                />
+                <View {...outcome.faded}>
+                  <Tabs
+                    items={[
+                      { key: "crypto", label: t("Crypto"), Icon: Coins },
+                      {
+                        key: "stocks",
+                        label: t("Stocks"),
+                        Icon: ChartNoAxesCombined,
+                        badge: !stocksTabSeen && (
+                          <Text
+                            pill
+                            caption2
+                            color="interactiveOnBaseBrandDefault"
+                            backgroundColor="interactiveBaseBrandDefault"
+                          >
+                            {t("NEW")}
+                          </Text>
+                        ),
+                      },
+                    ]}
+                    value={stocks ? "stocks" : "crypto"}
+                    onChange={changeMode}
+                  />
+                </View>
               )}
               <ScrollView
                 ref={swapsScrollReference}
@@ -1437,7 +1451,13 @@ export default function Swaps() {
                           return (
                             <React.Fragment key={type}>
                               {!paying && (
-                                <XStack paddingTop="s3_5" justifyContent="center" alignItems="center" zIndex={1}>
+                                <XStack
+                                  paddingTop="s3_5"
+                                  justifyContent="center"
+                                  alignItems="center"
+                                  zIndex={1}
+                                  {...outcome.faded}
+                                >
                                   <XStack
                                     position="absolute"
                                     width="s8"
@@ -1520,64 +1540,66 @@ export default function Swaps() {
                           );
                         })}
                       </YStack>
-                      {priced && (
-                        <PriceSummary
-                          key={`${priced.token.chainId}:${priced.token.address}`}
-                          token={priced.token}
-                          onPress={() => {
-                            Keyboard.dismiss();
-                            router.navigate({
-                              pathname: "/asset",
-                              params: {
-                                chainId: String(priced.token.chainId),
-                                address: priced.token.address,
-                                market: priced.external
-                                  ? undefined
-                                  : networkMarkets
-                                      .get(priced.token.chainId as number)
-                                      ?.find(({ asset }) => asset === priced.token.address)?.market,
-                              },
-                            });
-                          }}
-                        />
-                      )}
-                      {fromToken && toToken && route && (
-                        <SwapDetails
-                          exchange={tool}
-                          fee={route.estimate.feeCosts?.reduce((sum, { percentage }) => sum + Number(percentage), 0)}
-                          slippage={crossChain || routed ? BigInt(bridgeSlippage * 1000) : SLIPPAGE_PERCENT}
-                          exchangeRate={getExchangeRate(fromToken.token, toToken.token, fromAmount, toAmount)}
-                          fromToken={fromToken.token}
-                          toToken={toToken.token}
-                          networkFeeUSD={networkFeeUSD}
-                          ownerPays={estimate?.owner}
-                          duration={
-                            crossChain || !fromToken.external
-                              ? (duration ?? (isInsufficientBalance ? undefined : null))
-                              : undefined
-                          }
-                        />
-                      )}
-                      <Text caption2 color="interactiveOnDisabled">
-                        <Trans
-                          i18nKey="Swaps are provided via <provider>LI.FI</provider> on decentralized networks. Some assets may not be available in every country, so please check your local regulations before swapping."
-                          components={{
-                            provider: (
-                              <Text
-                                role="link"
-                                cursor="pointer"
-                                caption2
-                                color="interactiveOnDisabled"
-                                textDecorationLine="underline"
-                                onPress={() => {
-                                  Keyboard.dismiss();
-                                  openBrowser(`https://li.fi/`).catch(reportError);
-                                }}
-                              />
-                            ),
-                          }}
-                        />
-                      </Text>
+                      <YStack gap="s4_5" {...outcome.faded}>
+                        {priced && (
+                          <PriceSummary
+                            key={`${priced.token.chainId}:${priced.token.address}`}
+                            token={priced.token}
+                            onPress={() => {
+                              Keyboard.dismiss();
+                              router.navigate({
+                                pathname: "/asset",
+                                params: {
+                                  chainId: String(priced.token.chainId),
+                                  address: priced.token.address,
+                                  market: priced.external
+                                    ? undefined
+                                    : networkMarkets
+                                        .get(priced.token.chainId as number)
+                                        ?.find(({ asset }) => asset === priced.token.address)?.market,
+                                },
+                              });
+                            }}
+                          />
+                        )}
+                        {fromToken && toToken && route && (
+                          <SwapDetails
+                            exchange={tool}
+                            fee={route.estimate.feeCosts?.reduce((sum, { percentage }) => sum + Number(percentage), 0)}
+                            slippage={crossChain || routed ? BigInt(bridgeSlippage * 1000) : SLIPPAGE_PERCENT}
+                            exchangeRate={getExchangeRate(fromToken.token, toToken.token, fromAmount, toAmount)}
+                            fromToken={fromToken.token}
+                            toToken={toToken.token}
+                            networkFeeUSD={networkFeeUSD}
+                            ownerPays={estimate?.owner}
+                            duration={
+                              crossChain || !fromToken.external
+                                ? (duration ?? (isInsufficientBalance ? undefined : null))
+                                : undefined
+                            }
+                          />
+                        )}
+                        <Text caption2 color="interactiveOnDisabled">
+                          <Trans
+                            i18nKey="Swaps are provided via <provider>LI.FI</provider> on decentralized networks. Some assets may not be available in every country, so please check your local regulations before swapping."
+                            components={{
+                              provider: (
+                                <Text
+                                  role="link"
+                                  cursor="pointer"
+                                  caption2
+                                  color="interactiveOnDisabled"
+                                  textDecorationLine="underline"
+                                  onPress={() => {
+                                    Keyboard.dismiss();
+                                    openBrowser(`https://li.fi/`).catch(reportError);
+                                  }}
+                                />
+                              ),
+                            }}
+                          />
+                        </Text>
+                      </YStack>
                     </AnimatedView>
                   </YStack>
                 </View>
@@ -1593,6 +1615,7 @@ export default function Swaps() {
                     borderRadius="r3"
                     paddingHorizontal="s4"
                     paddingVertical="s3"
+                    {...outcome.faded}
                   >
                     {severe ? (
                       <OctagonX size={16} color="uiErrorSecondary" />
@@ -1638,7 +1661,7 @@ export default function Swaps() {
                   </XStack>
                 )}
                 {impact >= 0.02 && (
-                  <XStack gap="s3" alignItems="center">
+                  <XStack gap="s3" alignItems="center" {...outcome.faded}>
                     <TriangleAlert size={16} color="uiWarningSecondary" />
                     <Text caption color="uiWarningSecondary" flex={1}>
                       {t("High price impact: you receive {{percent}}% less value than you pay.", {
@@ -1648,7 +1671,7 @@ export default function Swaps() {
                   </XStack>
                 )}
                 {showWarning && (
-                  <YStack gap="s4_5">
+                  <YStack gap="s4_5" {...outcome.faded}>
                     <Separator borderColor={danger ? "borderErrorStrong" : "borderNeutralSoft"} />
                     <YStack gap="s3_5">
                       {danger ? (
@@ -1683,21 +1706,23 @@ export default function Swaps() {
                     <Separator borderColor="borderNeutralSoft" />
                   </YStack>
                 )}
-                <Button
-                  primary={!(caution && acknowledged)}
-                  dangerSecondary={caution && acknowledged}
-                  disabled={disabled || (caution && !acknowledged)}
-                  loading={isSimulating && !!route && !isInsufficientBalance && !undeployed}
-                  width="100%"
-                  onPress={() => {
-                    swap();
-                  }}
-                >
-                  <Button.Text>{buttonLabel}</Button.Text>
-                  <Button.Icon>
-                    {failure === "account" ? <Clock /> : danger ? <TriangleAlert /> : <Repeat />}
-                  </Button.Icon>
-                </Button>
+                <Working>
+                  <Button
+                    primary={!(caution && acknowledged)}
+                    dangerSecondary={caution && acknowledged}
+                    disabled={disabled || (caution && !acknowledged)}
+                    loading={isSimulating && !!route && !isInsufficientBalance && !undeployed}
+                    width="100%"
+                    onPress={() => {
+                      swap();
+                    }}
+                  >
+                    <Button.Text>{buttonLabel}</Button.Text>
+                    <Button.Icon>
+                      {failure === "account" ? <Clock /> : danger ? <TriangleAlert /> : <Repeat />}
+                    </Button.Icon>
+                  </Button>
+                </Working>
                 {failure === "account" && account && (
                   <Button
                     transparent
@@ -1741,7 +1766,7 @@ export default function Swaps() {
             </>
           )}
         </SafeView>
-      </AnimatedView>
+      </Stage>
     );
   {
     const { fromAmount: resultFromAmount, fromToken: paid } = resultRef.current;
@@ -1758,46 +1783,36 @@ export default function Swaps() {
       toAmount: resultToAmount,
       toToken: received,
     };
-    function onClose() {
-      back(() => {
-        router.dismissTo("/(main)/(home)");
-      });
-    }
     return (
-      <View flex={1}>
-        {takeover.hold(
-          phase === "pending" ? (
-            <Pending
-              target={takeover.to}
-              {...properties}
-              network={crossChain ? networkName : undefined}
-              duration={resultRef.current.duration}
-              onClose={onClose}
-            />
-          ) : phase === "success" ? (
-            <Success
-              target={takeover.to}
-              {...properties}
-              chainId={fromChain}
-              completed={completed}
-              fee={
-                ownerSent
-                  ? t("Paid by your wallet")
-                  : resultRef.current.ownerPays
-                    ? "—"
-                    : resultRef.current.networkFeeUSD
-                      ? `$${resultRef.current.networkFeeUSD.toLocaleString(language, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-                      : undefined
-              }
-              hash={executionHash ?? receipt?.transactionHash}
-              onClose={onClose}
-            />
-          ) : (
-            <Failure {...properties} target={takeover.to} onClose={onClose} />
-          ),
+      <Stage outcome={outcome}>
+        {outcome.shown === "pending" ? (
+          <Pending
+            {...properties}
+            network={crossChain ? networkName : undefined}
+            duration={resultRef.current.duration}
+            onClose={close}
+          />
+        ) : outcome.shown === "success" ? (
+          <Success
+            {...properties}
+            chainId={fromChain}
+            completed={completed}
+            fee={
+              ownerSent
+                ? t("Paid by your wallet")
+                : resultRef.current.ownerPays
+                  ? "—"
+                  : resultRef.current.networkFeeUSD
+                    ? `$${resultRef.current.networkFeeUSD.toLocaleString(language, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                    : undefined
+            }
+            hash={executionHash ?? receipt?.transactionHash}
+            onClose={close}
+          />
+        ) : (
+          <Failure {...properties} onClose={close} />
         )}
-        {takeover.overlay}
-      </View>
+      </Stage>
     );
   }
 }

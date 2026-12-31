@@ -1,28 +1,24 @@
 import React from "react";
-import type { Ref } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { Pressable } from "react-native";
 
 import { LinearGradient } from "expo-linear-gradient";
 import { useRouter } from "expo-router";
 
-import { ScrollView, Square, styled, useTheme, XStack, YStack } from "tamagui";
-import type { TamaguiElement } from "tamagui";
+import { ScrollView, styled, useTheme, XStack, YStack } from "tamagui";
 
 import { ArrowDown } from "../../generated/icons/ArrowDown";
 import { ArrowRight } from "../../generated/icons/ArrowRight";
-import { Check } from "../../generated/icons/Check";
 import { X } from "../../generated/icons/X";
 import formatTokenAmount from "../../utils/formatTokenAmount";
 import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
-import Animation from "../shared/Animation";
 import AssetLogo from "../shared/AssetLogo";
 import IconButton from "../shared/IconButton";
 import SafeView from "../shared/SafeView";
-import ExaSpinner from "../shared/Spinner";
 import Button from "../shared/StyledButton";
 import Text from "../shared/Text";
+import Tile from "../shared/Tile";
 import TransactionDetails from "../shared/TransactionDetails";
 import useCascade from "../shared/useCascade";
 import View from "../shared/View";
@@ -41,7 +37,6 @@ export default function Success({
   toAmount,
   toToken,
   onClose,
-  target,
 }: {
   chainId: number;
   completed: boolean;
@@ -51,7 +46,6 @@ export default function Success({
   fromUsdAmount: number;
   hash?: string;
   onClose: () => void;
-  target?: Ref<TamaguiElement>;
   toAmount: bigint;
   toToken: Token;
   toUsdAmount: number;
@@ -88,30 +82,7 @@ export default function Success({
               }}
             />
             <XStack {...cascade(0)} justifyContent="center" alignItems="center">
-              <Animation
-                ref={target}
-                name="status"
-                trigger={completed ? "succeed" : "wait"}
-                colors={{ info: "uiInfoSecondary", infoSoft: "interactiveBaseInformationSoftDefault" }}
-                width="s11"
-                height="s11"
-                margin={-8}
-                fallback={
-                  <Square
-                    borderRadius="r4"
-                    backgroundColor={
-                      completed ? "interactiveBaseSuccessSoftDefault" : "interactiveBaseInformationSoftDefault"
-                    }
-                    size="s10"
-                  >
-                    {completed ? (
-                      <Check size={48} color="uiSuccessSecondary" strokeWidth={2} />
-                    ) : (
-                      <ExaSpinner backgroundColor="transparent" color="uiInfoSecondary" />
-                    )}
-                  </Square>
-                }
-              />
+              <Tile tone={completed ? "success" : "processing"} />
             </XStack>
             <YStack gap="s4_5" justifyContent="center" alignItems="center">
               <Text {...cascade(1)} secondary body>
@@ -155,9 +126,11 @@ export default function Success({
               </XStack>
             </YStack>
           </YStack>
-          <TransactionDetails chainId={chainId} fee={fee} hash={hash} />
+          <View {...cascade(7)}>
+            <TransactionDetails chainId={chainId} fee={fee} hash={hash} />
+          </View>
         </ScrollView>
-        <YStack alignItems="center" gap="s4" padding="s4">
+        <YStack {...cascade(8)} alignItems="center" gap="s4" padding="s4">
           {!completed && (
             <Button
               primary

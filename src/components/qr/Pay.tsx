@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { InputAccessoryView, Keyboard, Platform } from "react-native";
-import { FadeOut, useReducedMotion } from "react-native-reanimated";
 
 import { notificationAsync, NotificationFeedbackType } from "expo-haptics";
 import { Redirect, useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
@@ -67,16 +66,18 @@ import useTimeZone from "../../utils/useTimeZone";
 import exa from "../../utils/wagmi/exa";
 import waitForCalls from "../../utils/waitForCalls";
 import AmountField from "../shared/AmountField";
-import AnimatedView from "../shared/AnimatedView";
 import AssetLogo from "../shared/AssetLogo";
 import Digits from "../shared/Digits";
 import IconButton from "../shared/IconButton";
 import SafeView from "../shared/SafeView";
+import Sheen from "../shared/Sheen";
 import Skeleton from "../shared/Skeleton";
+import Stage from "../shared/Stage";
 import Button from "../shared/StyledButton";
 import Text from "../shared/Text";
-import useTakeover from "../shared/useTakeover";
+import useOutcome from "../shared/useOutcome";
 import View from "../shared/View";
+import Working from "../shared/Working";
 
 import type { EventData } from "@exactly/server/api"; // eslint-disable-line @nx/enforce-module-boundaries
 
@@ -96,8 +97,6 @@ export default function Pay() {
   const [submitted, setSubmitted] = useState<string>();
   const [rates, setRates] = useState(false);
   const [now, setNow] = useState(Date.now);
-  const [animated, setAnimated] = useState(false);
-  const reduced = useReducedMotion();
   const [submission, setSubmission] = useState<{
     at: number;
     chainId: number;
@@ -616,15 +615,26 @@ export default function Pay() {
         : payment.isPending || payment.isSuccess || pending
           ? completed
             ? "paid"
-            : "pending"
+            : payment.isIdle
+              ? "pending"
+              : "working"
           : "form";
-  const takeover = useTakeover(phase, phase === "paid" ? "success" : phase === "failed" ? "error" : undefined);
+  const outcome = useOutcome(
+    phase,
+    t("Paying"),
+    phase === "paid" ? "success" : phase === "failed" ? "error" : undefined,
+  );
 
   if (!code) return <Redirect href="/qr" />;
 
   function close() {
     router.dismissTo("/(main)/(home)");
   }
+
+  const leave =
+    (!!synthetic && synthetic.status !== "NOT_FOUND") || (tracked !== undefined && now - tracked.at >= 5000)
+      ? close
+      : undefined;
 
   function scanAgain() {
     router.dismissTo("/qr");
@@ -824,7 +834,7 @@ export default function Pay() {
     );
   }
 
-  if (takeover.shown === "refund") {
+  if (outcome.shown === "refund") {
     return (
       <Status
         variant={refunded ? "success" : "pending"}
@@ -872,11 +882,10 @@ export default function Pay() {
     );
   }
 
-  if (takeover.shown === "failed") {
+  if (outcome.shown === "failed") {
     return (
-      <View flex={1}>
+      <Stage outcome={outcome}>
         <Status
-          target={takeover.to}
           variant="error"
           title={
             shown.recipient ? (
@@ -933,17 +942,15 @@ export default function Pay() {
             {t("Close")}
           </Text>
         </Status>
-        {takeover.overlay}
-      </View>
+      </Stage>
     );
   }
 
-  if (takeover.shown === "pending" || takeover.shown === "paid") {
-    const paid = takeover.shown === "paid";
+  if (outcome.shown === "pending" || outcome.shown === "paid") {
+    const paid = outcome.shown === "paid";
     return (
-      <View flex={1}>
+      <Stage outcome={outcome}>
         <Status
-          target={takeover.to}
           variant={paid ? "success" : "pending"}
           title={
             shown.recipient ? (
@@ -961,12 +968,7 @@ export default function Pay() {
           amount={shown.amount}
           usdc={shown.usdc}
           description={paid ? undefined : t("This can take a few seconds.")}
-          onClose={
-            !paid &&
-            ((!!synthetic && synthetic.status !== "NOT_FOUND") || (tracked !== undefined && now - tracked.at >= 5000))
-              ? close
-              : undefined
-          }
+          onClose={paid ? undefined : leave}
         >
           {paid && (
             <>
@@ -991,16 +993,8 @@ export default function Pay() {
               </Button>
             </>
           )}
-          {!paid && animated && (
-            <View ref={takeover.from} alignSelf="stretch">
-              <Button primary width="100%" pointerEvents="none" backgroundColor="interactiveBaseBrandPressed">
-                <Button.Text>{t("Paying...")}</Button.Text>
-              </Button>
-            </View>
-          )}
         </Status>
-        {takeover.overlay}
-      </View>
+      </Stage>
     );
   }
 
@@ -1008,10 +1002,10 @@ export default function Pay() {
   const color = insufficient ? "uiErrorSecondary" : entered ? "uiNeutralPrimary" : "uiNeutralPlaceholder";
 
   return (
-    <AnimatedView flex={1} exiting={FadeOut.duration(250)}>
+    <Stage onClose={leave} outcome={outcome}>
       <SafeView fullScreen backgroundColor="backgroundMild">
         <View gap="s5" fullScreen padded>
-          <XStack justifyContent="space-between" alignItems="center">
+          <XStack justifyContent="space-between" alignItems="center" {...outcome.faded}>
             <IconButton
               icon={ArrowLeft}
               aria-label={t("Back")}
@@ -1026,15 +1020,17 @@ export default function Pay() {
 
           <YStack flex={1} gap="s7" paddingTop="s7" alignItems="center">
             {recipient ? (
-              <Text emphasized subHeadline primary textAlign="center">
-                {t("Pay {{recipient}}", { recipient })}
-              </Text>
+              <Sheen>
+                <Text emphasized subHeadline primary textAlign="center">
+                  {t("Pay {{recipient}}", { recipient })}
+                </Text>
+              </Sheen>
             ) : lock || lockError ? null : (
               <Skeleton width={getTokens().space.s12.val} height={getTokens().space.s4.val} />
             )}
             <YStack gap="s5" alignItems="center" alignSelf="stretch">
               {open ? (
-                <>
+                <Sheen alignSelf="stretch">
                   <AmountField
                     ref={inputRef}
                     aria-label={t("Amount")}
@@ -1075,18 +1071,20 @@ export default function Pay() {
                       </XStack>
                     </InputAccessoryView>
                   )}
-                </>
+                </Sheen>
               ) : display.amount ? (
-                <Text largeTitle color="uiNeutralPrimary">
-                  {display.amount}
-                </Text>
+                <Sheen>
+                  <Text largeTitle color="uiNeutralPrimary">
+                    {display.amount}
+                  </Text>
+                </Sheen>
               ) : (
                 <Skeleton width={getTokens().space.s14.val} height={getTokens().space.s8.val} />
               )}
               <XStack gap="s2" alignItems="center">
                 <AssetLogo symbol="USDC" width={getTokens().iconSize.lg.val} height={getTokens().iconSize.lg.val} />
                 {open || valid || lockError ? (
-                  <XStack>
+                  <Sheen flexDirection="row">
                     {!valid && (
                       <Text subHeadline color={insufficient ? "uiErrorSecondary" : "uiNeutralSecondary"}>
                         ≈{" "}
@@ -1100,7 +1098,7 @@ export default function Pay() {
                         `${(0).toLocaleString(language, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USDC`
                       }
                     />
-                  </XStack>
+                  </Sheen>
                 ) : (
                   <Skeleton width={getTokens().space.s10.val} height={getTokens().space.s4.val} />
                 )}
@@ -1116,6 +1114,7 @@ export default function Pay() {
               shadowOpacity={0.6}
               shadowRadius="s4"
               shadowOffset={{ width: 0, height: 6 }}
+              {...outcome.faded}
             >
               <XStack gap="s2" alignItems="center">
                 <Text emphasized subHeadline primary flex={1}>
@@ -1141,7 +1140,7 @@ export default function Pay() {
             </YStack>
           </YStack>
 
-          <YStack gap="s3">
+          <YStack gap="s3" {...outcome.faded}>
             {insufficient && (
               <XStack gap="s2" alignItems="center">
                 <TriangleAlert size={16} color="uiErrorSecondary" />
@@ -1201,100 +1200,100 @@ export default function Pay() {
             </XStack>
           </YStack>
 
-          {valid && (insufficient || (unread.length > 0 && relocked.has(code))) ? (
-            <Button
-              primary
-              onPress={() => {
-                depositingRef.current = true;
-                returnAfterFunding({ pathname: "/qr/pay", params: { qr: code } });
-                router.navigate("/add-funds");
-              }}
-            >
-              <Button.Text>{t("Add funds")}</Button.Text>
-              <Button.Icon>
-                <ArrowDownToLine />
-              </Button.Icon>
-            </Button>
-          ) : valid && expired ? (
-            <Button
-              primary
-              loading={locking}
-              disabled={locking}
-              onPress={() => {
-                refresh().catch(reportError);
-              }}
-            >
-              <Button.Text>{t("Update price")}</Button.Text>
-              <Button.Icon>
-                <RefreshCw />
-              </Button.Icon>
-            </Button>
-          ) : valid ? (
-            <Button
-              primary
-              loading={searching}
-              disabled={expired || insufficient || searching || !account}
-              onPress={() => {
-                if (expireAt !== undefined && expireAt - 30_000 <= Date.now()) {
-                  setNow(Date.now());
-                  return;
-                }
-                Keyboard.dismiss();
-                setAnimated(!reduced);
-                payment.mutate(locked);
-              }}
-            >
-              <Button.Text>{t("Pay")}</Button.Text>
-              <Button.Icon>
-                <ArrowRight />
-              </Button.Icon>
-            </Button>
-          ) : (
-            <Button
-              primary
-              loading={sending || (locking && (!open || submitted !== undefined))}
-              disabled={sending || locking || !open || !entered || small || !account}
-              onPress={() => {
-                const value = amount;
-                const quoted = estimate;
-                Keyboard.dismiss();
-                setAnimated(!reduced);
-                setSending(true);
-                queryClient
-                  .fetchQuery({
-                    queryKey: ["ramp", "pay", "lock", code, value],
-                    queryFn: () => lockFor(code, value),
-                    retry: false,
-                    meta: { warnError: rejected },
-                  })
-                  .then(
-                    (target) => {
-                      if (
-                        focusedRef.current &&
-                        target.code &&
-                        covers(target) &&
-                        quoted !== undefined &&
-                        owed(target) * 100n <= quoted * 101n
-                      )
-                        payment.mutateAsync(target).then(
-                          () => setSending(false),
-                          () => setSending(false),
-                        );
-                      else setSending(false);
-                    },
-                    () => {
-                      setSending(false);
-                    },
-                  );
-                setSubmitted(value);
-              }}
-            >
-              <Button.Text>{open && !entered ? t("Enter amount") : t("Pay")}</Button.Text>
-              <Button.Icon>
-                <ArrowRight />
-              </Button.Icon>
-            </Button>
-          )}
+          <Working>
+            {valid && (insufficient || (unread.length > 0 && relocked.has(code))) ? (
+              <Button
+                primary
+                onPress={() => {
+                  depositingRef.current = true;
+                  returnAfterFunding({ pathname: "/qr/pay", params: { qr: code } });
+                  router.navigate("/add-funds");
+                }}
+              >
+                <Button.Text>{t("Add funds")}</Button.Text>
+                <Button.Icon>
+                  <ArrowDownToLine />
+                </Button.Icon>
+              </Button>
+            ) : valid && expired ? (
+              <Button
+                primary
+                loading={locking}
+                disabled={locking}
+                onPress={() => {
+                  refresh().catch(reportError);
+                }}
+              >
+                <Button.Text>{t("Update price")}</Button.Text>
+                <Button.Icon>
+                  <RefreshCw />
+                </Button.Icon>
+              </Button>
+            ) : valid ? (
+              <Button
+                primary
+                loading={searching}
+                disabled={expired || insufficient || searching || !account}
+                onPress={() => {
+                  if (expireAt !== undefined && expireAt - 30_000 <= Date.now()) {
+                    setNow(Date.now());
+                    return;
+                  }
+                  Keyboard.dismiss();
+                  payment.mutate(locked);
+                }}
+              >
+                <Button.Text>{t("Pay")}</Button.Text>
+                <Button.Icon>
+                  <ArrowRight />
+                </Button.Icon>
+              </Button>
+            ) : (
+              <Button
+                primary
+                loading={sending || (locking && (!open || submitted !== undefined))}
+                disabled={sending || locking || !open || !entered || small || !account}
+                onPress={() => {
+                  const value = amount;
+                  const quoted = estimate;
+                  Keyboard.dismiss();
+                  setSending(true);
+                  queryClient
+                    .fetchQuery({
+                      queryKey: ["ramp", "pay", "lock", code, value],
+                      queryFn: () => lockFor(code, value),
+                      retry: false,
+                      meta: { warnError: rejected },
+                    })
+                    .then(
+                      (target) => {
+                        if (
+                          focusedRef.current &&
+                          target.code &&
+                          covers(target) &&
+                          quoted !== undefined &&
+                          owed(target) * 100n <= quoted * 101n
+                        )
+                          payment.mutateAsync(target).then(
+                            () => setSending(false),
+                            () => setSending(false),
+                          );
+                        else setSending(false);
+                      },
+                      () => {
+                        setSending(false);
+                      },
+                    );
+                  setSubmitted(value);
+                }}
+              >
+                <Button.Text>{open && !entered ? t("Enter amount") : t("Pay")}</Button.Text>
+                <Button.Icon>
+                  <ArrowRight />
+                </Button.Icon>
+              </Button>
+            )}
+          </Working>
         </View>
         <RateSheet
           open={rates}
@@ -1302,9 +1301,8 @@ export default function Pay() {
             setRates(false);
           }}
         />
-        {takeover.overlay}
       </SafeView>
-    </AnimatedView>
+    </Stage>
   );
 }
 

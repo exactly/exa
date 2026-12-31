@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from "react";
+import React, { use, useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Platform } from "react-native";
 
@@ -9,9 +9,12 @@ import { formatUnits } from "viem";
 import { min } from "@exactly/lib";
 
 import parseAmount from "../../utils/parseAmount";
+import OutcomeContext from "../context/OutcomeContext";
 import AmountInput from "../shared/AmountInput";
 import AssetLogo from "../shared/AssetLogo";
+import Sheen from "../shared/Sheen";
 import Text from "../shared/Text";
+import View from "../shared/View";
 
 export default function RepayAmountSelector({
   value,
@@ -32,6 +35,7 @@ export default function RepayAmountSelector({
     t,
     i18n: { language },
   } = useTranslation();
+  const faded = use(OutcomeContext)?.faded;
   const [focused, setFocused] = useState(false);
   const [editingValue, setEditingValue] = useState<string | undefined>();
 
@@ -82,15 +86,9 @@ export default function RepayAmountSelector({
   }, [onChange]);
 
   return (
-    <YStack
-      gap="s3"
-      borderRadius="r3"
-      backgroundColor="backgroundSoft"
-      paddingTop="s3"
-      paddingBottom="s3"
-      paddingHorizontal="s4"
-    >
-      <XStack justifyContent="flex-end" alignItems="center">
+    <YStack gap="s3" paddingTop="s3" paddingBottom="s3" paddingHorizontal="s4">
+      <View position="absolute" inset={0} borderRadius="r3" backgroundColor="backgroundSoft" {...faded} />
+      <XStack justifyContent="flex-end" alignItems="center" {...faded}>
         <Text
           emphasized
           subHeadline
@@ -117,38 +115,37 @@ export default function RepayAmountSelector({
             height={60}
           >
             <AssetLogo symbol="USDC" width={32} height={32} />
-            <AmountInput
-              aria-label={t("Repay amount")}
-              alignSelf="center"
-              backgroundColor="backgroundSoft"
-              borderBottomLeftRadius="r0"
-              borderBottomRightRadius="r0"
-              borderWidth={0}
-              color="uiNeutralPrimary"
-              cursor="pointer"
-              flex={1}
-              decimals={6}
-              onBlur={() => {
-                setFocused(false);
-                setEditingValue(undefined);
-              }}
-              onChangeText={handleAmountChange}
-              onFocus={(event) => {
-                setFocused(true);
-                if (Platform.OS === "web" && "select" in event.currentTarget) event.currentTarget.select();
-              }}
-              placeholder="0"
-              selectTextOnFocus
-              fontSize={34}
-              fontWeight="400"
-              letterSpacing={-0.2}
-              textAlign="center"
-              value={displayValue}
-            />
+            <Sheen flex={1}>
+              <AmountInput
+                aria-label={t("Repay amount")}
+                backgroundColor="transparent"
+                borderWidth={0}
+                color="uiNeutralPrimary"
+                cursor="pointer"
+                width="100%"
+                decimals={6}
+                onBlur={() => {
+                  setFocused(false);
+                  setEditingValue(undefined);
+                }}
+                onChangeText={handleAmountChange}
+                onFocus={(event) => {
+                  setFocused(true);
+                  if (Platform.OS === "web" && "select" in event.currentTarget) event.currentTarget.select();
+                }}
+                placeholder="0"
+                selectTextOnFocus
+                fontSize={34}
+                fontWeight="400"
+                letterSpacing={-0.2}
+                textAlign="center"
+                value={displayValue}
+              />
+            </Sheen>
           </XStack>
-          <Separator height={1} borderColor={focused ? "borderBrandStrong" : "borderNeutralSoft"} />
+          <Separator height={1} borderColor={focused ? "borderBrandStrong" : "borderNeutralSoft"} {...faded} />
         </YStack>
-        <YStack justifyContent="space-between" flexWrap="wrap" alignItems="flex-start" gap="s3">
+        <YStack justifyContent="space-between" flexWrap="wrap" alignItems="flex-start" gap="s3" {...faded}>
           <Slider
             onValueChange={handleSliderChange}
             value={[Number(clampedValue) / 1e6]}
@@ -183,7 +180,7 @@ export default function RepayAmountSelector({
           )}
         </YStack>
         {balancerBalance !== undefined && positionValue > balancerBalance && (
-          <Text caption color="uiNeutralPlaceholder" aria-live="polite">
+          <Text caption color="uiNeutralPlaceholder" aria-live="polite" {...faded}>
             {t("Limit {{amount}} per repay. Please split larger amounts into smaller payments.", {
               amount: `$${(Number(balancerBalance) / 1e6).toLocaleString(language, { style: "decimal", minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
             })}

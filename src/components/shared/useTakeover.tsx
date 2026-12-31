@@ -19,13 +19,12 @@ import type { TamaguiElement } from "tamagui";
 
 import useInsets from "../../utils/useInsets";
 
-export default function useTakeover<T>(result: T, tone?: Tone, thickness = 6) {
+export default function useTakeover(result: string, tone?: Tone) {
   const reduced = useReducedMotion();
   const animate = !!tone && !reduced;
   const [seen, setSeen] = useState(result);
   const [shown, setShown] = useState(result);
   const [active, setActive] = useState<Tone>();
-  const fromRef = useRef<TamaguiElement>(null);
   const toRef = useRef<TamaguiElement>(null);
   const heldRef = useRef<ReactNode>(null);
   const clockRef = useRef<number>(null);
@@ -47,28 +46,22 @@ export default function useTakeover<T>(result: T, tone?: Tone, thickness = 6) {
     };
   }, [active, seen]);
   return {
-    shown: active ? shown : seen,
-    from: fromRef,
     to: toRef,
     hold: (node: ReactNode) => {
       if (heldRef.current && (seen !== result || (active && shown !== seen))) return heldRef.current;
       heldRef.current = node;
       return node;
     },
-    overlay: active ? <Overlay clock={clockRef} tone={active} thickness={thickness} from={fromRef} to={toRef} /> : null,
+    overlay: active ? <Overlay clock={clockRef} tone={active} to={toRef} /> : null,
   };
 }
 
 const Overlay = memo(function Overlay({
   clock,
-  from,
-  thickness,
   to,
   tone,
 }: {
   clock: React.RefObject<null | number>;
-  from: React.RefObject<null | TamaguiElement>;
-  thickness: number;
   to: React.RefObject<null | TamaguiElement>;
   tone: Tone;
 }) {
@@ -104,15 +97,12 @@ const Overlay = memo(function Overlay({
     };
     clock.current ??= Date.now();
     const elapsed = Math.min(END, Date.now() - clock.current);
-    measure(from.current ? from : to, (rect, w, h) => {
+    measure(to, (rect, w, h) => {
       full.value = [0, 0, w, h];
-      const square = rect && rect[2] === rect[3];
       start.value = rect
-        ? square
-          ? inset(rect)
-          : rect
+        ? inset(rect)
         : [space.s4.val, h - insets.bottom - space.s4.val - size.s9.val, w - space.s4.val * 2, size.s9.val];
-      corner.value = rect && square ? (rect[2] * 15) / 120 : radius.r4.val;
+      corner.value = rect ? (rect[2] * 15) / 120 : radius.r4.val;
       time.value = elapsed;
       time.value = withTiming(END, { duration: END - elapsed, easing: Easing.linear });
     });
@@ -121,7 +111,7 @@ const Overlay = memo(function Overlay({
       Math.max(0, SHRINK - 100 - elapsed),
     );
     return () => clearTimeout(timer);
-  }, [clock, corner, from, full, insets.bottom, start, target, time, to]);
+  }, [clock, corner, full, insets.bottom, start, target, time, to]);
   const colors = [
     theme.interactiveBaseBrandPressed.val,
     (tone === "success" ? theme.interactiveBaseSuccessDefault : theme.interactiveBaseErrorDefault).val,
@@ -196,7 +186,7 @@ const Overlay = memo(function Overlay({
               <AnimatedPath
                 d="M43 61L55 73L78 49"
                 strokeDasharray={CHECK}
-                strokeWidth={thickness}
+                strokeWidth={6}
                 strokeLinecap="round"
                 strokeLinejoin="round"
                 animatedProps={first}
@@ -206,14 +196,14 @@ const Overlay = memo(function Overlay({
                 <AnimatedPath
                   d="M47 47L73 73"
                   strokeDasharray={CROSS}
-                  strokeWidth={thickness}
+                  strokeWidth={6}
                   strokeLinecap="round"
                   animatedProps={first}
                 />
                 <AnimatedPath
                   d="M73 47L47 73"
                   strokeDasharray={CROSS}
-                  strokeWidth={thickness}
+                  strokeWidth={6}
                   strokeLinecap="round"
                   animatedProps={second}
                 />

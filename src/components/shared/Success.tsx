@@ -1,20 +1,20 @@
-import React, { useMemo } from "react";
-import type { Ref } from "react";
+import React, { use, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Pressable } from "react-native";
 
 import { Square, XStack, YStack } from "tamagui";
-import type { TamaguiElement } from "tamagui";
 
 import chain, { marketUSDCAddress } from "@exactly/common/generated/chain";
 
 import Animation from "./Animation";
 import GradientScrollView from "./GradientScrollView";
 import IconButton from "./IconButton";
+import Tile from "./Tile";
 import useCascade from "./useCascade";
 import View from "./View";
 import { Check } from "../../generated/icons/Check";
 import { X } from "../../generated/icons/X";
+import OutcomeContext from "../context/OutcomeContext";
 import AssetLogo from "../shared/AssetLogo";
 import Text from "../shared/Text";
 import TransactionDetails from "../shared/TransactionDetails";
@@ -31,7 +31,6 @@ export default function Success({
   timestamp,
   selectedAsset,
   onClose,
-  target,
   queued,
 }: {
   amount: number;
@@ -43,7 +42,6 @@ export default function Success({
   queued: boolean;
   repayAssets: bigint;
   selectedAsset?: Hex;
-  target?: Ref<TamaguiElement>;
   timestamp: bigint;
 }) {
   const cascade = useCascade();
@@ -59,24 +57,22 @@ export default function Success({
             <IconButton alignSelf="flex-start" icon={X} aria-label={t("Close")} onPress={onClose} />
             <YStack gap="s7" paddingBottom="s9">
               <XStack {...cascade(0)} justifyContent="center" alignItems="center">
-                <Animation
-                  ref={target}
-                  name={queued ? "pending" : "success"}
-                  width="s11"
-                  height="s11"
-                  margin={-8}
-                  fallback={
-                    <Square
-                      borderRadius="r4"
-                      backgroundColor={
-                        queued ? "interactiveBaseInformationSoftDefault" : "interactiveBaseSuccessSoftDefault"
-                      }
-                      size="s10"
-                    >
-                      <Check size={48} color="uiSuccessSecondary" strokeWidth={2} />
-                    </Square>
-                  }
-                />
+                {queued ? (
+                  <Animation
+                    ref={use(OutcomeContext)?.to}
+                    name="pending"
+                    width="s11"
+                    height="s11"
+                    margin={-8}
+                    fallback={
+                      <Square borderRadius="r4" backgroundColor="interactiveBaseInformationSoftDefault" size="s10">
+                        <Check size={48} color="uiSuccessSecondary" strokeWidth={2} />
+                      </Square>
+                    }
+                  />
+                ) : (
+                  <Tile tone="success" />
+                )}
               </XStack>
               <YStack gap="s4_5" justifyContent="center" alignItems="center">
                 <Text {...cascade(1)} secondary body>
@@ -126,11 +122,13 @@ export default function Success({
                 )}
               </YStack>
             </YStack>
-            <TransactionDetails chainId={chainId} fee={fee} />
+            <View {...cascade(4)}>
+              <TransactionDetails chainId={chainId} fee={fee} />
+            </View>
           </YStack>
         </YStack>
         <View flex={2} justifyContent="flex-end">
-          <YStack alignItems="center" gap="s4">
+          <YStack {...cascade(5)} alignItems="center" gap="s4">
             <Pressable onPress={onClose}>
               <Text emphasized footnote color="uiBrandSecondary">
                 {t("Close")}

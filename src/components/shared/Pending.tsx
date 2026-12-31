@@ -1,9 +1,7 @@
-import React, { useMemo } from "react";
-import type { Ref } from "react";
+import React, { use, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Square, XStack, YStack } from "tamagui";
-import type { TamaguiElement } from "tamagui";
 
 import { marketUSDCAddress } from "@exactly/common/generated/chain";
 
@@ -12,6 +10,7 @@ import GradientScrollView from "./GradientScrollView";
 import IconButton from "./IconButton";
 import useCascade from "./useCascade";
 import { X } from "../../generated/icons/X";
+import OutcomeContext from "../context/OutcomeContext";
 import AssetLogo from "../shared/AssetLogo";
 import ExaSpinner from "../shared/Spinner";
 import Text from "../shared/Text";
@@ -28,7 +27,6 @@ export default function Pending({
   timestamp,
   selectedAsset,
   onClose,
-  target,
 }: {
   amount: number;
   chainId: number;
@@ -37,7 +35,6 @@ export default function Pending({
   onClose: () => void;
   repayAssets: bigint;
   selectedAsset?: Hex;
-  target?: Ref<TamaguiElement>;
   timestamp: bigint;
 }) {
   const cascade = useCascade();
@@ -52,7 +49,7 @@ export default function Pending({
           <IconButton alignSelf="flex-start" icon={X} aria-label={t("Close")} onPress={onClose} />
           <XStack {...cascade(0)} justifyContent="center" alignItems="center">
             <Animation
-              ref={target}
+              ref={use(OutcomeContext)?.to}
               name="pending"
               width="s11"
               height="s11"

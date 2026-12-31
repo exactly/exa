@@ -1,16 +1,15 @@
-import React from "react";
-import type { Ref } from "react";
+import React, { use } from "react";
 import { Trans, useTranslation } from "react-i18next";
 
 import { LinearGradient } from "expo-linear-gradient";
 
 import { ScrollView, Square, styled, useTheme, XStack, YStack } from "tamagui";
-import type { TamaguiElement } from "tamagui";
 
 import { ArrowDown } from "../../generated/icons/ArrowDown";
 import { X } from "../../generated/icons/X";
 import estimate from "../../utils/estimate";
 import formatTokenAmount from "../../utils/formatTokenAmount";
+import OutcomeContext from "../context/OutcomeContext";
 import AssetLogo from "../shared/AssetLogo";
 import IconButton from "../shared/IconButton";
 import SafeView from "../shared/SafeView";
@@ -31,7 +30,6 @@ export default function Pending({
   network,
   duration,
   onClose,
-  target,
 }: {
   duration?: number;
   fromAmount: bigint;
@@ -39,7 +37,6 @@ export default function Pending({
   fromUsdAmount: number;
   network?: string;
   onClose: () => void;
-  target?: Ref<TamaguiElement>;
   toAmount: bigint;
   toToken: Token;
   toUsdAmount: number;
@@ -67,7 +64,14 @@ export default function Pending({
           <YStack gap="s7" paddingBottom="s9">
             <IconButton alignSelf="flex-start" icon={X} aria-label={t("Close")} onPress={onClose} />
             <XStack {...cascade(0)} justifyContent="center" alignItems="center">
-              <View ref={target} width="s11" height="s11" margin={-8} alignItems="center" justifyContent="center">
+              <View
+                ref={use(OutcomeContext)?.to}
+                width="s11"
+                height="s11"
+                margin={-8}
+                alignItems="center"
+                justifyContent="center"
+              >
                 <Square borderRadius="r4" backgroundColor="backgroundStrong" size="s10">
                   <ExaSpinner backgroundColor="transparent" color="uiNeutralPrimary" />
                 </Square>

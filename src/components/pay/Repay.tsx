@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useEffectEvent, useMemo, useReducer, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { FadeOut } from "react-native-reanimated";
 
 import { Redirect, useIsFocused, useLocalSearchParams, useRouter } from "expo-router";
 
@@ -52,14 +51,16 @@ import useSimulateProposal, { useProposalPreview } from "../../utils/useSimulate
 import useSingleMutation from "../../utils/useSingleMutation";
 import exa from "../../utils/wagmi/exa";
 import waitForCalls from "../../utils/waitForCalls";
-import AnimatedView from "../shared/AnimatedView";
 import AssetLogo from "../shared/AssetLogo";
 import Failure from "../shared/Failure";
 import IconButton from "../shared/IconButton";
 import Pending from "../shared/Pending";
+import Sheen from "../shared/Sheen";
 import Skeleton from "../shared/Skeleton";
+import Stage from "../shared/Stage";
 import Success from "../shared/Success";
-import useTakeover from "../shared/useTakeover";
+import useOutcome from "../shared/useOutcome";
+import Working from "../shared/Working";
 
 export default function Repay() {
   const insets = useInsets();
@@ -764,34 +765,33 @@ export default function Repay() {
     return t("Confirm payment");
   };
 
-  const phase = isPending ? "pending" : isSuccess ? "success" : writeError ? "failure" : "form";
-  const takeover = useTakeover(
-    phase,
+  const outcome = useOutcome(
+    isPending ? "working" : isSuccess ? "success" : writeError ? "failure" : "form",
+    t("Processing"),
     isSuccess && (mode === "external" || !proposalManager) ? "success" : !isPending && writeError ? "error" : undefined,
-    7,
   );
 
+  function close() {
+    back(() => {
+      router.dismissTo("/(main)/(home)");
+    });
+  }
+
   if (!maturity) return <Redirect href="/(main)/(home)" />;
-  if (phase === "form")
+  if (outcome.form)
     return (
-      <AnimatedView flex={1} exiting={FadeOut.duration(250)}>
+      <Stage outcome={outcome} onClose={close}>
         <SafeView fullScreen backgroundColor="backgroundMild" paddingBottom="s0">
           <View fullScreen gap="s5" paddingTop="s4_5">
             <View flexDirection="row" gap="s3_5" justifyContent="space-around" alignItems="center">
-              <View padded position="absolute" left="s0">
-                <IconButton
-                  icon={ArrowLeft}
-                  aria-label={t("Back")}
-                  onBack={() => {
-                    back(() => {
-                      router.dismissTo("/(main)/(home)");
-                    });
-                  }}
-                />
+              <View padded position="absolute" left="s0" {...outcome.faded}>
+                <IconButton icon={ArrowLeft} aria-label={t("Back")} onBack={close} />
               </View>
-              <Text color="uiNeutralPrimary" emphasized subHeadline textAlign="center">
-                {t("Pay due {{date}}", { date: dueDateFormatted })}
-              </Text>
+              <Sheen>
+                <Text color="uiNeutralPrimary" emphasized subHeadline textAlign="center">
+                  {t("Pay due {{date}}", { date: dueDateFormatted })}
+                </Text>
+              </Sheen>
             </View>
             <ScrollView
               showsVerticalScrollIndicator={false}
@@ -799,25 +799,27 @@ export default function Repay() {
             >
               <View padded>
                 <YStack gap="s4" paddingTop="s5">
-                  <XStack justifyContent="space-between" gap="s3" alignItems="center">
-                    <Text secondary footnote textAlign="left">
-                      {t("Debt")}
-                    </Text>
-                    <XStack alignItems="center" gap="s2">
-                      <AssetLogo symbol="USDC" width={24} height={24} />
-                      <Text primary title3 textAlign="right">
-                        {(Number(positionValue) / 1e6).toLocaleString(language, {
-                          minimumFractionDigits: 0,
-                          maximumFractionDigits: 6,
-                        })}
+                  <YStack gap="s4" {...outcome.faded}>
+                    <XStack justifyContent="space-between" gap="s3" alignItems="center">
+                      <Text secondary footnote textAlign="left">
+                        {t("Debt")}
+                      </Text>
+                      <XStack alignItems="center" gap="s2">
+                        <AssetLogo symbol="USDC" width={24} height={24} />
+                        <Text primary title3 textAlign="right">
+                          {(Number(positionValue) / 1e6).toLocaleString(language, {
+                            minimumFractionDigits: 0,
+                            maximumFractionDigits: 6,
+                          })}
+                        </Text>
+                      </XStack>
+                    </XStack>
+                    <XStack justifyContent="space-between" gap="s3" alignItems="center">
+                      <Text secondary footnote textAlign="left">
+                        {t("Enter amount")}
                       </Text>
                     </XStack>
-                  </XStack>
-                  <XStack justifyContent="space-between" gap="s3" alignItems="center">
-                    <Text secondary footnote textAlign="left">
-                      {t("Enter amount")}
-                    </Text>
-                  </XStack>
+                  </YStack>
 
                   {proposalPreviewFailed ? (
                     <YStack alignItems="center" gap="s4" padding="s4">
@@ -855,223 +857,237 @@ export default function Repay() {
                       positionValue={positionValue}
                     />
                   )}
-                  {positionAssets ? (
-                    <XStack justifyContent="space-between" gap="s3" alignItems="center">
-                      <Text secondary footnote textAlign="left">
-                        {t("Subtotal")}
-                      </Text>
-                      <XStack alignItems="center" gap="s3">
-                        <AssetLogo symbol="USDC" width={20} height={20} />
-                        {isRouteFetching ? (
-                          <Skeleton height={25} width={40} />
-                        ) : (
-                          <Text title3 maxFontSizeMultiplier={1} numberOfLines={1} textAlign="right">
-                            {(Number(positionAssets) / 1e6).toLocaleString(language, {
-                              minimumFractionDigits: 0,
-                              maximumFractionDigits: 2,
-                              useGrouping: false,
-                            })}
+                  {(!!positionAssets || !!repayAssets) && (
+                    <YStack gap="s4" {...outcome.faded}>
+                      {positionAssets ? (
+                        <XStack justifyContent="space-between" gap="s3" alignItems="center">
+                          <Text secondary footnote textAlign="left">
+                            {t("Subtotal")}
                           </Text>
-                        )}
-                      </XStack>
-                    </XStack>
-                  ) : null}
-                  {repayAssets ? (
-                    <XStack justifyContent="space-between" gap="s3" alignItems="center">
-                      {discountOrPenaltyPercentage >= 0 ? (
-                        <Text secondary footnote textAlign="left">
-                          {t("Early repay discount")}{" "}
-                          <Text color="uiSuccessSecondary" footnote textAlign="left">
-                            {t("{{discount}} off", {
-                              discount: Math.abs(discountOrPenaltyPercentage)
-                                .toLocaleString(language, {
-                                  style: "percent",
-                                  minimumFractionDigits: 2,
-                                  maximumFractionDigits: 2,
-                                })
-                                .replaceAll(/\s+/g, ""),
-                            })}
-                          </Text>
-                        </Text>
-                      ) : (
-                        <Text secondary footnote textAlign="left">
-                          {t("Late repay")}{" "}
-                          <Text color="uiErrorSecondary" footnote textAlign="left">
-                            {t("Penalties {{percent}}", {
-                              percent: Math.abs(discountOrPenaltyPercentage)
-                                .toLocaleString(language, {
-                                  style: "percent",
-                                  minimumFractionDigits: 2,
-                                  maximumFractionDigits: 2,
-                                })
-                                .replaceAll(/\s+/g, ""),
-                            })}
-                          </Text>
-                        </Text>
-                      )}
-                      <XStack alignItems="center" gap="s2">
-                        <AssetLogo symbol="USDC" width={20} height={20} />
-                        <Text
-                          primary
-                          title3
-                          textAlign="right"
-                          color={
-                            discountOrPenaltyPercentage >= 0
-                              ? "interactiveOnBaseSuccessSoft"
-                              : "interactiveOnBaseErrorSoft"
-                          }
-                        >
-                          {Math.abs(Number(positionAssets - repayAssets) / 1e6).toLocaleString(language, {
-                            minimumFractionDigits: 0,
-                            maximumFractionDigits: 2,
-                          })}
-                        </Text>
-                      </XStack>
-                    </XStack>
-                  ) : null}
-                  {repayAssets ? (
-                    <>
-                      <Separator height={1} borderColor="borderNeutralSoft" />
-                      <XStack justifyContent="space-between" gap="s3" alignItems="center">
-                        <Text secondary footnote textAlign="left">
-                          {t("You will pay")}
-                        </Text>
-                        <YStack alignItems="flex-end">
                           <XStack alignItems="center" gap="s3">
                             <AssetLogo symbol="USDC" width={20} height={20} />
                             {isRouteFetching ? (
                               <Skeleton height={25} width={40} />
                             ) : (
-                              <Text
-                                title3
-                                maxFontSizeMultiplier={1}
-                                numberOfLines={1}
-                                textAlign="right"
-                                color={discountOrPenaltyPercentage >= 0 ? "uiSuccessSecondary" : "uiErrorSecondary"}
-                              >
-                                {(Number(repayAssets) / 1e6).toLocaleString(language, {
-                                  minimumFractionDigits: 2,
+                              <Text title3 maxFontSizeMultiplier={1} numberOfLines={1} textAlign="right">
+                                {(Number(positionAssets) / 1e6).toLocaleString(language, {
+                                  minimumFractionDigits: 0,
                                   maximumFractionDigits: 2,
                                   useGrouping: false,
                                 })}
                               </Text>
                             )}
                           </XStack>
-                          {route && (
-                            <XStack gap="s3" alignItems="center" justifyContent="flex-end">
-                              <Text secondary footnote maxFontSizeMultiplier={1} numberOfLines={1} textAlign="right">
-                                {`${(
-                                  Number(route.fromAmount) /
-                                  10 ** (externalAsset ? externalAsset.decimals : (repayMarket?.decimals ?? 18))
-                                ).toLocaleString(language, {
-                                  minimumFractionDigits: 2,
-                                  maximumFractionDigits: 8,
-                                  useGrouping: false,
-                                })} ${symbol}`}
+                        </XStack>
+                      ) : null}
+                      {repayAssets ? (
+                        <>
+                          <XStack justifyContent="space-between" gap="s3" alignItems="center">
+                            {discountOrPenaltyPercentage >= 0 ? (
+                              <Text secondary footnote textAlign="left">
+                                {t("Early repay discount")}{" "}
+                                <Text color="uiSuccessSecondary" footnote textAlign="left">
+                                  {t("{{discount}} off", {
+                                    discount: Math.abs(discountOrPenaltyPercentage)
+                                      .toLocaleString(language, {
+                                        style: "percent",
+                                        minimumFractionDigits: 2,
+                                        maximumFractionDigits: 2,
+                                      })
+                                      .replaceAll(/\s+/g, ""),
+                                  })}
+                                </Text>
+                              </Text>
+                            ) : (
+                              <Text secondary footnote textAlign="left">
+                                {t("Late repay")}{" "}
+                                <Text color="uiErrorSecondary" footnote textAlign="left">
+                                  {t("Penalties {{percent}}", {
+                                    percent: Math.abs(discountOrPenaltyPercentage)
+                                      .toLocaleString(language, {
+                                        style: "percent",
+                                        minimumFractionDigits: 2,
+                                        maximumFractionDigits: 2,
+                                      })
+                                      .replaceAll(/\s+/g, ""),
+                                  })}
+                                </Text>
+                              </Text>
+                            )}
+                            <XStack alignItems="center" gap="s2">
+                              <AssetLogo symbol="USDC" width={20} height={20} />
+                              <Text
+                                primary
+                                title3
+                                textAlign="right"
+                                color={
+                                  discountOrPenaltyPercentage >= 0
+                                    ? "interactiveOnBaseSuccessSoft"
+                                    : "interactiveOnBaseErrorSoft"
+                                }
+                              >
+                                {Math.abs(Number(positionAssets - repayAssets) / 1e6).toLocaleString(language, {
+                                  minimumFractionDigits: 0,
+                                  maximumFractionDigits: 2,
+                                })}
                               </Text>
                             </XStack>
-                          )}
-                        </YStack>
-                      </XStack>
-                    </>
-                  ) : null}
+                          </XStack>
+                          <Separator height={1} borderColor="borderNeutralSoft" />
+                          <XStack justifyContent="space-between" gap="s3" alignItems="center">
+                            <Text secondary footnote textAlign="left">
+                              {t("You will pay")}
+                            </Text>
+                            <YStack alignItems="flex-end">
+                              <XStack alignItems="center" gap="s3">
+                                <AssetLogo symbol="USDC" width={20} height={20} />
+                                {isRouteFetching ? (
+                                  <Skeleton height={25} width={40} />
+                                ) : (
+                                  <Text
+                                    title3
+                                    maxFontSizeMultiplier={1}
+                                    numberOfLines={1}
+                                    textAlign="right"
+                                    color={discountOrPenaltyPercentage >= 0 ? "uiSuccessSecondary" : "uiErrorSecondary"}
+                                  >
+                                    {(Number(repayAssets) / 1e6).toLocaleString(language, {
+                                      minimumFractionDigits: 2,
+                                      maximumFractionDigits: 2,
+                                      useGrouping: false,
+                                    })}
+                                  </Text>
+                                )}
+                              </XStack>
+                              {route && (
+                                <XStack gap="s3" alignItems="center" justifyContent="flex-end">
+                                  <Text
+                                    secondary
+                                    footnote
+                                    maxFontSizeMultiplier={1}
+                                    numberOfLines={1}
+                                    textAlign="right"
+                                  >
+                                    {`${(
+                                      Number(route.fromAmount) /
+                                      10 ** (externalAsset ? externalAsset.decimals : (repayMarket?.decimals ?? 18))
+                                    ).toLocaleString(language, {
+                                      minimumFractionDigits: 2,
+                                      maximumFractionDigits: 8,
+                                      useGrouping: false,
+                                    })} ${symbol}`}
+                                  </Text>
+                                </XStack>
+                              )}
+                            </YStack>
+                          </XStack>
+                        </>
+                      ) : null}
+                    </YStack>
+                  )}
                 </YStack>
               </View>
             </ScrollView>
-            <View
-              padded
-              backgroundColor="backgroundSoft"
-              borderRadius="r4"
-              borderBottomLeftRadius="r0"
-              borderBottomRightRadius="r0"
-            >
+            <View padded>
+              <View
+                position="absolute"
+                inset={0}
+                backgroundColor="backgroundSoft"
+                borderTopLeftRadius="r4"
+                borderTopRightRadius="r4"
+                {...outcome.faded}
+              />
               <YStack gap="s4" paddingBottom={insets.bottom}>
-                <XStack
-                  justifyContent="space-between"
-                  gap="s3"
-                  alignItems="center"
-                  cursor="pointer"
-                  onPress={() => {
-                    setAssetSelectionOpen(true);
-                  }}
-                >
-                  <Text secondary callout textAlign="left">
-                    {t("Pay with")}
-                  </Text>
-                  <XStack gap="s3" alignItems="center">
-                    <AssetLogo height={16} symbol={symbol} chainId={chainId} width={16} />
-                    <Text primary emphasized headline textAlign="right">
-                      {symbol}
+                <YStack gap="s4" {...outcome.faded}>
+                  <XStack
+                    justifyContent="space-between"
+                    gap="s3"
+                    alignItems="center"
+                    cursor="pointer"
+                    onPress={() => {
+                      setAssetSelectionOpen(true);
+                    }}
+                  >
+                    <Text secondary callout textAlign="left">
+                      {t("Pay with")}
                     </Text>
-                    <ChevronRight size={24} color="interactiveBaseBrandDefault" />
-                  </XStack>
-                </XStack>
-                <XStack justifyContent="space-between" gap="s3">
-                  <Text secondary callout textAlign="left">
-                    {t("Portfolio balance")}
-                  </Text>
-                  <YStack gap="s2">
-                    <XStack alignItems="center" gap="s2">
+                    <XStack gap="s3" alignItems="center">
                       <AssetLogo height={16} symbol={symbol} chainId={chainId} width={16} />
-                      {isFetchingAsset ? (
-                        <Skeleton height={23} width={100} />
-                      ) : (
-                        <Text primary emphasized headline textAlign="right">
-                          {(repayMarket
-                            ? Number(repayMarketAvailable) / 10 ** repayMarket.decimals
-                            : Number(externalAssetAvailable) / 10 ** (externalAsset?.decimals ?? 18)
-                          ).toLocaleString(language, {
-                            minimumFractionDigits: 0,
-                            maximumFractionDigits: 8,
-                            useGrouping: false,
-                          })}
-                        </Text>
-                      )}
+                      <Text primary emphasized headline textAlign="right">
+                        {symbol}
+                      </Text>
+                      <ChevronRight size={24} color="interactiveBaseBrandDefault" />
                     </XStack>
-                  </YStack>
-                </XStack>
-                <XStack
-                  justifyContent="space-between"
-                  gap="s3"
-                  opacity={selectedAsset.address === exaUSDC?.market ? 0 : 1}
-                  pointerEvents={selectedAsset.address === exaUSDC?.market ? "none" : "auto"}
-                >
-                  <Text secondary callout textAlign="left">
-                    {t("Available for repayment")}
-                  </Text>
-                  <YStack gap="s2">
-                    <XStack alignItems="center" gap="s2">
-                      <AssetLogo symbol="USDC" width={16} height={16} />
-                      {isRouteFromFetching ? (
-                        <Skeleton height={23} width={50} />
-                      ) : (
-                        <Text emphasized headline primary textAlign="right">
-                          {(Number(availableForRepayment) / 1e6).toLocaleString(language, {
-                            minimumFractionDigits: 0,
-                            maximumFractionDigits: 2,
-                          })}
-                        </Text>
-                      )}
-                    </XStack>
-                  </YStack>
-                </XStack>
+                  </XStack>
+                  <XStack justifyContent="space-between" gap="s3">
+                    <Text secondary callout textAlign="left">
+                      {t("Portfolio balance")}
+                    </Text>
+                    <YStack gap="s2">
+                      <XStack alignItems="center" gap="s2">
+                        <AssetLogo height={16} symbol={symbol} chainId={chainId} width={16} />
+                        {isFetchingAsset ? (
+                          <Skeleton height={23} width={100} />
+                        ) : (
+                          <Text primary emphasized headline textAlign="right">
+                            {(repayMarket
+                              ? Number(repayMarketAvailable) / 10 ** repayMarket.decimals
+                              : Number(externalAssetAvailable) / 10 ** (externalAsset?.decimals ?? 18)
+                            ).toLocaleString(language, {
+                              minimumFractionDigits: 0,
+                              maximumFractionDigits: 8,
+                              useGrouping: false,
+                            })}
+                          </Text>
+                        )}
+                      </XStack>
+                    </YStack>
+                  </XStack>
+                  <XStack
+                    justifyContent="space-between"
+                    gap="s3"
+                    opacity={selectedAsset.address === exaUSDC?.market ? 0 : 1}
+                    pointerEvents={selectedAsset.address === exaUSDC?.market ? "none" : "auto"}
+                  >
+                    <Text secondary callout textAlign="left">
+                      {t("Available for repayment")}
+                    </Text>
+                    <YStack gap="s2">
+                      <XStack alignItems="center" gap="s2">
+                        <AssetLogo symbol="USDC" width={16} height={16} />
+                        {isRouteFromFetching ? (
+                          <Skeleton height={23} width={50} />
+                        ) : (
+                          <Text emphasized headline primary textAlign="right">
+                            {(Number(availableForRepayment) / 1e6).toLocaleString(language, {
+                              minimumFractionDigits: 0,
+                              maximumFractionDigits: 2,
+                            })}
+                          </Text>
+                        )}
+                      </XStack>
+                    </YStack>
+                  </XStack>
 
-                {shortfall && (
-                  <Text caption2 color="uiErrorSecondary" textAlign="center">
-                    {shortfall}
-                  </Text>
-                )}
-                <Button
-                  primary
-                  loading={loading && positionAssets > 0n}
-                  disabled={disabled}
-                  onPress={selectedAsset.external ? () => repayWithExternalAsset() : () => repay(pressed)}
-                >
-                  <Button.Text>{handleButtonText()}</Button.Text>
-                  <Button.Icon>
-                    <Coins />
-                  </Button.Icon>
-                </Button>
+                  {shortfall && (
+                    <Text caption2 color="uiErrorSecondary" textAlign="center">
+                      {shortfall}
+                    </Text>
+                  )}
+                </YStack>
+                <Working>
+                  <Button
+                    primary
+                    loading={loading && positionAssets > 0n}
+                    disabled={disabled}
+                    onPress={selectedAsset.external ? () => repayWithExternalAsset() : () => repay(pressed)}
+                  >
+                    <Button.Text>{handleButtonText()}</Button.Text>
+                    <Button.Icon>
+                      <Coins />
+                    </Button.Icon>
+                  </Button>
+                </Working>
               </YStack>
             </View>
             <AssetSelectionSheet
@@ -1084,72 +1100,58 @@ export default function Repay() {
             />
           </View>
         </SafeView>
-      </AnimatedView>
+      </Stage>
     );
   if (!displayValues.repayAssets) return null;
   return (
-    <View flex={1}>
-      {takeover.hold(
-        isPending ? (
-          <Pending
-            chainId={chainId}
-            target={takeover.to}
-            maturity={maturity}
-            timestamp={timestamp}
-            amount={displayValues.amount}
-            repayAssets={displayValues.repayAssets}
-            currency={displayValues.currency}
-            selectedAsset={displayValues.asset}
-            onClose={() => {
-              back(() => {
-                router.dismissTo("/(main)/(home)");
-              });
-            }}
-          />
-        ) : isSuccess ? (
-          <Success
-            target={takeover.to}
-            queued={mode !== "external" && !!proposalManager}
-            chainId={chainId}
-            fee={
-              fee === null
-                ? undefined
-                : fee === undefined
-                  ? "—"
-                  : fee.price
-                    ? `$${(fee.amount * Number(fee.price)).toLocaleString(language, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-                    : `${fee.amount.toLocaleString(language, { maximumSignificantDigits: 4 })} ${fee.symbol}`
-            }
-            maturity={maturity}
-            timestamp={timestamp}
-            amount={displayValues.amount}
-            repayAssets={displayValues.repayAssets}
-            currency={displayValues.currency}
-            selectedAsset={displayValues.asset}
-            onClose={() => {
-              router.dismissTo("/activity");
-            }}
-          />
-        ) : (
-          <Failure
-            chainId={chainId}
-            target={takeover.to}
-            maturity={maturity}
-            timestamp={timestamp}
-            amount={displayValues.amount}
-            repayAssets={displayValues.repayAssets}
-            currency={displayValues.currency}
-            selectedAsset={displayValues.asset}
-            onClose={() => {
-              back(() => {
-                router.dismissTo("/(main)/(home)");
-              });
-            }}
-          />
-        ),
+    <Stage outcome={outcome}>
+      {isPending ? (
+        <Pending
+          chainId={chainId}
+          maturity={maturity}
+          timestamp={timestamp}
+          amount={displayValues.amount}
+          repayAssets={displayValues.repayAssets}
+          currency={displayValues.currency}
+          selectedAsset={displayValues.asset}
+          onClose={close}
+        />
+      ) : isSuccess ? (
+        <Success
+          queued={mode !== "external" && !!proposalManager}
+          chainId={chainId}
+          fee={
+            fee === null
+              ? undefined
+              : fee === undefined
+                ? "—"
+                : fee.price
+                  ? `$${(fee.amount * Number(fee.price)).toLocaleString(language, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                  : `${fee.amount.toLocaleString(language, { maximumSignificantDigits: 4 })} ${fee.symbol}`
+          }
+          maturity={maturity}
+          timestamp={timestamp}
+          amount={displayValues.amount}
+          repayAssets={displayValues.repayAssets}
+          currency={displayValues.currency}
+          selectedAsset={displayValues.asset}
+          onClose={() => {
+            router.dismissTo("/activity");
+          }}
+        />
+      ) : (
+        <Failure
+          chainId={chainId}
+          maturity={maturity}
+          timestamp={timestamp}
+          amount={displayValues.amount}
+          repayAssets={displayValues.repayAssets}
+          currency={displayValues.currency}
+          selectedAsset={displayValues.asset}
+          onClose={close}
+        />
       )}
-      {takeover.overlay}
-    </View>
+    </Stage>
   );
 }
 

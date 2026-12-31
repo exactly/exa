@@ -1,16 +1,14 @@
 import React, { useMemo } from "react";
-import type { Ref } from "react";
 import { useTranslation } from "react-i18next";
 import { Pressable } from "react-native";
 
-import { Square, XStack, YStack } from "tamagui";
-import type { TamaguiElement } from "tamagui";
+import { XStack, YStack } from "tamagui";
 
 import { marketUSDCAddress } from "@exactly/common/generated/chain";
 
-import Animation from "./Animation";
 import GradientScrollView from "./GradientScrollView";
 import IconButton from "./IconButton";
+import Tile from "./Tile";
 import useCascade from "./useCascade";
 import { X } from "../../generated/icons/X";
 import AssetLogo from "../shared/AssetLogo";
@@ -28,7 +26,6 @@ export default function Failure({
   timestamp,
   selectedAsset,
   onClose,
-  target,
 }: {
   amount: number;
   chainId: number;
@@ -37,7 +34,6 @@ export default function Failure({
   onClose: () => void;
   repayAssets: bigint;
   selectedAsset?: Hex;
-  target?: Ref<TamaguiElement>;
   timestamp: bigint;
 }) {
   const cascade = useCascade();
@@ -51,18 +47,7 @@ export default function Failure({
         <YStack gap="s7" paddingBottom="s9">
           <IconButton alignSelf="flex-start" icon={X} aria-label={t("Close")} onPress={onClose} />
           <XStack {...cascade(0)} justifyContent="center" alignItems="center">
-            <Animation
-              ref={target}
-              name="failure"
-              width="s11"
-              height="s11"
-              margin={-8}
-              fallback={
-                <Square borderRadius="r4" backgroundColor="interactiveBaseErrorSoftDefault" size="s10">
-                  <X size={48} color="uiErrorSecondary" strokeWidth={2} />
-                </Square>
-              }
-            />
+            <Tile tone="error" />
           </XStack>
           <YStack gap="s4_5" justifyContent="center" alignItems="center">
             <Text {...cascade(1)} secondary body>
@@ -113,7 +98,7 @@ export default function Failure({
           </YStack>
         </YStack>
         <View flex={2} justifyContent="flex-end">
-          <YStack alignItems="center" gap="s4">
+          <YStack {...cascade(4)} alignItems="center" gap="s4">
             <Pressable onPress={onClose}>
               <Text emphasized footnote color="uiBrandSecondary">
                 {t("Close")}

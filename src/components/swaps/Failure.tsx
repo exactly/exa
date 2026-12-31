@@ -1,23 +1,21 @@
 import React from "react";
-import type { Ref } from "react";
 import { useTranslation } from "react-i18next";
 import { Pressable } from "react-native";
 
 import { LinearGradient } from "expo-linear-gradient";
 
-import { ScrollView, Square, styled, useTheme, XStack, YStack } from "tamagui";
-import type { TamaguiElement } from "tamagui";
+import { ScrollView, styled, useTheme, XStack, YStack } from "tamagui";
 
 import { ArrowDown } from "../../generated/icons/ArrowDown";
 import { X } from "../../generated/icons/X";
 import formatTokenAmount from "../../utils/formatTokenAmount";
 import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
-import Animation from "../shared/Animation";
 import AssetLogo from "../shared/AssetLogo";
 import IconButton from "../shared/IconButton";
 import SafeView from "../shared/SafeView";
 import Text from "../shared/Text";
+import Tile from "../shared/Tile";
 import useCascade from "../shared/useCascade";
 import View from "../shared/View";
 
@@ -31,13 +29,11 @@ export default function Failure({
   toAmount,
   toToken,
   onClose,
-  target,
 }: {
   fromAmount: bigint;
   fromToken: Token;
   fromUsdAmount: number;
   onClose: () => void;
-  target?: Ref<TamaguiElement>;
   toAmount: bigint;
   toToken: Token;
   toUsdAmount: number;
@@ -73,18 +69,7 @@ export default function Failure({
               }}
             />
             <XStack {...cascade(0)} justifyContent="center" alignItems="center">
-              <Animation
-                ref={target}
-                name="failure"
-                width="s11"
-                height="s11"
-                margin={-8}
-                fallback={
-                  <Square borderRadius="r4" backgroundColor="interactiveBaseErrorSoftDefault" size="s10">
-                    <X size={48} color="uiErrorSecondary" strokeWidth={2} />
-                  </Square>
-                }
-              />
+              <Tile tone="error" />
             </XStack>
             <YStack gap="s4_5" justifyContent="center" alignItems="center">
               <Text {...cascade(1)} secondary body>
@@ -132,7 +117,7 @@ export default function Failure({
             </YStack>
           </YStack>
         </ScrollView>
-        <YStack alignItems="center" gap="s4" padding="s4">
+        <YStack {...cascade(7)} alignItems="center" gap="s4" padding="s4">
           <Pressable
             onPress={() => {
               queryClient.invalidateQueries({ queryKey: ["swap"] }).catch(reportError);
