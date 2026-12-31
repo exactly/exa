@@ -63,7 +63,7 @@ const stacks = await Promise.all(
         optional(
           array(
             picklist(
-              [...Object.keys({ ...modules.services, ...modules.workers }), ...modules.features],
+              [...Object.keys({ ...modules.services, ...modules.workers }), ...modules.features, "indexer"],
               `unknown module in ${name}`,
             ),
           ),
@@ -82,11 +82,13 @@ const stacks = await Promise.all(
               pipe(string(), regex(/^[a-z][\da-z-]*$/)),
               object({
                 database: object({ connections: number(), tier: string() }),
+                indexer: object({ connections: number(), tier: string() }),
               }),
             ]),
           ),
           settings.config?.["exa:databases"],
         ),
+        indexer: !disabledModules.includes("indexer"),
         location,
         name,
         project,
@@ -152,7 +154,7 @@ for (const stack of stacks) {
 for (const owner of stacks) {
   if (typeof owner.databases !== "object") continue;
   const tenants = stacks.filter((stack) => stack === owner || stack.databases === owner.name);
-  for (const kind of ["database"] as const) {
+  for (const kind of ["database", "indexer"] as const) {
     const needed = tenants.reduce((total, stack) => total + connections(stack, kind), 0);
     if (needed > owner.databases[kind].connections) {
       throw new Error(`${owner.name}-${kind} needs ${needed} connections, max is ${owner.databases[kind].connections}`);
@@ -488,6 +490,7 @@ const selected = await automation.LocalWorkspace.selectStack(
           const cremaSecrets: readonly string[] = modules.crema;
           for (const secret of new Set([
             ...cremaSecrets,
+            ...modules.indexer,
             ...Object.values(stack.services).flatMap((fields) => fields.secrets),
             ...Object.values(stack.workers).flatMap((worker) => worker.secrets),
           ])) {
@@ -541,7 +544,21 @@ const selected = await automation.LocalWorkspace.selectStack(
             { member: cremaMember, project, role: operations.name },
             { provider },
           );
-          const users: { account: serviceaccount.Account; database?: string[]; id: string }[] = [];
+          const indexer = new serviceaccount.Account(
+            `${stack.name}-indexer`,
+            { accountId: `${stack.name}-indexer` },
+            { dependsOn: service, provider },
+          );
+          new serviceaccount.IAMMember(
+            `${stack.name}-indexer`,
+            { member, role: "roles/iam.serviceAccountUser", serviceAccountId: indexer.name },
+            { provider },
+          );
+          const users: { account: serviceaccount.Account; database?: string[]; id: string; indexer?: string[] }[] = [
+            ...(stack.indexer
+              ? [{ account: indexer, id: `${stack.name}-indexer`, indexer: ["cloudsqlsuperuser"] }]
+              : []),
+          ];
           if (typeof stack.databases === "object") {
             const push = new serviceaccount.Account(
               `${stack.name}-db-push`,
@@ -603,7 +620,7 @@ const selected = await automation.LocalWorkspace.selectStack(
               { disableOnDestroy: false, service: "dns.googleapis.com" },
               { dependsOn: billingServices, provider },
             );
-            for (const kind of ["database"] as const) {
+            for (const kind of ["database", "indexer"] as const) {
               const instance = sql.getDatabaseInstanceOutput(
                 { name: `${stack.databases}-${kind}`, project },
                 { dependsOn: billingServices, provider },
@@ -663,6 +680,13 @@ const selected = await automation.LocalWorkspace.selectStack(
                 },
                 { provider },
               );
+              if (kind === "indexer" && stack.indexer) {
+                new sql.Database(
+                  `${stack.name}-indexer-${stack.name}`,
+                  { instance: instance.name, name: stack.name },
+                  { provider },
+                );
+              }
               for (const { account, id, [kind]: roles } of users) {
                 if (!roles) continue;
                 new sql.User(
@@ -704,7 +728,7 @@ const selected = await automation.LocalWorkspace.selectStack(
               { network, reservedPeeringRanges: [range.name], service: "servicenetworking.googleapis.com" },
               { dependsOn: databaseServices, provider },
             );
-            for (const [kind, database] of [["database", "exa"]] as const) {
+            for (const kind of ["database", "indexer"] as const) {
               const instance = new sql.DatabaseInstance(
                 `${stack.name}-${kind}`,
                 {
@@ -714,7 +738,8 @@ const selected = await automation.LocalWorkspace.selectStack(
                   region: stack.location,
                   settings: {
                     availabilityType: "ZONAL",
-                    backupConfiguration: { enabled: true, pointInTimeRecoveryEnabled: true },
+                    backupConfiguration:
+                      kind === "database" ? { enabled: true, pointInTimeRecoveryEnabled: true } : { enabled: false },
                     databaseFlags: [
                       { name: "cloudsql.iam_authentication", value: "on" },
                       { name: "max_connections", value: String(stack.databases[kind].connections) },
@@ -736,11 +761,16 @@ const selected = await automation.LocalWorkspace.selectStack(
                 },
                 { dependsOn: [...databaseServices, peering], provider },
               );
-              new sql.Database(
-                `${stack.name}-${kind}-${database}`,
-                { instance: instance.name, name: database },
-                { provider },
-              );
+              if (kind === "database") {
+                new sql.Database(`${stack.name}-database-exa`, { instance: instance.name, name: "exa" }, { provider });
+              }
+              if (kind === "indexer" && stack.indexer) {
+                new sql.Database(
+                  `${stack.name}-indexer-${stack.name}`,
+                  { instance: instance.name, name: stack.name },
+                  { provider },
+                );
+              }
               for (const { account, id, [kind]: roles } of users) {
                 if (!roles) continue;
                 new sql.User(
@@ -761,7 +791,7 @@ const selected = await automation.LocalWorkspace.selectStack(
             const owner = typeof stack.databases === "string" ? stack.databases : stack.name;
             for (const role of ["roles/cloudsql.client", "roles/cloudsql.instanceUser"]) {
               for (const { account, id, ...roles } of users) {
-                const kinds = (["database"] as const).filter((kind) => roles[kind]);
+                const kinds = (["database", "indexer"] as const).filter((kind) => roles[kind]);
                 if (kinds.length === 0) continue;
                 new projects.IAMMember(
                   `${id}-${role.slice(role.indexOf(".") + 1)}`,
@@ -899,6 +929,8 @@ const selected = await automation.LocalWorkspace.selectStack(
             ["artifact-registry", "roles/artifactregistry.editor"],
             ["certificate-manager", "roles/certificatemanager.editor"],
             ["compute-network", "roles/compute.networkAdmin"],
+            ["monitoring-alerts", "roles/monitoring.alertPolicyEditor"],
+            ["monitoring-channels", "roles/monitoring.notificationChannelViewer"],
             ["run", "roles/run.developer"],
             ["service-usage", "roles/serviceusage.serviceUsageAdmin"],
           ] as const) {
@@ -1050,15 +1082,23 @@ await selected[argv[2]]({
     : { onOutput: (output: string) => stdout.write(output) }),
 });
 
-function access({ postgres }: { postgres: boolean }) {
-  return { ...(postgres && { database: ["pg_read_all_data", "pg_write_all_data"] }) };
+function access({ indexer, postgres }: { indexer?: "only" | "views"; postgres: boolean }) {
+  return {
+    ...(postgres && indexer !== "only" && { database: ["pg_read_all_data", "pg_write_all_data"] }),
+    ...(indexer && { indexer: ["pg_read_all_data"] }),
+  };
 }
 
-function connections({ databases: shared, services, workers }: (typeof stacks)[number], kind: "database") {
+function connections(
+  { databases: shared, indexer, services, workers }: (typeof stacks)[number],
+  kind: "database" | "indexer",
+) {
   const pool = 5;
+  const ponder = 8;
   return (
     Object.values(services).reduce((total, spec) => total + (access(spec)[kind] ? spec.maximum * pool : 0), 0) +
     Object.values(workers).reduce((total, spec) => total + (access(spec)[kind] ? 2 * pool : 0), 0) +
-    (typeof shared === "object" ? pool : 0)
+    (kind === "database" && typeof shared === "object" ? pool : 0) +
+    (kind === "indexer" && indexer ? 2 * ponder + 1 : 0)
   );
 }

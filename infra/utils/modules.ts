@@ -2,9 +2,11 @@ export default define({
   common: ["sentry-dsn"],
   crema: ["redis-address", "redis-password", "redis-username"],
   features: ["business", "maturity", "pax"],
+  indexer: ["indexer-postgres-url"],
   services: {
     api: {
       concurrency: 1000,
+      indexer: "views",
       secrets: [
         "auth-secret",
         "bridge-api-key",
@@ -142,23 +144,27 @@ function define<
   const Common extends readonly string[],
   const Crema extends readonly string[],
   const Features extends readonly string[],
+  const Indexer extends readonly string[],
   const Services extends Configs = Configs,
   const Workers extends Configs = Configs,
 >({
   common,
   crema,
   features,
+  indexer,
   services,
   workers,
 }: {
   readonly common: Common;
   readonly crema: Crema;
   readonly features: Features;
+  readonly indexer: Indexer;
   readonly services?: Exact<Services>;
   readonly workers?: Exact<Workers>;
 }): {
   readonly crema: Crema;
   readonly features: Features;
+  readonly indexer: Indexer;
   readonly services: { readonly [Name in keyof Services]: Module<Name & string, Services[Name], Common> };
   readonly workers: { readonly [Name in keyof Workers]: Module<Name & string, Workers[Name], Common> };
 };
@@ -166,26 +172,29 @@ function define({
   common,
   crema,
   features,
+  indexer,
   services = {},
   workers = {},
 }: {
   readonly common: readonly string[];
   readonly crema: readonly string[];
   readonly features: readonly string[];
+  readonly indexer: readonly string[];
   readonly services?: Configs;
   readonly workers?: Configs;
 }) {
-  return { crema, features, services: modules(services, common), workers: modules(workers, common) };
+  return { crema, features, indexer, services: modules(services, common), workers: modules(workers, common) };
 }
 
 function modules(specs: Configs, common: readonly string[]) {
   return Object.fromEntries(
     Object.entries(specs).map(
-      ([name, { concurrency, env = {}, secrets = [], shared = [], signers = [], timeout = "300s" }]) => [
+      ([name, { concurrency, env = {}, indexer, secrets = [], shared = [], signers = [], timeout = "300s" }]) => [
         name,
         {
           concurrency,
           env,
+          indexer,
           postgres: secrets.includes("postgres-url"),
           secrets: [...secrets.map((secret) => `${name}-${secret}`), ...shared, ...common],
           signers,
@@ -199,6 +208,7 @@ function modules(specs: Configs, common: readonly string[]) {
 type Config = {
   readonly concurrency?: number;
   readonly env?: Readonly<Record<string, string>>;
+  readonly indexer?: "only" | "views";
   readonly secrets?: readonly string[];
   readonly shared?: readonly string[];
   readonly signers?: readonly string[];
@@ -211,6 +221,7 @@ type Exact<Specs extends Configs> = Specs & {
 type Module<Name extends string, Spec extends Config, Common extends readonly string[]> = {
   readonly concurrency: Config["concurrency"];
   readonly env: NonNullable<Config["env"]>;
+  readonly indexer: Config["indexer"];
   readonly postgres: boolean;
   readonly secrets: readonly [
     ...(Spec["secrets"] extends infer Secrets extends readonly string[]

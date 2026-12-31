@@ -2,11 +2,13 @@ encryptionsalt: v1::v1:AAAAAAAAAAAAAAAb:rYjVO7/uF2+Qv1LhWq5c2S0ZR4rZaQ==
 config:
   gcp:project: eexxxaa
   exa:activityMinimum: 1
+  exa:alertChannel: "#monitoring"
   exa:apiMinimum: 1
   exa:blockMinimum: 1
   exa:bridgeMinimum: 1
   exa:databases:
     database: { connections: 200, tier: db-custom-2-7680 }
+    indexer: { connections: 100, tier: db-custom-1-3840 }
   exa:disabled: [business, pax]
   exa:domain: web.exactly.app
   exa:mantecaMinimum: 1

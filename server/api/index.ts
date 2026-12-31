@@ -64,6 +64,7 @@ export default function api({
   sardine,
   segment,
   subscribe,
+  views,
   walletExtension,
 }: {
   authSecret: string;
@@ -81,6 +82,7 @@ export default function api({
   sardine: ReturnType<typeof createSardine>;
   segment: ReturnType<typeof createSegment>;
   subscribe: ReturnType<typeof createSubscribe>;
+  views: NodePgDatabase<typeof schema>;
   walletExtension: ReturnType<typeof createWalletExtension>;
 }) {
   const betterAuth = createBetterAuth(database, authSecret);
@@ -118,7 +120,7 @@ export default function api({
         walletExtension,
       }),
     )
-    .route("/activity", activity({ auth, database }))
+    .route("/activity", activity({ auth, database, views }))
     .route("/events", events({ auth, database }))
     .route("/card", card({ auth, credit, database, panda, pax, persona, redis, sardine, segment, walletExtension }))
     .route("/kyc", kyc({ auth, business, database, manteca, panda, persona, redis, segment }))

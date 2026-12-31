@@ -5,7 +5,7 @@ config:
   exa:apiMinimum: 1
   exa:appOrigins: https://business.exactly.app
   exa:databases: production
-  exa:disabled: [bridge, manteca, maturity, pax, ramp]
+  exa:disabled: [bridge, indexer, manteca, maturity, pax, ramp]
   exa:pandaMinimum: 1
   exa:pandaSources: [34.59.253.55, 34.67.3.60, 35.202.8.202]
   exa:personaMinimum: 1

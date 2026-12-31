@@ -177,6 +177,7 @@ const api = disabled.has("api")
       walletExtension: createWalletExtension(
         parse(pipe(string("wallet"), nonEmpty("wallet")), env.WALLET_EXTENSION_SECRET),
       ),
+      views: database,
     });
 const enabledHooks = Object.entries(hooks)
   .filter(([name]) => !disabled.has(name))

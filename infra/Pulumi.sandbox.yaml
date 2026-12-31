@@ -2,11 +2,13 @@ encryptionsalt: v1::v1:AAAAAAAAAAAAAAAb:rYjVO7/uF2+Qv1LhWq5c2S0ZR4rZaQ==
 config:
   gcp:project: exa-dev
   exa:activityMinimum: 1
+  exa:alertChannel: "#monitoring"
   exa:apiMinimum: 1
   exa:appOrigins: https://ggm.exactly.app
   exa:blockMinimum: 1
   exa:databases:
     database: { connections: 200, tier: db-custom-1-3840 }
+    indexer: { connections: 80, tier: db-g1-small }
   exa:disabled: [bridge, pax]
   exa:pandaMinimum: 1
   exa:pandaSources: [34.29.33.187, 34.46.88.124, 34.66.230.233]
