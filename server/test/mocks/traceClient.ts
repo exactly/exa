@@ -21,7 +21,8 @@ vi.mock("../../utils/traceClient", async (importOriginal) => {
   };
 });
 
-// eslint-disable-next-line import/prefer-default-export -- mirrors mocked module
+export const failedTraces: traceClient.CallFrame[] = [];
+
 export function enableTracing(...hashes: Hash[]) {
   if (hashes.length === 0) tracing = true;
   for (const hash of hashes) traced.add(hash);
@@ -29,10 +30,17 @@ export function enableTracing(...hashes: Hash[]) {
 
 afterEach(() => {
   tracing = false;
+  failedTraces.length = 0;
 });
 
 function suppress(traceTransaction: (hash: Hash) => Promise<traceClient.CallFrame>) {
-  return (hash: Hash) => (tracing || traced.has(hash) ? traceTransaction(hash) : Promise.resolve(emptyTrace));
+  return (hash: Hash) =>
+    tracing || traced.has(hash)
+      ? traceTransaction(hash).then((frame) => {
+          if (frame.error) failedTraces.push(frame);
+          return frame;
+        })
+      : Promise.resolve(emptyTrace);
 }
 
 const emptyTrace = {
