@@ -44,6 +44,8 @@ describe("createCredential", () => {
     const response = await request();
 
     expect(response.status).toBe(500);
+    await expect(response.text()).resolves.toBe("Internal Server Error");
+    expect(captureException).not.toHaveBeenCalled();
     await expect(
       database.query.credentials.findFirst({ where: eq(credentials.id, credentialId) }),
     ).resolves.toBeUndefined();

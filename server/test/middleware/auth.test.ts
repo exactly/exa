@@ -129,7 +129,10 @@ describe("auth middleware", () => {
       method: "POST",
       headers: { cookie: "credential_id=old" },
     });
-    expect(response.headers.getSetCookie().find((value) => value.startsWith("credential_id="))).toContain("Max-Age=0");
+    expect(response.status).toBe(200);
+    expect(response.headers.getSetCookie().filter((value) => value.startsWith("credential_id="))).toStrictEqual([
+      "credential_id=; Max-Age=0; Path=/; HttpOnly; Secure; SameSite=None; Partitioned",
+    ]);
   });
 
   it("reuses the user on the next sign-in", async () => {
@@ -257,6 +260,7 @@ describe("auth middleware", () => {
     vi.spyOn(internalAdapter, "findSession").mockRejectedValueOnce(new Error("down"));
     const response = await app.request("/", { headers: { cookie } });
     expect(response.status).toBe(500);
+    await expect(response.text()).resolves.toBe("Internal Server Error");
   });
 
   it("rejects an expired session", async () => {
@@ -275,6 +279,7 @@ describe("auth middleware", () => {
     await database.delete(sessions).where(eq(sessions.token, token));
     const response = await app.request("/", { headers: { cookie } });
     expect(response.status).toBe(401);
+    await expect(response.json()).resolves.toStrictEqual({ code: "unauthorized" });
   });
 
   it("passes a session without a credential as its user", async () => {
@@ -294,6 +299,7 @@ describe("auth middleware", () => {
     const cookie = await serializeSigned("credential_id", `credential.${Date.now() + 60_000}`, authSecret);
     const response = await app.request("/", { headers: { cookie } });
     expect(response.status).toBe(401);
+    await expect(response.json()).resolves.toStrictEqual({ code: "unauthorized" });
   });
 
   it("rejects missing cookie", async () => {
