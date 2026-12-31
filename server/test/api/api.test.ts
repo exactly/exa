@@ -200,6 +200,42 @@ describe("api", () => {
     expect(appOrigin.related).toStrictEqual(related);
   });
 
+  it.each([
+    { domain: "localhost", attributes: "HttpOnly; SameSite=Lax" },
+    { domain: "web.exactly.app", attributes: "HttpOnly; Secure; SameSite=None; Partitioned" },
+  ])("removes session cookie on $domain", async ({ domain, attributes }) => {
+    vi.doMock("@exactly/common/domain", () => ({ default: domain }));
+    vi.resetModules();
+    const [{ default: api }, { default: origin }] = await Promise.all([
+      import("../../api"),
+      import("../../utils/appOrigin"),
+    ]);
+    const { app } = api({
+      authSecret,
+      database,
+      bridge: undefined as never,
+      business: true,
+      credit: undefined as never,
+      intercom: undefined as never,
+      manteca: undefined as never,
+      panda: undefined as never,
+      pax: undefined as never,
+      persona: undefined as never,
+      pay: undefined as never,
+      redis: undefined as never,
+      sardine: undefined as never,
+      segment: undefined as never,
+      subscribe: undefined as never,
+      walletExtension: undefined as never,
+    });
+    const response = await app.request(`${origin}/auth/authentication`, { method: "DELETE", headers: { origin } });
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    expect(response.headers.getSetCookie()).toStrictEqual([`credential_id=; Max-Age=0; Path=/; ${attributes}`]);
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
   it.each(["localhost", "sandbox.exactly.app"])(
     "keeps integrator authentication on primary domain %s",
     async (domain) => {

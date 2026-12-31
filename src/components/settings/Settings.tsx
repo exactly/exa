@@ -18,6 +18,7 @@ import { present } from "../../utils/intercom";
 import logout from "../../utils/logout";
 import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
+import { left } from "../../utils/server";
 import { reload, settle } from "../../utils/update";
 import useBack from "../../utils/useBack";
 import IconButton from "../shared/IconButton";
@@ -74,7 +75,7 @@ export default function Settings() {
                   logout()
                     .then(async () => {
                       if (!idle) return;
-                      await settle();
+                      await Promise.all([settle(), left()]);
                       if (!queryClient.getQueryData(["credential"])) await reload("/(auth)");
                     })
                     .catch(reportError);
