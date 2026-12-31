@@ -14,11 +14,12 @@ declare const output: { nextBlock: number; transferred: number };
 if (!from || !isHex(from)) throw new Error("bad from");
 if (!to || !isHex(to)) throw new Error("bad to");
 
-const { ok, status, body } = http.get("http://localhost:3000/e2e/lifi/v1/tokens");
+const chainId = hexToNumber(anvil("eth_chainId", [], network));
+const { ok, status, body } = http.get(`http://localhost:3000/hooks/mockfi/v1/tokens?chains=${chainId}`);
 if (!ok) throw new Error(`${status} ${body}`);
 const token = (
   JSON.parse(body) as { tokens: Record<number, { address: Address; decimals: number; symbol: string }[]> }
-).tokens[hexToNumber(anvil("eth_chainId", [], network))]?.find(({ symbol }) => symbol === asset);
+).tokens[chainId]?.find(({ symbol }) => symbol === asset);
 if (!token) throw new Error("bad asset");
 
 const minimum = Number(atLeast ?? 0);

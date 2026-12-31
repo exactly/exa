@@ -3,6 +3,7 @@ import { ponder, type Context, type Event } from "ponder:registry";
 import {
   accounts,
   borrows,
+  bridgeCompletions,
   bridges,
   collectors,
   delays,
@@ -57,6 +58,7 @@ import {
   marketAbi,
   proposalManagerAbi,
 } from "@exactly/common/generated/chain";
+import nonEVMAddress from "@exactly/common/nonEVMAddress";
 
 const executeProposalAbi = [getAbiItem({ abi: exaPluginAbi, name: "executeProposal" })] as const;
 const executeProposal = toFunctionSelector(executeProposalAbi[0]);
@@ -65,7 +67,6 @@ const proposalNonceSet = toEventSelector(getAbiItem({ abi: proposalManagerAbi, n
 const collectCollateral = toFunctionSelector(getAbiItem({ abi: exaPluginAbi, name: "collectCollateral" }));
 const legacyWithdraw = toFunctionSelector("withdraw()");
 const integrator = "exa_app";
-const nonEVMAddress = "0x11f111f111f111F111f111F111F111f111f111F1";
 const nonEVMAbi = parseAbi([
   "event BridgeToNonEVMChain(bytes32 indexed transactionId, uint256 indexed destinationChainId, bytes receiver)",
   "event BridgeToNonEVMChainBytes32(bytes32 indexed transactionId, uint256 indexed destinationChainId, bytes32 receiver)",
@@ -306,6 +307,20 @@ ponder.on("Swapper:LiFiGenericSwapCompleted", async ({ event, context }) => {
     fromUsdPrice,
     toUsdPrice,
   });
+});
+
+ponder.on("Swapper:LiFiTransferCompleted", async ({ event, context }) => {
+  const { transactionId, receivingAssetId, receiver, amount } = event.args;
+  await context.db
+    .insert(bridgeCompletions)
+    .values({ ...log(event, context), transactionId, asset: receivingAssetId, receiver, amount });
+});
+
+ponder.on("Swapper:LiFiTransferRecovered", async ({ event, context }) => {
+  const { transactionId, receivingAssetId, receiver, amount } = event.args;
+  await context.db
+    .insert(bridgeCompletions)
+    .values({ ...log(event, context), transactionId, asset: receivingAssetId, receiver, amount });
 });
 
 ponder.on("Swapper:LiFiTransferStarted", async ({ event, context }) => {
