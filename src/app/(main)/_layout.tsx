@@ -5,6 +5,7 @@ import { Stack } from "expo-router";
 
 import { useQuery } from "@tanstack/react-query";
 
+import AppSheet from "../../components/apps/AppSheet";
 import Intro from "../../components/business/Intro";
 import View from "../../components/shared/View";
 import { enablePrompt } from "../../utils/onesignal";
@@ -35,5 +36,10 @@ export default function AppLayout() {
   }
   if (business && data && "code" in data && data.code === "not started")
     return <Intro beginKYC={beginKYC} beginning={beginning} />;
-  return <Stack screenOptions={{ headerShown: false }} />;
+  return (
+    <>
+      <Stack screenOptions={{ headerShown: false }} />
+      <AppSheet />
+    </>
+  );
 }
