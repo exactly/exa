@@ -1,19 +1,24 @@
 import React, { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Platform } from "react-native";
 
+import { ContactField } from "expo-contacts";
 import { Redirect, useLocalSearchParams, useRouter } from "expo-router";
 
 import { toast } from "@tamagui/toast";
 import { getTokens, ScrollView, Spinner, XStack, YStack } from "tamagui";
 
+import { keyDetector } from "@pix.js/qrcode";
 import { useMutation, useQuery } from "@tanstack/react-query";
 
 import { ArrowLeft } from "../../generated/icons/ArrowLeft";
 import { CircleHelp } from "../../generated/icons/CircleHelp";
 import { Contact } from "../../generated/icons/Contact";
+import { Mail } from "../../generated/icons/Mail";
 import { PencilLine } from "../../generated/icons/PencilLine";
 import { QrCode } from "../../generated/icons/QrCode";
 import { Settings } from "../../generated/icons/Settings";
+import { Smartphone } from "../../generated/icons/Smartphone";
 import { TriangleAlert } from "../../generated/icons/TriangleAlert";
 import { bridgeMethods, isValidCurrency } from "../../utils/currencies";
 import { presentArticle } from "../../utils/intercom";
@@ -24,6 +29,7 @@ import { APIError, deleteExternalAccount, listExternalAccounts } from "../../uti
 import useBack from "../../utils/useBack";
 import useInsets from "../../utils/useInsets";
 import useIsBusiness from "../../utils/useIsBusiness";
+import usePickContact, { legacy } from "../../utils/usePickContact";
 import AddFundsOption from "../add-funds/AddFundsOption";
 import Blocky from "../shared/Blocky";
 import IconButton from "../shared/IconButton";
@@ -41,6 +47,7 @@ export default function Recipients() {
   const back = useBack();
   const insets = useInsets();
   const { currency, provider } = useLocalSearchParams();
+  const [choices, setChoices] = useState<{ key?: string; name: string; phone: boolean }[]>();
 
   const {
     data: allRecipients,
@@ -69,6 +76,53 @@ export default function Recipients() {
       if (!(error instanceof APIError && error.text === "withdrawal in progress")) reportError(error);
     },
   });
+
+  const { mutate: pick, isPending: picking } = usePickContact(({ fullName, phones = [], emails = [] }) => {
+    const name = fullName ?? "";
+    const keys = [
+      ...new Set([
+        ...phones.flatMap(({ number }) => {
+          const mobile = /^(?:(?:\+|00)?55)?(?:0(?:\d{2})?)?([1-9]{2}9\d{8})$/.exec(
+            (number ?? "").replaceAll(/[^\d+]/g, ""),
+          )?.[1];
+          return mobile ? [`+55${mobile}`] : [];
+        }),
+        ...emails
+          .map(({ address }) => (address ?? "").trim().toLowerCase())
+          .filter((address) => keyDetector.isEmail(address)),
+      ]),
+    ];
+    if (keys.length > 1) setChoices(keys.map((key) => ({ key, name, phone: keyDetector.isPhone(key) })));
+    else if (keys[0]) fill(name, keys[0]);
+    else toast.warning(t("This contact has no Pix key to use. Choose another contact."), { duration: 3000 });
+  });
+
+  function select({ id, addressValid }: { addressValid?: boolean; id: string }) {
+    if (addressValid === false) {
+      toast.warning(t("This contact needs review before you can send."), { duration: 3000 });
+      return;
+    }
+    router.navigate({
+      pathname: "/send-funds/send-amount",
+      params: { currency: String(currency), provider, contactId: id },
+    });
+  }
+
+  function fill(name: string, key: string) {
+    const saved = queryClient.getQueryData<Record<string, string>>(["contacts", "offramp", "pix"])?.[key];
+    const recipient = allRecipients?.find(({ id }) => id === saved);
+    if (recipient) {
+      select(recipient);
+      return;
+    }
+    queryClient.setQueryData(["draft", `send-funds/new-recipient/${String(currency)}`], {
+      values: { accountOwnerName: name, account_pixKey: key },
+    });
+    router.navigate({
+      pathname: "/send-funds/new-recipient",
+      params: { currency: String(currency), provider, contact: "1" },
+    });
+  }
 
   if (typeof currency !== "string" || !isValidCurrency(currency) || provider !== "bridge") {
     return <Redirect href="/send-funds" />;
@@ -128,6 +182,18 @@ export default function Recipients() {
                       });
                     }}
                   />
+                  {Platform.OS !== "web" && (
+                    <AddFundsOption
+                      icon={<Contact size={24} color="iconBrandDefault" />}
+                      title={t("Send to a phone contact")}
+                      subtitle={t("Pix to a phone number or email")}
+                      disabled={picking}
+                      onPress={() => {
+                        if (legacy) setChoices([true, false].map((phone) => ({ name: "", phone })));
+                        else pick([ContactField.PHONES, ContactField.EMAILS]);
+                      }}
+                    />
+                  )}
                 </>
               )}
             </YStack>
@@ -167,14 +233,7 @@ export default function Recipients() {
                       fallbackBank={method ? t("Via {{method}}", { method: t(method) }) : t("Bank account")}
                       deleting={deleteMutation.isPending && deleteMutation.variables === recipient.id}
                       onSelect={() => {
-                        if (recipient.addressValid === false) {
-                          toast.warning(t("This contact needs review before you can send."), { duration: 3000 });
-                          return;
-                        }
-                        router.navigate({
-                          pathname: "/send-funds/send-amount",
-                          params: { currency, provider, contactId: recipient.id },
-                        });
+                        select(recipient);
                       }}
                       onEdit={() => {
                         router.navigate({
@@ -193,6 +252,39 @@ export default function Recipients() {
           </YStack>
         </ScrollView>
       </View>
+      <ModalSheet
+        open={!!choices}
+        onClose={() => {
+          setChoices(undefined);
+        }}
+      >
+        <SafeView backgroundColor="backgroundSoft" paddingHorizontal="s5" paddingTop="s7">
+          <YStack gap="s5">
+            <Text emphasized headline primary>
+              {t("Which Pix key do you want to use?")}
+            </Text>
+            <YStack gap="s3_5">
+              {choices?.map(({ key, name, phone }) => {
+                const Icon = phone ? Smartphone : Mail;
+                const kind = t(phone ? "Phone number" : "Email");
+                return (
+                  <AddFundsOption
+                    key={key ?? kind}
+                    icon={<Icon size={24} color="iconBrandDefault" />}
+                    title={key?.replace(/^(\+55)(\d{2})(\d{5})/, "$1 $2 $3-") ?? kind}
+                    subtitle={key && kind}
+                    onPress={() => {
+                      setChoices(undefined);
+                      if (key) fill(name, key);
+                      else pick([phone ? ContactField.PHONES : ContactField.EMAILS]);
+                    }}
+                  />
+                );
+              })}
+            </YStack>
+          </YStack>
+        </SafeView>
+      </ModalSheet>
     </SafeView>
   );
 }

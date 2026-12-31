@@ -63,7 +63,7 @@ export default function NewRecipient() {
   const { t } = useTranslation();
   const router = useRouter();
   const back = useBack();
-  const { currency, provider, scan, step: position } = useLocalSearchParams();
+  const { contact, currency, provider, scan, step: position } = useLocalSearchParams();
 
   const step = Number(position) || 1;
   const scanning = scan === "1";
@@ -86,7 +86,12 @@ export default function NewRecipient() {
   }, [invalid]);
 
   const currencyKey = typeof currency === "string" ? currency : "";
-  const build = forms[currencyKey];
+  const full = forms[currencyKey];
+  const build =
+    contact === "1" && full
+      ? (options: Parameters<typeof full>[0]) =>
+          full(options).filter(({ path }) => path !== "bankName" && !path.startsWith("address_"))
+      : full;
 
   const allFields = build ? supersetFields(build) : [];
   const variantField = allFields.find((field) => field.variant);
@@ -99,7 +104,14 @@ export default function NewRecipient() {
 
   const createMutation = useMutation({
     mutationFn: createExternalAccount,
-    onSuccess: (newAccount) => {
+    onSuccess: (newAccount, input) => {
+      if (input.currency === "BRL" && "pixKey" in input.account) {
+        const { pixKey } = input.account;
+        queryClient.setQueryData<Record<string, string>>(["contacts", "offramp", "pix"], (old) => ({
+          ...old,
+          [pixKey]: newAccount.id,
+        }));
+      }
       queryClient.invalidateQueries({ queryKey: ["ramp", "external-accounts"] }).catch(reportError);
       const usable = newAccount.addressValid !== false;
       if (!usable) {

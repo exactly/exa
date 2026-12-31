@@ -252,6 +252,8 @@
   "Transfer from accounts in your name and automatically receive USDC in your Exa account.": "Transferí desde cuentas a tu nombre y recibí USDC automáticamente en tu cuenta Exa.",
   "Transfer from your bank, or deposit digital assets on {{chain}}.": "Transferí desde tu banco o depositá activos digitales en {{chain}}.",
   "Try again in a moment": "Intentá de nuevo en un momento",
+  "This contact has no Pix key to use. Choose another contact.": "Este contacto no tiene una llave Pix para usar. Elegí otro contacto.",
+  "Which Pix key do you want to use?": "¿Qué llave Pix querés usar?",
   "Try sending a different asset": "Probá enviar otro activo",
   "Try scanning it again. If the problem persists, contact support.": "Intentá escanearlo de nuevo. Si el problema persiste, contactá a soporte.",
   "Try sending a different asset or network": "Probá enviar otro activo u otra red",
