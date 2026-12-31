@@ -6,12 +6,9 @@ import { Redirect, useLocalSearchParams, useRouter } from "expo-router";
 import { ScrollView, XStack, YStack } from "tamagui";
 
 import { useQuery } from "@tanstack/react-query";
-import { BaseError, CallExecutionError, ContractFunctionRevertedError, isAddress } from "viem";
-import { base, mainnet } from "viem/chains";
-import { useEnsName } from "wagmi";
+import { base } from "viem/chains";
 
 import chain from "@exactly/common/generated/chain";
-import shortenHex from "@exactly/common/shortenHex";
 
 import AddFundsOption from "./AddFundsOption";
 import { ArrowLeft } from "../../generated/icons/ArrowLeft";
@@ -19,17 +16,15 @@ import { Banknote } from "../../generated/icons/Banknote";
 import { Blocks } from "../../generated/icons/Blocks";
 import { CircleHelp } from "../../generated/icons/CircleHelp";
 import { Info } from "../../generated/icons/Info";
-import { Wallet } from "../../generated/icons/Wallet";
 import fundingExit from "../../utils/fundingExit";
 import { newMessage, presentArticle } from "../../utils/intercom";
-import queryClient, { type AuthMethod } from "../../utils/queryClient";
+import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import { getKYCStatus, getRampProviders, origin } from "../../utils/server";
 import useBack from "../../utils/useBack";
 import useBusiness from "../../utils/useBusiness";
 import useIsBusiness from "../../utils/useIsBusiness";
 import useKYC from "../../utils/useKYC";
-import ownerConfig from "../../utils/wagmi/owner";
 import Transfers from "../business/Transfers";
 import RampButton from "../ramp/RampButton";
 import IconButton from "../shared/IconButton";
@@ -39,44 +34,12 @@ import Skeleton from "../shared/Skeleton";
 import Text from "../shared/Text";
 import View from "../shared/View";
 
-import type { Credential } from "@exactly/common/validation";
-
 export default function AddFunds() {
   const business = useIsBusiness();
   const { type } = useLocalSearchParams();
   const router = useRouter();
   const back = useBack();
   const { t } = useTranslation();
-  const { data: credential } = useQuery<Credential>({ queryKey: ["credential"] });
-  const ownerAccount = credential && isAddress(credential.credentialId) ? credential.credentialId : undefined;
-  const { data: ensName } = useEnsName({
-    config: ownerConfig,
-    chainId: mainnet.id,
-    address: ownerAccount,
-    query: {
-      staleTime: 24 * 60 * 60 * 1000,
-      retry: false,
-      meta: {
-        dropError: (error) => {
-          if (!(error instanceof BaseError)) return false;
-          const revert = error.walk((cause) => cause instanceof ContractFunctionRevertedError);
-          if (
-            revert instanceof ContractFunctionRevertedError &&
-            (revert.raw !== undefined || !revert.reason || revert.reason.startsWith("execution reverted"))
-          ) {
-            return true;
-          }
-          const lookup = error.walk((cause) => cause instanceof BaseError && cause.name === "OffchainLookupError"); // cspell:ignore offchain
-          const callback =
-            lookup instanceof BaseError ? lookup.walk((cause) => cause instanceof CallExecutionError) : null;
-          if (callback) reportError(callback.cause ?? callback);
-          return !!lookup;
-        },
-      },
-    },
-  });
-
-  const { data: method } = useQuery<AuthMethod>({ queryKey: ["method"] });
   const { approved: isKYCApproved } = useKYC();
 
   const { data: countryCode } = useQuery({
@@ -141,19 +104,6 @@ export default function AddFunds() {
           <YStack flex={1} gap="s3_5">
             {type !== "crypto" && type !== "fiat" && (
               <>
-                {method === "siwe" && (
-                  <AddFundsOption
-                    icon={<Wallet width={40} height={40} color="iconBrandDefault" />}
-                    title={t("With connected wallet")}
-                    subtitle={
-                      ownerAccount &&
-                      (ensName ? `${ensName} | ${shortenHex(ownerAccount, 4, 6)}` : shortenHex(ownerAccount, 4, 6))
-                    }
-                    onPress={() => {
-                      router.navigate("/add-funds/bridge");
-                    }}
-                  />
-                )}
                 <AddFundsOption
                   icon={<Blocks size={24} color="iconBrandDefault" />}
                   title={t("Digital assets")}

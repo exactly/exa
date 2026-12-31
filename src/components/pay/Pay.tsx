@@ -68,10 +68,7 @@ export default function Pay() {
   const [historyMaturity, setHistoryMaturity] = useState<number>();
   const [infoType, setInfoType] = useState<"discount" | "fees" | "total" | null>(null);
   const scrollRef = useRef<ScrollView>(null);
-  useTabPress("pay-mode", () => {
-    scrollRef.current?.scrollTo({ y: 0, animated: true });
-    refresh().catch(reportError);
-  });
+  useTabPress("pay-mode", scrollRef, () => scrollRef.current?.scrollTo({ y: 0, animated: true }), refresh);
 
   const hasPayments = debts.length > 0;
   const statements = useStatements();

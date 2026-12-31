@@ -12,6 +12,7 @@ import { dataSuffix } from "@exactly/common/attribution";
 import chain, { alchemyChains } from "@exactly/common/generated/chain";
 import multicall3 from "@exactly/common/multicall3";
 
+import walletConnect from "./walletConnect";
 import publicClient from "../publicClient";
 
 const config = createConfig({
@@ -30,6 +31,7 @@ const config = createConfig({
       };
     },
     injected(),
+    walletConnect,
   ],
   transports: {
     ...Object.fromEntries(Object.values(chains).map((c) => [c.id, http()])),

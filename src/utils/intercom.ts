@@ -1,5 +1,6 @@
-import { NativeEventEmitter, NativeModules, Platform } from "react-native";
+import { AppState, NativeEventEmitter, NativeModules, Platform } from "react-native";
 
+import { QueryObserver } from "@tanstack/react-query";
 import i18n from "i18next";
 import { safeParse } from "valibot";
 
@@ -77,7 +78,12 @@ export const { login, loginUnidentified, logout, newMessage, present, presentArt
         } = require("@intercom/intercom-react-native") as typeof IntercomNative; // eslint-disable-line unicorn/prefer-module
         const events =
           Platform.OS === "ios" ? new NativeEventEmitter(NativeModules.IntercomEventEmitter as never) : undefined;
+        new QueryObserver<number>(queryClient, { queryKey: ["lock"] }).subscribe(({ data }) => {
+          if (data && queryClient.getQueryData(["intercom"])) Intercom.hideIntercom().catch(reportError);
+        });
         const covering = async (show: () => Promise<boolean>) => {
+          while (AppState.currentState !== "active") await new Promise((resolve) => setTimeout(resolve, 100));
+          if (queryClient.getQueryData<number>(["lock"])) return false;
           const cleanup = [cover({ native: true })];
           const done = () => {
             for (const clean of cleanup.splice(0)) clean();

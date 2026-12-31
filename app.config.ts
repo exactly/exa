@@ -20,6 +20,41 @@ const local = env.APP_DOMAIN === "localhost" || env.APP_DOMAIN === "exa.localhos
 const domain = env.APP_DOMAIN ?? "sandbox.exactly.app";
 const associatedDomain = local ? "exa.localhost?mode=developer" : domain;
 
+const wallets = [
+  "metamask",
+  "trust",
+  "rainbow",
+  "bnc",
+  "okex",
+  "okxwallet",
+  "bitkeep",
+  "safepalwallet",
+  "ledgerlive",
+  "uniswap",
+  "zerion",
+  "rabby",
+  "robinhood-wallet",
+  "krakenwallet",
+  "exodus",
+  "onekey-wallet",
+  "tpoutside",
+  "imtokenv2",
+  "oneinch",
+  "bybitapp",
+  "dfw",
+  "bitcoincom",
+  "bitpay",
+  "blockchain-wallet",
+  "safe",
+  "tangem",
+  "roninwallet",
+  "backpack",
+  "mewwallet",
+  "kucoin",
+  "unstoppable.money",
+  "celo",
+]; // cspell:ignore bnc okex okxwallet bitkeep safepalwallet ledgerlive zerion rabby robinhood krakenwallet onekey tpoutside imtokenv2 oneinch bybitapp bitcoincom bitpay tangem roninwallet mewwallet
+
 export default {
   name: "Exa",
   slug: "exactly",
@@ -55,6 +90,7 @@ export default {
     infoPlist: {
       ITSAppUsesNonExemptEncryption: false,
       CFBundleAllowMixedLocalizations: true,
+      LSApplicationQueriesSchemes: wallets,
       NSCameraUsageDescription: "Exa uses the camera to scan QR codes and verify your identity.",
       NSFaceIDUsageDescription: "Exa uses Face ID to unlock the app.",
       NSLocationWhenInUseUsageDescription: "Exa uses your location to verify your identity.",
@@ -66,6 +102,7 @@ export default {
     buildProperties({
       android: {
         packagingOptions: { pickFirst: ["**/libcrypto.so"] },
+        manifestQueries: { intent: wallets.map((scheme) => ({ action: "VIEW", data: { scheme } })) },
         extraMavenRepos: ["https://sdk.withpersona.com/android/releases"],
         usesCleartextTraffic: local,
       },
@@ -278,7 +315,11 @@ androidComponents {
       )) satisfies ConfigPlugin,
     "expo-app-intents",
   ],
-  experiments: { reactCompiler: true, typedRoutes: true, inlineModules: { watchedDirectories: ["app-intents"] } },
+  experiments: {
+    reactCompiler: true,
+    typedRoutes: true,
+    inlineModules: { watchedDirectories: ["app-intents", "app-lock"] },
+  },
   extra: { eas: { projectId: "06bc0158-d23b-430b-a7e8-802df03c450b" } },
   updates: {
     url: local

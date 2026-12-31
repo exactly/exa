@@ -68,4 +68,13 @@ appId: ${APP_ID ?? "app.exactly"}
       - tapOn: Connect
       - tapOn: Approve
       - tapOn: { text: Switch network, index: 1 }
+- runFlow:
+    when: { true: "${method === 'walletconnect'}" }
+    commands:
+      - tapOn: Continue with a wallet
+      - tapOn: Search wallets
+      - inputText: gem
+      - tapOn: Gem Wallet
+      - assertVisible: Permissions
+      - tapOn: { text: Confirm, enabled: true }
 - runFlow: { when: { true: "${method !== 'webauthn'}" }, file: sign.yaml }
