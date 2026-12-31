@@ -63,6 +63,7 @@ export default {
       ITSAppUsesNonExemptEncryption: false,
       CFBundleAllowMixedLocalizations: true,
       NSCameraUsageDescription: "Exa uses the camera to scan QR codes and verify your identity.",
+      NSContactsUsageDescription: "Exa uses the contact you choose to name an address or to send a Pix.",
       NSFaceIDUsageDescription: "Exa uses Face ID to unlock the app.",
       NSLocationWhenInUseUsageDescription: "Exa uses your location to verify your identity.",
     },
@@ -84,6 +85,7 @@ export default {
       dark: { image: "src/assets/splash-dark.png", backgroundColor: "#171918" },
     }),
     "expo-camera",
+    ["expo-contacts", { readContactsAndroid: false, writeContactsAndroid: false }],
     [
       "expo-dev-client",
       env.EXPO_PUBLIC_ENV === "e2e"

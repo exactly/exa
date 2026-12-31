@@ -67,7 +67,7 @@ export default function ReceiverSelection() {
   useEffect(() => migrateAccount(account), [account]);
   const { data: savedContacts } = useQuery<Contact[] | undefined>({ queryKey: ["contacts", "saved", account] });
   const { data: recentContacts } = useQuery<Contact[] | undefined>({ queryKey: ["contacts", "recent", account] });
-  const [editing, setEditing] = useState<{ address: string; ens: string; list: "recent" | "saved" }>();
+  const [editing, setEditing] = useState<{ address: string; ens: string; list: "recent" | "saved"; name?: string }>();
   const scannedRef = useRef(
     useDraft("send-funds/receiver/scan", (): undefined | { network: string; receiver: string } => scannedRef.current),
   );
@@ -350,7 +350,10 @@ export default function ReceiverSelection() {
                       },
                       {
                         title: t("Recent"),
-                        contacts: recentContacts,
+                        contacts: recentContacts?.map((contact) => ({
+                          ...contact,
+                          name: savedContacts?.find(({ address }) => address === contact.address)?.name,
+                        })),
                         list: "recent",
                       },
                     ] as const
@@ -391,7 +394,8 @@ export default function ReceiverSelection() {
                               cursor="pointer"
                               opacity="press:0.7"
                               role="button"
-                              aria-label={contact.ens || contact.address}
+                              aria-label={[contact.name, contact.ens || contact.address].filter(Boolean).join(", ")}
+                              sentry-label="contact"
                               onPress={() => {
                                 const type = contact.chainType ?? ChainType.EVM;
                                 if (type !== ChainType.EVM && !advanced) setAdvanced(true);
@@ -433,9 +437,14 @@ export default function ReceiverSelection() {
                                 )}
                               </View>
                               <YStack gap="s2" flex={1}>
-                                <Text subHeadline primary>
-                                  {contact.ens || shortenHex(contact.address, 6, 6)}
+                                <Text subHeadline primary numberOfLines={1}>
+                                  {contact.name ?? (contact.ens || shortenHex(contact.address, 6, 6))}
                                 </Text>
+                                {!!contact.name && (
+                                  <Text caption secondary numberOfLines={1}>
+                                    {contact.ens || shortenHex(contact.address, 6, 6)}
+                                  </Text>
+                                )}
                                 {!!contact.date && (
                                   <Text caption secondary numberOfLines={1}>
                                     {t("Sent on {{date}}", {
@@ -476,7 +485,12 @@ export default function ReceiverSelection() {
                                   onPress={(event) => {
                                     event.stopPropagation();
                                     Keyboard.dismiss();
-                                    setEditing({ address: contact.address, ens: contact.ens, list });
+                                    setEditing({
+                                      address: contact.address,
+                                      ens: contact.ens,
+                                      list,
+                                      name: contact.name,
+                                    });
                                   }}
                                 />
                               )}
@@ -536,7 +550,16 @@ export default function ReceiverSelection() {
       )}
       <ContactSheet
         contact={editing}
-        onClose={() => {
+        onClose={(updated) => {
+          if (editing && updated !== undefined) {
+            queryClient.setQueryData<Contact[] | undefined>(["contacts", editing.list, account], (old) =>
+              old?.map((contact) =>
+                contact.address === editing.address
+                  ? { ...contact, name: updated === "" ? undefined : updated }
+                  : contact,
+              ),
+            );
+          }
           setEditing(undefined);
         }}
         onDelete={() => {
@@ -551,4 +574,4 @@ export default function ReceiverSelection() {
   );
 }
 
-type Contact = { address: string; chainType?: ChainType; date?: number; ens: string };
+type Contact = { address: string; chainType?: ChainType; date?: number; ens: string; name?: string };
