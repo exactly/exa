@@ -6,7 +6,6 @@ import { useRouter } from "expo-router";
 import { ScrollView, XStack, YStack } from "tamagui";
 
 import { useQuery } from "@tanstack/react-query";
-import { useBytecode } from "wagmi";
 
 import chain from "@exactly/common/generated/chain";
 
@@ -24,6 +23,7 @@ import { refusal, type CardDetails, type KYCStatus } from "../../utils/server";
 import useAccount from "../../utils/useAccount";
 import useBack from "../../utils/useBack";
 import useBeginKYC from "../../utils/useBeginKYC";
+import useDeployments from "../../utils/useDeployments";
 import useIsBusiness from "../../utils/useIsBusiness";
 import useKYC from "../../utils/useKYC";
 import useOnboardingSteps from "../../utils/useOnboardingSteps";
@@ -38,11 +38,11 @@ export default function GettingStarted() {
   const { t } = useTranslation();
   const router = useRouter();
   const back = useBack();
-  const { address: account } = useAccount();
-  const { data: bytecode } = useBytecode({ address: account, chainId: chain.id, query: { enabled: !!account } });
+  const { address } = useAccount();
+  const { deployed } = useDeployments(address);
   const { status: kyc, error, isFetched } = useKYC();
   const { mutate: beginKYC, isPending: beginning } = useBeginKYC();
-  const steps = useOnboardingSteps({ kyc, isDeployed: !!bytecode });
+  const steps = useOnboardingSteps({ kyc, isDeployed: deployed });
   const currentStep = steps.find(({ status }) => status === "pending");
   const done = !currentStep && kyc === "approved";
   const business = useIsBusiness();
