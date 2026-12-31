@@ -108,7 +108,12 @@ export default define({
     },
   },
   workers: {
-    allow: { secrets: ["postgres-url"], shared: ["redis-url"], signers: ["allower"], timeout: "300s" },
+    allow: {
+      secrets: ["persona-api-key", "postgres-url", "sardine-api-key"],
+      shared: ["persona-api-url", "redis-url", "sardine-api-url"],
+      signers: ["allower"],
+      timeout: "300s",
+    },
     credit: { secrets: ["onesignal-api-key", "onesignal-api-keys", "postgres-url"], shared: ["redis-url"] },
     hook: { secrets: ["panda-api-key", "postgres-url"], shared: ["panda-api-url", "redis-url"] },
     poke: {

@@ -36,8 +36,10 @@ import createPersona, {
   BUSINESS_TEMPLATE,
   CARD_LIMIT_CASE_TEMPLATE,
   CARD_LIMIT_TEMPLATE,
+  MANTECA_TEMPLATE_WITH_ID_CLASS,
   PANDA_BUSINESS_CHECKBOX_TEMPLATE,
   PANDA_TEMPLATE,
+  PAY_TEMPLATE,
 } from "../../utils/persona";
 import redis from "../../utils/redis";
 import createSardine from "../../utils/sardine";
@@ -50,7 +52,11 @@ import listen, { flush } from "../events";
 import type * as C from "@exactly/common/generated/chain";
 
 const queue = createAllow(redis);
-const allow = { ...queue, enqueue: vi.fn(queue.enqueue.bind(queue)) };
+const allow = {
+  ...queue,
+  enqueue: vi.fn(queue.enqueue.bind(queue)),
+  remove: vi.fn(queue.remove.bind(queue)),
+};
 const creditQueue = createCredit(redis);
 const credit = { ...creditQueue, enqueue: vi.fn(creditQueue.enqueue.bind(creditQueue)) };
 const pandaConfig = { key: "panda", url: "https://panda.test" };
@@ -89,6 +95,7 @@ vi.mock("@exactly/common/generated/chain", async (importOriginal) => {
 beforeEach(() => {
   mocks.isBase.mockReset().mockImplementation((base) => base);
   allow.enqueue.mockReset();
+  allow.remove.mockReset();
   credit.enqueue.mockReset();
 });
 
@@ -115,7 +122,7 @@ describe("with reference", () => {
     await new Promise((resolve) => setImmediate(resolve));
     vi.resetAllMocks();
     await database.delete(cards).where(eq(cards.credentialId, referenceId));
-    await database.update(credentials).set({ pandaId: null }).where(eq(credentials.id, referenceId));
+    await database.update(credentials).set({ pandaId: null, salt: zeroAddress }).where(eq(credentials.id, referenceId));
   });
 
   it("creates a panda account", async () => {
@@ -276,6 +283,46 @@ describe("with reference", () => {
     await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
     await vi.waitFor(() => expect(events).toHaveBeenCalledExactlyOnceWith("kyc"));
     expect(segment.track).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["personal", zeroAddress, PANDA_TEMPLATE, "Test"],
+    ["business", business, BUSINESS_TEMPLATE, "Test"],
+    ["business representative", business, BUSINESS_PANDA_REPRESENTATIVE_TEMPLATE, "Test"],
+    ["business representative without a name", business, BUSINESS_PANDA_REPRESENTATIVE_TEMPLATE, null],
+  ])("queues the removal of a declined %s account", async (_, salt, template, name) => {
+    await database.update(credentials).set({ salt }).where(eq(credentials.id, referenceId));
+
+    const response = await decline(referenceId, template, name);
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    expect(allow.remove.mock.calls).toStrictEqual([...chains.keys()].map((chainId) => [{ account, chainId }]));
+    expect(allow.enqueue).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["personal", zeroAddress, BUSINESS_PANDA_REPRESENTATIVE_TEMPLATE],
+    ["personal", zeroAddress, BUSINESS_TEMPLATE],
+    ["personal", zeroAddress, MANTECA_TEMPLATE_WITH_ID_CLASS],
+    ["personal", zeroAddress, PAY_TEMPLATE],
+    ["business", business, PANDA_TEMPLATE],
+    ["business", business, PANDA_BUSINESS_CHECKBOX_TEMPLATE],
+  ])("keeps a %s account declined on another inquiry", async (_, salt, template) => {
+    await database.update(credentials).set({ salt }).where(eq(credentials.id, referenceId));
+
+    const response = await decline(referenceId, template);
+
+    expect(response.status).toBe(200);
+    expect(allow.remove).not.toHaveBeenCalled();
+  });
+
+  it("fails when the removal cannot be queued", async () => {
+    allow.remove.mockRejectedValueOnce(new Error("queue"));
+
+    const response = await decline(referenceId, PANDA_TEMPLATE);
+
+    expect(response.status).toBe(500);
   });
 
   it("traces the status of an inquiry", async () => {
@@ -476,6 +523,7 @@ describe("with reference", () => {
 
   it("returns 200 if already created", async () => {
     const events = await listen(account);
+    vi.spyOn(sardine, "customer").mockResolvedValueOnce({ sessionKey: "test", status: "Success", level: "low" });
     await database.update(credentials).set({ pandaId: "pandaId" }).where(eq(credentials.id, referenceId));
     const response = await appClient.index.$post({
       ...personaPayload,
@@ -717,7 +765,7 @@ describe("persona hook", () => {
     vi.spyOn(panda, "createUser").mockResolvedValue({ id: "new-panda-id" });
     vi.spyOn(pax, "addCapita").mockResolvedValue({});
     vi.spyOn(persona, "addDocument").mockResolvedValueOnce({ data: { id: "doc_123" } });
-    vi.spyOn(sardine, "customer").mockResolvedValueOnce({ sessionKey: "test", status: "Success", level: "low" });
+    vi.spyOn(sardine, "customer").mockResolvedValue({ sessionKey: "test", status: "Success", level: "low" });
   });
 
   afterEach(async () => {
@@ -922,8 +970,9 @@ describe("persona hook", () => {
     expect(stored.rows).toStrictEqual([{ [own]: "new-panda-id", [other]: "other" }]);
   });
 
-  it("does not allow very high risk accounts", async () => {
+  it.each([null, "partner-user"])("does not allow very high risk accounts with panda user %s", async (pandaId) => {
     const events = await listen(account);
+    await database.update(credentials).set({ pandaId }).where(eq(credentials.id, "persona-ref"));
     vi.mocked(sardine.customer).mockReset().mockResolvedValueOnce({
       sessionKey: "test",
       status: "Success",
@@ -954,6 +1003,103 @@ describe("persona hook", () => {
     expect(allow.enqueue).not.toHaveBeenCalled();
     expect(panda.createUser).not.toHaveBeenCalled();
     await vi.waitFor(() => expect(events).toHaveBeenCalledExactlyOnceWith("kyc"));
+  });
+
+  it.each(
+    [null, "partner-user"].flatMap((pandaId) => [
+      {
+        case: "times out",
+        check: () => Promise.resolve({ sessionKey: "test", status: "Timeout" as const, level: "low" as const }),
+        message: "sardine timeout",
+        pandaId,
+      },
+      {
+        case: "fails",
+        check: () => Promise.reject(new Error("sardine unavailable")),
+        message: "sardine unavailable",
+        pandaId,
+      },
+    ]),
+  )(
+    "does not allow accounts with panda user $pandaId when the risk check $case",
+    async ({ check, message, pandaId }) => {
+      const errorConsole = vi.spyOn(console, "error").mockImplementation(() => undefined);
+      await database.update(credentials).set({ pandaId }).where(eq(credentials.id, "persona-ref"));
+      vi.mocked(sardine.customer).mockReset().mockImplementationOnce(check);
+
+      const response = await postInquiry();
+
+      expect(response.status).toBe(500);
+      expect(errorConsole).toHaveBeenCalledWith(new Error(message));
+      expect(allow.enqueue).not.toHaveBeenCalled();
+      expect(panda.createUser).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    ["fits values over", 1, {}],
+    ["keeps values at", 0, { phone: "1".repeat(20), emailAddress: "a".repeat(100) }],
+  ])("%s the risk check limits", async (_, extra, contact) => {
+    vi.mocked(sardine.customer).mockReset().mockResolvedValueOnce({
+      sessionKey: "test",
+      status: "Success",
+      level: "very_high",
+    });
+    const text = "a".repeat(100 + extra);
+    const { payload } = validPayload.data.attributes;
+
+    const response = await appClient.index.$post({
+      header: { "persona-signature": "t=1,v1=sha256" },
+      json: {
+        ...validPayload,
+        data: {
+          ...validPayload.data,
+          attributes: {
+            ...validPayload.data.attributes,
+            payload: {
+              ...payload,
+              included: [...payload.included],
+              data: {
+                ...payload.data,
+                attributes: {
+                  ...payload.data.attributes,
+                  nameFirst: text,
+                  nameMiddle: text,
+                  nameLast: text,
+                  addressStreet1: text,
+                  addressStreet2: text,
+                  addressCity: text,
+                  addressSubdivisionAbbr: "a".repeat(50 + extra),
+                  addressPostalCode: "1".repeat(20 + extra),
+                  phoneNumber: "1".repeat(20 + extra),
+                  emailAddress: text,
+                },
+              },
+            },
+          },
+        },
+      },
+    });
+
+    expect(response.status).toBe(200);
+    const customer = sardine.customer.mock.calls[0]?.[0].customer;
+    expect(customer).toMatchObject({
+      firstName: "a".repeat(100),
+      middleName: "a".repeat(100),
+      lastName: "a".repeat(100),
+      address: {
+        street1: "a".repeat(100),
+        street2: "a".repeat(100),
+        city: "a".repeat(100),
+        regionCode: "a".repeat(50),
+        postalCode: "1".repeat(20),
+        countryCode: "US",
+      },
+    });
+    expect({
+      ...(customer && "phone" in customer && { phone: customer.phone }),
+      ...(customer && "emailAddress" in customer && { emailAddress: customer.emailAddress }),
+    }).toStrictEqual(contact);
   });
 
   it("skips allow for invalid credential accounts", async () => {
@@ -1700,6 +1846,7 @@ describe("business representative", () => {
     vi.spyOn(panda, "getCompanyApplication");
     vi.spyOn(panda, "getCompanyUsers");
     vi.spyOn(panda, "updateCompanyUser").mockImplementation((id) => Promise.resolve({ ...user, id, address }));
+    vi.spyOn(sardine, "customer").mockResolvedValue({ sessionKey: "test", status: "Success", level: "low" });
   });
 
   afterEach(async () => {
@@ -1762,6 +1909,21 @@ describe("business representative", () => {
         },
       ]),
     );
+    expect(sardine.customer.mock.calls).toStrictEqual([
+      [
+        {
+          flow: { name: "representative.approved", type: "onboarding" },
+          checkpoints: ["customer", "onboarding"],
+          customer: {
+            id: referenceId,
+            type: "customer",
+            firstName: "authorized",
+            lastName: "user",
+            emailAddress: "authorized@example.com",
+          },
+        },
+      ],
+    ]);
     expect(credit.enqueue.mock.calls).toStrictEqual([[account]]);
     expect(setUser).toHaveBeenCalledExactlyOnceWith({ id: account });
     expect(segment.track).toHaveBeenCalledExactlyOnceWith({
@@ -1782,6 +1944,59 @@ describe("business representative", () => {
     ).resolves.toStrictEqual([
       { id: "business-card", lastFour: "4321", productId: CLASSIC_PRODUCT_ID, status: "ACTIVE", tenant: "BASE" },
     ]);
+  });
+
+  it.each([
+    ["is very high", "Success", "very_high", 200],
+    ["times out", "Timeout", "low", 500],
+  ] as const)("does not allow businesses when the risk %s", async (_, status, level, expected) => {
+    const errorConsole = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    vi.mocked(panda.getCompanyApplication).mockResolvedValueOnce({ id: "company-id", applicationStatus: "approved" });
+    vi.mocked(sardine.customer).mockReset().mockResolvedValueOnce({ sessionKey: "test", status, level });
+
+    const response = await appClient.index.$post({
+      header: { "persona-signature": "t=1,v1=sha256" },
+      json: representativePayload({ referenceId, status: "approved" }),
+    });
+
+    expect(response.status).toBe(expected);
+    expect(errorConsole.mock.calls).toStrictEqual(expected === 500 ? [[new Error("sardine timeout")]] : []);
+    expect(allow.enqueue).not.toHaveBeenCalled();
+    expect(panda.getCompanyUsers).not.toHaveBeenCalled();
+    expect(panda.createCard).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["fits values over", 1, {}],
+    ["keeps values at", 0, { emailAddress: `${"a".repeat(88)}@example.com` }],
+  ])("%s the business risk check limits", async (_, extra, contact) => {
+    const text = "a".repeat(100 + extra);
+    vi.mocked(panda.getCompanyApplication).mockResolvedValueOnce({ id: "company-id", applicationStatus: "approved" });
+    vi.mocked(sardine.customer).mockReset().mockResolvedValueOnce({
+      sessionKey: "test",
+      status: "Success",
+      level: "very_high",
+    });
+
+    const response = await appClient.index.$post({
+      header: { "persona-signature": "t=1,v1=sha256" },
+      json: representativePayload({
+        email: `${"a".repeat(88 + extra)}@example.com`,
+        lastName: text,
+        name: text,
+        referenceId,
+        status: "approved",
+      }),
+    });
+
+    expect(response.status).toBe(200);
+    expect(sardine.customer.mock.calls[0]?.[0].customer).toStrictEqual({
+      id: referenceId,
+      type: "customer",
+      firstName: "a".repeat(100),
+      lastName: "a".repeat(100),
+      ...contact,
+    });
   });
 
   it("captures a failed credit enqueue after issuing the card", async () => {
@@ -2198,10 +2413,11 @@ describe("business representative", () => {
     expect(segment.track).not.toHaveBeenCalled();
   });
 
-  it("returns already created when an active card exists", async () => {
+  it("allows again without another card when an active one exists", async () => {
     await database
       .insert(cards)
       .values([{ id: "business-card", credentialId: referenceId, tenant: "BASE", lastFour: "4321" }]);
+    vi.mocked(panda.getCompanyApplication).mockResolvedValueOnce({ id: "company-id", applicationStatus: "approved" });
 
     const response = await appClient.index.$post({
       header: { "persona-signature": "t=1,v1=sha256" },
@@ -2211,12 +2427,14 @@ describe("business representative", () => {
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toStrictEqual({ code: "already created" });
     expect(setUser).toHaveBeenCalledExactlyOnceWith({ id: account });
-    expect(panda.getCompanyApplication).not.toHaveBeenCalled();
+    expect(panda.getCompanyApplication).toHaveBeenCalledExactlyOnceWith(referenceId);
     expect(panda.getCompanyUsers).not.toHaveBeenCalled();
     expect(panda.createCompanyUser).not.toHaveBeenCalled();
     expect(panda.createCard).not.toHaveBeenCalled();
     expect(panda.getCards).not.toHaveBeenCalled();
-    expect(allow.enqueue).not.toHaveBeenCalled();
+    expect(vi.mocked(allow.enqueue).mock.calls.map(([job]) => [job.account, job.chainId])).toStrictEqual(
+      [...chains.keys()].map((chainId) => [account, chainId]),
+    );
     expect(captureException).not.toHaveBeenCalled();
     await expect(
       database.query.credentials.findFirst({ columns: { pandaId: true }, where: eq(credentials.id, referenceId) }),
@@ -2371,7 +2589,7 @@ describe("business representative", () => {
     expect(panda.createCompanyUser).not.toHaveBeenCalled();
     expect(panda.createCard).not.toHaveBeenCalled();
     expect(panda.getCards).not.toHaveBeenCalled();
-    expect(allow.enqueue).not.toHaveBeenCalled();
+    expect(allow.enqueue).toHaveBeenCalledTimes(chains.size);
     await expect(
       database.query.credentials.findFirst({ columns: { pandaId: true }, where: eq(credentials.id, referenceId) }),
     ).resolves.toStrictEqual({ pandaId: null });
@@ -2599,6 +2817,34 @@ function representativePayload({
     },
   } as const;
 }
+function decline(referenceId: string, template: string, name: null | string = "Test") {
+  return appClient.index.$post({
+    header: { "persona-signature": "t=1,v1=sha256" },
+    json: {
+      data: {
+        id: "evt_declined_123",
+        attributes: {
+          payload: {
+            data: {
+              id: "inq_declined_123",
+              attributes: {
+                status: "declined",
+                referenceId,
+                fields: {
+                  authUserEmail: { value: "test@example.com" },
+                  authUserLastName: { value: "User" },
+                  authUserName: { value: name },
+                },
+              },
+              relationships: { inquiryTemplate: { data: { id: template } } },
+            },
+          },
+        },
+      },
+    } as never,
+  });
+}
+
 function ignoredPayload<T extends string>(templateId: T) {
   return {
     data: {

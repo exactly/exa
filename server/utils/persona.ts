@@ -63,6 +63,7 @@ export default function persona(key: string, url: string) {
     getAccounts,
     getCardLimitCases,
     getCardLimitStatus,
+    getDecision,
     getDocument,
     getDocumentForBridge,
     getDocumentForManteca,
@@ -281,6 +282,19 @@ export default function persona(key: string, url: string) {
     const inquiry = await getInquiry(referenceId, CARD_LIMIT_TEMPLATE);
     if (!inquiry) return { status: "noInquiry" as const };
     return { status: inquiry.attributes.status, id: inquiry.id };
+  }
+  async function getDecision(referenceId: string, templateId: string) {
+    const { data } = await request(
+      GetInquiriesResponse,
+      `/inquiries?page[size]=100&filter[reference-id]=${referenceId}&filter[inquiry-template-id]=${templateId}&filter[status]=approved,declined`,
+      undefined,
+      "GET",
+      10_000,
+    );
+    return data.toSorted(
+      (a, b) =>
+        (Date.parse(b.attributes["decisioned-at"] ?? "") || 0) - (Date.parse(a.attributes["decisioned-at"] ?? "") || 0),
+    )[0]?.attributes.status;
   }
   async function getDocument(documentId: string) {
     const { data } = await request(

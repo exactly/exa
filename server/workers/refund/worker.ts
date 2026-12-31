@@ -339,8 +339,17 @@ export default function worker({
               new ContractFunctionRevertedError({ abi, data: revertData, functionName }),
               { abi, args: [], functionName },
             );
-            if (!["Expired", "Unauthorized", "UnderAdminThreshold"].includes(revertReason(revert))) throw revert;
-            throw Object.assign(new UnrecoverableError(revertReason(revert)), { cause: revert });
+            const reason = revertReason(revert);
+            if (reason === "NotAllowed" && job.failedReason !== revert.message) {
+              captureException(revert, {
+                level: "error",
+                fingerprint: ["{{ default }}", "refund.blocked", reason],
+                tags: { queue: name, job: job.name },
+                extra: { id: webhookId },
+              });
+            }
+            if (!["Expired", "Unauthorized", "UnderAdminThreshold"].includes(reason)) throw revert;
+            throw Object.assign(new UnrecoverableError(reason), { cause: revert });
           });
         if (!receipt) return;
         const refundAmountUsd = cents / 100;

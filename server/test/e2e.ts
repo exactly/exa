@@ -70,7 +70,7 @@ import appOrigin, { origins, related } from "../utils/appOrigin";
 import authSecret from "../utils/authSecret";
 import createOnesignal from "../utils/onesignal";
 import createPanda from "../utils/panda";
-import {
+import createPersona, {
   BUSINESS_PANDA_REPRESENTATIVE_TEMPLATE,
   BUSINESS_TEMPLATE,
   MANTECA_TEMPLATE_WITH_ID_CLASS,
@@ -114,11 +114,12 @@ describe("e2e", () => {
       const bullmq = connect(env.REDIS_URL);
       const onesignal = createOnesignal('{"2f79a35c-8b11-4725-84d8-fc096f3f216e":"onesignal"}');
       const panda = createPanda({ key: "panda", url: "https://panda.test" });
+      const persona = createPersona(env.PERSONA_API_KEY ?? "", env.PERSONA_URL ?? "");
       const sardine = createSardine("sardine", "https://sardine.test");
       const segment = createSegment("segment");
       const checks = createRamp(bullmq);
       const workers = [
-        allowWorker({ allower: privateKeyToAccount(padHex("0xa11")), bullmq, database }),
+        allowWorker({ allower: privateKeyToAccount(padHex("0xa11")), bullmq, database, persona, sardine }),
         creditWorker({ bullmq, database, onesignal }),
         pokeWorker({ bullmq, onesignal, poker: privateKeyToAccount(padHex("0xb0b")), segment }),
         refundWorker({
@@ -1184,6 +1185,7 @@ vi.mock("../utils/persona", async (importOriginal: () => Promise<typeof persona>
             return Promise.resolve({ data: { id: "acc_mock" } });
           }),
         getCardLimitStatus: vi.fn().mockResolvedValue({ status: "noTemplate" as const }),
+        ...(!sandbox && { getDecision: vi.fn().mockResolvedValue("approved") }),
         getAccount: vi.fn().mockImplementation(async (referenceId: string, scope: persona.AccountScope) => {
           if (scope === "manteca") {
             return {

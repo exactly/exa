@@ -1,10 +1,11 @@
+import "../mocks/sardine";
 import "../mocks/sentry";
 import "../mocks/wallet";
 
 import { KeyManagementServiceClient } from "@google-cloud/kms";
 import { captureException, continueTrace, spanToTraceHeader, startSpan, withScope } from "@sentry/node";
 import { Queue, QueueEvents, type Job, type JobsOptions } from "bullmq";
-import { eq, inArray } from "drizzle-orm";
+import { eq, inArray, like } from "drizzle-orm";
 import { parse } from "valibot";
 import {
   concatHex,
@@ -13,6 +14,7 @@ import {
   decodeFunctionData,
   encodeErrorResult,
   encodeFunctionData,
+  erc20Abi,
   getAbiItem,
   hexToBytes,
   http,
@@ -22,9 +24,12 @@ import {
   keccak256,
   multicall3Abi,
   padHex,
+  parseAbi,
+  parseEther,
   publicActions,
   toFunctionSelector,
   toHex,
+  WaitForTransactionReceiptTimeoutError,
   walletActions,
   zeroAddress,
   zeroHash,
@@ -42,19 +47,29 @@ import chain, {
   exaAccountFactoryAddress,
   exaPreviewerAbi,
   firewallAbi,
+  marketAbi,
   simple7702AccountAddress,
 } from "@exactly/common/generated/chain";
+import { business } from "@exactly/common/tenants";
 import { Address } from "@exactly/common/validation";
+import { MATURITY_INTERVAL } from "@exactly/lib";
 
 import database, { credentials, organizations } from "../../database";
+import createPersona, {
+  BUSINESS_PANDA_REPRESENTATIVE_TEMPLATE,
+  BUSINESS_TEMPLATE,
+  PANDA_TEMPLATE,
+} from "../../utils/persona";
 import { bullmq } from "../../utils/redis";
+import createSardine from "../../utils/sardine";
 import wallet, { signer } from "../../utils/wallet";
 import createAllow from "../../workers/allow/queue";
 import allowWorker from "../../workers/allow/worker";
 import { name as poke } from "../../workers/poke/job";
+import anvilClient from "../anvilClient";
 import { finished, tip } from "../redis";
 
-import type { Job as Allow, Batch } from "../../workers/allow/job";
+import type { Job as Allow, Batch, Removal } from "../../workers/allow/job";
 import type * as Poke from "../../workers/poke/queue";
 import type createPoke from "../../workers/poke/queue";
 import type * as sentry from "@sentry/node";
@@ -78,6 +93,8 @@ const account = parse(Address, padHex("0xb0b", { size: 20 }));
 const salt = parse(Address, padHex("0x0", { size: 20 }));
 const request = { account, chainId: chain.id, factory, publicKey: "0x1234" as const, salt, source: null };
 const allow = createAllow(bullmq);
+const persona = createPersona("persona", "https://persona.test");
+const sardine = createSardine("sardine", "https://sardine.test");
 const createWallet = vi.mocked(wallet).getMockImplementation();
 if (!createWallet) throw new Error("missing wallet");
 const mocks = vi.hoisted(() => ({
@@ -111,7 +128,7 @@ vi.mock("../../workers/poke/queue", async (importOriginal) => {
   };
 });
 
-const queue = new Queue<Allow | Batch, void, "allow">("allow", { connection: bullmq });
+const queue = new Queue<Allow | Batch | Removal, void, "allow">("allow", { connection: bullmq });
 const events = new QueueEvents("allow", { connection: bullmq, lastEventId: await tip(bullmq, queue) });
 let worker: Awaited<ReturnType<typeof allowWorker>>;
 
@@ -119,6 +136,7 @@ async function jobFinished(current: Address, options?: JobsOptions, data?: Parti
   const result = finished(events, current);
   const trace = data?.sentryTrace ?? startSpan({ name: "test" }, (span) => spanToTraceHeader(span));
   traces.add(trace.split("-")[0] ?? "");
+  await enroll(current);
   const job = await queue.add(
     "allow",
     { ...request, account: current, sentryTrace: trace, ...data },
@@ -135,6 +153,7 @@ async function jobFinished(current: Address, options?: JobsOptions, data?: Parti
 
 async function batchFinished(accounts: Address[], chainId: number = moonbeamDev.id, options?: JobsOptions) {
   const id = [chainId, keccak256(concatHex(accounts))].join("-");
+  await enroll(...accounts);
   const result = finished(events, id);
   if (options) {
     const { addBulk } = Queue.prototype; // eslint-disable-line @typescript-eslint/unbound-method
@@ -160,10 +179,46 @@ async function batchFinished(accounts: Address[], chainId: number = moonbeamDev.
   });
 }
 
+async function removalFinished(current: Address, options?: JobsOptions) {
+  const jobId = `${current}-remove`;
+  const result = finished(events, jobId);
+  const trace = startSpan({ name: "test" }, (span) => spanToTraceHeader(span));
+  traces.add(trace.split("-")[0] ?? "");
+  await enroll(current);
+  await queue.add(
+    "allow",
+    { account: current, accounts: [], chainId: moonbeamDev.id, remove: true, sentryTrace: trace },
+    { attempts: 1, jobId, removeOnComplete: true, removeOnFail: true, ...options },
+  );
+  await result.catch(async (error: unknown) => {
+    await vi.waitUntil(() => captures().length > 0);
+    throw error;
+  });
+}
+
+async function enroll(...accounts: Address[]) {
+  await database
+    .insert(credentials)
+    .values(
+      accounts.map((current) => ({
+        id: `allow-worker-${current}`,
+        account: current,
+        factory,
+        publicKey: new Uint8Array(),
+        pandaId: `panda-${current}`,
+      })),
+    )
+    .onConflictDoNothing();
+}
+
 function random() {
   const current = parse(Address, privateKeyToAddress(generatePrivateKey()));
   own.add(current);
   return current;
+}
+
+function score(level: "high" | "low" | "very_high", status: "Success" | "Timeout" = "Success") {
+  return { level, sessionKey: "session", status };
 }
 
 const own = new Set<string>([account]);
@@ -234,10 +289,10 @@ function reset() {
   wallets = [];
 }
 
-async function allowOnChain(current: Address) {
+async function allowOnChain(current: Address, from: Address | typeof allower = allower) {
   await anvil2Client.waitForTransactionReceipt({
     hash: await anvil2Client.writeContract({
-      account: allower,
+      account: from,
       address: firewall,
       functionName: "allow",
       args: [current, true],
@@ -246,16 +301,113 @@ async function allowOnChain(current: Address) {
   });
 }
 
-async function setRole(functionName: "grantRole" | "revokeRole") {
+async function disallow(current: Address, from: Address | typeof allower = allower) {
+  const hash = await anvil2Client.writeContract({
+    account: from,
+    address: firewall,
+    functionName: "allow",
+    args: [current, false],
+    abi: firewallAbi,
+  });
+  await anvil2Client.waitForTransactionReceipt({ hash });
+  return hash;
+}
+
+async function setRole(functionName: "grantRole" | "revokeRole", target: `0x${string}` = allower.address) {
   await anvil2Client.waitForTransactionReceipt({
     hash: await anvil2Client.writeContract({
       account: null,
       address: firewall,
       functionName,
-      args: [keccak256(toHex("ALLOWER_ROLE")), allower.address],
+      args: [keccak256(toHex("ALLOWER_ROLE")), target],
       abi: firewallAbi,
     }),
   });
+}
+
+function spyClient(spy: (client: ReturnType<typeof wallet>) => void) {
+  const create = vi.mocked(wallet).getMockImplementation();
+  if (!create) throw new Error("missing wallet");
+  vi.mocked(wallet).mockImplementation((...parameters) => {
+    const client = create(...parameters);
+    spy(client);
+    return client;
+  });
+}
+
+async function usdc() {
+  const assets = await anvil2Client.readContract({
+    address: parse(Address, chains.get(moonbeamDev.id)?.exaPreviewer),
+    functionName: "assets",
+    abi: exaPreviewerAbi,
+  });
+  const symbols = await Promise.all(
+    assets.map(({ asset }) => anvil2Client.readContract({ address: asset, functionName: "symbol", abi: erc20Abi })),
+  );
+  const found = assets[symbols.indexOf("USDC")];
+  if (!found) throw new Error("missing usdc");
+  return found;
+}
+
+async function mint(to: Address) {
+  const { asset } = await usdc();
+  await anvil2Client.waitForTransactionReceipt({
+    hash: await anvil2Client.writeContract({
+      account: null,
+      address: asset,
+      functionName: "mint",
+      args: [to, 1_000_000n],
+      abi: parseAbi(["function mint(address to, uint256 amount)"]),
+    }),
+  });
+}
+
+async function act(from: Address, functionName: string, args: unknown[]) {
+  const { market } = await usdc();
+  const { status } = await anvil2Client.waitForTransactionReceipt({
+    hash: await anvil2Client.writeContract({
+      account: from,
+      address: market,
+      functionName,
+      args,
+      abi: marketAbi,
+    } as never),
+  });
+  if (status !== "success") throw new Error(`${functionName} reverted`);
+}
+
+async function fund(from: Address, functionName: string, args: unknown[]) {
+  const { asset, market } = await usdc();
+  await Promise.all([
+    mint(from),
+    anvil2Client.impersonateAccount({ address: from }),
+    anvil2Client.setBalance({ address: from, value: parseEther("1") }),
+  ]);
+  await anvil2Client.waitForTransactionReceipt({
+    hash: await anvil2Client.writeContract({
+      account: from,
+      address: asset,
+      functionName: "approve",
+      args: [market, 1_000_000n],
+      abi: erc20Abi,
+    }),
+  });
+  await act(from, functionName, args);
+}
+
+function deposit(from: Address) {
+  return fund(from, "deposit", [1_000_000n, from]);
+}
+
+async function lock(from: Address) {
+  await deposit(from);
+  await disallow(from);
+  const { market } = await usdc();
+  const auditor = await anvil2Client.readContract({ address: market, functionName: "auditor", abi: marketAbi });
+  await anvil2Client.impersonateAccount({ address: auditor });
+  await anvil2Client.setBalance({ address: auditor, value: parseEther("1") });
+  await act(parse(Address, auditor), "lock", [from]);
+  await allowOnChain(from);
 }
 
 async function spyWallet(...spies: ((client: ReturnType<typeof wallet>) => unknown)[]) {
@@ -280,6 +432,21 @@ function spyBackfill() {
     return addBulk.call(this, jobs);
   });
   return Object.assign(spy, { settled: () => Promise.all(settled) });
+}
+
+async function spySkips() {
+  const { startSpan: original } = await vi.importActual<typeof sentry>("@sentry/node");
+  const skips: unknown[] = [];
+  vi.mocked(startSpan).mockImplementation(((options, callback) =>
+    original(options, (span) => {
+      const setAttribute = span.setAttribute.bind(span);
+      span.setAttribute = (key, value) => {
+        if (key === "exa.skipped") skips.push(value);
+        return setAttribute(key, value);
+      };
+      return callback(span);
+    })) as typeof startSpan);
+  return skips;
 }
 
 function spyCalls() {
@@ -341,6 +508,8 @@ beforeEach(async () => {
     wallets.push({ parameters, trace: trace() });
     return createWallet(...parameters);
   });
+  vi.mocked(sardine.customer).mockReset().mockResolvedValue(score("low"));
+  vi.spyOn(persona, "getDecision").mockResolvedValue("approved");
 });
 
 describe("allow queue", () => {
@@ -372,8 +541,24 @@ describe("allow queue", () => {
     await job.remove();
   });
 
+  it("publishes firewall removal jobs", async () => {
+    await expect(allow.remove({ account, chainId: chain.id })).resolves.toBeUndefined();
+
+    const job = await queue.getJob(`${chain.id}-${account}-remove`);
+    if (!job) throw new Error("job not found");
+    expect(job.data).toStrictEqual({
+      account,
+      accounts: [],
+      chainId: chain.id,
+      remove: true,
+      sentryBaggage: expect.any(String) as string,
+      sentryTrace: expect.any(String) as string,
+    });
+    await job.remove();
+  });
+
   it("publishes prioritized backfill batches in bulk", async () => {
-    const accounts = Array.from({ length: 101 }, (_, index) => ({
+    const accounts = Array.from({ length: 11 }, (_, index) => ({
       account: parse(Address, padHex(toHex(index + 1), { size: 20 })),
       factory,
       publicKey: "0x1234" as const,
@@ -383,7 +568,7 @@ describe("allow queue", () => {
 
     await expect(allow.backfill(moonbeamDev.id, accounts)).resolves.toBeUndefined();
 
-    for (const chunk of [accounts.slice(0, 100), accounts.slice(100)]) {
+    for (const chunk of [accounts.slice(0, 10), accounts.slice(10)]) {
       const id = `${moonbeamDev.id}-${keccak256(concatHex(chunk.map(({ account: current }) => current)))}`;
       const job = await queue.getJob(id);
       if (!job) throw new Error("job not found");
@@ -428,13 +613,13 @@ describe("allow queue", () => {
 
 describe("allow backfill", () => {
   const owners = new Map<Address, Hex>();
-  const persona = owned();
+  const approved = owned();
   const sourced = owned();
   const done = owned();
   const partner = owned();
   const pending = owned();
   const orphan = owned(parse(Address, padHex("0xfac", { size: 20 })));
-  const accounts = [persona, sourced, done, partner, pending, orphan];
+  const accounts = [approved, sourced, done, partner, pending, orphan];
 
   function owned(from = factory) {
     const owner = toHex(hexToBytes(privateKeyToAddress(generatePrivateKey())));
@@ -478,7 +663,7 @@ describe("allow backfill", () => {
   it("allows persona-approved accounts on chains with a firewall", async () => {
     const addBulk = spyBackfill();
 
-    worker = allowWorker({ allower, bullmq, database });
+    worker = allowWorker({ allower, bullmq, database, persona, sardine });
     await worker.ready;
     await addBulk.settled();
 
@@ -497,7 +682,7 @@ describe("allow backfill", () => {
     const batched = jobs.flatMap(({ data }) => data.accounts);
     expect(batched).toStrictEqual(
       expect.arrayContaining([
-        { account: persona, factory, publicKey: owners.get(persona), salt, source: null },
+        { account: approved, factory, publicKey: owners.get(approved), salt, source: null },
         { account: sourced, factory, publicKey: owners.get(sourced), salt, source: "allow-client" },
       ]),
     );
@@ -507,7 +692,7 @@ describe("allow backfill", () => {
       expect.arrayContaining(
         (
           [
-            [persona, null],
+            [approved, null],
             [sourced, "allow-client"],
           ] as const
         ).map(([current, source]) => ({
@@ -528,7 +713,7 @@ describe("allow backfill", () => {
   it("publishes nothing for accounts already allowed", async () => {
     const addBulk = vi.spyOn(Queue.prototype, "addBulk");
 
-    worker = allowWorker({ allower, bullmq, database });
+    worker = allowWorker({ allower, bullmq, database, persona, sardine });
     await worker.ready;
 
     expect(
@@ -544,7 +729,7 @@ describe("allow backfill", () => {
     await anvil2Client.setBalance({ address: allower.address, value: 0n });
 
     try {
-      worker = allowWorker({ allower, bullmq, database });
+      worker = allowWorker({ allower, bullmq, database, persona, sardine });
       await worker.ready;
     } finally {
       await anvil2Client.setBalance({ address: allower.address, value: 10n ** 24n });
@@ -568,7 +753,7 @@ describe("allow backfill", () => {
     await setRole("revokeRole");
 
     try {
-      worker = allowWorker({ allower, bullmq, database });
+      worker = allowWorker({ allower, bullmq, database, persona, sardine });
       await worker.ready;
     } finally {
       await setRole("grantRole");
@@ -595,7 +780,7 @@ describe("allow backfill", () => {
       (client) => (reads = vi.spyOn(client, "readContract")),
     );
 
-    worker = allowWorker({ allower, bullmq, database });
+    worker = allowWorker({ allower, bullmq, database, persona, sardine });
     await worker.ready;
 
     expect(walletCalls()).toContainEqual([allower, anvil]);
@@ -629,7 +814,7 @@ describe("allow backfill", () => {
       }),
     } as unknown as ReturnType<typeof database.select>);
 
-    worker = allowWorker({ allower, bullmq, database });
+    worker = allowWorker({ allower, bullmq, database, persona, sardine });
     await worker.ready;
 
     expect(select).toHaveBeenCalled();
@@ -643,7 +828,7 @@ describe("allow backfill", () => {
       from: () => ({ where: () => Promise.reject(error) }),
     } as unknown as ReturnType<typeof database.select>);
 
-    worker = allowWorker({ allower, bullmq, database });
+    worker = allowWorker({ allower, bullmq, database, persona, sardine });
     await worker.ready;
 
     expect(walletCalls()).toStrictEqual([]);
@@ -680,7 +865,7 @@ describe("allow backfill at scale", () => {
     const addBulk = spyBackfill();
     const calls = spyCalls();
 
-    worker = allowWorker({ allower, bullmq, database });
+    worker = allowWorker({ allower, bullmq, database, persona, sardine });
     await worker.ready;
     await addBulk.settled();
 
@@ -731,7 +916,7 @@ describe("allow backfill at scale", () => {
 describe("allow worker", () => {
   beforeEach(async () => {
     const addBulk = spyBackfill();
-    worker = allowWorker({ allower, bullmq, database });
+    worker = allowWorker({ allower, bullmq, database, persona, sardine });
     await worker.ready;
     await addBulk.settled();
     addBulk.mockRestore();
@@ -741,6 +926,594 @@ describe("allow worker", () => {
 
   afterEach(async () => {
     await worker.close();
+    await database.delete(credentials).where(like(credentials.id, "allow-worker-%"));
+  });
+
+  it("skips very high risk accounts", async () => {
+    const [single, batched] = [random(), random()];
+    vi.mocked(sardine.customer).mockResolvedValue(score("very_high"));
+    const skips = await spySkips();
+
+    await jobFinished(single, undefined, { chainId: moonbeamDev.id });
+    await batchFinished([batched]);
+
+    expect(skips).toStrictEqual([1, 1]);
+    await expect(Promise.all([allowlist(single), allowlist(batched)])).resolves.toStrictEqual([
+      zeroAddress,
+      zeroAddress,
+    ]);
+    expect(pokes()).toStrictEqual([]);
+    expect(backfills()).toStrictEqual([]);
+    expect(captures()).toStrictEqual([]);
+  });
+
+  it("skips declined accounts", async () => {
+    const [single, declined, current] = [random(), random(), random()];
+    vi.mocked(persona.getDecision).mockImplementation((id) =>
+      Promise.resolve(id === `allow-worker-${current}` ? "approved" : "declined"),
+    );
+    const skips = await spySkips();
+
+    await jobFinished(single, undefined, { chainId: moonbeamDev.id });
+    await batchFinished([declined, current]);
+
+    expect(skips).toStrictEqual([1, 1]);
+    await expect(Promise.all([single, declined, current].map((checked) => allowlist(checked)))).resolves.toStrictEqual([
+      zeroAddress,
+      zeroAddress,
+      allower.address,
+    ]);
+    expect(pokes()).toStrictEqual([]);
+    expect(backfills().map((job) => job.account)).toStrictEqual([current]);
+    expect(captures()).toStrictEqual([]);
+  });
+
+  it("allows accounts without a decision", async () => {
+    const current = random();
+    vi.mocked(persona.getDecision).mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined -- typed mock
+
+    await jobFinished(current, undefined, { chainId: moonbeamDev.id });
+
+    await expect(allowlist(current)).resolves.toBe(allower.address);
+    expect(captures()).toStrictEqual([]);
+  });
+
+  it.each([
+    ["personal", zeroAddress, [PANDA_TEMPLATE]],
+    ["business", business, [BUSINESS_TEMPLATE, BUSINESS_PANDA_REPRESENTATIVE_TEMPLATE]],
+  ])("checks the inquiries that let a %s account in", async (_, tenant, templates) => {
+    const current = random();
+    await enroll(current);
+    await database.update(credentials).set({ salt: tenant }).where(eq(credentials.account, current));
+
+    await jobFinished(current, undefined, { chainId: moonbeamDev.id });
+
+    expect(vi.mocked(persona.getDecision).mock.calls).toStrictEqual(
+      templates.map((template) => [`allow-worker-${current}`, template]),
+    );
+  });
+
+  it.each([BUSINESS_TEMPLATE, BUSINESS_PANDA_REPRESENTATIVE_TEMPLATE])(
+    "skips a business declined on only one inquiry (%s)",
+    async (template) => {
+      const current = random();
+      await enroll(current);
+      await database.update(credentials).set({ salt: business }).where(eq(credentials.account, current));
+      vi.mocked(persona.getDecision).mockImplementation((_, checked) =>
+        Promise.resolve(checked === template ? "declined" : "approved"),
+      );
+
+      await jobFinished(current, undefined, { chainId: moonbeamDev.id });
+
+      await expect(allowlist(current)).resolves.toBe(zeroAddress);
+      expect(captures()).toStrictEqual([]);
+    },
+  );
+
+  it("retries when the decision check fails", async () => {
+    const current = random();
+    vi.mocked(persona.getDecision).mockRejectedValueOnce(new Error("unavailable"));
+
+    await jobFinished(current, { attempts: 2, backoff: { type: "fixed", delay: 1 } }, { chainId: moonbeamDev.id });
+
+    await expect(allowlist(current)).resolves.toBe(allower.address);
+    expect(persona.getDecision).toHaveBeenCalledTimes(2);
+    expect(captures()).toStrictEqual([]);
+  });
+
+  it("skips accounts without a credential", async () => {
+    const current = random();
+    const result = finished(events, `${moonbeamDev.id}-${current}`);
+
+    await startSpan({ name: "test" }, (span) => {
+      traces.add(span.spanContext().traceId);
+      return allow.enqueue({ ...request, account: current, chainId: moonbeamDev.id });
+    });
+    await result;
+
+    await expect(allowlist(current)).resolves.toBe(zeroAddress);
+    expect(sardine.customer).not.toHaveBeenCalled();
+    expect(pokes()).toStrictEqual([]);
+    expect(captures()).toStrictEqual([]);
+  });
+
+  it("skips only the very high risk accounts of a batch", async () => {
+    const [current, risky] = [random(), random()];
+    vi.mocked(sardine.customer).mockImplementation(({ customer }) =>
+      Promise.resolve(score(customer?.id === `allow-worker-${risky}` ? "very_high" : "high")),
+    );
+
+    await batchFinished([risky, current]);
+
+    await expect(Promise.all([allowlist(current), allowlist(risky)])).resolves.toStrictEqual([
+      allower.address,
+      zeroAddress,
+    ]);
+    expect(backfills().map((job) => job.account)).toStrictEqual([current]);
+    expect(captures()).toStrictEqual([]);
+  });
+
+  it("allows accounts without a panda user", async () => {
+    const current = random();
+    await enroll(current);
+    await database.update(credentials).set({ pandaId: null }).where(eq(credentials.account, current));
+
+    await jobFinished(current, undefined, { chainId: moonbeamDev.id });
+
+    await expect(allowlist(current)).resolves.toBe(allower.address);
+    expect(captures()).toStrictEqual([]);
+  });
+
+  it.each([
+    ["fails", () => Promise.reject(new Error("unavailable"))],
+    ["times out", () => Promise.resolve(score("low", "Timeout"))],
+  ])("retries when the risk check %s", async (_, check) => {
+    const current = random();
+    vi.mocked(sardine.customer).mockImplementationOnce(check);
+
+    await jobFinished(current, { attempts: 2, backoff: { type: "fixed", delay: 1 } }, { chainId: moonbeamDev.id });
+
+    await expect(allowlist(current)).resolves.toBe(allower.address);
+    expect(sardine.customer).toHaveBeenCalledTimes(2);
+    expect(captures()).toStrictEqual([]);
+  });
+
+  it("retries only the accounts of a batch whose risk check fails", async () => {
+    const [current, failed] = [random(), random()];
+    let failures = 0;
+    vi.mocked(sardine.customer).mockImplementation(({ customer }) =>
+      customer?.id === `allow-worker-${failed}` && failures++ === 0
+        ? Promise.reject(new Error("unavailable"))
+        : Promise.resolve(score("low")),
+    );
+    const skips = await spySkips();
+
+    await batchFinished([failed, current], moonbeamDev.id, { attempts: 2, backoff: { type: "fixed", delay: 1 } });
+
+    await expect(Promise.all([allowlist(current), allowlist(failed)])).resolves.toStrictEqual([
+      allower.address,
+      allower.address,
+    ]);
+    expect(
+      vi
+        .mocked(sardine.customer)
+        .mock.calls.map(([{ customer }]) => customer?.id)
+        .toSorted(),
+    ).toStrictEqual([failed, current, failed].map((checked) => `allow-worker-${checked}`).toSorted());
+    expect(skips).toStrictEqual([0, 0]);
+    expect(backfills().map((job) => job.account)).toStrictEqual([current, failed, current]);
+    expect(captures()).toStrictEqual([]);
+  });
+
+  describe("removal", () => {
+    const other = parse(Address, privateKeyToAddress(generatePrivateKey()));
+    const maturity =
+      (BigInt(Math.floor(Date.now() / 1000)) / BigInt(MATURITY_INTERVAL) + 2n) * BigInt(MATURITY_INTERVAL);
+    const report = (current: Address) => [
+      new Error("declined account not empty"),
+      {
+        extra: { account: current },
+        fingerprint: ["{{ default }}", current],
+        level: "warning",
+        tags: { queue: "allow", chainId: moonbeamDev.id },
+      },
+    ];
+
+    beforeAll(async () => {
+      await Promise.all([
+        setRole("grantRole", other),
+        anvil2Client.impersonateAccount({ address: other }),
+        anvil2Client.setBalance({ address: other, value: parseEther("1") }),
+      ]);
+    });
+
+    beforeEach(() => {
+      vi.mocked(persona.getDecision).mockResolvedValue("declined");
+    });
+
+    it("removes a declined empty account", async () => {
+      const current = random();
+      await allowOnChain(current);
+
+      await removalFinished(current);
+
+      await expect(allowlist(current)).resolves.toBe(zeroAddress);
+      expect(captures()).toStrictEqual([]);
+    });
+
+    it.each(["approved", undefined] as const)("keeps an account whose last decision is %s", async (last) => {
+      const current = random();
+      await allowOnChain(current);
+      vi.mocked(persona.getDecision).mockResolvedValue(last);
+
+      await removalFinished(current);
+
+      await expect(allowlist(current)).resolves.toBe(allower.address);
+      expect(captures()).toStrictEqual([]);
+    });
+
+    it("ignores an account that isn't allowed", async () => {
+      const current = random();
+
+      await removalFinished(current);
+
+      await expect(allowlist(current)).resolves.toBe(zeroAddress);
+      expect(captures()).toStrictEqual([]);
+    });
+
+    it("keeps an account without a credential", async () => {
+      const current = random();
+      await allowOnChain(current);
+      const result = finished(events, [moonbeamDev.id, current, "remove"].join("-"));
+
+      await startSpan({ name: "test" }, (span) => {
+        traces.add(span.spanContext().traceId);
+        return allow.remove({ account: current, chainId: moonbeamDev.id });
+      });
+      await result;
+
+      await expect(allowlist(current)).resolves.toBe(allower.address);
+      expect(persona.getDecision).not.toHaveBeenCalled();
+      expect(captures()).toStrictEqual([]);
+    });
+
+    it("removes an account with funds only outside the markets", async () => {
+      const current = random();
+      await allowOnChain(current);
+      await Promise.all([
+        anvilClient.setBalance({ address: current, value: 1n }),
+        anvil2Client.setBalance({ address: current, value: 1n }),
+        mint(current),
+      ]);
+
+      await removalFinished(current);
+
+      await expect(allowlist(current)).resolves.toBe(zeroAddress);
+      expect(captures()).toStrictEqual([]);
+    });
+
+    it.each<[string, (current: Address) => Promise<unknown>]>([
+      ["a floating deposit", deposit],
+      ["locked assets", lock],
+      ["a fixed deposit", (current) => fund(current, "depositAtMaturity", [maturity, 1_000_000n, 0n, current])],
+      [
+        "floating debt",
+        async (current) => {
+          await deposit(current);
+          await act(current, "borrow", [100_000n, current, current]);
+        },
+      ],
+      [
+        "fixed debt",
+        async (current) => {
+          await deposit(current);
+          await act(current, "borrowAtMaturity", [maturity, 100_000n, 200_000n, current, current]);
+        },
+      ],
+    ])("reports an account with %s", async (_, open) => {
+      const current = random();
+      await allowOnChain(current);
+      await open(current);
+
+      await removalFinished(current);
+
+      await expect(allowlist(current)).resolves.toBe(allower.address);
+      expect(captures()).toStrictEqual([report(current)]);
+    });
+
+    it("never removes an account whose positions can't be read", async () => {
+      const current = random();
+      const error = new Error("unreadable");
+      await allowOnChain(current);
+      spyClient((client) => {
+        client.multicall = () => Promise.reject(error);
+      });
+
+      await expect(removalFinished(current)).rejects.toThrow("unreadable");
+
+      await expect(allowlist(current)).resolves.toBe(allower.address);
+      expect(captures().map(([captured]) => captured)).toStrictEqual([error]);
+    });
+
+    it("allows an account again when it deposits while it is removed", async () => {
+      const current = random();
+      await allowOnChain(current);
+      let funded = false;
+      spyClient((client) => {
+        const send = client.exaSend;
+        client.exaSend = async (...parameters) => {
+          if (!funded) await deposit(current);
+          funded = true;
+          return send(...parameters);
+        };
+      });
+
+      await removalFinished(current);
+
+      await expect(allowlist(current)).resolves.toBe(allower.address);
+      expect(captures()).toStrictEqual([report(current)]);
+    });
+
+    it.each(["positions can't be read again", "allow fails"])(
+      "allows an account again on the next attempt when its %s",
+      async (failure) => {
+        const current = random();
+        await allowOnChain(current);
+        let sends = 0;
+        spyClient((client) => {
+          const send = client.exaSend;
+          client.exaSend = async (...parameters) => {
+            sends++;
+            if (sends === 1) await deposit(current);
+            if (sends === 2 && failure === "allow fails") throw new Error("unsent");
+            const receipt = await send(...parameters);
+            if (sends === 1 && failure !== "allow fails") {
+              vi.spyOn(client, "multicall").mockRejectedValueOnce(new Error("unreadable"));
+            }
+            return receipt;
+          };
+        });
+
+        await removalFinished(current, { attempts: 2, backoff: { type: "fixed", delay: 1 } });
+
+        await expect(allowlist(current)).resolves.toBe(allower.address);
+        expect(captures()).toStrictEqual([report(current)]);
+      },
+    );
+
+    it("never allows on a retry an account it didn't remove", async () => {
+      const current = random();
+      await allowOnChain(current);
+      await deposit(current);
+      await disallow(current);
+      vi.mocked(persona.getDecision).mockRejectedValueOnce(new Error("unavailable"));
+
+      await removalFinished(current, { attempts: 2, backoff: { type: "fixed", delay: 1 } });
+
+      await expect(allowlist(current)).resolves.toBe(zeroAddress);
+      expect(captures()).toStrictEqual([report(current)]);
+    });
+
+    it.each([
+      ["gets a deposit", "declined", "low", (current: Address) => deposit(current), true],
+      ["is approved again", "approved", "low", () => Promise.resolve(), true],
+      ["is approved again with a very high risk", "approved", "very_high", () => Promise.resolve(), false],
+      ["is approved again with a very high risk and a deposit", "approved", "very_high", deposit, true],
+    ] as const)("settles a removal without a receipt before a retry when the account %s", async (...row) => {
+      const [, last, level, change, back] = row;
+      const current = random();
+      const pending = keccak256(current);
+      await allowOnChain(current);
+      let mined: Awaited<ReturnType<typeof disallow>> | undefined;
+      let sends = 0;
+      spyClient((client) => {
+        const send = client.exaSend;
+        const wait = client.waitForTransactionReceipt;
+        client.waitForTransactionReceipt = async (parameters) => {
+          if (parameters.hash !== pending) return wait(parameters);
+          mined ??= await disallow(current);
+          return wait({ ...parameters, hash: mined });
+        };
+        client.exaSend = async (span, call, options) => {
+          if (sends++ > 0) return send(span, call, options);
+          await change(current);
+          vi.mocked(persona.getDecision).mockResolvedValue(last);
+          vi.mocked(sardine.customer).mockResolvedValue(score(level));
+          await options?.onHash?.(pending);
+          throw new Error("timeout");
+        };
+      });
+
+      await removalFinished(current, { attempts: 2, backoff: { type: "fixed", delay: 1 } });
+      if (!mined) await disallow(current);
+
+      await expect(allowlist(current)).resolves.toBe(back ? allower.address : zeroAddress);
+      expect(captures()).toStrictEqual(last === "declined" ? [report(current)] : []);
+    });
+
+    it("sends the removal again when the first one is never mined", async () => {
+      const current = random();
+      const pending = keccak256(current);
+      await allowOnChain(current);
+      let sends = 0;
+      const waits = [new Error("unavailable"), new WaitForTransactionReceiptTimeoutError({ hash: pending })];
+      spyClient((client) => {
+        const send = client.exaSend;
+        const wait = client.waitForTransactionReceipt;
+        client.waitForTransactionReceipt = (parameters) =>
+          parameters.hash === pending ? Promise.reject(waits.shift() ?? new Error("unexpected")) : wait(parameters);
+        client.exaSend = async (span, call, options) => {
+          if (sends++ > 0) return send(span, call, options);
+          await options?.onHash?.(pending);
+          throw new Error("timeout");
+        };
+      });
+
+      await removalFinished(current, { attempts: 3, backoff: { type: "fixed", delay: 1 } });
+
+      await expect(allowlist(current)).resolves.toBe(zeroAddress);
+      expect(sends).toBe(2);
+      expect(waits).toStrictEqual([]);
+      expect(captures()).toStrictEqual([]);
+    });
+
+    it("waits again for a removal that is still pending", async () => {
+      const current = random();
+      const pending = keccak256(current);
+      await allowOnChain(current);
+      let sends = 0;
+      let waits = 0;
+      spyClient((client) => {
+        const send = client.exaSend;
+        const wait = client.waitForTransactionReceipt;
+        client.getTransaction = () =>
+          waits === 1 ? Promise.reject(new Error("unavailable")) : Promise.resolve({ hash: pending } as never);
+        client.waitForTransactionReceipt = async (parameters) => {
+          if (parameters.hash !== pending) return wait(parameters);
+          if (waits++ < 2) throw new WaitForTransactionReceiptTimeoutError({ hash: pending });
+          return wait({ ...parameters, hash: await disallow(current) });
+        };
+        client.exaSend = async (span, call, options) => {
+          if (sends++ > 0) return send(span, call, options);
+          await deposit(current);
+          await options?.onHash?.(pending);
+          throw new Error("timeout");
+        };
+      });
+
+      await removalFinished(current, { attempts: 4, backoff: { type: "fixed", delay: 1 } });
+
+      expect(waits).toBe(3);
+      expect(sends).toBe(2);
+      await expect(allowlist(current)).resolves.toBe(allower.address);
+      expect(captures()).toStrictEqual([report(current)]);
+    });
+
+    it("reads the positions again at the block of the removal", async () => {
+      const current = random();
+      await allowOnChain(current);
+      const blocks: (bigint | undefined)[] = [];
+      let removed: bigint | undefined;
+      spyClient((client) => {
+        const send = client.exaSend;
+        const multicall = client.multicall;
+        client.exaSend = async (...parameters) => {
+          const receipt = await send(...parameters);
+          removed = receipt?.blockNumber;
+          return receipt;
+        };
+        client.multicall = (parameters) => {
+          blocks.push(parameters.blockNumber);
+          return blocks.length === 2 ? Promise.reject(new Error("unreadable")) : multicall(parameters);
+        };
+      });
+
+      await removalFinished(current, { attempts: 2, backoff: { type: "fixed", delay: 1 } });
+
+      expect(removed).toBeTypeOf("bigint");
+      expect(blocks).toStrictEqual([undefined, removed, removed]);
+      expect(captures()).toStrictEqual([]);
+    });
+
+    it("waits for a node that knows the removal before allowing again", async () => {
+      const current = random();
+      await allowOnChain(current);
+      let behind = 0;
+      let removed = 0n;
+      let sends = 0;
+      spyClient((client) => {
+        const send = client.exaSend;
+        const block = client.getBlockNumber;
+        client.exaSend = async (...parameters) => {
+          if (sends++ > 0) return send(...parameters);
+          await deposit(current);
+          const receipt = await send(...parameters);
+          removed = receipt?.blockNumber ?? 0n;
+          return receipt;
+        };
+        client.getBlockNumber = async (parameters) => (behind++ > 0 ? block(parameters) : removed - 1n);
+      });
+
+      await removalFinished(current, { attempts: 2, backoff: { type: "fixed", delay: 1 } });
+
+      expect(behind).toBe(2);
+      expect(sends).toBe(2);
+      await expect(allowlist(current)).resolves.toBe(allower.address);
+      expect(captures()).toStrictEqual([report(current)]);
+    });
+
+    it("keeps an account that was allowed again before a retry", async () => {
+      const current = random();
+      await allowOnChain(current);
+      let sends = 0;
+      spyClient((client) => {
+        const send = client.exaSend;
+        client.exaSend = async (...parameters) => {
+          sends++;
+          await deposit(current);
+          await send(...parameters);
+          await allowOnChain(current);
+          throw new Error("timeout");
+        };
+      });
+
+      await removalFinished(current, { attempts: 2, backoff: { type: "fixed", delay: 1 } });
+
+      expect(sends).toBe(1);
+      await expect(allowlist(current)).resolves.toBe(allower.address);
+      expect(captures()).toStrictEqual([report(current)]);
+    });
+
+    it("reports a deposit in an account already removed", async () => {
+      const current = random();
+      await allowOnChain(current);
+      await deposit(current);
+      await disallow(current);
+
+      await removalFinished(current);
+
+      await expect(allowlist(current)).resolves.toBe(zeroAddress);
+      expect(captures()).toStrictEqual([report(current)]);
+    });
+
+    it("fails for an account allowed elsewhere", async () => {
+      const current = random();
+      await allowOnChain(current, other);
+
+      await expect(removalFinished(current)).rejects.toThrow("declined account allowed elsewhere");
+
+      await expect(allowlist(current)).resolves.toBe(other);
+      expect(captures()).toHaveLength(1);
+    });
+
+    it("ends quietly once the account is removed elsewhere", async () => {
+      const current = random();
+      await allowOnChain(current, other);
+      let reads = 0;
+      vi.mocked(persona.getDecision).mockImplementation(async () => {
+        if (reads++ > 0) {
+          await disallow(current, other);
+        }
+        return "declined";
+      });
+
+      await removalFinished(current, { attempts: 2, backoff: { type: "fixed", delay: 1 } });
+
+      expect(reads).toBe(2);
+      await expect(allowlist(current)).resolves.toBe(zeroAddress);
+      expect(captures()).toStrictEqual([]);
+    });
+
+    it("removes an account whose allower lost its role", async () => {
+      const current = random();
+      await allowOnChain(current, other);
+      await setRole("revokeRole", other);
+
+      await removalFinished(current);
+
+      await expect(allowlist(current)).resolves.toBe(zeroAddress);
+      expect(captures()).toStrictEqual([]);
+    });
   });
 
   it("skips chains without a firewall", async () => {
@@ -757,6 +1530,11 @@ describe("allow worker", () => {
     await jobFinished(current, undefined, { chainId: moonbeamDev.id });
 
     await expect(allowlist(current)).resolves.toBe(allower.address);
+    expect(sardine.customer).toHaveBeenCalledExactlyOnceWith({
+      flow: { name: "firewall.allow", type: "other" },
+      checkpoints: ["customer"],
+      customer: { id: `allow-worker-${current}` },
+    });
     expect(walletCalls()).toStrictEqual([[allower, anvil2]]);
     expect(pokes()).toStrictEqual([
       [
@@ -812,6 +1590,7 @@ describe("allow worker", () => {
 
     await jobFinished(current, undefined, { chainId: moonbeamDev.id });
 
+    expect(sardine.customer).not.toHaveBeenCalled();
     expect(pokes()).toStrictEqual([
       [
         {
@@ -925,6 +1704,7 @@ describe("allow worker", () => {
         txs.filter(({ input, type }) => type === "eip7702" || input.includes(current.slice(2).toLowerCase())),
       ),
     ).resolves.toStrictEqual([]);
+    expect(sardine.customer).not.toHaveBeenCalled();
     expect(backfills()).toStrictEqual([{ ...request, account: current, chainId: moonbeamDev.id, origin: "allow" }]);
     expect(captures()).toStrictEqual([]);
   });
