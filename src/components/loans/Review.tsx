@@ -37,6 +37,7 @@ import useInsets from "../../utils/useInsets";
 import useInstallments from "../../utils/useInstallments";
 import useMarkets from "../../utils/useMarkets";
 import useProposalManager from "../../utils/useProposalManager";
+import { postponeRating } from "../../utils/useRating";
 import useSingleMutation from "../../utils/useSingleMutation";
 import exa from "../../utils/wagmi/exa";
 import waitForCalls from "../../utils/waitForCalls";
@@ -163,6 +164,7 @@ export default function Review() {
     },
     onError(error) {
       if (reportError(error).authKnown) resetProposal();
+      else postponeRating();
     },
   });
 

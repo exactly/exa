@@ -70,6 +70,7 @@ import useAccount from "../../../utils/useAccount";
 import useInsets from "../../../utils/useInsets";
 import useIsBusiness from "../../../utils/useIsBusiness";
 import usePendingOperations from "../../../utils/usePendingOperations";
+import { requestRating } from "../../../utils/useRating";
 import { emitTabPress, openAtTop } from "../../../utils/useTabPress";
 import useTimeZone from "../../../utils/useTimeZone";
 
@@ -463,6 +464,18 @@ const TabBar = memo(function TabBar({
         ring.set(0);
       };
     }, [ringing, ring]),
+  );
+  useFocusEffect(
+    useCallback(() => {
+      const left = new AbortController();
+      const timer = setTimeout(() => {
+        requestRating(left.signal).catch(reportError);
+      }, 2000);
+      return () => {
+        clearTimeout(timer);
+        left.abort();
+      };
+    }, []),
   );
   const attending = !business && pay?.available === true && payOpened && focused === 0 && !intro && !reduced;
   useFocusEffect(

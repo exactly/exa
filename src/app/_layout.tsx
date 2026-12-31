@@ -30,6 +30,7 @@ import { YStack } from "tamagui";
 import { sdk } from "@farcaster/miniapp-sdk";
 import { chromeStackLineParser } from "@sentry/browser";
 import {
+  crashedLastRun,
   ErrorBoundary,
   extraErrorDataIntegration,
   feedbackIntegration,
@@ -71,6 +72,7 @@ import reportError, { classifyError } from "../utils/reportError";
 import { page } from "../utils/segment";
 import { isUnavailable, origin } from "../utils/server";
 import { check, launch, privacy, reload, resume, screen, track, unmounted } from "../utils/update";
+import { postponeRating } from "../utils/useRating";
 import exaConfig from "../utils/wagmi/exa";
 import ownerConfig, { getConnector as getOwnerConnector } from "../utils/wagmi/owner";
 
@@ -282,6 +284,13 @@ init({
     typeof breadcrumb.data?.url === "string"
       ? { ...breadcrumb, data: { ...breadcrumb.data, url: filterKey(breadcrumb.data.url) } }
       : breadcrumb,
+  onReady: () => {
+    crashedLastRun()
+      .then((crashed) => {
+        if (crashed) postponeRating();
+      })
+      .catch(reportError);
+  },
   spotlight: (__DEV__ || e2e) && (!local || !!process.env.EXPO_PUBLIC_SENTRY_DSN),
 });
 const useServerFonts = isServer ? useFonts : () => undefined; // eslint-disable-line @eslint-react/no-unnecessary-use-prefix -- ssr conditional

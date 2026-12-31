@@ -88,6 +88,7 @@ import { bundleId, fail, track } from "../../utils/useBridges";
 import useCover from "../../utils/useCover";
 import useDestinations from "../../utils/useDestinations";
 import useIsBusiness from "../../utils/useIsBusiness";
+import useRating, { postponeRating } from "../../utils/useRating";
 import useSend from "../../utils/useSend";
 import useSimulateProposal from "../../utils/useSimulateProposal";
 import useSingleMutation from "../../utils/useSingleMutation";
@@ -708,6 +709,7 @@ export default function Confirm() {
       setEnableSimulations(true);
       if (!queryClient.getQueryData(sendKey)) setPaid(undefined);
       if (reportError(error).authKnown) retry();
+      else postponeRating();
     },
   });
   const restored = resumed ? status : undefined;
@@ -899,6 +901,9 @@ export default function Confirm() {
   const takeover = useTakeover(
     failed ? "failed" : success ? (processing ? "processing" : "sent") : sendError ? "unconfirmed" : "pending",
     failed ? "error" : success && !processing ? "success" : undefined,
+  );
+  useRating(
+    failed ? "failure" : success && !processing ? "success" : pending || success || sendError ? "pending" : "form",
   );
   useEffect(() => {
     if (routeStatus?.status !== "DONE" && routeStatus?.status !== "FAILED") return;

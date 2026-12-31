@@ -62,6 +62,7 @@ import useBack from "../../utils/useBack";
 import useBeginKYC from "../../utils/useBeginKYC";
 import useCover from "../../utils/useCover";
 import useDraft from "../../utils/useDraft";
+import useRating, { postponeRating } from "../../utils/useRating";
 import useSingleMutation from "../../utils/useSingleMutation";
 import useTimeZone from "../../utils/useTimeZone";
 import exa from "../../utils/wagmi/exa";
@@ -176,6 +177,7 @@ export default function Pay() {
         relocked.add(code);
         refresh().catch(reportError);
         reportError(error);
+        postponeRating();
         payment.reset();
         errorToast(error, t("Something went wrong. Please try again."));
         return;
@@ -238,6 +240,7 @@ export default function Pay() {
           else {
             relocked.add(code);
             refresh().catch(reportError);
+            postponeRating();
           }
           reportError(error);
         }
@@ -286,6 +289,7 @@ export default function Pay() {
       }
       queryClient.removeQueries({ queryKey: ["ramp", "pay", "prepare"] });
       if (reportError(error).authKnown) payment.reset();
+      else postponeRating();
     },
   });
 
@@ -619,6 +623,7 @@ export default function Pay() {
             : "pending"
           : "form";
   const takeover = useTakeover(phase, phase === "paid" ? "success" : phase === "failed" ? "error" : undefined);
+  useRating(phase === "paid" ? "success" : phase === "failed" || phase === "refund" ? "failure" : phase);
 
   if (!code) return <Redirect href="/qr" />;
 

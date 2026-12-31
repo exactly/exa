@@ -82,6 +82,7 @@ import useDeployments from "../../utils/useDeployments";
 import useDraft from "../../utils/useDraft";
 import useKYC from "../../utils/useKYC";
 import usePortfolio from "../../utils/usePortfolio";
+import { postponeRating } from "../../utils/useRating";
 import useReserve from "../../utils/useReserve";
 import useSingleMutation from "../../utils/useSingleMutation";
 import exaConfig from "../../utils/wagmi/exa";
@@ -605,7 +606,10 @@ export default function Bridge() {
   function report(error: unknown) {
     sendingRef.current = false;
     const { authKnown } = reportError(error);
-    if (!authKnown) failedRef.current = true;
+    if (!authKnown) {
+      failedRef.current = true;
+      postponeRating();
+    }
     if (!mountedRef.current) {
       traceRef.current?.setStatus({ code: 2, message: failedRef.current ? "internal_error" : "cancelled" }).end();
     }

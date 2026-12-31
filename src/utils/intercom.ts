@@ -10,6 +10,7 @@ import openBrowser from "./openBrowser";
 import queryClient, { hydrated, isServer } from "./queryClient";
 import reportError from "./reportError";
 import { cover } from "./update";
+import { postponeRating } from "./useRating";
 
 import type * as IntercomNative from "@intercom/intercom-react-native";
 import type * as IntercomWeb from "@intercom/messenger-js-sdk";
@@ -143,12 +144,18 @@ export const { login, loginUnidentified, logout, newMessage, present, presentArt
             queryClient.removeQueries({ queryKey: ["intercom"] });
             return true;
           },
-          present: () => covering(() => Intercom.presentSpace(Space.home)),
+          present: () => {
+            postponeRating();
+            return covering(() => Intercom.presentSpace(Space.home));
+          },
           presentArticle: (articleId: string) =>
             covering(() => Intercom.presentContent(IntercomContent.articleWithArticleId(articleId))),
           presentCollection: (collectionId: string) =>
             covering(() => Intercom.presentContent(IntercomContent.helpCenterCollectionsWithIds([collectionId]))),
-          newMessage: (message: string) => covering(() => Intercom.presentMessageComposer(message)),
+          newMessage: (message: string) => {
+            postponeRating();
+            return covering(() => Intercom.presentMessageComposer(message));
+          },
         };
       }
 )();

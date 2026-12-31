@@ -55,6 +55,7 @@ import useAsset from "../../utils/useAsset";
 import useBack from "../../utils/useBack";
 import useCover from "../../utils/useCover";
 import useDraft from "../../utils/useDraft";
+import useRating, { postponeRating } from "../../utils/useRating";
 import useSend from "../../utils/useSend";
 import useSingleMutation from "../../utils/useSingleMutation";
 import exa from "../../utils/wagmi/exa";
@@ -262,7 +263,10 @@ export default function OfframpReview() {
       }
     }
     if (!check && error instanceof APIError && error.text === "invalid order size") retryQuote();
-    if (!check && (!(error instanceof APIError) || error.code >= 500)) reportError(error);
+    if (!check && (!(error instanceof APIError) || error.code >= 500)) {
+      reportError(error);
+      postponeRating();
+    }
   }
 
   const chainId = attempt.order?.chainId ?? quotedChain;
@@ -366,6 +370,7 @@ export default function OfframpReview() {
       }
       if (queryClient.getQueryData(queryKey)) return;
       if (queryClient.getQueryData<null | OfframpUnsure>(unsureKey)?.attempt.id === id) return;
+      postponeRating();
       toast.error(t("Transfer failed"), { duration: 3000 });
     },
   });
@@ -432,6 +437,7 @@ export default function OfframpReview() {
     done !== undefined;
   const focused = useIsFocused();
   useCover(focused && (sending || sent || !!submitted));
+  useRating(sent ? "success" : failed ? "failure" : sending || submitted || unconfirmed ? "pending" : "form");
   const lockedRef = useRef<string>(undefined);
   const expireAt = attempt.order?.expireAt;
   const [lapsed, setLapsed] = useState<number>();

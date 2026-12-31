@@ -89,6 +89,7 @@ import useKYC from "../../utils/useKYC";
 import useMarketOpen from "../../utils/useMarketOpen";
 import useMarkets from "../../utils/useMarkets";
 import usePortfolio, { type ProtocolAsset } from "../../utils/usePortfolio";
+import useRating, { postponeRating } from "../../utils/useRating";
 import useReserve from "../../utils/useReserve";
 import useSend from "../../utils/useSend";
 import useSimulateProposal from "../../utils/useSimulateProposal";
@@ -1015,6 +1016,7 @@ export default function Swaps() {
         .setStatus({ code: 2, message: stageRef.current ?? "internal_error" });
       if (!authKnown || !mountedRef.current) traceRef.current?.end();
       if (authKnown) resetSwap();
+      else postponeRating();
     },
   });
 
@@ -1209,6 +1211,7 @@ export default function Swaps() {
     phase,
     phase === "failure" ? "error" : phase === "success" && completed ? "success" : undefined,
   );
+  useRating(phase !== "success" || !proposal || execution?.executed ? phase : execution ? "failure" : "pending");
 
   const verify = (
     <Animation
