@@ -2,6 +2,7 @@
   "ios": {
     "NSCameraUsageDescription": "Exa usa a câmera para escanear códigos QR e verificar sua identidade.",
     "NSFaceIDUsageDescription": "Exa usa o Face ID para desbloquear o app.",
-    "NSLocationWhenInUseUsageDescription": "Exa usa sua localização para verificar sua identidade."
+    "NSLocationWhenInUseUsageDescription": "Exa usa sua localização para verificar sua identidade.",
+    "NSPhotoLibraryUsageDescription": "Exa usa as fotos que você escolhe para ler códigos QR."
   }
 }

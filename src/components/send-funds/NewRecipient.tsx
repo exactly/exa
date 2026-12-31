@@ -81,7 +81,7 @@ export default function NewRecipient() {
 
   useEffect(() => {
     if (!invalid) return;
-    const timer = setTimeout(() => setInvalid(false), 2000);
+    const timer = setTimeout(() => setInvalid(false), 4000);
     return () => clearTimeout(timer);
   }, [invalid]);
 

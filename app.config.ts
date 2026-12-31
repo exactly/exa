@@ -65,6 +65,7 @@ export default {
       NSCameraUsageDescription: "Exa uses the camera to scan QR codes and verify your identity.",
       NSFaceIDUsageDescription: "Exa uses Face ID to unlock the app.",
       NSLocationWhenInUseUsageDescription: "Exa uses your location to verify your identity.",
+      NSPhotoLibraryUsageDescription: "Exa uses the photos you choose to read QR codes.",
     },
     userInterfaceStyle: "automatic",
   },

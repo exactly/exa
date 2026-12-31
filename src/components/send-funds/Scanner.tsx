@@ -3,17 +3,19 @@ import { useTranslation } from "react-i18next";
 import { AppState, Linking, Platform, StyleSheet } from "react-native";
 import Svg, { Path } from "react-native-svg";
 
-import { CameraView, useCameraPermissions } from "expo-camera";
+import { CameraView, scanFromURLAsync, useCameraPermissions } from "expo-camera";
+import { launchImageLibraryAsync } from "expo-image-picker";
 import { useFocusEffect } from "expo-router";
 
-import { getTokens, useWindowDimensions, XStack, YStack } from "tamagui";
+import { getTokens, Spinner, useWindowDimensions, XStack, YStack } from "tamagui";
 
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 
 import { ArrowLeft } from "../../generated/icons/ArrowLeft";
 import { ArrowRight } from "../../generated/icons/ArrowRight";
 import { Flashlight } from "../../generated/icons/Flashlight";
 import { FlashlightOff } from "../../generated/icons/FlashlightOff";
+import { Image } from "../../generated/icons/Image";
 import { X } from "../../generated/icons/X";
 import reportError from "../../utils/reportError";
 import { cover } from "../../utils/update";
@@ -26,7 +28,7 @@ import View from "../shared/View";
 
 export default function Scanner({
   children,
-  error,
+  error: rejection,
   onClose,
   onScan,
   paused = false,
@@ -44,8 +46,6 @@ export default function Scanner({
 
   const [active, setActive] = useState(true);
   const [torch, setTorch] = useState(false);
-  const hole = Math.min(width, height) * (288 / 390);
-  const corners = hole * (340 / 288);
   const [permission, requestPermission, getPermission] = useCameraPermissions();
   const {
     isSuccess: ready,
@@ -60,25 +60,53 @@ export default function Scanner({
   });
   const [footer, setFooter] = useState(0);
   const [notice, setNotice] = useState(0);
-  const flashlight = !isError && Platform.OS !== "web";
+  const header = top + getTokens().space.s3.val + getTokens().size["3.5"].val;
+  const footerTop = height - bottom - getTokens().space.s7.val - footer - getTokens().space.s4.val;
+  const alertHeight = Math.max(notice, getTokens().space.s4_5.val * 2 + getTokens().iconSize.xl.val);
+  const floor =
+    footerTop -
+    Math.max(
+      isError ? 0 : getTokens().space.s5.val + getTokens().size["3.5"].val,
+      getTokens().space.s4.val + getTokens().space.s4_5.val * 2 + getTokens().iconSize.xl.val,
+    );
+  const side = Math.min(width, height);
+  const corners = Math.min(side * (340 / 390), Math.max(floor - header, side / 4));
+  const hole = corners * (288 / 340);
   const y = Math.max(
-    top + getTokens().space.s3.val + getTokens().size["3.5"].val + (corners - hole) / 2,
+    header + (corners - hole) / 2,
     Math.min(
-      top + getTokens().space.s3.val + getTokens().size["3.5"].val + getTokens().space.s9.val + (corners - hole) / 2,
+      header + getTokens().space.s9.val + (corners - hole) / 2,
       (height - hole) / 2,
-      height -
-        bottom -
-        getTokens().space.s7.val -
-        footer -
-        getTokens().space.s4.val -
-        Math.max(
-          flashlight ? getTokens().space.s5.val + getTokens().size["3.5"].val : 0,
-          getTokens().space.s4.val + getTokens().space.s4_5.val * 2 + getTokens().iconSize.xl.val,
-        ) -
-        (hole + corners) / 2,
+      floor - (hole + corners) / 2,
     ),
   );
+  const controls = y + (hole + corners) / 2 + getTokens().space.s5.val;
   const { t } = useTranslation();
+  const {
+    mutate: choose,
+    data: codes,
+    isError: unreadable,
+    isPending: choosing,
+    reset,
+  } = useMutation({
+    mutationFn: async () => {
+      const { assets } = await launchImageLibraryAsync({ mediaTypes: ["images"] }).finally(cover({ native: true }));
+      const uri = assets?.[0]?.uri;
+      if (!uri) return;
+      if (!ready) await refetch({ throwOnError: true });
+      const results = await scanFromURLAsync(uri, ["qr"]);
+      return [...new Set(results.map(({ data }) => data).filter(Boolean))];
+    },
+    onError: reportError,
+  });
+  const missed = unreadable
+    ? t("We couldn't read this photo. Try another one.")
+    : codes?.length === 0
+      ? t("We couldn't find a QR code in this photo. Try another one.")
+      : codes && codes.length > 1
+        ? t("This photo has more than one QR code. Crop it and try again.")
+        : undefined;
+  const error = rejection ?? missed;
   const lastRef = useRef<string>(undefined);
   const handledRef = useRef(false);
   const [asked, setAsked] = useState(false);
@@ -94,6 +122,12 @@ export default function Scanner({
         setAsked(true);
       });
   }, [ask, requestPermission]);
+
+  useEffect(() => {
+    if (!missed) return;
+    const timer = setTimeout(reset, 4000);
+    return () => clearTimeout(timer);
+  }, [missed, reset]);
 
   useEffect(() => {
     const subscription = AppState.addEventListener("change", (state) => {
@@ -113,6 +147,17 @@ export default function Scanner({
     }, []),
   );
 
+  function choosePhoto() {
+    if (handledRef.current) return;
+    choose(undefined, {
+      onSuccess: ([code, another] = []) => {
+        if (code === undefined || another !== undefined || !onScan(code)) return;
+        handledRef.current = true;
+        setActive(false);
+      },
+    });
+  }
+
   if (!permission || ask) {
     return (
       <View fullScreen backgroundColor="grayscaleLight12">
@@ -123,7 +168,10 @@ export default function Scanner({
   if (!permission.granted) {
     return (
       <Denied
+        choosing={choosing}
+        error={error}
         onClose={onClose}
+        onPhoto={choosePhoto}
         onSettings={() => {
           if (Platform.OS === "web" || permission.canAskAgain) {
             const uncover = cover();
@@ -145,7 +193,7 @@ export default function Scanner({
         <CameraView
           barcodeScannerSettings={{ barcodeTypes: ["qr"] }}
           onBarcodeScanned={
-            ready && !paused
+            ready && !paused && !choosing
               ? ({ data, cornerPoints }) => {
                   if (handledRef.current || lastRef.current === data) return;
                   if (Platform.OS !== "web" && cornerPoints.length > 0) {
@@ -201,6 +249,11 @@ export default function Scanner({
               setNotice(nativeEvent.layout.height);
             }}
             alignSelf="stretch"
+            marginBottom={
+              !isError && footerTop - alertHeight < controls + getTokens().size["3.5"].val
+                ? footerTop - controls + getTokens().space.s5.val
+                : 0
+            }
             alignItems="center"
             gap="s3"
             marginHorizontal="s5"
@@ -235,17 +288,9 @@ export default function Scanner({
           </View>
         ) : undefined}
       </YStack>
-      {flashlight &&
-        (!error ||
-          height - bottom - getTokens().space.s7.val - footer - getTokens().space.s4.val - notice >=
-            y + (hole + corners) / 2 + getTokens().space.s5.val + getTokens().size["3.5"].val) && (
-          <View
-            position="absolute"
-            top={y + (hole + corners) / 2 + getTokens().space.s5.val}
-            left={0}
-            right={0}
-            alignItems="center"
-          >
+      {!isError && (
+        <XStack position="absolute" top={controls} left={0} right={0} justifyContent="center" gap="s3">
+          {Platform.OS !== "web" && (
             <View
               width="3.5"
               height="3.5"
@@ -263,8 +308,33 @@ export default function Scanner({
                 }}
               />
             </View>
-          </View>
-        )}
+          )}
+          <XStack
+            role="button"
+            tabIndex={0}
+            aria-disabled={choosing}
+            disabled={choosing}
+            alignItems="center"
+            gap="s3"
+            height="3.5"
+            paddingHorizontal="s4"
+            borderRadius="r_0"
+            backgroundColor="grayscaleLight11"
+            cursor="pointer"
+            opacity="1 press:0.7"
+            onPress={choosePhoto}
+          >
+            {choosing ? (
+              <Spinner width={24} height={24} color="grayscaleLight1" />
+            ) : (
+              <Image size={24} color={getTokens().color.grayscaleLight1.val} />
+            )}
+            <Text footnote emphasized color="grayscaleLight1">
+              {t("Choose a photo")}
+            </Text>
+          </XStack>
+        </XStack>
+      )}
       <Back onClose={onClose} />
     </View>
   );
@@ -285,7 +355,19 @@ function Back({ onClose }: { onClose: () => void }) {
   );
 }
 
-function Denied({ onClose, onSettings }: { onClose: () => void; onSettings: () => void }) {
+function Denied({
+  choosing,
+  error,
+  onClose,
+  onPhoto,
+  onSettings,
+}: {
+  choosing: boolean;
+  error?: string;
+  onClose: () => void;
+  onPhoto: () => void;
+  onSettings: () => void;
+}) {
   const { bottom } = useInsets();
   const { t } = useTranslation();
   return (
@@ -299,12 +381,23 @@ function Denied({ onClose, onSettings }: { onClose: () => void; onSettings: () =
         <Text title emphasized textAlign="center" color="grayscaleLight1">
           {t("Turn on camera access in Settings to scan QR codes")}
         </Text>
+        {error && (
+          <Text role="alert" footnote textAlign="center" color="uiErrorSecondary" marginTop="s5">
+            {error}
+          </Text>
+        )}
       </YStack>
       <YStack gap="s5">
         <Button primary onPress={onSettings}>
           <Button.Text>{t("Open settings")}</Button.Text>
           <Button.Icon>
             <ArrowRight />
+          </Button.Icon>
+        </Button>
+        <Button secondary loading={choosing} disabled={choosing} onPress={onPhoto}>
+          <Button.Text>{t("Choose a photo")}</Button.Text>
+          <Button.Icon>
+            <Image />
           </Button.Icon>
         </Button>
         <Text
