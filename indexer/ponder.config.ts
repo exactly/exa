@@ -5,12 +5,14 @@ import { anvil, base, baseSepolia, moonbeamDev, optimism, optimismSepolia } from
 
 import alchemyAPIKey from "@exactly/common/alchemyAPIKey";
 import {
+  alchemyChains,
   auditorAbi,
   chains,
   exaAccountFactoryAbi,
   exaPluginAbi,
   factoryChains,
   marketAbi,
+  mockSwapperAbi,
   proposalManagerAbi,
   upgradeableModularAccountAbi,
   webauthnOwnerPluginAbi,
@@ -24,28 +26,31 @@ const ownerUpdated = getAbiItem({
   name: "OwnerUpdated",
   args: [zeroAddress, [{ x: 0n, y: 0n }], []],
 });
-const sources = [...chains].map(([id, network]) => {
-  const { auditor, factories, webauthnOwnerPlugin } = network;
-  return {
-    auditor,
-    factories: [...factories.versions, ...factories.legacy],
-    network,
-    webauthnOwnerPlugin,
-    rpc: multicall3(http(`${network.rpcUrls.alchemy.http[0]}/${alchemyAPIKey}`)),
-    auditorBlock: {
-      [optimism.id]: 78_310_663,
-      [base.id]: 38_135_747,
-      [optimismSepolia.id]: 7_418_809,
-      [baseSepolia.id]: 29_953_857,
-    }[id],
-    startBlock: factoryChains.get(id)?.startBlock,
-  };
-});
+const sources = [...chains].map(([id, { auditor, factories, swapper, webauthnOwnerPlugin }]) => ({
+  ...source(id),
+  auditor,
+  factories: [...factories.versions, ...factories.legacy],
+  swapper,
+  webauthnOwnerPlugin,
+  auditorBlock: {
+    [optimism.id]: 78_310_663,
+    [base.id]: 38_135_747,
+    [optimismSepolia.id]: 7_418_809,
+    [baseSepolia.id]: 29_953_857,
+  }[id],
+  startBlock: factoryChains.get(id)?.startBlock,
+}));
+const bridgeSources = [
+  ...sources,
+  ...[...factoryChains]
+    .filter(([id]) => !chains.has(id))
+    .map(([id, { startBlock, swapper }]) => ({ ...source(id), startBlock, swapper })),
+];
 
 export default createConfig({
   database: { kind: "postgres", connectionString: env.POSTGRES_URL, poolConfig: { ...(await postgres()), max: 8 } },
   chains: Object.fromEntries(
-    sources.map(({ network, rpc }) => [
+    bridgeSources.map(({ network, rpc }) => [
       network.name,
       {
         id: network.id,
@@ -77,6 +82,15 @@ export default createConfig({
         sources.map(({ factories, network, startBlock }) => [network.name, { address: factories, startBlock }]),
       ),
     },
+    Auditor: {
+      abi: auditorAbi,
+      chain: Object.fromEntries(
+        sources.map(({ auditor, auditorBlock, network }) => [
+          network.name,
+          { address: auditor, startBlock: auditorBlock },
+        ]),
+      ),
+    },
     ExaPlugin: {
       abi: exaPluginAbi,
       chain: Object.fromEntries(sources.map(({ network, startBlock }) => [network.name, { startBlock }])),
@@ -96,6 +110,12 @@ export default createConfig({
             startBlock,
           },
         ]),
+      ),
+    },
+    Swapper: {
+      abi: mockSwapperAbi,
+      chain: Object.fromEntries(
+        bridgeSources.map(({ network, startBlock, swapper }) => [network.name, { address: swapper, startBlock }]),
       ),
     },
     WebauthnOwnerPlugin: {
@@ -119,3 +139,10 @@ export default createConfig({
     },
   },
 });
+
+function source(id: number) {
+  const network = chains.get(id) ?? alchemyChains.get(id);
+  const rpc = network?.rpcUrls.alchemy.http[0];
+  if (!network || !rpc) throw new Error(`missing network ${id}`);
+  return { network, rpc: multicall3(http(`${rpc}/${alchemyAPIKey}`)) };
+}
