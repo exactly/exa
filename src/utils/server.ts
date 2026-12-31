@@ -338,6 +338,18 @@ queryClient.setQueryDefaults(["card", "details"], {
 export type CardDetails = null | (Partial<Card> & Pick<Card, "cardId" | "limit" | "mode" | "productId" | "status">);
 type Card = NonNullable<Awaited<ReturnType<typeof getCard>>>;
 
+export async function getProvisioning() {
+  await auth();
+  const response = await api.card.$get({ header: {}, query: { scope: "provisioning" } });
+  if (!response.ok) {
+    const { code } = await response.json();
+    throw new APIError("GET", response, code);
+  }
+  const { provisioning } = await response.json();
+  if (!provisioning) throw new Error("bad provisioning");
+  return provisioning;
+}
+
 async function getSecrets() {
   const { id, secret } = await session();
   const card = await getCard(id);

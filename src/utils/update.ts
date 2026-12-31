@@ -93,7 +93,7 @@ export function settle() {
   return Promise.race([checking ?? attempt, downloaded, new Promise<void>((resolve) => setTimeout(resolve, 3000))]);
 }
 
-export function cover({ native = false } = {}) {
+export function cover({ native = false, timeout = 3000 } = {}) {
   const id = Symbol("cover");
   covers.add(id);
   let away = false;
@@ -108,7 +108,7 @@ export function cover({ native = false } = {}) {
     visits.add(id);
     setTimeout(() => {
       if (!away) visits.delete(id);
-    }, 3000);
+    }, timeout);
   }
   function uncover() {
     subscription?.remove();

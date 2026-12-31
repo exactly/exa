@@ -388,6 +388,9 @@ importers:
       '@exactly/server':
         specifier: workspace:^0.36.0
         version: link:server
+      '@expensify/react-native-wallet':
+        specifier: ^0.3.11
+        version: 0.3.11(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0)
       '@expo/metro-runtime':
         specifier: ~59.0.3
         version: 59.0.3(expo@59.0.5)(react-dom@19.3.0(react@19.3.0))(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0)
@@ -3741,6 +3744,12 @@ packages:
   '@exactly/protocol@0.2.25':
     resolution: {integrity: sha512-dLAFrY9as2EFhd9LSwT7z2yBN7u23WRxawdsixugzmNiONRDWtTRZHVXj2+g5U6iiB+ITyysBj8NY2L01qBqMA==}
     engines: {node: '>=18'}
+
+  '@expensify/react-native-wallet@0.3.11':
+    resolution: {integrity: sha512-Y3mTP+ej/XzNujZb5v7E70QkPq3Fa8ckOte6Z0mEZ2ucTv/3+8dfFLqQz6w7arLQKCQ25RBbQb/3RLQijK6BjQ==}
+    peerDependencies:
+      react: '*'
+      react-native: '*'
 
   '@expo-google-fonts/material-symbols@0.4.57':
     resolution: {integrity: sha512-LMvHJBq8WUwSUOTJsO8Q18gJHnnY/IYwMgcNxMPZc6p3z2EhGOPKM1fBjwdz38Y6ce+Wgr6ZBLfTPGkqb5/sGw==}
@@ -18874,6 +18883,11 @@ snapshots:
       '@openzeppelin/contracts-upgradeable-v4': '@openzeppelin/contracts-upgradeable@4.9.6'
       '@openzeppelin/contracts-v4': '@openzeppelin/contracts@4.9.6'
       solady: 0.1.26
+
+  '@expensify/react-native-wallet@0.3.11(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0)':
+    dependencies:
+      react: 19.3.0
+      react-native: 0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10)
 
   '@expo-google-fonts/material-symbols@0.4.57': {}
 

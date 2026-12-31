@@ -41,6 +41,7 @@
     "@exactly/common": "workspace:^0.1.9",
     "@exactly/lib": "^0.1.0",
     "@exactly/server": "workspace:^0.36.0",
+    "@expensify/react-native-wallet": "^0.3.11",
     "@expo/metro-runtime": "~59.0.3",
     "@expo/ui": "~59.0.4",
     "@farcaster/miniapp-sdk": "^0.2.3",

@@ -9,6 +9,7 @@ import { useQuery } from "@tanstack/react-query";
 
 import { BASE_PRODUCT_ID, CLASSIC_PRODUCT_ID, PLATINUM_PRODUCT_ID, SIGNATURE_PRODUCT_ID } from "@exactly/common/panda";
 
+import { useWallet } from "./AddToWallet";
 import DismissableAlert from "./DismissableAlert";
 import ExaLogoDark from "../../assets/images/exa-logo-dark.svg";
 import ExaLogoLight from "../../assets/images/exa-logo-light.svg";
@@ -23,6 +24,7 @@ import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import { isUnavailable } from "../../utils/server";
 import useConceal from "../../utils/useConceal";
+import useIsBusiness from "../../utils/useIsBusiness";
 import Animation from "../shared/Animation";
 import IconButton from "../shared/IconButton";
 import ModalSheet, { Inset, ScrollView } from "../shared/ModalSheet";
@@ -46,6 +48,8 @@ export default function CardDetails({
   const { t } = useTranslation();
   const { data: alertShown } = useQuery({ queryKey: ["settings", "alertShown"] });
   const { data: details } = useQuery<CardDetailsData>({ queryKey: ["card", "details"] });
+  const business = useIsBusiness();
+  const { data: wallet, isLoading: isWalletLoading } = useWallet(details?.lastFour, open && !business);
   const { data, isPending, isFetching, error } = useQuery<CardSecrets>({
     queryKey: ["card", "secrets", details?.cardId],
     enabled: open,
@@ -196,7 +200,7 @@ export default function CardDetails({
                   {isPending && <Animation name="reveal" position="absolute" inset={0} />}
                 </View>
               ) : null}
-              {card && alertShown ? (
+              {card && alertShown && !wallet && !isWalletLoading ? (
                 <DismissableAlert
                   text={t("Manually add your card to Apple Pay & Google Pay to make contactless payments.")}
                   onDismiss={() => {

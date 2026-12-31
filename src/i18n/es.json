@@ -198,6 +198,8 @@
   "Add funds": "Depositar",
   "Add ~{{amount}} {{symbol}} on {{chain}} for network fees.": "Agrega ~{{amount}} {{symbol}} en {{chain}} para comisiones de red.",
   "Add new beneficiary": "Agregar nuevo beneficiario",
+  "Added to Apple Wallet": "Agregada a Apple Wallet",
+  "Added to Google Wallet": "Agregada a la Billetera de Google",
   "Address": "Dirección",
   "Address copied!": "¡Dirección copiada!",
   "Address copied": "Dirección copiada",
