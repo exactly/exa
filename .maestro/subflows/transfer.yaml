@@ -50,6 +50,12 @@ appId: ${APP_ID ?? "app.exactly"}
 - assertVisible: Send to
 - runFlow: { file: tapAria.yaml, env: { aria: Clear } }
 - runFlow: { file: tapAria.yaml, env: { aria: Edit contact } }
+- tapOn: Enter a name
+- inputText: Ana Lima
+- pressKey: enter
+- tapOn: Done
+- assertVisible: Ana Lima
+- runFlow: { file: tapAria.yaml, env: { aria: Edit contact } }
 - assertVisible: Delete contact
 - runFlow: { file: tapAria.yaml, env: { aria: Delete contact } }
 - assertNotVisible: Contacts
