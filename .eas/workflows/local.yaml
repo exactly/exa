@@ -33,7 +33,7 @@ jobs:
       - id: fingerprint
         name: fingerprint
         run: |
-          hash() { pnpm exec fingerprint fingerprint:generate --platform $1 | node -p 'JSON.parse(require("fs").readFileSync(0)).hash'; }
+          hash() { NODE_ENV=production pnpm exec fingerprint fingerprint:generate --platform $1 | node -p 'JSON.parse(require("fs").readFileSync(0)).hash'; }
           set-output android "$(hash android)"
           set-output ios "$(APPLE_TEAM_ID=665NDX7LBZ hash ios)"
 
