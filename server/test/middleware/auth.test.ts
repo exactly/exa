@@ -302,6 +302,15 @@ describe("auth middleware", () => {
     await expect(response.json()).resolves.toStrictEqual({ code: "unauthorized" });
   });
 
+  it("ends the sessions of a deleted credential", async () => {
+    const { cookie, token } = await session("middleware-deleted");
+    await database.delete(credentials).where(eq(credentials.id, "middleware-deleted"));
+    await expect(database.query.sessions.findFirst({ where: eq(sessions.token, token) })).resolves.toBeUndefined();
+    const response = await app.request("/", { headers: { cookie } });
+    expect(response.status).toBe(401);
+    await expect(response.json()).resolves.toStrictEqual({ code: "unauthorized" });
+  });
+
   it("rejects missing cookie", async () => {
     const response = await app.request("/");
     expect(response.status).toBe(401);
