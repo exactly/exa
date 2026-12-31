@@ -48,6 +48,7 @@ export default {
         data: [{ scheme: "https", host: domain }],
       },
     ],
+    blockedPermissions: ["android.permission.DETECT_SCREEN_CAPTURE"],
     permissions: ["android.permission.CAMERA"],
     userInterfaceStyle: "automatic",
     versionCode,
@@ -127,6 +128,7 @@ export default {
             : "ios_sdk-53eec69c747965af2ed69c8e0454b381f04feb86",
       } satisfies IntercomPluginProps,
     ],
+    ["react-native-capture-protection", { captureType: "base" }],
     [
       "@sentry/react-native/expo",
       { organization: "exactly", project: "exa" } satisfies Parameters<typeof withSentry>[1],

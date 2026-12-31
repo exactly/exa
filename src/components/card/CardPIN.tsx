@@ -41,7 +41,7 @@ export default function CardPIN({
   }, [open, unavailable, isFetching, onUnavailable]);
   useConceal(open, onClose);
   return (
-    <ModalSheet open={open} onClose={onClose} backgroundColor="backgroundMild" scrollsUnderInset>
+    <ModalSheet open={open} onClose={onClose} backgroundColor="backgroundMild" scrollsUnderInset secret>
       <SafeView paddingTop="s0" fullScreen>
         <ScrollView>
           <View fullScreen flex={1}>

@@ -60,7 +60,7 @@ export default function CardDetails({
   const corporate = card?.productId === CLASSIC_PRODUCT_ID;
   const banner = corporate || card?.productId === SIGNATURE_PRODUCT_ID || card?.productId === BASE_PRODUCT_ID;
   return (
-    <ModalSheet open={open} onClose={onClose} backgroundColor="backgroundMild" scrollsUnderInset>
+    <ModalSheet open={open} onClose={onClose} backgroundColor="backgroundMild" scrollsUnderInset secret>
       <SafeView paddingTop="s0" fullScreen>
         <ScrollView>
           <View fullScreen flex={1} alignItems="center" width="100%">
