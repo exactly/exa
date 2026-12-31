@@ -54,7 +54,6 @@ import chain, {
   exaPluginAbi,
   exaPreviewerAbi,
   issuerCheckerAbi,
-  issuerCheckerAddress,
   marketAbi,
   proposalManagerAbi,
   upgradeableModularAccountAbi,
@@ -194,15 +193,12 @@ export default function hook({
     const key = `${chainId}:${block}`;
     const pending = discoveries.get(key);
     if (pending) return pending;
-    const discovery = discoverEmitters(networkOf(chainId), legacy[chainId], height)
+    const network = networkOf(chainId);
+    const discovery = discoverEmitters(network, legacy[chainId], height)
       .then(({ checkers, managers, plugins }) => {
         const trusted = emitters.get(chainId);
         emitters.set(chainId, {
-          checkers: new Set([
-            ...(trusted?.checkers ?? []),
-            ...checkers,
-            ...(chainId === chain.id ? [v.parse(Address, issuerCheckerAddress)] : []),
-          ]),
+          checkers: new Set([...(trusted?.checkers ?? []), ...checkers, v.parse(Address, network.issuerChecker)]),
           managers: new Set([...(trusted?.managers ?? []), ...managers]),
           plugins: new Set([...(trusted?.plugins ?? []), ...plugins]),
         });

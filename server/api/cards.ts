@@ -18,7 +18,6 @@ import {
   type InferOutput,
 } from "valibot";
 
-import { isBase } from "@exactly/common/generated/chain";
 import {
   BASE_PRODUCT_ID,
   CLASSIC_PRODUCT_ID,
@@ -29,6 +28,7 @@ import {
 import { Address } from "@exactly/common/validation";
 
 import { cards, credentials } from "../database/schema";
+import { homeFirst, pandaUser } from "../utils/panda";
 import ServiceError from "../utils/ServiceError";
 
 import type * as schema from "../database/schema";
@@ -56,7 +56,7 @@ export default function route({
       description: `
 Retrieve every active, frozen, or deleted card of the authenticated user.
 
-Each item includes the card id, the cardholder's display name, expiration date, last four digits, installments mode, status, type (\`physical\` or \`virtual\`), spending limit, and product id. Cards the provider reports as canceled are retired and returned as deleted. Legacy cards and deleted cards that fail to load from the provider are omitted, and a failed read of an active or frozen card fails the request.
+Each item includes the card id, the cardholder's display name, expiration date, last four digits, installments mode, status, type (\`physical\` or \`virtual\`), spending limit, and product id. Cards the provider reports as canceled are retired and returned as deleted. Legacy cards and deleted cards that fail to load from the provider are omitted, and a failed read of an active or frozen card or of its cardholder fails the request, unless the card's program no longer approves its cardholder and a card of the other program still loads; those cards are omitted.
 
 Pass an active or frozen item's \`cardId\` to \`GET /card\` or \`PATCH /card\` to select that card.
       `,
@@ -94,14 +94,11 @@ Pass an active or frozen item's \`cardId\` to \`GET /card\` or \`PATCH /card\` t
       const { credentialId } = c.req.valid("cookie");
       const credential = await database.query.credentials.findFirst({
         where: eq(credentials.id, credentialId),
-        columns: { account: true, pandaId: true, source: true },
+        columns: { account: true, otherPandaId: true, pandaId: true, source: true },
         with: {
           cards: {
-            columns: { id: true, lastFour: true, status: true, mode: true, productId: true },
-            where: and(
-              inArray(cards.status, ["ACTIVE", "FROZEN", "DELETED"]),
-              eq(cards.tenant, isBase ? "BASE" : "OP"),
-            ),
+            columns: { id: true, lastFour: true, status: true, mode: true, productId: true, tenant: true },
+            where: and(inArray(cards.status, ["ACTIVE", "FROZEN", "DELETED"]), inArray(cards.tenant, panda.tenants())),
             orderBy: cards.id,
           },
         },
@@ -109,97 +106,118 @@ Pass an active or frozen item's \`cardId\` to \`GET /card\` or \`PATCH /card\` t
       if (!credential) return c.json({ code: "no credential" }, 500);
       const account = parse(Address, credential.account);
       setUser({ id: account });
-      if (!credential.pandaId) return c.json({ code: "no panda" }, 403);
+      if (panda.tenants().every((target) => !pandaUser(credential, target))) return c.json({ code: "no panda" }, 403);
       const listed = credential.cards.filter(({ id }) => is(CardUUID, id));
       if (listed.length === 0) return c.json([], 200);
-      const holders = new Map<string, Promise<Awaited<ReturnType<typeof panda.getUser>> | ServiceError>>();
-      function holder(pandaId: string) {
-        const cached = holders.get(pandaId);
+      const lookups = new Map<
+        string,
+        Promise<Awaited<ReturnType<ReturnType<typeof panda.program>["getUser"]>> | ServiceError>
+      >();
+      function holder(target: Parameters<typeof panda.program>[0], pandaId: string) {
+        const key = `${target}:${pandaId}`;
+        const cached = lookups.get(key);
         if (cached) return cached;
-        const pending = panda.getUser(pandaId).catch((error: unknown) => {
-          if (
-            !(error instanceof ServiceError) ||
-            !(
-              (error.status === 404 && error.name.includes("NotFound")) ||
-              (error.status === 403 &&
-                error.name.includes("Forbidden") &&
-                error.message.toLowerCase().includes("not approved"))
-            )
-          ) {
-            throw error;
-          }
-          if (error.status === 404 || listed.some(({ status }) => status === "ACTIVE")) {
-            withScope((s) => {
-              s.addEventProcessor((event) => {
-                if (event.exception?.values?.[0]) event.exception.values[0].type = error.name;
-                return event;
+        const owned = listed.filter(({ tenant }) => tenant === target);
+        const pending = panda
+          .program(target)
+          .getUser(pandaId)
+          .catch((error: unknown) => {
+            if (
+              !(error instanceof ServiceError) ||
+              !(
+                (error.status === 404 && error.name.includes("NotFound")) ||
+                (error.status === 403 &&
+                  error.name.includes("Forbidden") &&
+                  error.message.toLowerCase().includes("not approved"))
+              )
+            ) {
+              throw error;
+            }
+            if (error.status === 404 || owned.some(({ status }) => status === "ACTIVE")) {
+              withScope((s) => {
+                s.addEventProcessor((event) => {
+                  if (event.exception?.values?.[0]) event.exception.values[0].type = error.name;
+                  return event;
+                });
+                captureException(error, {
+                  level: "warning",
+                  fingerprint: ["{{ default }}", error.name],
+                  extra: {
+                    cardIds: owned.map(({ id }) => id),
+                    credentialId,
+                    pandaId,
+                    statuses: owned.map(({ status }) => status),
+                    userIssue: error.name,
+                  },
+                });
               });
-              captureException(error, {
-                level: "warning",
-                fingerprint: ["{{ default }}", error.name],
-                extra: {
-                  cardIds: listed.map(({ id }) => id),
-                  credentialId,
-                  pandaId,
-                  statuses: listed.map(({ status }) => status),
-                  userIssue: error.name,
-                },
-              });
-            });
-          }
-          return error;
-        });
-        holders.set(pandaId, pending);
+            }
+            return error;
+          });
+        lookups.set(key, pending);
         return pending;
       }
-      const profiles = await Promise.all(
-        listed.map(({ id, lastFour, status, mode, productId }) =>
-          panda.getCard(id).then(
-            async ({ expirationMonth, expirationYear, limit, status: state, type, userId }) => {
-              const cardholder = await holder(userId);
-              if (cardholder instanceof ServiceError) return status === "DELETED" ? undefined : cardholder;
-              const { firstName, lastName } = cardholder;
-              const canceled = state === "canceled" && status !== "DELETED";
-              if (canceled) {
-                const [deleted] = await database
-                  .update(cards)
-                  .set({ status: "DELETED" })
-                  .where(and(eq(cards.id, id), ne(cards.status, "DELETED")))
-                  .returning({ id: cards.id });
-                if (deleted) {
-                  segment.track({
-                    userId: account,
-                    event: "CardDeleted",
-                    properties: { cardId: id, source: credential.source },
-                  });
-                }
-              }
-              return {
-                cardId: id,
-                displayName: `${firstName} ${lastName}`,
-                expirationMonth,
-                expirationYear,
-                lastFour,
-                mode,
-                status: canceled ? ("DELETED" as const) : status,
-                type,
-                limit,
-                productId: parse(CardsResponse.item.entries.productId, productId),
-              };
-            },
-            (error: unknown): undefined => {
-              if (status !== "DELETED") throw error;
-              captureException(error, { level: "error", extra: { cardId: id, credentialId } });
-            },
+      const results = await Promise.all(
+        homeFirst(listed)
+          .filter(({ tenant }) => pandaUser(credential, tenant))
+          .map(({ id, lastFour, status, mode, productId, tenant }) =>
+            panda
+              .program(tenant)
+              .getCard(id)
+              .then(
+                async ({ expirationMonth, expirationYear, limit, status: state, type, userId }) => {
+                  const cardholder = await holder(tenant, userId);
+                  if (cardholder instanceof ServiceError) {
+                    return status === "DELETED" ? undefined : { tenant, denied: cardholder };
+                  }
+                  const { firstName, lastName } = cardholder;
+                  const canceled = state === "canceled" && status !== "DELETED";
+                  if (canceled) {
+                    const [deleted] = await database
+                      .update(cards)
+                      .set({ status: "DELETED" })
+                      .where(and(eq(cards.id, id), ne(cards.status, "DELETED")))
+                      .returning({ id: cards.id });
+                    if (deleted) {
+                      segment.track({
+                        userId: account,
+                        event: "CardDeleted",
+                        properties: { cardId: id, source: credential.source },
+                      });
+                    }
+                  }
+                  return {
+                    tenant,
+                    profile: {
+                      cardId: id,
+                      displayName: `${firstName} ${lastName}`,
+                      expirationMonth,
+                      expirationYear,
+                      lastFour,
+                      mode,
+                      status: canceled ? ("DELETED" as const) : status,
+                      type,
+                      limit,
+                      productId: parse(CardsResponse.item.entries.productId, productId),
+                    },
+                  };
+                },
+                (error: unknown): undefined => {
+                  if (status !== "DELETED") throw error;
+                  captureException(error, { level: "error", extra: { cardId: id, credentialId } });
+                },
+              ),
           ),
-        ),
       );
-      const denied = profiles.find((profile) => profile instanceof ServiceError);
-      if (denied) return c.json({ code: denied.status === 404 ? "offboarded" : "no panda" }, 403);
+      const denials = results.flatMap((result) =>
+        result?.denied ? [{ error: result.denied, tenant: result.tenant }] : [],
+      );
+      const denied =
+        denials.find(({ error }) => error.status === 404) ??
+        denials.find(({ tenant }) => results.every((result) => !result?.profile || result.tenant === tenant));
+      if (denied) return c.json({ code: denied.error.status === 404 ? "offboarded" : "no panda" }, 403);
       return c.json(
-        profiles.filter((profile) => profile !== undefined && !(profile instanceof ServiceError)) satisfies InferOutput<
-          typeof CardsResponse
-        >,
+        results.flatMap((result) => result?.profile ?? []) satisfies InferOutput<typeof CardsResponse>,
         200,
       );
     },

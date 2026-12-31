@@ -39,7 +39,7 @@ const mocks = {
   hook: vi.fn<(config: Record<string, unknown>) => Handle>(),
   manteca: vi.fn<(key: string, url: string) => object>(),
   onesignal: vi.fn<(key: string) => object>(),
-  panda: vi.fn<(config: { key: string; url: string }) => object>(),
+  panda: vi.fn<(config: { key: string; url: string }, baseConfig?: { key: string; url: string }) => object>(),
   pax: vi.fn<(config: { associateKey: string; key: string; url: string }) => object>(),
   persona: vi.fn<(key: string, url: string) => object>(),
   sardine: vi.fn<(key: string, url: string) => object>(),
@@ -247,6 +247,8 @@ describe("hook bin", () => {
         "panda-onesignal-api-keys",
         "panda-panda-api-key",
         "panda-api-url",
+        "panda-panda-base-api-key",
+        "panda-base-api-url",
         "panda-webhooks-key",
         "redis-url",
         "panda-sardine-api-key",
@@ -274,6 +276,8 @@ describe("hook bin", () => {
         "persona-postgres-url",
         "persona-panda-api-key",
         "panda-api-url",
+        "persona-panda-base-api-key",
+        "panda-base-api-url",
         "pax-associate-id-key",
         "persona-pax-api-key",
         "pax-api-url",
@@ -318,6 +322,16 @@ describe("hook bin", () => {
       expect(mocks.sardine.mock.calls).toStrictEqual(
         "sardine" in config ? [[`${name}-sardine-api-key`, "sardine-api-url"]] : [],
       );
+      expect(mocks.panda.mock.calls).toStrictEqual(
+        "panda" in config
+          ? [
+              [
+                { key: `${name}-panda-api-key`, url: "panda-api-url" },
+                { key: `${name}-panda-base-api-key`, url: "panda-base-api-url" },
+              ],
+            ]
+          : [],
+      );
       expect(mocks.supervise).toHaveBeenCalledExactlyOnceWith(name, created);
       const pool = hooked()?.$client;
       const result = await pool?.query("select current_database()");
@@ -350,6 +364,8 @@ describe("hook bin", () => {
       "persona-postgres-url",
       "persona-panda-api-key",
       "panda-api-url",
+      "persona-panda-base-api-key",
+      "panda-base-api-url",
       "persona-persona-api-key",
       "persona-api-url",
       "persona-persona-webhook-secret",
@@ -359,6 +375,10 @@ describe("hook bin", () => {
       "persona-segment-write-key",
     ]);
     expect(mocks.pax).not.toHaveBeenCalled();
+    expect(mocks.panda).toHaveBeenCalledExactlyOnceWith(
+      { key: "persona-panda-api-key", url: "panda-api-url" },
+      { key: "persona-panda-base-api-key", url: "panda-base-api-url" },
+    );
     expect(mocks.hook).toHaveBeenCalledExactlyOnceWith({
       allow: queue,
       credit: queue,
