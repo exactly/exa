@@ -1,18 +1,13 @@
 import { vValidator } from "@hono/valibot-validator";
-import {
-  dynamicSamplingContextToSentryBaggageHeader,
-  getDynamicSamplingContextFromClient,
-  normalize,
-} from "@sentry/core";
+import { SENTRY_OP } from "@sentry/conventions/attributes";
+import { dynamicSamplingContextToSentryBaggageHeader, getDynamicSamplingContextFromClient } from "@sentry/core";
 import {
   captureException,
   captureMessage,
   continueTrace,
   getActiveSpan,
   getClient,
-  getIsolationScope,
   getSpanStatusFromHttpCode,
-  SEMANTIC_ATTRIBUTE_SENTRY_OP,
   setContext,
   setTag,
   setUser,
@@ -22,45 +17,48 @@ import { E_TIMEOUT } from "async-mutex";
 import createDebug from "debug";
 import { and, arrayOverlaps, eq, inArray, ne, sql } from "drizzle-orm";
 import { Hono } from "hono";
-import { isIP } from "node:net";
 import { setTimeout } from "node:timers/promises";
 import { v5 } from "uuid";
 import * as v from "valibot";
 import {
   BaseError,
   ContractFunctionRevertedError,
+  ContractFunctionZeroDataError,
   decodeEventLog,
   encodeAbiParameters,
   encodeEventTopics,
   encodeFunctionData,
   erc20Abi,
   getContractError,
-  isAddress,
+  InternalRpcError,
   isAddressEqual,
   keccak256,
   maxUint256,
   padHex,
   RawContractError,
   toBytes,
+  toFunctionSelector,
   withRetry,
   zeroHash,
+  type Chain,
   type LocalAccount,
+  type PublicClient,
+  type StateOverride,
 } from "viem";
 
-import {
+import chain, {
+  alchemyChains,
   auditorAbi,
-  auditorAddress,
+  chains,
   exaPluginAbi,
-  exaPluginAddress,
   exaPreviewerAbi,
-  exaPreviewerAddress,
+  factories,
   issuerCheckerAbi,
   issuerCheckerAddress,
+  issuerCheckerPreviewerCode,
   marketAbi,
-  marketUSDCAddress,
   proposalManagerAbi,
   upgradeableModularAccountAbi,
-  usdcAddress,
 } from "@exactly/common/generated/chain";
 import MIN_BORROW_INTERVAL from "@exactly/common/MIN_BORROW_INTERVAL";
 import ProposalType from "@exactly/common/ProposalType";
@@ -87,12 +85,12 @@ import {
   TransactionPayload,
   type Transaction,
 } from "../utils/panda";
-import publicClient from "../utils/publicClient";
+import publicClient, { clients as readers } from "../utils/publicClient";
 import revertFingerprint from "../utils/revertFingerprint";
 import { session } from "../utils/sardine";
 import { tenant } from "../utils/segment";
 import ServiceError from "../utils/ServiceError";
-import traceClient, { type CallFrame } from "../utils/traceClient";
+import traceClient, { tracer, type CallFrame } from "../utils/traceClient";
 import validatorHook from "../utils/validatorHook";
 import verifySignature from "../utils/verifySignature";
 import createWallet from "../utils/wallet";
@@ -120,6 +118,7 @@ import type { Redis } from "ioredis";
 
 const debug = createDebug("exa:panda");
 Object.assign(debug, { inspectOpts: { depth: undefined } });
+const backoff = { delay: ({ count }: { count: number }) => 200 * 2 ** count, retryCount: 5 };
 
 export default function hook({
   database,
@@ -148,14 +147,125 @@ export default function hook({
 }) {
   const keys = v.parse(v.array(v.pipe(v.string(), v.trim(), v.nonEmpty("panda webhooks"))), webhookKey.split(","));
   const wallet = createWallet(settler);
+  const subscriber = redis.duplicate();
+  redis.once("end", () => subscriber.disconnect());
+  const subscribed = subscriber.subscribe("issuer");
+  let connected = false;
+  subscriber.on("ready", () => {
+    if (connected) {
+      subscriber
+        .subscribe("issuer")
+        .then(reload)
+        .catch((error: unknown) => captureException(error, { level: "error" }));
+    }
+    connected = true;
+  });
+  subscriber.on("message", (_, message: string) => {
+    reread(message).catch((error: unknown) => captureException(error, { level: "error" }));
+  });
+  const networks = Promise.all(
+    [...chains].map(async ([id, { auditor, exaPlugin, exaPreviewer }]): Promise<Network> => {
+      const clients =
+        id === chain.id
+          ? { reader: publicClient, tracer: traceClient, wallet }
+          : (() => {
+              const network = alchemyChains.get(id) as Chain;
+              const reader = readers.get(id);
+              if (!reader) throw new Error("missing network client");
+              return {
+                fees: "auto" as const,
+                reader,
+                tracer: tracer(network),
+                wallet: createWallet(settler, network),
+              };
+            })();
+      const { exaUSDC, issuerCheckers, plugins, usdc } = await clients.reader.readContract({
+        address: exaPreviewer,
+        functionName: "discover",
+        args: [factories.versions],
+        abi: exaPreviewerAbi,
+      });
+      const slot = keccak256(
+        encodeAbiParameters(
+          [{ type: "address" }, { type: "bytes32" }],
+          [
+            exaPreviewer,
+            keccak256(
+              encodeAbiParameters([{ type: "bytes32" }, { type: "uint256" }], [keccak256(toBytes("KEEPER_ROLE")), 0n]),
+            ),
+          ],
+        ),
+      );
+      const value = encodeAbiParameters([{ type: "uint256" }], [1n]);
+      const checkers = [...new Set(id === chain.id ? [...issuerCheckers, issuerCheckerAddress] : issuerCheckers)];
+      await subscribed;
+      const trusted = await Promise.all(
+        checkers.map(async (address) => {
+          const [block, until] = await latest(clients.reader, address);
+          return { address, block, until };
+        }),
+      );
+      return {
+        ...clients,
+        auditor,
+        exaPreviewer,
+        id,
+        issuerCheckers,
+        market: exaUSDC,
+        overrides: [...new Set([...plugins, exaPlugin])].map((address) => ({
+          address,
+          stateDiff: [{ slot, value }],
+        })),
+        trusted,
+        usdc,
+      };
+    }),
+  );
+  async function trust(reader: PublicClient, address: Hex, blockNumber: bigint) {
+    const [current, previous, timestamp, window] = await Promise.all([
+      reader.readContract({ address, abi: issuerCheckerAbi, functionName: "issuer", blockNumber }),
+      reader.readContract({ address, abi: issuerCheckerAbi, functionName: "prevIssuer", blockNumber }),
+      reader.readContract({ address, abi: issuerCheckerAbi, functionName: "prevIssuerTimestamp", blockNumber }),
+      reader.readContract({ address, abi: issuerCheckerAbi, functionName: "prevIssuerWindow", blockNumber }),
+    ]);
+    if (isAddressEqual(current, issuer.address)) return Infinity;
+    if (isAddressEqual(previous, issuer.address)) return Number(timestamp + window);
+    return -Infinity;
+  }
+  async function reread(message: string) {
+    const { address, block, chainId } = v.parse(IssuerChange, JSON.parse(message));
+    const known = await networks;
+    const network = known.find(({ id }) => id === chainId);
+    const checkers = network?.trusted.filter((entry) => isAddressEqual(entry.address, address)) ?? [];
+    if (!network || checkers.length === 0) return;
+    const [at, until] = await withRetry(() => trust(network.reader, address, BigInt(block)), backoff).then(
+      (value) => [block, value] as const,
+      () => latest(network.reader, address, BigInt(block)),
+    );
+    adopt(checkers, at, until);
+  }
+  function latest(reader: PublicClient, address: Hex, from = 0n) {
+    const deadline = Date.now() + 30_000;
+    return withRetry(
+      async () => {
+        const head = await reader.getBlockNumber({ cacheTime: 0 });
+        if (head < from) throw new Error("issuer change ahead of node");
+        return [Number(head), await trust(reader, address, head)] as const;
+      },
+      { ...backoff, shouldRetry: () => Date.now() < deadline },
+    );
+  }
+  async function reload() {
+    const known = await networks;
+    await Promise.all(
+      known.flatMap((network) =>
+        network.trusted.map(async (checker) => adopt([checker], ...(await latest(network.reader, checker.address)))),
+      ),
+    );
+  }
+
   const app = new Hono().post(
     "/",
-    async (_, next) => {
-      getIsolationScope().addEventProcessor((event) =>
-        Object.assign(event, scrub({ request: event.request, contexts: event.contexts })),
-      );
-      await next();
-    },
     vValidator("header", v.object({ signature: v.string() }), async (r, c) => {
       if (!r.success) return c.text("bad request", 400);
       const payload = await c.req.arrayBuffer();
@@ -191,7 +301,7 @@ export default function hook({
       setTag("panda.action", payload.action);
       const jsonBody = await c.req.json(); // eslint-disable-line @typescript-eslint/no-unsafe-assignment
       setContext("panda", jsonBody); // eslint-disable-line @typescript-eslint/no-unsafe-argument
-      getActiveSpan()?.setAttribute(SEMANTIC_ATTRIBUTE_SENTRY_OP, `panda.${payload.resource}.${payload.action}`);
+      getActiveSpan()?.setAttribute(SENTRY_OP, `panda.${payload.resource}.${payload.action}`);
 
       if (payload.resource !== "transaction") {
         if (payload.resource === "dispute") return c.json({ code: "ok" });
@@ -296,7 +406,7 @@ export default function hook({
       }
 
       setTag("panda.status", payload.body.spend.status);
-      getActiveSpan()?.setAttribute(SEMANTIC_ATTRIBUTE_SENTRY_OP, `panda.tx.${payload.action}`);
+      getActiveSpan()?.setAttribute(SENTRY_OP, `panda.tx.${payload.action}`);
 
       switch (payload.action) {
         case "requested": {
@@ -426,14 +536,7 @@ export default function hook({
           setContext("mutex", { locked: mutex.isLocked() });
 
           try {
-            const { amount, call, transaction } = await prepareCollection(
-              card,
-              payload,
-              database,
-              issuer,
-              panda,
-              wallet,
-            );
+            const { amount, sign } = await prepareCollection(card, payload, issuer, panda, { unsigned: true });
             const authorize = async () => {
               if (payload.body.id) {
                 await within(redis.set(`mode:${payload.body.id}`, card.mode, "EX", 4_838_400), "mode write timeout");
@@ -443,7 +546,7 @@ export default function hook({
               trackAuthorized(account, payload, card.mode, card.credential.source, segment);
               return c.json({ code: "ok" });
             };
-            if (!transaction) {
+            if (!sign) {
               startSpan({ name: "assess risk", op: "tx.risk.verification" }, async (span) => {
                 const assessment = await assess();
                 span.setAttributes({
@@ -473,39 +576,37 @@ export default function hook({
               }
             }).catch((error: unknown) => captureException(error, { level: "error" }));
             try {
-              const trace = await startSpan({ name: "debug_traceCall", op: "tx.trace" }, () =>
-                traceClient.traceCall({
-                  from: account,
-                  to: exaPreviewerAddress,
-                  data: transaction.data,
-                  stateOverride: [
-                    {
-                      address: exaPluginAddress,
-                      stateDiff: [
-                        {
-                          slot: keccak256(
-                            encodeAbiParameters(
-                              [{ type: "address" }, { type: "bytes32" }],
-                              [
-                                exaPreviewerAddress,
-                                keccak256(
-                                  encodeAbiParameters(
-                                    [{ type: "bytes32" }, { type: "uint256" }],
-                                    [keccak256(toBytes("KEEPER_ROLE")), 0n],
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          value: encodeAbiParameters([{ type: "uint256" }], [1n]),
-                        },
+              const inspect = async (network: Network) => {
+                const call = await sign({ network });
+                const trace = await startSpan(
+                  { name: "debug_traceCall", op: "tx.trace", attributes: { chainId: network.id } },
+                  () =>
+                    network.tracer.traceCall({
+                      from: account,
+                      to: network.exaPreviewer,
+                      data: encodeFunctionData({ abi: exaPluginAbi, ...call }),
+                      stateOverride: [
+                        ...network.overrides,
+                        ...network.trusted
+                          .filter(({ until }) => until >= Date.now() / 1000)
+                          .map(({ address }) => ({ address, code: issuerCheckerPreviewerCode })),
                       ],
-                    },
-                  ],
+                    }),
+                );
+                return { call, network, trace };
+              };
+              const known = await networks;
+              const results = known.map((network) =>
+                inspect(network).catch((error: unknown) => {
+                  captureException(error, { level: "warning", tags: { chainId: network.id } });
+                  return null;
                 }),
               );
-
-              setContext("tx", { call, trace });
+              const settled =
+                (await race(results, (result) => replay(result) || covers(result, amount))) ??
+                fallback(await Promise.all(results));
+              const { call, network, trace } = settled;
+              setContext("tx", { call, chainId: network.id, trace });
               if (trace.output) {
                 release();
                 const contractError = getContractError(new RawContractError({ data: trace.output }), {
@@ -537,8 +638,8 @@ export default function hook({
                         call.functionName !== "collectDebit" ||
                         contractError.cause.data.args?.[0] !== 0x11n ||
                         (await startSpan({ name: "query deposit", op: "exa.deposit" }, () =>
-                          publicClient.readContract({
-                            address: marketUSDCAddress,
+                          network.reader.readContract({
+                            address: network.market,
                             abi: marketAbi,
                             functionName: "maxWithdraw",
                             args: [account],
@@ -570,19 +671,19 @@ export default function hook({
                       if (
                         await startSpan({ name: "query collateral", op: "exa.collateral" }, async () => {
                           const [marketMap, markets, pending] = await Promise.all([
-                            publicClient.readContract({
-                              address: auditorAddress,
+                            network.reader.readContract({
+                              address: network.auditor,
                               abi: auditorAbi,
                               functionName: "accountMarkets",
                               args: [account],
                             }),
-                            publicClient.readContract({
-                              address: auditorAddress,
+                            network.reader.readContract({
+                              address: network.auditor,
                               abi: auditorAbi,
                               functionName: "allMarkets",
                             }),
-                            publicClient.readContract({
-                              address: exaPreviewerAddress,
+                            network.reader.readContract({
+                              address: network.exaPreviewer,
                               abi: exaPreviewerAbi,
                               functionName: "pendingProposals",
                               args: [account],
@@ -638,13 +739,7 @@ export default function hook({
                 captureException(new Error("tx reverted"), { level: "error", tags: { unhandled: true } });
                 return c.json({ code: "tx reverted", rejectionCode: "UNKNOWN" }, 550 as UnofficialStatusCode);
               }
-              if (
-                usdcTransfersToCollectors(trace).reduce(
-                  (total, { topics, data }) =>
-                    total + decodeEventLog({ abi: erc20Abi, eventName: "Transfer", topics, data }).args.value,
-                  0n,
-                ) !== amount
-              ) {
+              if (collected(network, trace) !== amount) {
                 debug(`${payload.action}:${payload.body.spend.status}`, payload.body.id, "bad collection");
                 captureException(new Error("bad collection"), {
                   level: "warning",
@@ -660,7 +755,7 @@ export default function hook({
               }
               return await authorize();
             } catch (error: unknown) {
-              captureException(error, { contexts: { tx: { call } } });
+              captureException(error);
               release();
               setContext("mutex", { locked: mutex.isLocked() });
               trackAuthorizationRejected(account, payload, card.mode, card.credential.source, "panda-error", segment);
@@ -696,13 +791,13 @@ export default function hook({
                 (payload.body.spend.authorizedAmount &&
                   payload.body.spend.amount < payload.body.spend.authorizedAmount)))
           ) {
-            getActiveSpan()?.setAttribute(SEMANTIC_ATTRIBUTE_SENTRY_OP, "panda.tx.refund");
+            getActiveSpan()?.setAttribute(SENTRY_OP, "panda.tx.refund");
             const refundAmountUsd =
               (() => {
                 if (payload.body.spend.status === "reversed") return -payload.body.spend.authorizationUpdateAmount;
                 if (payload.body.spend.amount < 0) return -payload.body.spend.amount;
                 if (!payload.body.spend.authorizedAmount) throw new Error("authorized amount not found");
-                getActiveSpan()?.setAttribute(SEMANTIC_ATTRIBUTE_SENTRY_OP, "panda.tx.capture.partial");
+                getActiveSpan()?.setAttribute(SENTRY_OP, "panda.tx.capture.partial");
                 return payload.body.spend.authorizedAmount - payload.body.spend.amount;
               })() / 100;
             const refundAmount = Math.round(refundAmountUsd * 1e6);
@@ -796,7 +891,7 @@ export default function hook({
 
           if (payload.body.spend.status === "declined") {
             getActiveSpan()?.setAttributes({
-              [SEMANTIC_ATTRIBUTE_SENTRY_OP]: "panda.tx.declined",
+              [SENTRY_OP]: "panda.tx.declined",
               ...(payload.body.spend.declinedReason && { "span.description": payload.body.spend.declinedReason }),
             });
             const mutex = getMutex(account);
@@ -893,12 +988,12 @@ export default function hook({
             return c.json({ code: "ok" });
           }
           if (payload.body.spend.status !== "pending" && payload.action !== "completed") return c.json({ code: "ok" });
-          getActiveSpan()?.setAttribute(SEMANTIC_ATTRIBUTE_SENTRY_OP, "panda.tx.collect");
+          getActiveSpan()?.setAttribute(SENTRY_OP, "panda.tx.collect");
 
           const mutex = getMutex(account);
           let claim: Awaited<ReturnType<typeof claimMutex>>;
-          let collected = false;
-          let replayed = false;
+          let finished = false;
+          let repeated = false;
           try {
             claim = await claimMutex(mutex, payload.body.id, payload.id, async (incremental) =>
               incremental
@@ -912,15 +1007,34 @@ export default function hook({
               captureMessage("authorized mode not found", { level: "warning" });
             }
             const authorized = mode === null ? card : { ...card, mode: Number(mode) };
-            const { amount, call, hold } = await prepareCollection(
-              authorized,
-              payload,
-              database,
-              issuer,
-              panda,
-              wallet,
-            );
-            if (!call) {
+            const stored = await database.query.transactions.findFirst({
+              columns: { payload: true },
+              where: and(eq(transactions.id, payload.body.id), eq(transactions.cardId, payload.body.spend.cardId)),
+            });
+            const hold =
+              payload.action === "completed" &&
+              payload.body.spend.authorizedAmount &&
+              !(stored && v.parse(TransactionPayload, stored.payload).bodies.some((b) => b.action === "created"))
+                ? await findCollections(
+                    database,
+                    payload.body.id,
+                    account,
+                    await networks,
+                    (args) =>
+                      args.timestamp === BigInt(Math.floor(new Date(payload.body.spend.authorizedAt).getTime() / 1000)),
+                  ).then(({ free }) =>
+                    free.some(({ args }) => args.amount === BigInt(Math.round((payload.body.spend.amount / 100) * 1e6)))
+                      ? undefined
+                      : free[0],
+                  )
+                : undefined;
+            const {
+              amount,
+              functionName,
+              hash: operation,
+              sign,
+            } = await prepareCollection(authorized, payload, issuer, panda, { hold: !!hold, stored });
+            if (!sign) {
               const appended = await database
                 .update(transactions)
                 .set({
@@ -940,9 +1054,11 @@ export default function hook({
                       .values({
                         id: payload.body.id,
                         cardId: payload.body.spend.cardId,
-                        hashes: [hold],
+                        hashes: [hold.transactionHash],
                         payload: {
-                          bodies: [{ ...(jsonBody as object), createdAt: new Date().toISOString() }],
+                          bodies: [
+                            { ...(jsonBody as object), createdAt: new Date().toISOString(), chainId: hold.network.id },
+                          ],
                           type: "panda",
                         },
                       })
@@ -951,7 +1067,7 @@ export default function hook({
                   : [];
                 if (repaired.length === 0) throw new Error("transaction not found");
               }
-              collected = true;
+              finished = true;
 
               sardine
                 .feedback({
@@ -982,12 +1098,12 @@ export default function hook({
               emit(redis, account, "card");
               return c.json({ code: "ok" });
             }
-            const body = {
-              ...(jsonBody as object),
-              createdAt: getCreatedAt(payload) ?? new Date().toISOString(),
-            };
-            const stored = sql`COALESCE(${transactions.payload}::jsonb->'bodies', '[]'::jsonb) @> ${JSON.stringify([{ action: payload.action }])}::jsonb`;
-            const store = async (hash: Hash) => {
+            const store = async (hash: Hash, network: Network) => {
+              const body = {
+                ...(jsonBody as object),
+                createdAt: getCreatedAt(payload) ?? new Date().toISOString(),
+                chainId: network.id,
+              };
               const written = await database
                 .insert(transactions)
                 .values({
@@ -1006,7 +1122,7 @@ export default function hook({
                       COALESCE(${transactions.payload}::jsonb->'bodies', '[]'::jsonb) || ${JSON.stringify([body])}::jsonb
                     )`,
                   },
-                  setWhere: sql`${transactions.cardId} = ${payload.body.spend.cardId} AND NOT (${hash} = ANY(${transactions.hashes}) AND ${stored})`,
+                  setWhere: sql`${transactions.cardId} = ${payload.body.spend.cardId} AND NOT (${hash} = ANY(${transactions.hashes}) AND COALESCE(${transactions.payload}::jsonb->'bodies', '[]'::jsonb) @> ${JSON.stringify([{ action: payload.action }])}::jsonb)`,
                 })
                 .returning({ id: transactions.id });
               if (written.length > 0) return;
@@ -1017,55 +1133,221 @@ export default function hook({
               if (tx?.cardId !== payload.body.spend.cardId) throw new Error("transaction card mismatch");
             };
             let written: Promise<void> | undefined;
+            let attempt: Collection | undefined;
             try {
-              await wallet.exaSend(
-                { name: "collect credit", op: "exa.collect", attributes: { account } },
-                {
-                  address: account,
-                  abi: [
-                    ...exaPluginAbi,
-                    ...issuerCheckerAbi,
-                    ...upgradeableModularAccountAbi,
-                    ...auditorAbi,
-                    ...marketAbi,
-                  ],
-                  ...call,
-                },
-                {
-                  onHash(hash) {
-                    claim?.sent();
-                    written = withRetry(() => store(hash), {
-                      delay: 1000,
-                      retryCount: 3,
-                      shouldRetry: ({ error }) => isTransient(error),
-                    });
-                    return written;
+              const collect = (network: Network, collection: Collection) =>
+                network.wallet.exaSend(
+                  { name: "collect credit", op: "exa.collect", attributes: { account, chainId: network.id } },
+                  {
+                    address: account,
+                    abi: [
+                      ...exaPluginAbi,
+                      ...issuerCheckerAbi,
+                      ...upgradeableModularAccountAbi,
+                      ...auditorAbi,
+                      ...marketAbi,
+                    ],
+                    ...collection,
                   },
-                  onReceipt: (receipt) => {
-                    if (receipt.status === "reverted") return;
-                    emit(redis, account, "card", { block: receipt.blockNumber });
-                    return webhook
-                      .enqueue(
-                        {
-                          account,
-                          receipt: {
-                            blockNumber: Number(receipt.blockNumber),
-                            transactionHash: receipt.transactionHash,
+                  {
+                    fees: network.fees,
+                    gas: 5_000_000n,
+                    onHash(hash) {
+                      claim?.sent();
+                      written = withRetry(() => store(hash, network), {
+                        delay: 1000,
+                        retryCount: 3,
+                        shouldRetry: ({ error }) => isTransient(error),
+                      });
+                      return written;
+                    },
+                    onReceipt: (receipt) => {
+                      if (receipt.status === "reverted") return;
+                      emit(redis, account, "card", { block: receipt.blockNumber, chainId: network.id });
+                      return webhook
+                        .enqueue(
+                          {
+                            account,
+                            receipt: {
+                              blockNumber: Number(receipt.blockNumber),
+                              chainId: network.id,
+                              transactionHash: receipt.transactionHash,
+                            },
                           },
-                        },
-                        payload.id,
-                      )
-                      .catch((error: unknown) =>
-                        captureException(error, {
-                          level: "error",
-                          tags: { queue: hookName, job: hookName },
-                          extra: { id: payload.id },
-                        }),
-                      );
+                          payload.id,
+                        )
+                        .catch((error: unknown) =>
+                          captureException(error, {
+                            level: "error",
+                            tags: { queue: hookName, job: hookName },
+                            extra: { id: payload.id },
+                          }),
+                        );
+                    },
                   },
-                },
+                );
+              const probe = (network: Network, data: Hex) =>
+                startSpan({ name: "debug_traceCall", op: "tx.trace", attributes: { chainId: network.id } }, () =>
+                  network.tracer.traceCall({ from: wallet.account.address, to: account, data }),
+                );
+              const inspect = async (network: Network) => {
+                const initial = await sign({ network });
+                const trace = await probe(network, encodeFunctionData({ abi: exaPluginAbi, ...initial }));
+                const checker = trace.output?.startsWith(toFunctionSelector("Unauthorized()"))
+                  ? await resignable(network, trace, issuer) // cspell:ignore resignable
+                  : undefined;
+                if (
+                  !checker ||
+                  !(await network.reader
+                    .readContract({
+                      address: checker,
+                      abi: issuerCheckerAbi,
+                      functionName: "collections",
+                      args: [account, operation],
+                    })
+                    .then(() => true, uncollected))
+                ) {
+                  return { call: initial, network, trace };
+                }
+                const resigned = await sign({ checker, network });
+                return {
+                  call: resigned,
+                  network,
+                  trace: await probe(network, encodeFunctionData({ abi: exaPluginAbi, ...resigned })),
+                };
+              };
+              const inspectAll = (candidates: Network[]) =>
+                candidates.map((network) =>
+                  inspect(network).catch((error: unknown) => {
+                    captureException(error, { level: "warning", tags: { chainId: network.id } });
+                    return null;
+                  }),
+                );
+              const settles = (result: { network: Network; trace: CallFrame }) =>
+                replay(result) || covers(result, amount);
+              const keeps = async (
+                pending: Promise<null | { call: Collection; network: Network; trace: CallFrame }>,
+              ) => {
+                const result = await pending;
+                if (!result || !settles(result)) return null;
+                if (replay(result)) return result;
+                const { network } = result;
+                return startSpan({ name: "debug_traceCall", op: "tx.trace", attributes: { chainId: network.id } }, () =>
+                  network.tracer.traceCall({
+                    from: account,
+                    to: network.exaPreviewer,
+                    data: encodeFunctionData({ abi: exaPluginAbi, ...result.call }),
+                    stateOverride: network.overrides,
+                  }),
+                ).then(
+                  (trace) => (covers({ network, trace }, amount) ? result : null),
+                  (error: unknown) => {
+                    captureException(error, { level: "warning", tags: { chainId: network.id } });
+                    return null;
+                  },
+                );
+              };
+              const known = await networks;
+              const records = v.parse(Stored, stored?.payload ?? { bodies: [] }).bodies;
+              const bodies = records.filter(({ id: event }) => event === payload.id);
+              const recorded = bodies.at(-1);
+              const previous = recorded && known.find(({ id }) => id === (recorded.chainId ?? chain.id));
+              const prior = previous && (await inspect(previous));
+              const settled =
+                prior && settles(prior)
+                  ? prior
+                  : await (async () => {
+                      const results = inspectAll(known.filter((network) => network !== previous));
+                      const winner =
+                        (await race(
+                          results.map((result) => keeps(result)),
+                          () => true,
+                        )) ?? (await race(results, settles));
+                      if (winner) return winner;
+                      const others = await Promise.all(results);
+                      return fallback(prior && !others.includes(null) ? [prior, ...others] : others);
+                    })();
+              attempt = settled.call;
+              const checker = ["Expired()", "Timelocked()"].some((error) =>
+                settled.trace.output?.startsWith(toFunctionSelector(error)),
+              )
+                ? undefined
+                : frames(settled.trace).find(({ input }) =>
+                    input.startsWith(toFunctionSelector("checkIssuer(address,uint256,uint256,bytes)")),
+                  )?.to;
+              const repair = async (network: Network) => {
+                getActiveSpan()?.setAttributes({ "panda.replay": true });
+                finished = true;
+                repeated = true;
+                let found;
+                try {
+                  found = await repairable(
+                    database,
+                    payload.body.id,
+                    payload.body.spend.cardId,
+                    payload.id,
+                    payload.action,
+                    account,
+                    { amount, call: settled.call, network },
+                  );
+                } catch (repairError: unknown) {
+                  captureException(repairError, { level: "error" });
+                  return c.text(
+                    repairError instanceof Error ? repairError.message : String(repairError),
+                    569 as UnofficialStatusCode,
+                  );
+                }
+                if (found.hash) {
+                  try {
+                    await store(found.hash, network);
+                    emit(redis, account, "card");
+                  } catch (repairError: unknown) {
+                    captureException(repairError, { level: "error" });
+                    if (isTransient(repairError)) return c.text(repairError.message, 569 as UnofficialStatusCode);
+                  }
+                } else if (found.missing) {
+                  captureException(new Error("collection not found"), { level: "error" });
+                  if (!found.known) return c.text("collection not found", 569 as UnofficialStatusCode);
+                }
+                return c.json({ code: "ok" });
+              };
+              const used = await Promise.all(
+                known.map((network) =>
+                  Promise.all(
+                    network.trusted
+                      .map(({ address }) => address)
+                      .filter((address) => network !== settled.network || address.toLowerCase() !== checker)
+                      .map((address) =>
+                        network.reader
+                          .readContract({
+                            address,
+                            abi: issuerCheckerAbi,
+                            functionName: "collections",
+                            args: [account, operation],
+                          })
+                          .catch(uncollected),
+                      ),
+                  ).then((collections) => collections.includes(true)),
+                ),
               );
-              collected = true;
+              const elsewhere = known.find((_, index) => used[index]);
+              if (elsewhere) return await repair(elsewhere);
+              if (!settled.trace.output && !covers(settled, amount)) throw new Error("bad collection");
+              try {
+                await collect(settled.network, settled.call);
+              } catch (error: unknown) {
+                if (
+                  !(
+                    error instanceof BaseError &&
+                    error.cause instanceof ContractFunctionRevertedError &&
+                    error.cause.data?.errorName === "Replay"
+                  )
+                ) {
+                  throw error;
+                }
+                return await repair(settled.network);
+              }
+              finished = true;
 
               if (
                 payload.action === "created" ||
@@ -1138,47 +1420,6 @@ export default function hook({
               }
               return c.json({ code: "ok" });
             } catch (error: unknown) {
-              if (
-                error instanceof BaseError &&
-                error.cause instanceof ContractFunctionRevertedError &&
-                error.cause.data?.errorName === "Replay"
-              ) {
-                getActiveSpan()?.setAttributes({ "panda.replay": true });
-                collected = true;
-                replayed = true;
-                let repair;
-                try {
-                  repair = await repairable(
-                    database,
-                    payload.body.id,
-                    payload.body.spend.cardId,
-                    payload.id,
-                    payload.action,
-                    account,
-                    amount,
-                    call,
-                  );
-                } catch (repairError: unknown) {
-                  captureException(repairError, { level: "error" });
-                  return c.text(
-                    repairError instanceof Error ? repairError.message : String(repairError),
-                    569 as UnofficialStatusCode,
-                  );
-                }
-                if (repair.hash) {
-                  try {
-                    await store(repair.hash);
-                    emit(redis, account, "card");
-                  } catch (repairError: unknown) {
-                    captureException(repairError, { level: "error" });
-                    if (isTransient(repairError)) return c.text(repairError.message, 569 as UnofficialStatusCode);
-                  }
-                } else if (repair.missing) {
-                  captureException(new Error("collection not found"), { level: "error" });
-                  if (!repair.known) return c.text("collection not found", 569 as UnofficialStatusCode);
-                }
-                return c.json({ code: "ok" });
-              }
               const settlement = payload.action === "completed";
               const transaction = await database.query.transactions
                 .findFirst({
@@ -1193,7 +1434,7 @@ export default function hook({
                       "panda.failure": "collection",
                       "panda.query": "transaction",
                     },
-                    contexts: { tx: { call } },
+                    contexts: { tx: { call: attempt } },
                   });
                   return { failed: true, tx: null };
                 });
@@ -1211,7 +1452,7 @@ export default function hook({
                 event: "TransactionRejected",
                 properties: {
                   cardMode: authorized.mode,
-                  declinedReason: `collection:${payload.action}:${call.functionName}:${reason}`,
+                  declinedReason: `collection:${payload.action}:${functionName}:${reason}`,
                   id: payload.body.id,
                   reasonName,
                   source: card.credential.source,
@@ -1228,7 +1469,7 @@ export default function hook({
                   amount: payload.body.spend.amount,
                   authorizedAmount: payload.body.spend.authorizedAmount ?? null,
                   cardMode: authorized.mode,
-                  functionName: call.functionName,
+                  functionName,
                   id: payload.body.id,
                   knownTransaction: Boolean(tx),
                   merchant,
@@ -1246,19 +1487,19 @@ export default function hook({
                   "{{ default }}",
                   "panda.collection",
                   payload.action,
-                  call.functionName,
+                  functionName,
                   ...revertFingerprint(error).slice(1),
                 ],
                 tags: {
                   unhandled: true,
                   "panda.failure": "collection",
-                  "panda.function": call.functionName,
+                  "panda.function": functionName,
                   "panda.reason": reason,
                   "panda.reasonName": reasonName,
                   "panda.settlement": String(settlement),
                 },
                 contexts: {
-                  tx: { call },
+                  tx: { call: attempt },
                   pandaCollection: {
                     action: payload.action,
                     cardId: payload.body.spend.cardId,
@@ -1294,7 +1535,7 @@ export default function hook({
               return c.text(error instanceof Error ? error.message : String(error), 569 as UnofficialStatusCode);
             }
           } finally {
-            claim?.settle(collected, replayed);
+            claim?.settle(finished, repeated);
             setContext("mutex", { locked: mutex?.isLocked() });
           }
         }
@@ -1350,7 +1591,10 @@ export default function hook({
         captureException(error, { level: "error" });
       });
   }
-  return { app, ready: Promise.resolve() };
+  return {
+    app,
+    ready: Promise.all([networks, subscribed]).then(() => undefined),
+  };
 }
 
 function trackAuthorized(
@@ -1459,18 +1703,25 @@ async function findCollections(
   database: Database,
   id: string,
   account: Address,
+  networks: readonly Network[],
   match: (args: { amount: bigint; timestamp: bigint }) => boolean,
 ) {
-  const logs = await publicClient.getContractEvents({
-    abi: issuerCheckerAbi,
-    eventName: "Collected",
-    address: issuerCheckerAddress,
-    args: { account },
-    toBlock: "latest",
-    fromBlock: 0n,
-    strict: true,
-  });
-  const found = logs.filter(({ args }) => match(args));
+  const logs = await Promise.all(
+    networks.map((network) =>
+      network.reader
+        .getContractEvents({
+          abi: issuerCheckerAbi,
+          eventName: "Collected",
+          address: network.trusted.map(({ address }) => address),
+          args: { account },
+          toBlock: "latest",
+          fromBlock: 0n,
+          strict: true,
+        })
+        .then((entries) => entries.map((log) => ({ ...log, network }))),
+    ),
+  );
+  const found = logs.flat().filter(({ args }) => match(args));
   if (found.length === 0) return { found, free: found };
   const claimed = await database.query.transactions.findMany({
     columns: { hashes: true },
@@ -1493,8 +1744,7 @@ async function repairable(
   webhookId: string,
   action: string,
   account: Address,
-  amount: bigint,
-  call: { args: readonly unknown[] },
+  { amount, call, network }: { amount: bigint; call: Collection; network: Network },
 ) {
   const tx = await database.query.transactions.findFirst({
     columns: { cardId: true, payload: true },
@@ -1511,6 +1761,7 @@ async function repairable(
     database,
     id,
     account,
+    [network],
     (args) => args.amount === amount && args.timestamp === call.args.at(-2),
   );
   if (found.length === 0) return { missing: true, known: !!tx };
@@ -1537,39 +1788,43 @@ function isTransient(error: unknown): error is Error {
   );
 }
 
+function adopt(checkers: Network["trusted"], block: number, until: number) {
+  for (const checker of checkers) {
+    if (checker.block > block) continue;
+    checker.block = block;
+    checker.until = until;
+  }
+}
+
 async function prepareCollection(
   card: { credential: { account: string }; mode: number },
   payload: v.InferOutput<typeof Transaction>,
-  database: Database,
   issuer: LocalAccount,
   panda: ReturnType<typeof createPanda>,
-  wallet: ReturnType<typeof createWallet>,
+  {
+    hold = false,
+    stored,
+    unsigned = false,
+  }: { hold?: boolean; stored?: { payload: unknown }; unsigned?: boolean } = {},
 ) {
   const account = v.parse(Address, card.credential.account);
   setTag("exa.mode", card.mode);
-  let hold: Hash | undefined;
   const usdAmount =
-    (await (async () => {
+    (() => {
       switch (payload.action) {
         case "updated":
           return payload.body.spend.authorizationUpdateAmount;
         case "completed": {
-          const { amount, authorizedAmount, authorizedAt } = payload.body.spend;
-          if (!(await isCreated(database, payload.body.id, payload.body.spend.cardId))) {
-            const timestamp = BigInt(Math.floor(new Date(authorizedAt).getTime() / 1000));
-            const { free } = authorizedAmount
-              ? await findCollections(database, payload.body.id, account, (args) => args.timestamp === timestamp)
-              : { free: [] };
-            const [log] = free;
-            if (!log || free.some(({ args }) => args.amount === BigInt(Math.round((amount / 100) * 1e6)))) {
-              getActiveSpan()?.setAttribute(SEMANTIC_ATTRIBUTE_SENTRY_OP, "panda.tx.capture.force");
-              return payload.body.spend.amount;
-            }
-            hold = log.transactionHash;
+          if (
+            !hold &&
+            (!stored || !v.parse(TransactionPayload, stored.payload).bodies.some((b) => b.action === "created"))
+          ) {
+            getActiveSpan()?.setAttribute(SENTRY_OP, "panda.tx.capture.force");
+            return payload.body.spend.amount;
           }
-          getActiveSpan()?.setAttribute(SEMANTIC_ATTRIBUTE_SENTRY_OP, "panda.tx.capture.settlement");
+          getActiveSpan()?.setAttribute(SENTRY_OP, "panda.tx.capture.settlement");
           const capture = payload.body.spend.amount - (payload.body.spend.authorizedAmount ?? 0);
-          if (capture > 0) getActiveSpan()?.setAttribute(SEMANTIC_ATTRIBUTE_SENTRY_OP, "panda.tx.capture.over");
+          if (capture > 0) getActiveSpan()?.setAttribute(SENTRY_OP, "panda.tx.capture.over");
           return capture;
         }
         case "created":
@@ -1578,54 +1833,67 @@ async function prepareCollection(
         default:
           throw new Error("unexpected action");
       }
-    })()) / 100;
+    })() / 100;
   const amount = BigInt(Math.round(usdAmount * 1e6));
-  if (amount === 0n) return { amount, call: null, transaction: null, hold };
-  const call = await (async () => {
-    const authorized = Math.floor(
-      (payload.body.spend.authorizedAt ? new Date(payload.body.spend.authorizedAt) : new Date()).getTime() / 1000, // TODO remove fallback
-    );
-    const timestamp =
-      payload.action === "updated" ||
-      (payload.action === "completed" && amount !== BigInt(Math.round((payload.body.spend.amount / 100) * 1e6)))
-        ? authorized - Number(BigInt(`0x${payload.id.replaceAll(/[^0-9a-f]/g, "")}`) % 3600n)
-        : authorized;
-    const signature = await signIssuerOp({ account, amount, timestamp }, issuer); // TODO replace with payload signature
-    if (payload.body.spend.signature) {
-      await startSpan(
-        {
-          name: "panda.signature",
-          op: "panda.signature",
-          attributes: {
-            "signature.account": account,
-            "signature.amount": String(amount),
-            "signature.timestamp": String(payload.body.spend.timestamp ?? 0),
+  if (amount === 0n) return { amount, functionName: null, hash: zeroHash, sign: null };
+  const authorized = Math.floor(
+    (payload.body.spend.authorizedAt ? new Date(payload.body.spend.authorizedAt) : new Date()).getTime() / 1000, // TODO remove fallback
+  );
+  const timestamp =
+    payload.action === "updated" ||
+    (payload.action === "completed" && amount !== BigInt(Math.round((payload.body.spend.amount / 100) * 1e6)))
+      ? authorized - Number(BigInt(`0x${payload.id.replaceAll(/[^0-9a-f]/g, "")}`) % 3600n)
+      : authorized;
+  if (payload.body.spend.signature) {
+    await startSpan(
+      {
+        name: "panda.signature",
+        op: "panda.signature",
+        attributes: {
+          "signature.account": account,
+          "signature.amount": String(amount),
+          "signature.timestamp": String(payload.body.spend.timestamp ?? 0),
+        },
+      },
+      async (span) => {
+        if (!payload.body.spend.signature) throw new Error("signature not found");
+        if (!payload.body.spend.timestamp) throw new Error("timestamp not found");
+        const valid = await panda.verifyPandaSignature(
+          {
+            account,
+            amount,
+            timestamp: payload.body.spend.timestamp,
+            signature: payload.body.spend.signature,
           },
-        },
-        async (span) => {
-          if (!payload.body.spend.signature) throw new Error("signature not found");
-          if (!payload.body.spend.timestamp) throw new Error("timestamp not found");
-          const valid = await panda.verifyPandaSignature(
-            {
-              account,
-              amount,
-              timestamp: payload.body.spend.timestamp,
-              signature: payload.body.spend.signature,
-            },
-            issuer,
-          );
-          span.setAttribute("signature.valid", valid);
-          if (!valid) captureException(new Error("invalid panda signature"), { level: "error" });
-        },
-      ).catch((error: unknown) => captureException(error, { level: "error" }));
-    }
+          issuer,
+        );
+        span.setAttribute("signature.valid", valid);
+        if (!valid) captureException(new Error("invalid panda signature"), { level: "error" });
+      },
+    ).catch((error: unknown) => captureException(error, { level: "error" }));
+  }
 
-    if (card.mode === 0) {
+  const functionName =
+    card.mode === 0
+      ? "collectDebit"
+      : card.mode === 1 || usdAmount < card.mode || payload.action === "requested"
+        ? "collectCredit"
+        : "collectInstallments";
+  async function sign({ checker, network }: { checker?: Hex; network: Network }) {
+    const signature = unsigned
+      ? "0x"
+      : await signIssuerOp(
+          { account, amount, timestamp },
+          issuer,
+          checker ?? network.issuerCheckers.at(-1),
+          network.id,
+        ); // TODO replace with payload signature
+    if (functionName === "collectDebit") {
       return { functionName: "collectDebit", args: [amount, BigInt(timestamp), signature] } as const;
     }
     const now = Math.floor(Date.now() / 1000);
     const firstMaturity = earliest(authorized) > now ? earliest(authorized) : earliest(now);
-    if (card.mode === 1 || usdAmount < card.mode || payload.action === "requested") {
+    if (functionName === "collectCredit") {
       return {
         functionName: "collectCredit",
         args: [
@@ -1638,9 +1906,9 @@ async function prepareCollection(
       } as const;
     }
     const preview = await startSpan({ name: "query onchain state", op: "exa.preview" }, () =>
-      publicClient.readContract({
+      network.reader.readContract({
         abi: exaPreviewerAbi,
-        address: exaPreviewerAddress,
+        address: network.exaPreviewer,
         functionName: "utilizations",
       }),
     );
@@ -1666,16 +1934,12 @@ async function prepareCollection(
       functionName: "collectInstallments",
       args: [BigInt(firstMaturity), installments.amounts, maxUint256, BigInt(timestamp), signature],
     } as const;
-  })();
-  setContext("tx", { call });
+  }
   return {
     amount,
-    call,
-    transaction: {
-      from: wallet.account.address,
-      to: account,
-      data: encodeFunctionData({ abi: exaPluginAbi, ...call }),
-    } as const,
+    functionName,
+    hash: keccak256(encodeAbiParameters([{ type: "uint256" }, { type: "uint256" }], [amount, BigInt(timestamp)])),
+    sign,
   };
 }
 
@@ -1693,23 +1957,108 @@ function within<T>(promise: Promise<T>, message: string) {
   ]);
 }
 
-const collectorTopics = new Set(collectors.map((address) => padHex(address.toLowerCase() as Hex)));
 const [transferTopic] = encodeEventTopics({ abi: erc20Abi, eventName: "Transfer" });
-const usdcLowercase = usdcAddress.toLowerCase() as Hex;
-function usdcTransfersToCollectors({ calls, logs }: CallFrame): TransferLog[] {
-  return [
-    ...(logs?.filter(
+function collected(network: Network, frame: CallFrame) {
+  const usdc = network.usdc.toLowerCase();
+  const receivers = new Set(collectors(network.id).map((address) => padHex(address.toLowerCase() as Hex)));
+  return transfers(frame)
+    .filter(
       (log): log is TransferLog =>
-        log.address === usdcLowercase &&
+        log.address === usdc &&
         log.topics?.[0] === transferTopic &&
         log.topics[2] !== undefined &&
-        collectorTopics.has(log.topics[2]),
-    ) ?? []),
-    ...(calls?.flatMap((call) => usdcTransfersToCollectors(call)) ?? []),
-  ];
+        receivers.has(log.topics[2]),
+    )
+    .reduce(
+      (total, { topics, data }) =>
+        total + decodeEventLog({ abi: erc20Abi, eventName: "Transfer", topics, data }).args.value,
+      0n,
+    );
 }
 
+function covers({ network, trace }: { network: Network; trace: CallFrame }, amount: bigint) {
+  return !trace.output && collected(network, trace) === amount;
+}
+
+function replay({ trace }: { trace: CallFrame }) {
+  return trace.output?.startsWith(toFunctionSelector("Replay()")) ?? false;
+}
+
+function fallback<T extends { trace: CallFrame }>(results: (null | T)[]) {
+  const valid = results.filter((result): result is T => result !== null);
+  const [first] = valid;
+  if (!first || valid.length !== results.length) throw new Error("network failure");
+  const reverted = (error: string) => valid.find(({ trace }) => trace.output?.startsWith(toFunctionSelector(error)));
+  return reverted("Unauthorized()") ?? reverted("InsufficientAccountLiquidity()") ?? first;
+}
+
+function transfers({ calls, logs }: CallFrame): NonNullable<CallFrame["logs"]> {
+  return [...(logs ?? []), ...(calls?.flatMap((call) => transfers(call)) ?? [])];
+}
+
+async function resignable(network: Network, trace: CallFrame, issuer: LocalAccount) {
+  const frame = frames(trace).find(({ input }) =>
+    input.startsWith(toFunctionSelector("checkIssuer(address,uint256,uint256,bytes)")),
+  );
+  if (!frame) return;
+  const checker = v.parse(Address, frame.to);
+  if (isAddressEqual(checker, network.issuerCheckers.at(-1) ?? issuerCheckerAddress)) return;
+  if (!network.trusted.some(({ address }) => isAddressEqual(address, checker))) return;
+  const trusted = await Promise.all([
+    network.reader.readContract({ address: checker, abi: issuerCheckerAbi, functionName: "issuer" }),
+    network.reader.readContract({ address: checker, abi: issuerCheckerAbi, functionName: "prevIssuer" }),
+    network.reader.readContract({ address: checker, abi: issuerCheckerAbi, functionName: "prevIssuerTimestamp" }),
+    network.reader.readContract({ address: checker, abi: issuerCheckerAbi, functionName: "prevIssuerWindow" }),
+    network.reader.getBlock(),
+  ]).then(
+    ([current, previous, timestamp, window, block]) =>
+      isAddressEqual(current, issuer.address) ||
+      (isAddressEqual(previous, issuer.address) && block.timestamp <= timestamp + window),
+    (error: unknown) => {
+      captureException(error, { level: "error", tags: { chainId: network.id } });
+      return false;
+    },
+  );
+  return trusted ? checker : undefined;
+}
+
+function race<T>(promises: Promise<null | T>[], test: (result: T) => boolean) {
+  return Promise.any(
+    promises.map(async (promise) => {
+      const result = await promise;
+      if (result === null || !test(result)) throw new Error("uncovered");
+      return result;
+    }),
+  ).catch(() => null);
+}
+
+function frames(frame: CallFrame): CallFrame[] {
+  return [frame, ...(frame.calls?.flatMap((call) => frames(call)) ?? [])];
+}
+
+type Collection = Awaited<ReturnType<NonNullable<Awaited<ReturnType<typeof prepareCollection>>["sign"]>>>;
+
 type Database = NodePgDatabase<typeof schema>;
+
+type Network = {
+  auditor: Hex;
+  exaPreviewer: Hex;
+  fees?: "auto";
+  id: number;
+  issuerCheckers: readonly Hex[];
+  market: Hex;
+  overrides: StateOverride;
+  reader: PublicClient;
+  tracer: Pick<typeof traceClient, "traceCall">;
+  trusted: readonly { address: Hex; block: number; until: number }[];
+  usdc: Hex;
+  wallet: ReturnType<typeof createWallet>;
+};
+
+const IssuerChange = v.object({ address: Address, block: v.number(), chainId: v.number() });
+const Stored = v.object({
+  bodies: v.array(v.looseObject({ chainId: v.optional(v.number()), id: v.optional(v.string()) })),
+});
 
 type TransferLog = {
   address: Hex;
@@ -1879,55 +2228,18 @@ function cardEntry(spend: {
   };
 }
 
-function scrub<T>(value: T) {
-  return JSON.parse(JSON.stringify(normalize(value), redact)) as T;
-}
-
-function redact(this: unknown, key: string, value: unknown): unknown {
-  if (sensitive(key, value) || (["input", "issues", "message", "received", "value"].includes(key) && leaks(this))) {
-    return "[redacted]";
+function uncollected(error: unknown): false {
+  const revert =
+    error instanceof BaseError && !error.walk((cause) => cause instanceof InternalRpcError)
+      ? error.walk(
+          (cause) => cause instanceof ContractFunctionRevertedError || cause instanceof ContractFunctionZeroDataError,
+        )
+      : null;
+  if (
+    !revert ||
+    (revert instanceof ContractFunctionRevertedError && revert.data === undefined && (revert.raw ?? "0x") !== "0x")
+  ) {
+    throw error;
   }
-  if (typeof value !== "string" || !/^\s*(?:["{]|\[\s*(?:[-\d"[\]{]|true\b|false\b|null\b))/.test(value)) return value;
-  try {
-    const parsed: unknown = JSON.parse(value);
-    const redacted = JSON.stringify(parsed, redact);
-    return redacted === JSON.stringify(parsed) ? value : redacted;
-  } catch {
-    return "[redacted]";
-  }
+  return false;
 }
-
-function leaks(holder: unknown): boolean {
-  if (typeof holder !== "object" || holder === null) return false;
-  if ("key" in holder && typeof holder.key === "string" && sensitive(holder.key)) return true;
-  return "path" in holder && Array.isArray(holder.path) && holder.path.some((item) => leaks(item));
-}
-
-function sensitive(key: string, value?: unknown) {
-  return (
-    key.split(".").some((part) => personal.has(part)) &&
-    !(key === "address" && typeof value === "string" && (isAddress(value, { strict: false }) || isIP(value) !== 0))
-  );
-}
-
-const personal = new Set([
-  "address",
-  "applicationCompletionLink",
-  "applicationExternalVerificationLink",
-  "billing",
-  "birthDate",
-  "email",
-  "firstName",
-  "ipAddress",
-  "lastName",
-  "line1",
-  "line2",
-  "nationalId",
-  "phoneCountryCode",
-  "phoneNumber",
-  "postalCode",
-  "shipping",
-  "userEmail",
-  "userFirstName",
-  "userLastName",
-]);

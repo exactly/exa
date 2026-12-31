@@ -1,4 +1,4 @@
-import { createWebhook, deleteWebhook, getWebhooks, headerValidator } from "../mocks/alchemy";
+import { createWebhook, deleteWebhook, getWebhooks, validated } from "../mocks/alchemy";
 import "../mocks/auth";
 import sendPushNotificationMock from "../mocks/onesignal";
 import * as segment from "../mocks/segment";
@@ -14,11 +14,10 @@ import {
   getActiveSpan,
   getCurrentScope,
   logger,
-  setExtra,
   startSpan,
   withScope,
 } from "@sentry/node";
-import { deserialize } from "@wagmi/core";
+import { deserialize, serialize } from "@wagmi/core";
 import { Job, Queue, QueueEvents, UnrecoverableError } from "bullmq";
 import { eq, inArray, sql } from "drizzle-orm";
 import { testClient } from "hono/testing";
@@ -31,6 +30,7 @@ import {
   ContractFunctionExecutionError,
   ContractFunctionRevertedError,
   ContractFunctionZeroDataError,
+  createTestClient,
   createWalletClient,
   decodeEventLog,
   encodeAbiParameters,
@@ -56,10 +56,12 @@ import {
   padHex,
   parseAbi,
   parseEventLogs,
+  publicActions,
   RawContractError,
   toEventSelector,
   toHex,
   TransactionReceiptNotFoundError,
+  walletActions,
   zeroAddress,
   zeroHash,
   type Address,
@@ -69,7 +71,7 @@ import {
   type TransactionReceipt,
 } from "viem";
 import { entryPoint06Abi, entryPoint06Address, getUserOperationHash } from "viem/account-abstraction";
-import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
+import { generatePrivateKey, privateKeyToAccount, privateKeyToAddress } from "viem/accounts";
 import { anvil, optimism } from "viem/chains";
 import {
   afterAll,
@@ -95,7 +97,9 @@ import chain, {
   exaPreviewerAbi,
   exaPreviewerAddress,
   factories,
+  firewallAbi,
   issuerCheckerAbi,
+  issuerCheckerAddress,
   marketAbi,
   marketUSDCAddress,
   marketWETHAddress,
@@ -113,7 +117,7 @@ import deploy from "@exactly/plugin/deploy.json";
 import activity from "../../api/activity";
 import ramp from "../../api/ramp";
 import database, { credentials, transactions } from "../../database";
-import createBlockHook from "../../hooks/block";
+import createBlockHook, { legacyEmitters } from "../../hooks/block";
 import createMantecaHook from "../../hooks/manteca";
 import t, { f } from "../../i18n";
 import authenticate from "../../middleware/auth";
@@ -174,10 +178,21 @@ const defaults = {
 };
 const blockHook = createBlockHook(defaults);
 const appClient = testClient(blockHook.app);
+const firstNetwork = chains.get(chain.id)!; // eslint-disable-line @typescript-eslint/no-non-null-assertion
+const secondNetwork = [...chains.values()].find(({ id }) => id !== chain.id)!; // eslint-disable-line @typescript-eslint/no-non-null-assertion
+
+async function keysOf(hook: ReturnType<typeof createBlockHook>, chainId: number) {
+  vi.mocked(validated).mockClear();
+  await testClient(hook.app).index.$post({ ...blockPayload, query: { chain: String(chainId) } });
+  return vi.mocked(validated).mock.lastCall?.[0];
+}
 
 beforeAll(async () => {
   await blockHook.ready;
-  keeper = wallet(privateKeyToAccount(padHex("0x69")));
+  const { calls, results: wallets } = vi.mocked(wallet).mock;
+  const created = wallets[calls.findIndex(([, network]) => network?.id === chain.id)];
+  if (created?.type !== "return") throw new Error("missing keeper");
+  keeper = created.value;
 });
 
 afterAll(() => Promise.all([checks.close(), results.close(), pay.close()]));
@@ -198,7 +213,7 @@ describe("initialization", () => {
     vi.mocked(getWebhooks).mockResolvedValueOnce([
       {
         ...existing,
-        webhook_url: `${appOrigin}/hooks/block?query=${createHash("sha256").update("previous").digest("hex")}`,
+        webhook_url: `${appOrigin}/hooks/block?chain=${chain.id}&query=${createHash("sha256").update("previous").digest("hex")}`,
       },
     ]);
     vi.mocked(createWebhook).mockRejectedValueOnce(error);
@@ -206,15 +221,46 @@ describe("initialization", () => {
     const currentHook = createBlockHook(defaults);
 
     await expect(currentHook.ready).resolves.toBeDefined();
-    expect(headerValidator).toHaveBeenLastCalledWith(new Set([existing.signing_key]));
+    await expect(keysOf(currentHook, chain.id)).resolves.toStrictEqual(new Set([existing.signing_key]));
+    await expect(keysOf(currentHook, secondNetwork.id)).resolves.toStrictEqual(new Set(["mock-signing-key"]));
     expect(captureException).toHaveBeenCalledWith(error, { level: "error" });
     expect(deleteWebhook.mock.calls).toStrictEqual([["mock-webhook-id"]]);
+  });
+
+  it.each([
+    ["no network", `${appOrigin}/hooks/block?query=previous`],
+    ["another network", `${appOrigin}/hooks/block?chain=${secondNetwork.id}&query=previous`],
+  ])("fails when only a webhook tagged with %s is left", async (_, webhook_url) => {
+    const error = new Error("creation failed");
+    vi.mocked(getWebhooks).mockResolvedValueOnce([{ ...existing, webhook_url }]);
+    vi.mocked(createWebhook).mockRejectedValueOnce(error);
+    const currentHook = createBlockHook(defaults);
+
+    await expect(currentHook.ready).rejects.toBe(error);
+  });
+
+  it("keeps the old webhooks of every network when one network can't be created", async () => {
+    const error = new Error("creation failed");
+    vi.mocked(getWebhooks).mockResolvedValueOnce([{ ...existing, webhook_url: `${appOrigin}/hooks/block?query=old` }]);
+    for (const id of ["proposals", "withdrawals"]) {
+      vi.mocked(createWebhook).mockImplementationOnce(({ network, webhook_type, webhook_url }) =>
+        Promise.resolve({ ...existing, id, network, webhook_type, webhook_url }),
+      );
+    }
+    vi.mocked(createWebhook).mockRejectedValueOnce(error);
+    vi.mocked(deleteWebhook).mockClear();
+    const currentHook = createBlockHook(defaults);
+
+    await expect(currentHook.ready).rejects.toBe(error);
+    expect(deleteWebhook.mock.calls).toStrictEqual([["proposals"], ["withdrawals"], ["mock-webhook-id"]]);
   });
 
   it("warns when a rollback deletion fails", async () => {
     const error = new Error("creation failed");
     const unavailable = new ServiceError("Alchemy", 503, "unavailable");
-    vi.mocked(getWebhooks).mockResolvedValueOnce([existing]);
+    vi.mocked(getWebhooks).mockResolvedValueOnce([
+      { ...existing, webhook_url: `${appOrigin}/hooks/block?chain=${chain.id}&query=previous` },
+    ]);
     vi.mocked(createWebhook).mockRejectedValueOnce(error);
     vi.mocked(deleteWebhook).mockRejectedValueOnce(unavailable);
     const currentHook = createBlockHook(defaults);
@@ -229,16 +275,16 @@ describe("initialization", () => {
     vi.mocked(getWebhooks).mockResolvedValueOnce([existing]);
     vi.mocked(createWebhook).mockClear();
     for (const key of ["proposals-key", "withdrawals-key"]) {
-      vi.mocked(createWebhook).mockImplementationOnce(({ webhook_type, webhook_url }) =>
-        Promise.resolve({ ...existing, id: key, signing_key: key, webhook_type, webhook_url }),
+      vi.mocked(createWebhook).mockImplementationOnce(({ network, webhook_type, webhook_url }) =>
+        Promise.resolve({ ...existing, id: key, network, signing_key: key, webhook_type, webhook_url }),
       );
     }
     vi.mocked(deleteWebhook).mockRejectedValueOnce(unavailable);
     const currentHook = createBlockHook(defaults);
 
     await expect(currentHook.ready).resolves.toBeDefined();
-    expect(createWebhook).toHaveBeenCalledTimes(2);
-    expect(headerValidator).toHaveBeenLastCalledWith(
+    expect(createWebhook).toHaveBeenCalledTimes(4);
+    await expect(keysOf(currentHook, chain.id)).resolves.toStrictEqual(
       new Set([existing.signing_key, "proposals-key", "withdrawals-key"]),
     );
     expect(captureException).toHaveBeenCalledWith(unavailable, { level: "warning" });
@@ -250,22 +296,28 @@ describe("initialization", () => {
       { ...existing, name: "activity:31337" },
     ]);
     vi.mocked(createWebhook).mockClear();
-    const currentHook = createBlockHook({ ...defaults, blockKey: "block-key" });
+    const currentHook = createBlockHook(defaults);
 
     await expect(currentHook.ready).rejects.toThrow("missing block webhook");
     expect(createWebhook).not.toHaveBeenCalled();
   });
 
-  it("creates subscriptions at the url of the named webhook", async () => {
-    vi.mocked(getWebhooks).mockResolvedValueOnce([{ ...existing, webhook_url: "https://moved.test/block" }]);
+  it("creates subscriptions on every network at the url of the named webhook", async () => {
+    vi.mocked(getWebhooks).mockResolvedValueOnce([
+      { ...existing, network: secondNetwork.alchemyNetwork, webhook_url: "https://moved.test/block" },
+    ]);
     vi.mocked(createWebhook).mockClear();
     vi.mocked(deleteWebhook).mockClear();
     const currentHook = createBlockHook(defaults);
 
     await expect(currentHook.ready).resolves.toBeDefined();
-    expect(createWebhook.mock.calls.map(([{ name, webhook_url }]) => [name, webhook_url.split("?")[0]])).toStrictEqual([
-      [blockName, "https://moved.test/block"],
-      [blockName, "https://moved.test/block"],
+    expect(
+      createWebhook.mock.calls.map(([{ name, network, webhook_url }]) => [name, network, webhook_url.split("?")[0]]),
+    ).toStrictEqual([
+      [blockName, chain.alchemyNetwork, "https://moved.test/block"],
+      [blockName, chain.alchemyNetwork, "https://moved.test/block"],
+      [blockName, secondNetwork.alchemyNetwork, "https://moved.test/block"],
+      [blockName, secondNetwork.alchemyNetwork, "https://moved.test/block"],
     ]);
     expect(deleteWebhook.mock.calls).toStrictEqual([[existing.id]]);
   });
@@ -284,48 +336,64 @@ describe("initialization", () => {
     const currentHook = createBlockHook(defaults);
 
     await expect(currentHook.ready).rejects.toBe(error);
-    expect(createWebhook).toHaveBeenCalledOnce();
+    expect(createWebhook.mock.calls.filter(([{ network }]) => network === chain.alchemyNetwork)).toHaveLength(1);
     expect(createWebhook).not.toHaveBeenCalledWith(expect.objectContaining({ webhook_url: kept }));
-    expect(deleteWebhook).not.toHaveBeenCalled();
-    expect(headerValidator).toHaveBeenLastCalledWith(new Set(["kept-key"]));
+    expect(deleteWebhook.mock.calls).toStrictEqual([["mock-webhook-id"], ["mock-webhook-id"]]);
+    await expect(keysOf(currentHook, chain.id)).resolves.toStrictEqual(new Set(["kept-key"]));
   });
 
-  it("subscribes proposals from any address and withdrawals from the usdc market", async () => {
+  it("subscribes proposals from any address and withdrawals from the usdc market of every network", async () => {
     vi.mocked(createWebhook).mockClear();
     await createBlockHook(defaults).ready;
 
-    const [proposals, withdrawals] = vi.mocked(createWebhook).mock.calls.map(([options]) => {
+    const subscriptions = vi.mocked(createWebhook).mock.calls.map(([options]) => {
       if (!("graphql_query" in options)) throw new Error("missing query");
+      const network = [...chains.values()].find(({ alchemyNetwork }) => alchemyNetwork === options.network);
+      if (!network) throw new Error("unknown network");
       expect(options).toStrictEqual({
         name: blockName,
+        network: network.alchemyNetwork,
         webhook_type: "GRAPHQL",
-        webhook_url: `${appOrigin}/hooks/block?query=${createHash("sha256").update(options.graphql_query.query).digest("hex")}`,
+        webhook_url: `${appOrigin}/hooks/block?chain=${network.id}&query=${createHash("sha256").update(options.graphql_query.query).digest("hex")}`,
         graphql_query: { skip_empty_messages: true, query: options.graphql_query.query },
       });
       expect(options.graphql_query.query).toMatch(/transaction \{\s+hash\s+\}/);
-      return options.graphql_query.query;
+      return [network, options.graphql_query.query] as const;
     });
-    expect(proposals).toContain("addresses: []");
-    expect(proposals).toContain('"0x4cf7794d9c19185f7d95767c53e511e2e67ae50f68ece9c9079c6ae83403a3e7" # Proposed\n');
-    expect(proposals).toContain(
-      '"0x0c652a21d96e4efed065c3ef5961e4be681be99b95dd55126669ae9be95767e0" # Proposed (legacy)',
-    );
-    expect(proposals).not.toContain(withdrawTopic);
-    expect(withdrawals).toContain(`addresses: ${JSON.stringify([marketUSDCAddress])}`);
-    expect(withdrawals).toContain(`"${withdrawTopic}" # Withdraw`);
-    expect(withdrawals).toContain(
-      `"${toEventSelector(getAbiItem({ abi: marketAbi, name: "BorrowAtMaturity" }))}" # BorrowAtMaturity`,
-    );
-    expect(withdrawals).not.toContain("# Proposed");
+    expect(subscriptions.map(([{ id }]) => id)).toStrictEqual([chain.id, chain.id, secondNetwork.id, secondNetwork.id]);
+    for (const { id, marketUSDC } of chains.values()) {
+      const [proposals, withdrawals] = subscriptions.filter(([network]) => network.id === id).map(([, query]) => query);
+      expect(proposals).toContain("addresses: []");
+      expect(proposals).toContain('"0x4cf7794d9c19185f7d95767c53e511e2e67ae50f68ece9c9079c6ae83403a3e7" # Proposed\n');
+      expect(proposals).toContain(
+        '"0x0c652a21d96e4efed065c3ef5961e4be681be99b95dd55126669ae9be95767e0" # Proposed (legacy)',
+      );
+      expect(proposals).toContain(
+        `"${toEventSelector(getAbiItem({ abi: issuerCheckerAbi, name: "IssuerSet" }))}" # IssuerSet`,
+      );
+      expect(proposals).toContain(
+        `"${toEventSelector(getAbiItem({ abi: issuerCheckerAbi, name: "PrevIssuerWindowSet" }))}" # PrevIssuerWindowSet`,
+      );
+      expect(proposals).not.toContain(withdrawTopic);
+      expect(withdrawals).toContain(`addresses: ${JSON.stringify([marketUSDC])}`);
+      expect(withdrawals).toContain(`"${withdrawTopic}" # Withdraw`);
+      expect(withdrawals).toContain(
+        `"${toEventSelector(getAbiItem({ abi: marketAbi, name: "BorrowAtMaturity" }))}" # BorrowAtMaturity`,
+      );
+      expect(withdrawals).not.toContain("# Proposed");
+    }
   });
 
   it("keeps named webhooks whose urls carry their query hashes and retires the others", async () => {
     vi.mocked(createWebhook).mockClear();
     await createBlockHook(defaults).ready;
-    const [proposals, withdrawals] = vi.mocked(createWebhook).mock.calls.map(([{ webhook_url }]) => webhook_url);
-    if (!proposals || !withdrawals) throw new Error("missing webhooks");
+    const [proposals, withdrawals, secondProposals, secondWithdrawals] = vi
+      .mocked(createWebhook)
+      .mock.calls.map(([{ webhook_url }]) => webhook_url);
+    if (!proposals || !withdrawals || !secondProposals || !secondWithdrawals) throw new Error("missing webhooks");
     vi.mocked(createWebhook).mockClear();
     vi.mocked(deleteWebhook).mockClear();
+    const other = { ...existing, network: secondNetwork.alchemyNetwork };
     vi.mocked(getWebhooks).mockResolvedValueOnce([
       { ...existing, id: "stale", signing_key: "stale-key", webhook_url: `${appOrigin}/hooks/block` },
       { ...existing, id: "proposals", signing_key: "proposals-key", webhook_url: proposals },
@@ -341,14 +409,20 @@ describe("initialization", () => {
       { ...existing, id: "activity", signing_key: "activity-key", webhook_type: "ADDRESS_ACTIVITY" as const },
       { ...existing, id: "inactive", signing_key: "inactive-key", is_active: false },
       { ...existing, id: "network", signing_key: "network-key", network: "OPT_MAINNET" },
+      { ...other, id: "crossed", signing_key: "crossed-key", webhook_url: withdrawals },
+      { ...other, id: "second-proposals", signing_key: "second-proposals-key", webhook_url: secondProposals },
+      { ...other, id: "second-withdrawals", signing_key: "second-withdrawals-key", webhook_url: secondWithdrawals },
     ]);
     const currentHook = createBlockHook(defaults);
 
     await expect(currentHook.ready).resolves.toBeDefined();
     expect(createWebhook).not.toHaveBeenCalled();
-    expect(deleteWebhook.mock.calls).toStrictEqual([["stale"], ["duplicate"]]);
-    expect(headerValidator).toHaveBeenLastCalledWith(
+    expect(deleteWebhook.mock.calls).toStrictEqual([["stale"], ["duplicate"], ["crossed"]]);
+    await expect(keysOf(currentHook, chain.id)).resolves.toStrictEqual(
       new Set(["stale-key", "proposals-key", "duplicate-key", "withdrawals-key"]),
+    );
+    await expect(keysOf(currentHook, secondNetwork.id)).resolves.toStrictEqual(
+      new Set(["crossed-key", "second-proposals-key", "second-withdrawals-key"]),
     );
   });
 
@@ -377,7 +451,7 @@ describe("initialization", () => {
       ) as Hex,
     });
     onTestFinished(() => anvilClient.setCode({ address: legacyFactory, bytecode: "0x" }));
-    const currentHook = createBlockHook({ ...defaults, chainId: optimism.id });
+    const currentHook = createBlockHook({ ...defaults, legacy: { [chain.id]: legacyEmitters[optimism.id] } });
     await currentHook.ready;
 
     expect(await trusted(currentHook, [legacyFactoryPlugin, ...legacyPlugins])).toStrictEqual([
@@ -389,7 +463,7 @@ describe("initialization", () => {
   it("fails when listing webhooks fails", async () => {
     const error = new Error("listing failed");
     vi.mocked(getWebhooks).mockRejectedValueOnce(error);
-    const currentHook = createBlockHook({ ...defaults, blockKey: "block-key" });
+    const currentHook = createBlockHook(defaults);
 
     await expect(currentHook.ready).rejects.toBe(error);
   });
@@ -402,10 +476,90 @@ describe("validation", () => {
     expect(response.status).toBe(200);
   });
 
+  it("answers unknown network for a chain outside the generated networks", async () => {
+    const response = await appClient.index.$post({ ...blockPayload, query: { chain: "10" } });
+
+    expect(response.status).toBe(404);
+    await expect(response.json()).resolves.toMatchObject({ code: "unknown network" });
+  });
+
+  it("answers unknown network without a chain", async () => {
+    const response = await blockHook.app.request("/", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(blockPayload.json),
+    });
+
+    expect(response.status).toBe(404);
+    await expect(response.json()).resolves.toMatchObject({ code: "unknown network" });
+  });
+
+  it("reports each queued message of a chain outside the generated networks", async () => {
+    const message = { account: bobAccount, amount: 1n, market: marketUSDCAddress, unlock: 0n };
+    const withdraws = [10, 11].map((chainId) => serialize({ ...message, chainId, receiver: bobAccount }));
+    const proposals = [12, 13].map((chainId) =>
+      serialize({ ...message, chainId, data: "0x", nonce: 0n, proposalType: ProposalType.Withdraw }),
+    );
+    onTestFinished(async () => {
+      await Promise.all([redis.zrem("withdraw", ...withdraws), redis.zrem("proposals", ...proposals)]);
+    });
+    await Promise.all([
+      redis.zadd("withdraw", ...withdraws.flatMap((member) => [0, member])),
+      redis.zadd("proposals", ...proposals.flatMap((member) => [0, member])),
+    ]);
+    vi.mocked(captureException).mockClear();
+
+    await createBlockHook(defaults).ready;
+
+    expect(
+      vi.mocked(captureException).mock.calls.filter(([error]) => inspect(error).includes("unknown network")),
+    ).toStrictEqual([10, 11, 12, 13].map((chainId) => [new Error(`unknown network ${chainId}`)]));
+  });
+
+  it("schedules proposals with the network that emitted them", async () => {
+    const zadd = spyZadd();
+    const args = {
+      account: bobAccount,
+      nonce: 666n,
+      market: secondNetwork.marketUSDC,
+      proposalType: ProposalType.Withdraw,
+      amount: 1n,
+      data: encodeAbiParameters([{ type: "address" }], [padHex("0x69", { size: 20 })]),
+      unlock: BigInt(Math.floor(Date.now() / 1000) + 3600),
+    };
+
+    const response = await appClient.index.$post({
+      ...blockPayloadWith([
+        {
+          topics: encodeEventTopics({ abi: proposalManagerAbi, eventName: "Proposed", args }) as [Hex, ...Hex[]],
+          data: encodeAbiParameters(
+            [{ type: "uint8" }, { type: "uint256" }, { type: "bytes" }, { type: "uint256" }],
+            [args.proposalType, args.amount, args.data, args.unlock],
+          ),
+          account: { address: secondNetwork.proposalManager },
+        },
+      ]),
+      query: { chain: String(secondNetwork.id) },
+    });
+
+    expect(response.status).toBe(200);
+    const member = zadd.mock.calls.find(([key]) => key === "proposals")?.[2];
+    if (!member) throw new Error("missing proposal");
+    onTestFinished(() => redis.zrem("proposals", member).then(() => undefined));
+    expect(deserialize(member)).toMatchObject({
+      account: bobAccount,
+      chainId: secondNetwork.id,
+      manager: secondNetwork.proposalManager,
+      market: secondNetwork.marketUSDC,
+      nonce: 666n,
+    });
+  });
+
   it("skips credentials lookup without proposals", async () => {
     const findMany = vi.spyOn(database.query.credentials, "findMany");
 
     const response = await appClient.index.$post({
+      query: { chain: String(chain.id) },
       header: {},
       json: {
         type: "GRAPHQL",
@@ -425,11 +579,34 @@ describe("validation", () => {
     expect(findMany).not.toHaveBeenCalled();
   });
 
+  it("publishes proposal events of the second network without its block", async () => {
+    const published = await listen(bobAccount);
+
+    const response = await appClient.index.$post({
+      ...blockPayloadWith([
+        {
+          topics: encodeEventTopics({
+            abi: proposalManagerAbi,
+            eventName: "ProposalNonceSet",
+            args: { account: bobAccount, nonce: 1n, executed: false },
+          }) as [Hash, ...Hash[]],
+          data: "0x",
+          account: { address: secondNetwork.proposalManager },
+        },
+      ]),
+      query: { chain: String(secondNetwork.id) },
+    });
+
+    expect(response.status).toBe(200);
+    await vi.waitFor(() => expect(published).toHaveBeenCalledExactlyOnceWith("proposal"));
+  });
+
   it("publishes proposal events when a proposal nonce is set", async () => {
     const published = await listen(bobAccount);
     const findMany = vi.spyOn(database.query.credentials, "findMany");
 
     const response = await appClient.index.$post({
+      query: { chain: String(chain.id) },
       header: {},
       json: {
         type: "GRAPHQL",
@@ -458,6 +635,163 @@ describe("validation", () => {
     expect(response.status).toBe(200);
     expect(findMany).not.toHaveBeenCalled();
     await vi.waitFor(() => expect(published).toHaveBeenCalledExactlyOnceWith("proposal", "1"));
+  });
+
+  it("tells the card service when an issuer checker changes", async () => {
+    const publish = vi.spyOn(redis, "publish").mockResolvedValue(0);
+    const findMany = vi.spyOn(database.query.credentials, "findMany");
+
+    const response = await appClient.index.$post({
+      query: { chain: String(chain.id) },
+      header: {},
+      json: {
+        type: "GRAPHQL",
+        event: {
+          data: {
+            block: {
+              number: 7,
+              timestamp: 1,
+              logs: [
+                {
+                  topics: encodeEventTopics({
+                    abi: issuerCheckerAbi,
+                    eventName: "IssuerSet",
+                    args: { issuer: bobAccount, account: bobAccount },
+                  }) as [Hash, ...Hash[]],
+                  data: "0x",
+                  account: { address: issuerCheckerAddress },
+                },
+                {
+                  topics: encodeEventTopics({
+                    abi: issuerCheckerAbi,
+                    eventName: "IssuerSet",
+                    args: { issuer: bobAccount, account: bobAccount },
+                  }) as [Hash, ...Hash[]],
+                  data: "0x",
+                  account: { address: marketUSDCAddress },
+                },
+                {
+                  topics: encodeEventTopics({
+                    abi: issuerCheckerAbi,
+                    eventName: "PrevIssuerWindowSet",
+                    args: { account: bobAccount },
+                  }) as [Hash, ...Hash[]],
+                  data: encodeAbiParameters([{ type: "uint256" }], [60n]),
+                  account: { address: issuerCheckerAddress },
+                },
+              ],
+            },
+          },
+        },
+      },
+    });
+
+    expect(response.status).toBe(200);
+    expect(findMany).not.toHaveBeenCalled();
+    expect(publish.mock.calls).toStrictEqual([
+      ["issuer", JSON.stringify({ address: issuerCheckerAddress, block: 7, chainId: chain.id })],
+    ]);
+  });
+});
+
+describe("every network", () => {
+  const { client: target, network, relayer } = on(secondNetwork);
+  let payer: Awaited<ReturnType<typeof createPayer>>;
+
+  beforeAll(async () => {
+    payer = await createPayer("every-network", secondNetwork);
+  });
+
+  it("executes weth withdraws on the network of their webhook", async () => {
+    const { account, owner } = payer;
+    const market = network.marketWETH;
+    const amount = 10n ** 15n;
+    const receiver = privateKeyToAddress(generatePrivateKey());
+    await target.waitForTransactionReceipt({
+      hash: await target.sendTransaction({ account: owner, to: account, value: amount }),
+    });
+    await expect(
+      relayer.exaSend(
+        { name: "poke account", op: "exa.poke", attributes: { account } },
+        { address: account, abi: exaPluginAbi, functionName: "pokeETH" },
+      ),
+    ).resolves.toMatchObject({ status: "success" });
+    const receipt = await target.waitForTransactionReceipt({
+      hash: await target.writeContract({
+        account: owner,
+        address: account,
+        abi: [...exaPluginAbi, ...upgradeableModularAccountAbi],
+        functionName: "execute",
+        args: [
+          account,
+          0n,
+          encodeFunctionData({
+            abi: exaPluginAbi,
+            functionName: "propose",
+            args: [market, amount, ProposalType.Withdraw, encodeAbiParameters([{ type: "address" }], [receiver])],
+          }),
+        ],
+        gas: 6_666_666n,
+      }),
+    });
+    const [proposal] = parseEventLogs({ abi: proposalManagerAbi, eventName: "Proposed", logs: receipt.logs });
+    if (!proposal) throw new Error("missing proposal");
+    const { timestamp } = await target.getBlock({ blockNumber: receipt.blockNumber });
+    await target.mine({ blocks: 1, interval: Number(proposal.args.unlock - timestamp) });
+    vi.setSystemTime(new Date(Number(proposal.args.unlock + 10n) * 1000));
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    vi.spyOn(ensClient, "getEnsName").mockResolvedValue(null);
+    sendPushNotificationMock.mockResolvedValue({});
+
+    const response = await appClient.index.$post({
+      ...blockPayloadWith([{ topics: proposal.topics, data: proposal.data, account: { address: proposal.address } }]),
+      query: { chain: String(network.id) },
+    });
+
+    expect(response.status).toBe(200);
+    await vi.waitUntil(async () => (await target.getBalance({ address: receiver })) === amount, {
+      timeout: 26_666,
+      interval: 200,
+    });
+    await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length > 0, 26_666);
+    expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith({
+      userId: account,
+      headings: t("Withdraw completed"),
+      contents: t("{{amount}} {{symbol}} sent to {{recipient}}", {
+        amount: f("0.001"),
+        symbol: "WETH",
+        recipient: shortenHex(receiver),
+      }),
+      idempotencyKey: v5(
+        `https://exact.ly/proposal/${network.id}/${network.proposalManager}/${account}/${proposal.args.nonce}`,
+        v5.URL,
+      ),
+    });
+  });
+
+  it("reports payments without a pay lock", async () => {
+    const { receipt, operation, withdraw } = await payFrom(payer);
+    const getSettlements = vi.spyOn(manteca, "getSettlements").mockResolvedValue({ WALLET_ARG: [settlement] });
+
+    const response = await appClient.index.$post({
+      ...withLogs([webhookLog(receipt, withdraw)]),
+      query: { chain: String(network.id) },
+    });
+
+    expect(response.status).toBe(200);
+    expect(getSettlements).toHaveBeenCalledExactlyOnceWith(network.id);
+    expect(core.captureException).toHaveBeenCalledExactlyOnceWith(
+      new Error("usdc sent to settlement without pay lock"),
+      {
+        level: "error",
+        tags: { userOpHash: operation.args.userOpHash },
+        contexts: {
+          payment: { account: payer.account, userOpHash: operation.args.userOpHash, amount: "2449218" },
+        },
+      },
+    );
   });
 });
 
@@ -738,7 +1072,7 @@ describe("proposal", () => {
     it("executes proposals emitted by a legacy plugin on optimism", async () => {
       vi.spyOn(ensClient, "getEnsName").mockResolvedValue(null);
       sendPushNotificationMock.mockResolvedValue({});
-      const currentHook = createBlockHook({ ...defaults, chainId: optimism.id });
+      const currentHook = createBlockHook({ ...defaults, legacy: { [chain.id]: legacyEmitters[optimism.id] } });
       await currentHook.ready;
 
       const removals = waitForProposalRemovals(proposals.map(({ args }) => args));
@@ -823,7 +1157,6 @@ describe("proposal", () => {
       expect(removed).toStrictEqual([1]);
       expect(getSettlements).toHaveBeenCalledOnce();
       expect(getPaymentLock).not.toHaveBeenCalled();
-      expect(setExtra).not.toHaveBeenCalledWith("exa.ignore", true);
       await vi.waitFor(
         () =>
           expect(sendPushNotification).toHaveBeenCalledExactlyOnceWith({
@@ -867,7 +1200,6 @@ describe("proposal", () => {
       ).toBe(true);
       expect(removed).toStrictEqual([1]);
       expect(getSettlements).toHaveBeenCalledOnce();
-      expect(setExtra).not.toHaveBeenCalledWith("exa.ignore", true);
       await vi.waitFor(() => expect(sendPushNotification).toHaveBeenCalledOnce(), 26_666);
     });
   });
@@ -1658,8 +1990,8 @@ describe("proposal", () => {
       ]);
       expect(
         spans()
-          .filter(({ op }) => op === "offramp.check")
-          .map(({ data }) => data["offramp.outcome"]),
+          .filter(({ attributes }) => attributes["sentry.op"] === "offramp.check")
+          .map(({ attributes }) => attributes["offramp.outcome"]),
       ).toStrictEqual(["ok", "claimed"]);
       await expect(
         publicClient.readContract({
@@ -1794,8 +2126,8 @@ describe("proposal", () => {
       );
       expect(
         spans()
-          .filter(({ op }) => op === "offramp.check")
-          .map(({ data }) => data["offramp.outcome"]),
+          .filter(({ attributes }) => attributes["sentry.op"] === "offramp.check")
+          .map(({ attributes }) => attributes["offramp.outcome"]),
       ).toStrictEqual(["hold", "stalled"]);
       expect(queue).toStrictEqual([[manager, "nonces"]]);
       expect(getOfframp).not.toHaveBeenCalled();
@@ -1884,8 +2216,8 @@ describe("proposal", () => {
         expect(retry).toStrictEqual([1]);
         expect(
           spans()
-            .filter(({ op }) => op === "offramp.check")
-            .map(({ data }) => data["offramp.outcome"]),
+            .filter(({ attributes }) => attributes["sentry.op"] === "offramp.check")
+            .map(({ attributes }) => attributes["offramp.outcome"]),
         ).toStrictEqual(["retry", "ok"]);
         expect(captureException).toHaveBeenNthCalledWith(1, error, {
           level: "warning",
@@ -2205,8 +2537,8 @@ describe("proposal", () => {
       expect(removed).toStrictEqual([1, 1]);
       expect(
         spans()
-          .filter(({ op }) => op === "offramp.check")
-          .map(({ data }) => data["offramp.outcome"]),
+          .filter(({ attributes }) => attributes["sentry.op"] === "offramp.check")
+          .map(({ attributes }) => attributes["offramp.outcome"]),
       ).toStrictEqual(["ok", "none"]);
     });
 
@@ -2471,7 +2803,9 @@ describe("proposal", () => {
         ),
       });
       if (captured) expect(captureException).not.toHaveBeenCalled();
-      return spans().find(({ op }) => op === "offramp.check")?.data["offramp.outcome"];
+      return spans().find(({ attributes }) => attributes["sentry.op"] === "offramp.check")?.attributes[
+        "offramp.outcome"
+      ];
     }
   });
 
@@ -3402,6 +3736,7 @@ describe("legacy withdraw", () => {
 
   function legacyPayload(amount: bigint, account: Address = withdrawAccount, emitter: Address = exaPluginAddress) {
     return {
+      query: { chain: String(chain.id) },
       header: {},
       json: {
         type: "GRAPHQL" as const,
@@ -3435,7 +3770,6 @@ describe("legacy withdraw", () => {
     const response = await appClient.index.$post(legacyPayload(1_500_000n, withdrawAccount, zeroAddress));
 
     expect(response.status).toBe(200);
-    expect(setExtra).toHaveBeenCalledWith("exa.ignore", true);
     expect(
       zadd.mock.calls.filter(([key, , member]) => key === "withdraw" && member.includes(withdrawAccount)),
     ).toStrictEqual([]);
@@ -4746,7 +5080,7 @@ describe("offramp from the company balance", () => {
     );
   });
 
-  async function settle(receipt: TransactionReceipt, log: Log) {
+  async function settle(receipt: TransactionReceipt, log: Log, network = firstNetwork) {
     const ids = parseEventLogs({ abi: entryPoint06Abi, eventName: "UserOperationEvent", logs: receipt.logs })
       .filter(({ args }) => args.success && decodeOfframpNonceKey(args.nonce))
       .map(({ args }) => args.userOpHash);
@@ -4766,7 +5100,10 @@ describe("offramp from the company balance", () => {
         const queued = await checks.getJob(id);
         if (queued && (await queued.isDelayed())) await queued.promote();
       }
-      const response = await appClient.index.$post(withLogs([webhookLog(receipt, log)]));
+      const response = await appClient.index.$post({
+        ...withLogs([webhookLog(receipt, log)]),
+        query: { chain: String(network.id) },
+      });
       if (response.status !== 200 || ids.length === 0) return response;
       return { status: await settled.promise };
     } finally {
@@ -4775,9 +5112,9 @@ describe("offramp from the company balance", () => {
     }
   }
 
-  async function payOfframp(credentialId: string, payload: null | object = quote) {
+  async function payOfframp(credentialId: string, payload: null | object = quote, network = firstNetwork) {
     const externalId = `offramp-${randomUUID()}`;
-    const payer = await createPayer(credentialId);
+    const payer = await createPayer(credentialId, network);
     if (payload) {
       await database.insert(transactions).values({ id: externalId, credentialId, hashes: [], payload });
     }
@@ -5932,6 +6269,41 @@ describe("offramp from the company balance", () => {
     });
   });
 
+  it("refunds an offramp withdraw received on another network where it was sent", async () => {
+    const reason = "blocked uif";
+    const { account, receipt, operation, withdraw, externalId } = await payOfframp(
+      "block-offramp-second-network",
+      quote,
+      secondNetwork,
+    );
+    const createOfframp = vi.spyOn(manteca, "createOfframp").mockRejectedValueOnce(new Error(reason));
+
+    const response = await settle(receipt, withdraw, secondNetwork);
+
+    expect(response.status).toBe(200);
+    expect(createOfframp).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ externalId, assetAmount: "2.449218" }),
+    );
+    expect(manteca.refundPayment).toHaveBeenCalledExactlyOnceWith(
+      externalId,
+      account,
+      2_449_218n,
+      "ARS",
+      secondNetwork.id,
+    );
+    await expect(read(externalId)).resolves.toMatchObject({
+      hashes: [receipt.transactionHash],
+      payload: {
+        assets: "2449218",
+        chainId: secondNetwork.id,
+        operation: operation.args.userOpHash,
+        refund: refunded.id,
+        rejected: reason,
+        status: "CANCELLED",
+      },
+    });
+  });
+
   it("backs off offramp retries from a second up to ten minutes", async () => {
     const { account, receipt, operation, externalId } = await payOfframp("block-offramp-backoff");
     vi.spyOn(manteca, "createOfframp").mockRejectedValue(new ServiceError("Manteca", 502, "bad gateway"));
@@ -6032,9 +6404,9 @@ describe("pay", () => {
   let sampled = 0;
 
   beforeAll(async () => {
-    const { account, owner, receipt, operation, withdraw } = await payOnchain("block-pay", code);
+    const { account, network, owner, receipt, operation, withdraw } = await payOnchain("block-pay", code);
     payer = parse(validation.Address, account);
-    signer = { account, owner };
+    signer = { account, network, owner };
     userOpHash = operation.args.userOpHash;
     hash = receipt.transactionHash;
     payment = webhookLog(receipt, withdraw);
@@ -6103,7 +6475,6 @@ describe("pay", () => {
     expect(manteca.checkCredit).not.toHaveBeenCalled();
     expect(core.captureException).not.toHaveBeenCalled();
     expect(captureException).not.toHaveBeenCalled();
-    expect(setExtra).not.toHaveBeenCalledWith("exa.ignore", true);
   });
 
   it.each([
@@ -6113,7 +6484,7 @@ describe("pay", () => {
   ] as const)("executes a payment borrowed in %s onchain", async (_, amounts, withdrawn) => {
     const id = `block-pay-borrow-${amounts.length}-${withdrawn}`;
     const { account, receipt, operation } = await borrowOnchain(id, code, amounts, withdrawn);
-    const funding = outflows(receipt.logs);
+    const funding = outflows(receipt.logs, marketUSDCAddress);
     vi.spyOn(manteca, "getSettlements").mockResolvedValue({ WALLET_ARG: [settlement] });
     const getPaymentLock = vi.spyOn(manteca, "getPaymentLock").mockResolvedValueOnce(lock);
     vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
@@ -6176,7 +6547,6 @@ describe("pay", () => {
     });
     expect(core.captureException).not.toHaveBeenCalled();
     expect(captureException).not.toHaveBeenCalled();
-    expect(setExtra).not.toHaveBeenCalledWith("exa.ignore", true);
   });
 
   it("ignores a borrow to a receiver other than a settlement", async () => {
@@ -6195,7 +6565,6 @@ describe("pay", () => {
     expect(getSettlements).toHaveBeenCalledOnce();
     expect(getPaymentLock).not.toHaveBeenCalled();
     expect(enqueue).not.toHaveBeenCalled();
-    expect(setExtra).toHaveBeenCalledWith("exa.ignore", true);
     expect(captureException).not.toHaveBeenCalled();
   });
 
@@ -6295,12 +6664,12 @@ describe("pay", () => {
     off?.();
 
     expect(status).toBe(200);
-    const executed = ended.find((span) => core.spanToJSON(span).description === "pay execute");
+    const executed = ended.find((span) => core.spanToJSON(span).name === "pay execute");
     expect(executed && core.spanToJSON(executed)).toMatchObject({
       trace_id: traceId,
       parent_span_id: traceId.slice(16),
-      op: "pay.execute",
-      data: expect.objectContaining({
+      attributes: expect.objectContaining({
+        "sentry.op": "pay.execute",
         "pay.code": traced,
         "pay.userOpHash": operation.args.userOpHash,
         "pay.hash": receipt.transactionHash,
@@ -6369,7 +6738,9 @@ describe("pay", () => {
     );
     const ended = spans();
     expectNotExecuted(ended, "expired", { "pay.code": traced, "pay.userOpHash": operation.args.userOpHash });
-    expect(ended.find(({ op }) => op === "pay.execute")?.trace_id).toBe(traced.replaceAll("-", ""));
+    expect(ended.find(({ attributes: { "sentry.op": op } }) => op === "pay.execute")?.trace_id).toBe(
+      traced.replaceAll("-", ""),
+    );
   });
 
   describe("transaction", () => {
@@ -7777,7 +8148,6 @@ describe("pay", () => {
 
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toStrictEqual({});
-    expect(setExtra).toHaveBeenCalledWith("exa.ignore", true);
     expect(getSettlements).toHaveBeenCalledOnce();
     expect(getTransactionReceipt).not.toHaveBeenCalled();
     expect(getPaymentLock).not.toHaveBeenCalled();
@@ -7799,7 +8169,6 @@ describe("pay", () => {
     const response = await appClient.index.$post(withLogs([payment]));
 
     expect(response.status).toBe(200);
-    expect(setExtra).not.toHaveBeenCalledWith("exa.ignore", true);
     expect(getTransactionReceipt).toHaveBeenCalledExactlyOnceWith({ hash });
     expect(getPaymentLock).not.toHaveBeenCalled();
     expect(enqueue).not.toHaveBeenCalled();
@@ -8224,6 +8593,8 @@ describe("pay", () => {
       "traces a payment from its lock through the hook and the check to its webhook in one trace",
       { meta: { paid: true } },
       async () => {
+        const [now, origin] = [Date.now(), performance.now()];
+        vi.spyOn(Date, "now").mockImplementation(() => now + performance.now() - origin);
         const traceId = recorded.replaceAll("-", "");
         const { account, receipt, operation, withdraw: log } = await payOnchain("block-pay-trace-flow", recorded);
         opHash = operation.args.userOpHash;
@@ -8243,7 +8614,7 @@ describe("pay", () => {
 
         const locked = await testClient(
           ramp({
-            auth: authenticate(""),
+            auth: authenticate(undefined as never),
             bridge: createBridge("bridge", "https://bridge.test"),
             database,
             manteca,
@@ -8286,7 +8657,9 @@ describe("pay", () => {
           json: update as never,
         });
         await vi.waitFor(() =>
-          expect(ended.map((span) => core.spanToJSON(span).op)).toEqual(expect.arrayContaining(["pay.hook", "pay"])),
+          expect(ended.map((span) => core.spanToJSON(span).attributes["sentry.op"])).toEqual(
+            expect.arrayContaining(["pay.hook", "pay"]),
+          ),
         );
         await vi.waitFor(() =>
           expect(segment.track).toHaveBeenCalledWith(
@@ -8301,22 +8674,21 @@ describe("pay", () => {
 
         expect([locked.status, executed.status, webhook.status]).toStrictEqual([200, 200, 200]);
         const spans = ended.map((span) => core.spanToJSON(span)).filter(({ trace_id }) => trace_id === traceId);
-        const root = spans.find(({ op }) => op === "pay");
-        expect(spans.find(({ description }) => description === "pay lock")).toMatchObject({
+        const root = spans.find(({ attributes: { "sentry.op": op } }) => op === "pay");
+        expect(spans.find(({ name }) => name === "pay lock")).toMatchObject({
           parent_span_id: traceId.slice(16),
-          op: "pay.lock",
+          attributes: expect.objectContaining({ "sentry.op": "pay.lock" }) as unknown,
         });
         expect(root?.start_timestamp).toBe(Date.parse(lock.creationTime) / 1000);
-        expect(root?.timestamp).toBeGreaterThanOrEqual(
-          spans.find(({ op }) => op === "queue.process")?.timestamp ?? Infinity,
+        expect(root?.end_timestamp).toBeGreaterThanOrEqual(
+          spans.find(({ attributes: { "sentry.op": op } }) => op === "queue.process")?.end_timestamp ?? Infinity,
         );
-        const execution = spans.find(({ description }) => description === "pay execute");
-        const publish = spans.find(({ op }) => op === "queue.publish");
-        const check = spans.find(({ description }) => description === "ramp worker");
+        const execution = spans.find(({ name }) => name === "pay execute");
+        const publish = spans.find(({ attributes: { "sentry.op": op } }) => op === "queue.publish");
+        const check = spans.find(({ name }) => name === "ramp worker");
         expect(root).toMatchObject({
           span_id: traceId.slice(16),
           parent_span_id: undefined,
-          op: "pay",
           status: "ok",
         });
         expect(payAttributes(root)).toStrictEqual({
@@ -8330,13 +8702,13 @@ describe("pay", () => {
         expect(execution).toMatchObject({ parent_span_id: traceId.slice(16) });
         expect(publish).toMatchObject({ parent_span_id: execution?.span_id });
         expect(check).toMatchObject({ parent_span_id: publish?.span_id });
-        expect(spans.find(({ op }) => op === "queue.process")).toMatchObject({
+        expect(spans.find(({ attributes: { "sentry.op": op } }) => op === "queue.process")).toMatchObject({
           parent_span_id: check?.span_id,
-          data: expect.objectContaining({ "pay.code": recorded, "pay.outcome": "completed" }) as unknown,
+          attributes: expect.objectContaining({ "pay.code": recorded, "pay.outcome": "completed" }) as unknown,
         });
-        expect(spans.find(({ description }) => description === "synthetic completed")).toMatchObject({
+        expect(spans.find(({ name }) => name === "synthetic completed")).toMatchObject({
           parent_span_id: traceId.slice(16),
-          op: "pay.hook",
+          attributes: expect.objectContaining({ "sentry.op": "pay.hook" }) as unknown,
         });
         const attributes = { "pay.code": recorded, "pay.userOpHash": opHash };
         expect(vi.mocked(logger.info).mock.calls).toStrictEqual([
@@ -8514,7 +8886,10 @@ describe("pay", () => {
       off?.();
 
       const attributes = { "pay.code": recorded, "pay.userOpHash": opHash };
-      expect(ended.map((span) => core.spanToJSON(span)).find(({ op }) => op === "queue.process")?.data).toMatchObject({
+      expect(
+        ended.map((span) => core.spanToJSON(span)).find(({ attributes: { "sentry.op": op } }) => op === "queue.process")
+          ?.attributes,
+      ).toMatchObject({
         ...attributes,
         "pay.refund": withdraw.id,
         "pay.refunded": true,
@@ -8545,7 +8920,10 @@ describe("pay", () => {
       off?.();
 
       expect(job?.data.toppedUp).toBe(false);
-      expect(ended.map((span) => core.spanToJSON(span)).find(({ op }) => op === "queue.process")?.data).toMatchObject({
+      expect(
+        ended.map((span) => core.spanToJSON(span)).find(({ attributes: { "sentry.op": op } }) => op === "queue.process")
+          ?.attributes,
+      ).toMatchObject({
         "pay.code": recorded,
         "pay.refunded": true,
         "pay.toppedUp": false,
@@ -8892,11 +9270,12 @@ describe("pay", () => {
 
       await expect(run()).rejects.toThrow("pay refund cancelled");
       await vi.waitFor(() => expect(captureException).toHaveBeenCalledOnce());
-      const root = spans().find(({ op }) => op === "pay");
+      const root = spans().find(({ attributes: { "sentry.op": op } }) => op === "pay");
       expect(root).toMatchObject({
         trace_id: recorded.replaceAll("-", ""),
         span_id: recorded.replaceAll("-", "").slice(16),
-        status: "internal_error",
+        status: "error",
+        attributes: expect.objectContaining({ "sentry.status.message": "internal_error" }) as unknown,
       });
       expect(payAttributes(root)).toStrictEqual({
         "pay.code": recorded,
@@ -10282,6 +10661,61 @@ describe("pay", () => {
       expect(refundPayment).toHaveBeenCalledExactlyOnceWith(opHash, payer, 2_449_218n, "ARS", chain.id);
     });
 
+    it("refunds a payment sent on another network", { meta: { paid: true } }, async () => {
+      const payer2 = await createPayer("block-pay-second-network", secondNetwork);
+      const { receipt, operation, withdraw: log } = await payFrom(payer2, recorded);
+      opHash = operation.args.userOpHash;
+      vi.spyOn(manteca, "getPaymentLock").mockResolvedValue(null);
+      vi.spyOn(manteca, "getSynthetic").mockResolvedValue(null);
+      vi.spyOn(manteca, "getSettlements").mockImplementation((network) =>
+        Promise.resolve({ WALLET_ARG: [network === secondNetwork.id ? settlement : payer] }),
+      );
+      const refundPayment = vi.spyOn(manteca, "refundPayment").mockResolvedValue(withdraw);
+      const watch = watchSpans();
+
+      await appClient.index.$post({
+        ...withLogs([webhookLog(receipt, log)]),
+        query: { chain: String(secondNetwork.id) },
+      });
+      await run();
+
+      await expectRoot(watch, {
+        "pay.code": recorded,
+        "pay.userOpHash": opHash,
+        "pay.refunded": true,
+        "pay.toppedUp": true,
+        "pay.outcome": "refunded",
+      });
+      await expect(checks.getJobState(opHash)).resolves.toBe("completed");
+      expect(refundPayment).toHaveBeenCalledExactlyOnceWith(
+        opHash,
+        payer2.account,
+        2_449_218n,
+        "ARS",
+        secondNetwork.id,
+      );
+      expect(manteca.topUp).toHaveBeenCalledExactlyOnceWith(opHash, 2_449_218n, "ARS");
+      expect(captureEvent).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          message: "PayRefund",
+          level: "warning",
+          // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
+          contexts: expect.objectContaining({
+            refund: {
+              account: payer2.account,
+              userOpHash: opHash,
+              amount: "2449218",
+              created: true,
+              reason: "expired",
+              withdraw: withdraw.id,
+              withdrawn: withdraw.amount,
+            },
+          }),
+        }),
+      );
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
     it("refunds a payment below the minimum order", { meta: { paid: true } }, async () => {
       await repay([{ receiver: settlement, assets: 1n }]);
       const getMinimum = vi.spyOn(manteca, "getMinimum");
@@ -11510,13 +11944,15 @@ describe("pay", () => {
       const watch = watchSpans();
       const redelivered = await appClient.index.$post(withLogs([payment]));
       await run();
-      await vi.waitFor(() => expect(watch.spans().filter(({ op }) => op === "pay")).toHaveLength(1));
+      await vi.waitFor(() =>
+        expect(watch.spans().filter(({ attributes: { "sentry.op": op } }) => op === "pay")).toHaveLength(1),
+      );
       watch.off?.();
 
       expect([response.status, redelivered.status]).toStrictEqual([500, 200]);
       expect(queued).toBeUndefined();
-      expect(retryable.filter(({ op }) => op === "pay")).toStrictEqual([]);
-      expect(watch.spans().filter(({ op }) => op === "pay")).toMatchObject([
+      expect(retryable.filter(({ attributes: { "sentry.op": op } }) => op === "pay")).toStrictEqual([]);
+      expect(watch.spans().filter(({ attributes: { "sentry.op": op } }) => op === "pay")).toMatchObject([
         {
           trace_id: recorded.replaceAll("-", ""),
           span_id: recorded.replaceAll("-", "").slice(16),
@@ -11524,7 +11960,7 @@ describe("pay", () => {
           status: "ok",
         },
       ]);
-      expect(payAttributes(watch.spans().find(({ op }) => op === "pay"))).toStrictEqual({
+      expect(payAttributes(watch.spans().find(({ attributes: { "sentry.op": op } }) => op === "pay"))).toStrictEqual({
         "pay.code": recorded,
         "pay.userOpHash": opHash,
         "pay.refunded": false,
@@ -11551,7 +11987,7 @@ describe("pay", () => {
     ])("fails a check with an invalid %s", async (_, data, refunded) => {
       const roots: core.Span[] = [];
       const off = core.getClient()?.on("spanEnd", (span) => {
-        if (core.spanToJSON(span).op === "pay") roots.push(span);
+        if (core.spanToJSON(span).attributes["sentry.op"] === "pay") roots.push(span);
       });
       const done = finished(results, opHash);
       await pay.enqueue({ account: payer, code: recorded, timestamp, withdraws: [], ...data }, opHash, 0);
@@ -11728,7 +12164,7 @@ describe("pay", () => {
 
       const response = await testClient(
         ramp({
-          auth: authenticate(""),
+          auth: authenticate(undefined as never),
           bridge: createBridge("bridge", "https://bridge.test"),
           database,
           manteca,
@@ -11991,7 +12427,7 @@ describe("pay", () => {
       vi.spyOn(manteca, "topUp").mockResolvedValue();
       const roots: core.Span[] = [];
       const off = core.getClient()?.on("spanEnd", (span) => {
-        if (core.spanToJSON(span).op === "pay") roots.push(span);
+        if (core.spanToJSON(span).attributes["sentry.op"] === "pay") roots.push(span);
       });
 
       const done = finished(results, opHash);
@@ -12025,7 +12461,9 @@ describe("pay", () => {
         "pay.toppedUp": true,
         "pay.outcome": "refunded",
       });
-      expect(watch.spans().find(({ op }) => op === "pay")?.start_timestamp).toBe(timestamp);
+      expect(watch.spans().find(({ attributes: { "sentry.op": op } }) => op === "pay")?.start_timestamp).toBe(
+        timestamp,
+      );
     });
 
     it("tops up the amount of the refund manteca holds", async () => {
@@ -12046,7 +12484,7 @@ describe("pay", () => {
         "pay.toppedUp": true,
         "pay.outcome": "refunded",
       });
-      expect(watch.spans().find(({ op }) => op === "pay")).toMatchObject({
+      expect(watch.spans().find(({ attributes: { "sentry.op": op } }) => op === "pay")).toMatchObject({
         trace_id: recorded.replaceAll("-", ""),
         start_timestamp: timestamp,
       });
@@ -12350,7 +12788,8 @@ async function payOnchain(
   return payFrom(await createPayer(id), code, receivers, bundled);
 }
 
-async function createPayer(id: string) {
+async function createPayer(id: string, network = firstNetwork) {
+  const { client, relayer } = on(network);
   const owner = privateKeyToAccount(generatePrivateKey());
   const account = deriveAddress(exaAccountFactoryAddress, { x: padHex(owner.address), y: zeroHash });
   await database.insert(credentials).values({
@@ -12360,7 +12799,8 @@ async function createPayer(id: string) {
     factory: exaAccountFactoryAddress,
     pandaId: id,
   });
-  await keeper.exaSend(
+  await client.setBalance({ address: owner.address, value: 10n ** 20n });
+  await relayer.exaSend(
     { name: "create account", op: "exa.account" },
     {
       address: exaAccountFactoryAddress,
@@ -12369,7 +12809,18 @@ async function createPayer(id: string) {
       args: [0n, [{ x: hexToBigInt(owner.address), y: 0n }]],
     },
   );
-  return { owner, account };
+  if (network.id !== chain.id) {
+    await relayer.exaSend(
+      { name: "allow account", op: "exa.allow" },
+      {
+        address: await client.readContract({ address: network.auditor, abi: auditorAbi, functionName: "firewall" }),
+        abi: firewallAbi,
+        functionName: "allow",
+        args: [account, true],
+      },
+    );
+  }
+  return { owner, account, network };
 }
 
 async function payFrom(
@@ -12379,6 +12830,7 @@ async function payFrom(
   bundled: readonly Bundled[] = [],
   key?: Hex,
 ) {
+  const { client, network, relayer } = on(signer.network);
   const payments = [{ code, receivers, from: signer, key }, ...bundled].map((payment) => ({
     key: payment.key,
     code: payment.code,
@@ -12392,7 +12844,7 @@ async function payFrom(
     sent.map((receiver) => ({ ...receiver, from, reverts })),
   );
   for (const sender of new Set(payments.map(({ from }) => from.account))) {
-    await keeper.exaSend(
+    await relayer.exaSend(
       { name: "mint usdc", op: "exa.usdc" },
       {
         address: usdcAddress,
@@ -12401,20 +12853,21 @@ async function payFrom(
         args: [sender, 3_000_000n * BigInt(total.filter(({ from }) => from.account === sender).length)],
       },
     );
-    await keeper.exaSend(
+    await relayer.exaSend(
       { name: "poke", op: "exa.poke" },
-      { address: sender, abi: exaPluginAbi, functionName: "poke", args: [marketUSDCAddress] },
+      { address: sender, abi: exaPluginAbi, functionName: "poke", args: [network.marketUSDC] },
     );
-    await anvilClient.setBalance({ address: sender, value: 10n ** 18n });
+    await client.setBalance({ address: sender, value: 10n ** 18n });
   }
   const { receipt, operations } = await submit(
+    network,
     payments.map((payment) => ({
       code: payment.code,
       key: payment.key,
       from: payment.from,
       reverts: payment.reverts,
       calls: payment.receivers.map(({ receiver, assets }) => ({
-        target: marketUSDCAddress,
+        target: network.marketUSDC,
         value: 0n,
         data: encodeFunctionData({
           abi: marketAbi,
@@ -12463,7 +12916,7 @@ async function borrowOnchain(id: string, code: string, amounts: readonly bigint[
     { address: signer.account, abi: exaPluginAbi, functionName: "poke", args: [marketUSDCAddress] },
   );
   await anvilClient.setBalance({ address: signer.account, value: 10n ** 18n });
-  const { receipt, operations } = await submit([
+  const { receipt, operations } = await submit(signer.network, [
     {
       code,
       from: signer,
@@ -12522,14 +12975,16 @@ async function borrowOnchain(id: string, code: string, amounts: readonly bigint[
 }
 
 async function submit(
+  network: Network,
   payments: readonly { calls: readonly Call[]; code?: string; from: Signer; key?: Hex; reverts?: boolean }[],
 ) {
+  const { client, relayer } = on(network);
   const userOperations = await Promise.all(
     payments.map(async (payment, index) => {
       const userOperation = {
         sender: payment.from.account,
         nonce:
-          (await publicClient.readContract({
+          (await client.readContract({
             address: entryPoint06Address,
             abi: entryPoint06Abi,
             functionName: "getNonce",
@@ -12571,7 +13026,7 @@ async function submit(
             await payment.from.owner.signMessage({
               message: {
                 raw: getUserOperationHash({
-                  chainId: chain.id,
+                  chainId: network.id,
                   entryPointAddress: entryPoint06Address,
                   entryPointVersion: "0.6",
                   userOperation,
@@ -12583,7 +13038,7 @@ async function submit(
       };
     }),
   );
-  const receipt = await keeper.exaSend(
+  const receipt = await relayer.exaSend(
     { name: "handle ops", op: "exa.ops" },
     {
       address: entryPoint06Address,
@@ -12604,17 +13059,38 @@ const installmentsRouterAbi = parseAbi([
   "function borrow(address market, uint256 firstMaturity, uint256[] amounts, uint256 maxRepay, address receiver)",
 ]);
 
+function on(network: Network) {
+  return {
+    client: createTestClient({ chain: network, mode: "anvil", transport: http() })
+      .extend(publicActions)
+      .extend(walletActions),
+    network,
+    relayer: wallet(privateKeyToAccount(padHex("0x69")), network),
+  };
+}
+
 type Call = { data: Hex; target: Address; value: bigint };
+type Network = NonNullable<ReturnType<typeof chains.get>>;
 type Receiver = Address | { assets: bigint; receiver: Address };
-type Signer = { account: Address; owner: ReturnType<typeof privateKeyToAccount> };
+type Signer = { account: Address; network: Network; owner: ReturnType<typeof privateKeyToAccount> };
 type Bundled = { code?: string; from?: Signer; key?: Hex; receivers: readonly Receiver[]; reverts?: boolean };
 
 const read = (id: string) => database.query.transactions.findFirst({ where: eq(transactions.id, id) });
 async function list(credentialId: string, include: ("pay" | "sent")[] = ["pay", "sent"]) {
-  const response = await testClient(activity({ auth: authenticate(""), database })).index.$get(
-    { query: { include } },
-    { headers: { "test-credential-id": credentialId } },
+  const block = await anvilClient.getBlockNumber({ cacheTime: 0 });
+  await vi.waitFor(
+    async () => {
+      const status = (await fetch("http://localhost:42069/status").then((response) => response.json())) as Record<
+        string,
+        { block: { number: number } }
+      >;
+      expect(status[chain.name]?.block.number).toBeGreaterThanOrEqual(Number(block));
+    },
+    { timeout: 30_000 },
   );
+  const response = await testClient(
+    activity({ auth: authenticate(undefined as never), database, views: database }),
+  ).index.$get({ query: { include } }, { headers: { "test-credential-id": credentialId } });
   expect(response.status).toBe(200);
   return (await response.json()) as Listed[];
 }
@@ -12662,6 +13138,7 @@ function born(receipt: TransactionReceipt, logs: { logIndex: number }[]) {
 }
 
 const blockPayload = {
+  query: { chain: String(chain.id) },
   header: {},
   json: {
     type: "GRAPHQL" as const,
@@ -12670,6 +13147,7 @@ const blockPayload = {
 };
 
 const withdrawProposal = {
+  query: { chain: String(chain.id) },
   header: {},
   json: {
     webhookId: "webhookId",
@@ -13235,10 +13713,17 @@ async function factoryEmitters() {
   );
   const managers = await Promise.all(
     plugins.map((address) =>
-      publicClient.readContract({ address, abi: exaPluginAbi, functionName: "proposalManager" }),
+      publicClient
+        .readContract({ address, abi: exaPluginAbi, functionName: "proposalManager" })
+        .catch((error: unknown) => {
+          if (error instanceof ContractFunctionExecutionError && error.cause instanceof ContractFunctionRevertedError) {
+            return;
+          }
+          throw error;
+        }),
     ),
   );
-  return { plugins, managers };
+  return { plugins, managers: managers.filter((manager) => manager !== undefined) };
 }
 
 function scheduledFor(zadd: ReturnType<typeof spyZadd>, account: Address) {
@@ -13280,24 +13765,31 @@ function watchSpans() {
   return { off, spans: () => ended.map((span) => core.spanToJSON(span)) };
 }
 
-function payAttributes(span: core.SpanJSON | undefined) {
-  return Object.fromEntries(Object.entries(span?.data ?? {}).filter(([key]) => key.startsWith("pay.")));
+function payAttributes(span: core.StreamedSpanJSON | undefined) {
+  return Object.fromEntries(Object.entries(span?.attributes ?? {}).filter(([key]) => key.startsWith("pay.")));
 }
 
 async function expectRoot(watch: ReturnType<typeof watchSpans>, attributes: Record<string, unknown>) {
-  await vi.waitFor(() => expect(watch.spans().filter(({ op }) => op === "pay")).toHaveLength(1));
+  await vi.waitFor(() =>
+    expect(watch.spans().filter(({ attributes: { "sentry.op": op } }) => op === "pay")).toHaveLength(1),
+  );
   watch.off?.();
   const outcome = attributes["pay.outcome"];
   expect(
     watch
       .spans()
-      .filter(({ op }) => op === "pay")
-      .map((span) => ({ status: span.status, data: payAttributes(span) })),
+      .filter(({ attributes: { "sentry.op": op } }) => op === "pay")
+      .map((span) => ({
+        status: span.status,
+        message: span.attributes["sentry.status.message"],
+        data: payAttributes(span),
+      })),
   ).toStrictEqual([
     {
-      status:
+      status: outcome === "completed" ? "ok" : "error",
+      message:
         outcome === "completed"
-          ? "ok"
+          ? undefined
           : outcome === "refunded" || outcome === "reverted" || outcome === "unpaid"
             ? "failed_precondition"
             : "internal_error",
@@ -13315,13 +13807,14 @@ function recordSpans() {
 }
 
 function expectNotExecuted(
-  spans: core.SpanJSON[],
+  spans: ReturnType<typeof core.spanToJSON>[],
   outcome: string,
   attributes: { "pay.code": string | undefined; "pay.userOpHash": Hex },
 ) {
-  expect(spans.find(({ op }) => op === "pay.execute")).toMatchObject({
-    status: "failed_precondition",
-    data: expect.objectContaining({
+  expect(spans.find((span) => span.attributes["sentry.op"] === "pay.execute")).toMatchObject({
+    status: "error",
+    attributes: expect.objectContaining({
+      "sentry.status.message": "failed_precondition",
       "pay.userOpHash": attributes["pay.userOpHash"],
       "pay.outcome": outcome,
     }) as unknown,

@@ -1,10 +1,8 @@
 import { SecretManagerServiceClient } from "@google-cloud/secret-manager";
-import { drizzle } from "drizzle-orm/node-postgres";
 import { Hono } from "hono";
 import { Redis } from "ioredis";
 
 import api, { web } from ".";
-import * as schema from "../database/schema";
 import supervise, { disabled, own } from "../supervise";
 import { drain, listen } from "../utils/events";
 import createIntercom from "../utils/intercom";
@@ -12,7 +10,7 @@ import createOnesignal from "../utils/onesignal";
 import createPanda from "../utils/panda";
 import createPax from "../utils/pax";
 import createPersona from "../utils/persona";
-import postgres from "../utils/postgres";
+import { databases, end } from "../utils/postgres";
 import createBridge from "../utils/ramps/bridge";
 import createManteca from "../utils/ramps/manteca";
 import createSardine from "../utils/sardine";
@@ -36,11 +34,12 @@ supervise(
       return [redis, createCredit(redis), createRamp(redis), createSubscribe(redis)] as const;
     }),
     secret("api-auth-secret", secrets),
+    secret("api-events-redis-urls", secrets).then(listen),
     Promise.all([secret("api-bridge-api-key", secrets), secret("bridge-api-url", secrets)]).then(([key, url]) =>
       createBridge(key, url),
     ),
     Promise.resolve(!disabled().has("business")),
-    postgres("api", secrets).then((client) => drizzle({ client, schema })),
+    databases("api", secrets),
     secret("api-intercom-identity-key", secrets).then((key) => createIntercom(key)),
     Promise.all([secret("api-manteca-api-key", secrets), secret("manteca-api-url", secrets)]).then(([key, url]) =>
       createManteca(key, url),
@@ -73,9 +72,10 @@ supervise(
     ([
       [redis, credit, pay, subscribe],
       authSecret,
+      events,
       bridge,
       business,
-      database,
+      { database, views },
       intercom,
       manteca,
       maturity,
@@ -86,7 +86,6 @@ supervise(
       segment,
       walletExtension,
     ]) => {
-      const events = listen(redis);
       const { app, ready } = api({
         authSecret,
         bridge,
@@ -103,6 +102,7 @@ supervise(
         sardine,
         segment,
         subscribe,
+        views,
         walletExtension,
       });
       const worker = maturity && own(createMaturity({ ...maturity, database }), () => maturity.bullmq.quit());
@@ -119,7 +119,7 @@ supervise(
             Promise.resolve(worker?.close())
               .then(resolve, reject)
               .finally(() => clearTimeout(deadline));
-          }).finally(() => database.$client.end()),
+          }).finally(() => end(database, views)),
         () => secrets.close(),
         () => segment.close(),
         () => Promise.all([credit.close(), pay.close(), subscribe.close()]).finally(() => redis.quit()),

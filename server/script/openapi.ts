@@ -43,6 +43,7 @@ import("../api")
       sardine: createSardine("sardine", "https://api.sardine.ai"),
       segment,
       subscribe: { close: () => Promise.resolve(), ready: () => Promise.resolve(), enqueue: () => Promise.resolve() },
+      views: database,
       walletExtension: createWalletExtension(zeroHash),
     });
     const spec = await generateSpecs(handle.app, {
@@ -55,11 +56,7 @@ import("../api")
         ],
         components: {
           securitySchemes: {
-            credentialAuth: {
-              type: "apiKey",
-              in: "cookie",
-              name: "credential_id",
-            },
+            credentialAuth: { type: "apiKey", in: "cookie", name: "__Secure-better-auth.session_token" },
             extensionAuth: { type: "http", scheme: "bearer" },
             siweAuth: { type: "apiKey", in: "cookie", name: "__Secure-better-auth.session_token" },
           },

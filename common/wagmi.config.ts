@@ -20,6 +20,7 @@ import { anvil, base, baseSepolia, moonbeamDev, optimism, optimismSepolia } from
 import deploy from "@exactly/plugin/deploy.json" with { type: "json" };
 import AppPreviewer from "@exactly/plugin/out/build/AppPreviewer.sol/AppPreviewer.json" with { type: "json" };
 import ExaPreviewer from "@exactly/plugin/out/build/ExaPreviewer.sol/ExaPreviewer.json" with { type: "json" };
+import IssuerCheckerPreviewer from "@exactly/plugin/out/build/IssuerCheckerPreviewer.sol/IssuerCheckerPreviewer.json" with { type: "json" };
 import PricePreviewer from "@exactly/plugin/out/build/PricePreviewer.sol/PricePreviewer.json" with { type: "json" };
 import Auditor from "@exactly/protocol/deployments/base/Auditor.json" with { type: "json" };
 import Firewall from "@exactly/protocol/deployments/base/Firewall.json" with { type: "json" };
@@ -92,6 +93,7 @@ export default defineConfig([
           "ProposalManager.sol/ProposalManager.json",
           "Refunder.sol/Refunder.json",
           "UpgradeableModularAccount.sol/UpgradeableModularAccount.json",
+          "WebauthnOwnerPlugin.sol/WebauthnOwnerPlugin.json",
         ],
       }),
       {
@@ -116,20 +118,34 @@ export default defineConfig([
             ]),
           );
           const chainContracts = (chain ? sameSide.map(([{ id }]) => id) : [anvil.id, moonbeamDev.id]).map((id) => {
+            const exaPlugin = loadBroadcast("ExaPlugin", id).transactions[0]?.contractAddress;
+            if (!exaPlugin) throw new Error(`missing exaPlugin on ${id}`);
             const exaPreviewer = loadBroadcast("ExaPreviewer", id).transactions[0]?.contractAddress;
             if (!exaPreviewer) throw new Error(`missing exaPreviewer on ${id}`);
+            const proposalManager = loadBroadcast("ProposalManager", id).transactions[0]?.contractAddress;
+            if (!proposalManager) throw new Error(`missing proposalManager on ${id}`);
+            const webauthnOwnerPlugin = (
+              id === anvil.id || id === moonbeamDev.id
+                ? loadBroadcast("Account", id)
+                : loadBroadcast("Plugin", id, "@exactly/plugin/node_modules/webauthn-owner-plugin")
+            ).transactions[0]?.contractAddress;
+            if (!webauthnOwnerPlugin) throw new Error(`missing webauthnOwnerPlugin on ${id}`);
             const balancerVault = loadDeployment("Balancer2Vault", false, id)?.address;
             return [
               id,
               {
                 auditor: getAddress(loadDeployment("Auditor", true, id).address),
                 ...(balancerVault && { balancerVault: getAddress(balancerVault) }),
+                exaPlugin: getAddress(exaPlugin),
                 exaPreviewer: getAddress(exaPreviewer),
+                factories: factoriesOf(chain ? id : anvil.id),
                 integrationPreviewer: getAddress(loadDeployment("IntegrationPreviewer", true, id).address),
                 marketUSDC: getAddress(loadDeployment("MarketUSDC", true, id).address),
                 marketWETH: getAddress(loadDeployment("MarketWETH", true, id).address),
                 previewer: getAddress(loadDeployment("Previewer", true, id).address),
+                proposalManager: getAddress(proposalManager),
                 ratePreviewer: getAddress(loadDeployment("RatePreviewer", true, id).address),
+                webauthnOwnerPlugin: getAddress(webauthnOwnerPlugin),
               },
             ] as const;
           });
@@ -140,49 +156,71 @@ export default defineConfig([
           const slugs = Object.fromEntries(
             Object.entries(networkConfig).flatMap(([id, config]) => (config ? [[id, config.slug]] : [])),
           ) as Record<number, string | undefined>;
-          const admin = getAddress(perChain(deploy.accounts.admin));
-          const create3Factory = getAddress(perChain(deploy.factory.create3));
           const version = perChain(factoryVersion);
           if (!deploy.factory.versions.includes(version)) throw new Error(`unlisted factory version ${version}`);
-          const createx = getAddress(perChain(deploy.factory.createx));
-          function factory(v: string, from = testnet ? createx : create3Factory) {
-            const salt = keccak256(encodeAbiParameters([{ type: "string" }, { type: "string" }], ["Exa Plugin", v]));
-            return getContractAddress({
-              from: getContractAddress({
-                opcode: "CREATE2",
-                from,
-                salt:
-                  from === createx
-                    ? keccak256(
-                        encodeAbiParameters(
-                          [{ type: "address" }, { type: "bytes32" }],
-                          [admin, encodePacked(["address", "bytes1", "bytes11"], [admin, "0x00", slice(salt, 0, 11)])],
-                        ),
-                      )
-                    : keccak256(encodePacked(["address", "bytes32"], [admin, salt])),
-                bytecodeHash: "0x21c35dbe1b344a2488cf3321d6ce542f8e9f305544ff09e4993a62319a497c1f",
-              }),
-              nonce: 1n,
-            });
+          function deployer(id: number) {
+            const admin = getAddress(perChain(deploy.accounts.admin, id));
+            const create3Factory = getAddress(perChain(deploy.factory.create3, id));
+            const createx = getAddress(perChain(deploy.factory.createx, id));
+            function factory(v: string, from = testnet ? createx : create3Factory) {
+              const salt = keccak256(encodeAbiParameters([{ type: "string" }, { type: "string" }], ["Exa Plugin", v]));
+              return getContractAddress({
+                from: getContractAddress({
+                  opcode: "CREATE2",
+                  from,
+                  salt:
+                    from === createx
+                      ? keccak256(
+                          encodeAbiParameters(
+                            [{ type: "address" }, { type: "bytes32" }],
+                            [
+                              admin,
+                              encodePacked(["address", "bytes1", "bytes11"], [admin, "0x00", slice(salt, 0, 11)]),
+                            ],
+                          ),
+                        )
+                      : keccak256(encodePacked(["address", "bytes32"], [admin, salt])),
+                  bytecodeHash: "0x21c35dbe1b344a2488cf3321d6ce542f8e9f305544ff09e4993a62319a497c1f",
+                }),
+                nonce: 1n,
+              });
+            }
+            return { create3Factory, factory };
           }
-          const create3 = testnet
-            ? (
-                {
-                  [optimismSepolia.id]: { versions: [], legacy: ["1.0.0"] },
-                  [baseSepolia.id]: { versions: ["1.1.0"], legacy: ["1.0.0"] },
-                } as Partial<Record<number, Record<"legacy" | "versions", string[]>>>
-              )[chainId]
-            : undefined;
-          const factories = {
-            versions: [
-              ...deploy.factory.versions.map((v) => factory(v)),
-              ...(create3?.versions ?? []).map((v) => factory(v, create3Factory)),
-            ],
-            legacy: [
-              ...perChain(deploy.factory.legacy).map((address) => getAddress(address)),
-              ...(create3?.legacy ?? []).map((v) => factory(v, create3Factory)),
-            ],
-          };
+          const { factory } = deployer(chainId);
+          function factoriesOf(id: number) {
+            const { create3Factory, factory: deploy3 } = deployer(id);
+            const create3 = testnet
+              ? (
+                  {
+                    [optimismSepolia.id]: { versions: [], legacy: ["1.0.0"] },
+                    [baseSepolia.id]: { versions: ["1.1.0"], legacy: ["1.0.0"] },
+                  } as Partial<Record<number, Record<"legacy" | "versions", string[]>>>
+                )[id]
+              : undefined;
+            return {
+              versions: [
+                ...deploy.factory.versions.map((v) => deploy3(v)),
+                ...(create3?.versions ?? []).map((v) => deploy3(v, create3Factory)),
+              ],
+              legacy:
+                id === anvil.id
+                  ? [
+                      deploy3("legacy"),
+                      ...(["factory", "v0Factory"] as const).map((name) => {
+                        const address = loadBroadcast("Legacy", id).returns?.[name]?.value;
+                        if (!address) throw new Error(`missing legacy ${name}`);
+                        return getAddress(address);
+                      }),
+                      deploy3("isolated"),
+                    ]
+                  : [
+                      ...perChain(deploy.factory.legacy, id).map((address) => getAddress(address)),
+                      ...(create3?.legacy ?? []).map((v) => deploy3(v, create3Factory)),
+                    ],
+            };
+          }
+          const factories = factoriesOf(chainId);
           function chainFields(id: number | string) {
             return {
               ...(networkConfig[id]?.testnet && { testnet: true }),
@@ -339,6 +377,7 @@ export default defineConfig([
               `export const appPreviewerDeployedCode: \`0x\${string}\` = "${AppPreviewer.deployedBytecode.object}"`,
               `export const exaPreviewerCode: \`0x\${string}\` | undefined = ${testnet ? `"${ExaPreviewer.bytecode.object}"` : "undefined"}`,
               `export const factories: Readonly<Record<"legacy" | "versions", readonly \`0x\${string}\`[]>> = ${JSON.stringify(factories)}`,
+              `export const issuerCheckerPreviewerCode: \`0x\${string}\` = "${IssuerCheckerPreviewer.deployedBytecode.object}"`,
               `export const pricePreviewerCode: \`0x\${string}\` = "${PricePreviewer.bytecode.object}"`,
               'type AlchemyChain = ((Chain & { smartAccount: true }) | (Omit<Chain, "nativeCurrency"> & { nativeCurrency?: Chain["nativeCurrency"]; smartAccount?: never })) & { alchemyNetwork: string; rpcUrls: { alchemy: { http: readonly [string] } }; swapper?: `0x${string}` }',
               ...(chain
@@ -360,7 +399,7 @@ export default defineConfig([
               `export const alchemyChains: ReadonlyMap<number, AlchemyChain> = new Map<number, AlchemyChain>([${alchemyChains
                 .map(({ id, source: s }) => `[${id}, ${id === chainId ? "chain" : s}]`)
                 .join(", ")}])`,
-              `export const chains: ReadonlyMap<number, AlchemyChain & Readonly<Record<"auditor" | "exaPreviewer" | "integrationPreviewer" | "marketUSDC" | "marketWETH" | "previewer" | "ratePreviewer" | "swapper", \`0x\${string}\`> & { balancerVault?: \`0x\${string}\` }>> = ${chainMap(chainContracts)}`,
+              `export const chains: ReadonlyMap<number, AlchemyChain & { smartAccount: true } & Readonly<Record<"auditor" | "exaPlugin" | "exaPreviewer" | "integrationPreviewer" | "marketUSDC" | "marketWETH" | "previewer" | "proposalManager" | "ratePreviewer" | "swapper" | "webauthnOwnerPlugin", \`0x\${string}\`> & { balancerVault?: \`0x\${string}\`; factories: Readonly<Record<"legacy" | "versions", readonly \`0x\${string}\`[]>> }>> = ${chainMap(chainContracts)}`,
               `export const factoryChains: ReadonlyMap<number, AlchemyChain & Readonly<{ startBlock: number; swapper: \`0x\${string}\` }>> = ${chainMap(factoryChains.map(({ id, startBlock }) => [id, { startBlock }] as const))}`,
               `export const isBase: boolean = ${chainId === base.id || chainId === baseSepolia.id}`,
               `export const lifiURL: string | undefined = ${JSON.stringify({ [anvil.id]: "http://localhost:3000/e2e/lifi/v1", [base.id]: "https://li.quest/v1", [optimism.id]: "https://li.quest/v1" }[chainId])}`,

@@ -119,13 +119,10 @@ export default function AddFunds() {
               icon={ArrowLeft}
               aria-label={t("Back")}
               onBack={() => {
-                if (type === "fiat") {
-                  back(() => {
-                    router.replace("/add-funds");
-                  });
-                } else {
-                  router.dismissTo(fundingExit("/(main)/(home)"));
-                }
+                back(() => {
+                  if (type === "fiat") router.replace("/add-funds");
+                  else router.dismissTo(fundingExit("/(main)/(home)"));
+                });
               }}
             />
             <Text emphasized subHeadline primary>
@@ -278,9 +275,7 @@ export default function AddFunds() {
           </View>
           <XStack flex={1}>
             <Text emphasized caption2 color="uiNeutralPlaceholder">
-              {t("Only collateral assets on {{chain}} earn yield and increase your credit limit.", {
-                chain: chain.name,
-              })}
+              {t("Only collateral assets earn yield and increase your credit limit.")}
               <Text
                 role="link"
                 cursor="pointer"

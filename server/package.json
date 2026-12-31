@@ -15,7 +15,7 @@
     "test:vi": "vitest run --maxWorkers=100%",
     "test:openapi": "nx test:openapi server",
     "spotlight:replay": "for f in node_modules/@exactly/.spotlight/*; do curl --data-binary @$f -H content-type:application/x-sentry-envelope http://localhost:8969/stream; done",
-    "dev": "tsx --watch --env-file=.env --require=./instrument.cjs index.ts"
+    "dev": "tsx --watch --env-file=.env --import=./instrument.cjs index.ts"
   },
   "bin": "./dist/index.cjs",
   "exports": {
@@ -50,6 +50,7 @@
     "@onesignal/node-onesignal": "^5.4.0",
     "@react-pdf/renderer": "^4.3.2",
     "@segment/analytics-node": "^3.0.0",
+    "@sentry/conventions": "^0.38.0",
     "@sentry/core": "catalog:",
     "@sentry/node": "catalog:",
     "@sentry/profiling-node": "catalog:",
@@ -59,7 +60,7 @@
     "@valora/viem-account-hsm-gcp": "^1.2.19",
     "@vvo/tzdb": "^6.211.0",
     "async-mutex": "^0.5.0",
-    "better-auth": "^1.6.25",
+    "better-auth": "^1.7.32",
     "bullmq": "^6.7.15",
     "canonicalize": "^3.0.0",
     "countries-list": "^3.4.1",
@@ -90,6 +91,7 @@
     "@account-kit/infra": "catalog:",
     "@eslint/compat": "^2.0.3",
     "@exactly/common": "workspace:^0.1.9",
+    "@exactly/indexer": "workspace:^0.0.0",
     "@exactly/infra": "workspace:^0.7.3",
     "@exactly/plugin": "workspace:^1.1.0",
     "@peculiar/x509": "^1.14.3",

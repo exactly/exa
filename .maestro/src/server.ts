@@ -6,6 +6,7 @@ import {
   encodeAbiParameters,
   erc20Abi,
   ethAddress,
+  hexToNumber,
   keccak256,
   pad,
   toBytes,
@@ -19,7 +20,7 @@ import {
 import { publicKeyToAddress } from "viem/accounts";
 import { parseUnits } from "viem/utils";
 
-import { readContract } from "./anvil";
+import anvil, { readContract } from "./anvil";
 
 export function activity(asset: Address, toAddress: Address, value: number, hash: Hash = zeroHash, network?: string) {
   const payload = JSON.stringify({
@@ -95,13 +96,16 @@ export function block(
       },
     },
   });
-  const { ok, status, body } = http.post("http://localhost:3000/hooks/block", {
-    headers: {
-      "content-type": "application/json",
-      "x-alchemy-signature": bytesToHex(hmac(sha256, utf8ToBytes("block"), utf8ToBytes(payload))),
+  const { ok, status, body } = http.post(
+    `http://localhost:3000/hooks/block?chain=${hexToNumber(anvil("eth_chainId", []))}`,
+    {
+      headers: {
+        "content-type": "application/json",
+        "x-alchemy-signature": bytesToHex(hmac(sha256, utf8ToBytes("block"), utf8ToBytes(payload))),
+      },
+      body: payload,
     },
-    body: payload,
-  });
+  );
   if (!ok) throw new Error(`${status} ${body}`);
 }
 
@@ -173,11 +177,11 @@ export function persona(referenceId: string, event = "approved") {
   if (!ok) throw new Error(`${status} ${body}`);
 }
 
-export function purchase(cardId: string, amount: number, merchantName: string) {
+export function purchase(cardId: string, amount: number, merchantName: string, declinedReason?: string) {
   const id = String(Date.now());
   const cents = Math.round(amount * 100);
   const authorizedAt = new Date().toISOString();
-  for (const action of ["created", "completed"] as const) {
+  for (const action of declinedReason ? ["created"] : ["created", "completed"]) {
     const payload = JSON.stringify({
       id: `${id}-${action}`,
       resource: "transaction",
@@ -200,7 +204,8 @@ export function purchase(cardId: string, amount: number, merchantName: string) {
           merchantCountry: "GB",
           merchantName,
           userId: "e2e",
-          status: action === "created" ? "pending" : "completed",
+          status: declinedReason ? "declined" : action === "created" ? "pending" : "completed",
+          ...(declinedReason && { declinedReason }),
           ...(action === "completed" && { postedAt: new Date().toISOString() }),
         },
       },

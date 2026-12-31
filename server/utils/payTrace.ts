@@ -1,3 +1,4 @@
+import { SENTRY_OP } from "@sentry/conventions/attributes";
 import {
   continueTrace,
   dynamicSamplingContextToSentryBaggageHeader,
@@ -5,10 +6,8 @@ import {
   getCurrentScope,
   getDynamicSamplingContextFromClient,
   getIsolationScope,
-  SEMANTIC_ATTRIBUTE_SENTRY_OP,
   SEMANTIC_ATTRIBUTE_SENTRY_ORIGIN,
   SEMANTIC_ATTRIBUTE_SENTRY_SAMPLE_RATE,
-  SEMANTIC_ATTRIBUTE_SENTRY_SOURCE,
   SentrySpan,
   setCapturedScopesOnSpan,
   type Span,
@@ -56,9 +55,8 @@ export function sendPayRoot(code: string | undefined, start: number, status: Spa
     name: "pay",
     startTimestamp: start / 1000,
     attributes: {
-      [SEMANTIC_ATTRIBUTE_SENTRY_OP]: "pay",
+      [SENTRY_OP]: "pay",
       [SEMANTIC_ATTRIBUTE_SENTRY_ORIGIN]: "manual",
-      [SEMANTIC_ATTRIBUTE_SENTRY_SOURCE]: "custom",
       [SEMANTIC_ATTRIBUTE_SENTRY_SAMPLE_RATE]: 1,
       ...attributes,
     },

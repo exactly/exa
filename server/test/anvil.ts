@@ -5,7 +5,7 @@ import { Agent, createServer, request } from "node:http";
 import { env, stderr, stdout } from "node:process";
 import { text } from "node:stream/consumers";
 import { Instance } from "prool";
-import { array, is, literal, nullable, object, optional, parse, string, tuple, union, unknown } from "valibot";
+import { array, is, literal, nullable, number, object, optional, parse, string, tuple, union, unknown } from "valibot";
 import {
   concat,
   createTestClient,
@@ -218,7 +218,7 @@ async function start(dump = false) {
     return () => Promise.resolve();
   }
 
-  const [exaBusinessTenant, refunder, exaPlugin, legacyPlugins, release] = await Promise.all([
+  const [exaBusinessTenant, refunder, exaPlugin, legacyPlugins, releases] = await Promise.all([
     readFile("node_modules/@exactly/plugin/broadcast/ExaBusinessTenant.s.sol/31337/run-latest.json", "utf8"),
     readFile("node_modules/@exactly/plugin/broadcast/Refunder.s.sol/31337/run-latest.json", "utf8"),
     readFile("node_modules/@exactly/plugin/broadcast/ExaPlugin.s.sol/31337/run-latest.json", "utf8"),
@@ -239,8 +239,12 @@ async function start(dump = false) {
             JSON.parse(legacy_),
           ).returns,
         ).map(({ value }) => value),
-        parse(object({ returns: object({ release: object({ value: Address }) }) }), JSON.parse(bob_)).returns.release
-          .value,
+        Object.values(
+          parse(
+            object({ returns: object({ release: object({ value: Address }), isolated: object({ value: Address }) }) }),
+            JSON.parse(bob_),
+          ).returns,
+        ).map(({ value }) => value),
       ] as const,
   );
 
@@ -278,6 +282,21 @@ async function start(dump = false) {
           });
         }
       }
+      for (const collector of ["0x5e7", "0x5e8"] as const) {
+        await client.waitForTransactionReceipt({
+          hash: await client.writeContract({
+            address: await client.readContract({
+              address: exaPlugin,
+              functionName: "proposalManager",
+              abi: parseAbi(["function proposalManager() view returns (address)"]),
+            }),
+            functionName: "grantRole",
+            args: [keccak256(toHex("COLLECTOR_ROLE")), padHex(collector, { size: 20 })],
+            abi: parseAbi(["function grantRole(bytes32 role, address account)"]),
+            account: null,
+          }),
+        });
+      }
       if (
         !(await client.readContract({
           address: parse(
@@ -301,7 +320,7 @@ async function start(dump = false) {
 
   for (const address of signers) {
     await anvilClient.setBalance({ address, value: 10n ** 24n });
-    for (const contract of [exaPlugin, ...legacyPlugins, release, refunder]) {
+    for (const contract of [exaPlugin, ...legacyPlugins, ...releases, refunder]) {
       await anvilClient.waitForTransactionReceipt({
         hash: await anvilClient.writeContract({
           address: contract,
@@ -508,19 +527,32 @@ async function alchemy(chain: (typeof chains)[number]) {
           }
         }
         if (
-          is(array(object({ method: optional(string()) })), message) &&
-          message.some(({ method }) => /UserOperation|EntryPoints|^pm_|^rundler_/.test(method ?? ""))
+          is(array(object({ id: optional(number()), method: optional(string()) })), message) &&
+          message.some(
+            ({ method }) => method !== undefined && /^(?:alchemy_|pm_|rundler_)|UserOperation|EntryPoints/.test(method),
+          )
         ) {
-          const responses = await Promise.all(
-            message.map((single) =>
+          const results = await Promise.all(
+            message.map((call) =>
               fetch(`http://localhost:${port}`, {
                 method: "POST",
                 headers: { "content-type": "application/json" },
-                body: JSON.stringify(single),
-              }).then((response) => response.json()),
+                body: JSON.stringify(call),
+              }).then(async (response) => {
+                const result = await response.text();
+                try {
+                  return JSON.parse(result) as unknown;
+                } catch {
+                  return {
+                    jsonrpc: "2.0",
+                    id: call.id,
+                    error: { code: -32_603, message: `${response.status} ${result}` },
+                  };
+                }
+              }),
             ),
           );
-          outgoing.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(responses));
+          outgoing.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(results));
           return;
         }
         const { id, method, params } = message as {

@@ -64,6 +64,7 @@ beforeEach(() => {
   mocks.persona.mockReset().mockReturnValue(persona);
   mocks.sardine.mockReset().mockReturnValue(sardine);
   mocks.secret.mockReset().mockImplementation((name) => {
+    if (name === "api-events-redis-urls") return Promise.resolve(JSON.stringify([redisUrl]));
     if (name.endsWith("-postgres-url")) return Promise.resolve(postgresUrl);
     return Promise.resolve(name === "redis-url" ? redisUrl : name);
   });
@@ -105,6 +106,7 @@ describe("api bin", () => {
     expect(mocks.secret.mock.calls.map(([secret]) => secret)).toStrictEqual([
       "redis-url",
       "api-auth-secret",
+      "api-events-redis-urls",
       "api-bridge-api-key",
       "bridge-api-url",
       "api-postgres-url",
@@ -150,14 +152,16 @@ describe("api bin", () => {
       sardine,
       segment,
       subscribe: queue,
+      views: database,
       walletExtension,
     });
     const redis = mocks.api.mock.calls[0]?.[0].redis;
     if (!(redis instanceof Redis)) throw new Error("missing redis");
     expect(redis.options.maxRetriesPerRequest).toBe(20);
-    const { database: server } = mocks.api.mock.calls[0]?.[0] as { database: { $client: Pool } };
+    const { database: server, views } = mocks.api.mock.calls[0]?.[0] as Record<"database" | "views", { $client: Pool }>;
     const { rows } = await server.$client.query("select current_database()");
     expect(rows).toStrictEqual([{ current_database: "postgres" }]);
+    expect(views.$client).toBe(server.$client);
     expect(mocks.onesignal).toHaveBeenCalledExactlyOnceWith("api-onesignal-api-keys");
     expect(mocks.maturity).toHaveBeenCalledExactlyOnceWith({ bullmq: expect.any(Redis) as Redis, database, onesignal });
     expect(mocks.maturity.mock.calls[0]?.[0].database.$client).toBe(server.$client);
@@ -304,6 +308,7 @@ describe("api bin", () => {
     expect(mocks.secret.mock.calls.map(([secret]) => secret)).toStrictEqual([
       "redis-url",
       "api-auth-secret",
+      "api-events-redis-urls",
       "api-bridge-api-key",
       "bridge-api-url",
       "api-postgres-url",
@@ -341,6 +346,7 @@ describe("api bin", () => {
       sardine,
       segment,
       subscribe: queue,
+      views: database,
       walletExtension,
     });
 
@@ -359,6 +365,7 @@ describe("api bin", () => {
     expect(mocks.secret.mock.calls.map(([secret]) => secret)).toStrictEqual([
       "redis-url",
       "api-auth-secret",
+      "api-events-redis-urls",
       "api-bridge-api-key",
       "bridge-api-url",
       "api-postgres-url",
@@ -389,7 +396,7 @@ describe("api bin", () => {
     expect(segment.close).toHaveBeenCalledOnce();
     expect(
       connect.mock.contexts.filter((client) => client instanceof Redis && client.options.maxRetriesPerRequest === null),
-    ).toHaveLength(0);
+    ).toHaveLength(1);
   });
 });
 

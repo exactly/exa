@@ -1,6 +1,6 @@
 import React, { type ReactNode } from "react";
 
-import { ScrollViewStyleReset } from "expo-router/html";
+import { ScrollViewStyleReset, useServerDocumentContext } from "expo-router/html";
 
 import domain from "@exactly/common/domain";
 import { isBase } from "@exactly/common/generated/chain";
@@ -9,8 +9,9 @@ import { tenantScript } from "@exactly/common/tenants";
 import appMetadata from "../../package.json";
 
 export default function HTML({ children }: { children: ReactNode }) {
+  const { htmlAttributes, bodyAttributes, headNodes, bodyNodes } = useServerDocumentContext();
   return (
-    <html lang="en">
+    <html lang="en" {...htmlAttributes}>
       <head>
         <meta charSet="utf-8" />
         <title>Exa App</title>
@@ -79,6 +80,10 @@ export default function HTML({ children }: { children: ReactNode }) {
             #root {
               background: black !important;
               visibility: hidden;
+            }
+
+            button {
+              text-align: inherit;
             }
 
             .sheet-frame {
@@ -154,12 +159,14 @@ export default function HTML({ children }: { children: ReactNode }) {
           // eslint-disable-next-line @eslint-react/dom/no-dangerously-set-innerhtml -- cspell:ignore innerhtml
           <script dangerouslySetInnerHTML={{ __html: tenantScript }} />
         )}
+        {headNodes}
       </head>
-      <body>
+      <body {...bodyAttributes}>
         <div id="app-loader">
           <div className="spinner" />
         </div>
         {children}
+        {bodyNodes}
       </body>
     </html>
   );

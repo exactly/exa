@@ -1,6 +1,6 @@
 import { Platform } from "react-native";
 
-import type { Router } from "expo-router";
+import type { ImperativeRouter } from "expo-router";
 
 import { setHttpStatus } from "@sentry/browser";
 import { literal, object, pipe, safeParse, startsWith, string, union } from "valibot";
@@ -14,7 +14,7 @@ import type { Credential } from "@exactly/common/validation";
 import type { Span } from "@sentry/react-native";
 
 export default async function completeOnboarding(
-  router: Router,
+  router: ImperativeRouter,
   currency: string,
   provider: "bridge" | "manteca" = "manteca",
   acceptedTermsId?: string,

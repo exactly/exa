@@ -143,13 +143,10 @@ export default function SendFunds() {
               icon={ArrowLeft}
               aria-label={t("Back")}
               onBack={() => {
-                if (type === "fiat") {
-                  back(() => {
-                    router.replace("/send-funds");
-                  });
-                } else {
-                  router.dismissTo("/(main)/(home)");
-                }
+                back(() => {
+                  if (type === "fiat") router.replace("/send-funds");
+                  else router.dismissTo("/(main)/(home)");
+                });
               }}
             />
             <Text emphasized subHeadline primary>

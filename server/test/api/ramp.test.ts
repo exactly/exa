@@ -12,7 +12,6 @@ import {
   captureException,
   getActiveSpan,
   getClient,
-  getIsolationScope,
   logger,
   spanToJSON,
   startSpan,
@@ -27,17 +26,22 @@ import { env } from "node:process";
 import { v5 } from "uuid";
 import { nonEmpty, parse, pipe, string, ValiError } from "valibot";
 import {
+  createTestClient,
   encodeFunctionData,
   encodePacked,
   erc20Abi,
   hexToBigInt,
   hexToBytes,
+  http,
   InvalidParamsRpcError,
   isAddressEqual,
   padHex,
   parseEventLogs,
+  publicActions,
+  walletActions,
   zeroAddress,
   zeroHash,
+  type PublicClient,
 } from "viem";
 import { entryPoint06Abi, entryPoint06Address, getUserOperationHash } from "viem/account-abstraction";
 import { generatePrivateKey, privateKeyToAccount, privateKeyToAddress } from "viem/accounts";
@@ -45,6 +49,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished,
 
 import deriveAddress from "@exactly/common/deriveAddress";
 import chain, {
+  chains,
   exaAccountFactoryAbi,
   exaAccountFactoryAddress,
   upgradeableModularAccountAbi,
@@ -63,9 +68,9 @@ import createPersona, {
   PANDA_TEMPLATE,
   PAY_TEMPLATE,
 } from "../../utils/persona";
-import publicClient from "../../utils/publicClient";
+import publicClient, { clients } from "../../utils/publicClient";
 import createBridge from "../../utils/ramps/bridge";
-import createManteca, { encodeOfframpNonceKey } from "../../utils/ramps/manteca";
+import createManteca, { encodeNonceKey, encodeOfframpNonceKey } from "../../utils/ramps/manteca";
 import redis from "../../utils/redis";
 import createSardine, { session } from "../../utils/sardine";
 import createSegment from "../../utils/segment";
@@ -105,7 +110,7 @@ const persona = createPersona(
 
 const pay = createRamp(redis);
 const app = route({
-  auth: authenticate(""),
+  auth: authenticate(undefined as never),
   bridge,
   database,
   manteca,
@@ -1904,7 +1909,108 @@ describe("ramp api", () => {
             expect.any(String),
             bridgeCustomer,
             "USD",
+            undefined,
           );
+        });
+
+        it("forwards the source network on offramp quotes", async () => {
+          vi.spyOn(bridge, "getCustomer").mockResolvedValue(bridgeCustomer);
+          vi.spyOn(bridge, "getQuote").mockResolvedValue({ buy: "1.00", sell: "1.00" });
+          vi.spyOn(bridge, "getOfframpDepositDetails").mockResolvedValue([
+            {
+              network: "BASE",
+              displayName: "Base",
+              address: deposit,
+              fee: "0.0",
+              estimatedProcessingTime: "300",
+              rail: undefined,
+              reference: undefined,
+            },
+          ]);
+          vi.spyOn(bridge, "getCryptoOfframpDepositDetails").mockResolvedValue([
+            { network: "BASE", displayName: "Base", address: deposit, fee: "0.0", estimatedProcessingTime: "300" },
+          ]);
+
+          const [fiat, crypto] = await Promise.all([
+            appClient.quote.$get(
+              {
+                query: {
+                  provider: "bridge",
+                  currency: "USD",
+                  direction: "offramp",
+                  externalAccountId: "ext-acc-1",
+                  source: "BASE",
+                },
+              },
+              { headers: { "test-credential-id": "ramp-bridge" } },
+            ),
+            appClient.quote.$get(
+              {
+                query: {
+                  provider: "bridge",
+                  currency: "USDT",
+                  direction: "offramp",
+                  network: "TRON",
+                  address: "TXyz123456789",
+                  source: "BASE",
+                },
+              },
+              { headers: { "test-credential-id": "ramp-bridge" } },
+            ),
+          ]);
+
+          expect(fiat.status).toBe(200);
+          await expect(fiat.json()).resolves.toStrictEqual({
+            quote: { buyRate: "1.00", sellRate: "1.00" },
+            depositInfo: [
+              { network: "BASE", displayName: "Base", address: deposit, fee: "0.0", estimatedProcessingTime: "300" },
+            ],
+          });
+          expect(crypto.status).toBe(200);
+          await expect(crypto.json()).resolves.toStrictEqual({
+            quote: { buyRate: "1.00", sellRate: "1.00" },
+            depositInfo: [
+              { network: "BASE", displayName: "Base", address: deposit, fee: "0.0", estimatedProcessingTime: "300" },
+            ],
+          });
+          expect(bridge.getOfframpDepositDetails).toHaveBeenCalledWith(
+            "ext-acc-1",
+            expect.any(String),
+            bridgeCustomer,
+            "USD",
+            "BASE",
+          );
+          expect(bridge.getCryptoOfframpDepositDetails).toHaveBeenCalledWith(
+            "USDT",
+            "TRON",
+            "TXyz123456789",
+            expect.any(String),
+            bridgeCustomer,
+            undefined,
+            "BASE",
+          );
+          expect(captureException).not.toHaveBeenCalled();
+        });
+
+        it.each([
+          { currency: "USD", direction: "offramp", externalAccountId: "ext-acc-1" },
+          { currency: "USDT", direction: "offramp", network: "TRON", address: "TXyz123456789" },
+        ] as const)("returns 400 for an unsupported source network on $currency offramp quotes", async (query) => {
+          const getOfframpDepositDetails = vi.spyOn(bridge, "getOfframpDepositDetails");
+          const getCryptoOfframpDepositDetails = vi.spyOn(bridge, "getCryptoOfframpDepositDetails");
+
+          const response = await appClient.quote.$get(
+            { query: { provider: "bridge", ...query, source: "ETHEREUM" as "BASE" } },
+            { headers: { "test-credential-id": "ramp-bridge" } },
+          );
+
+          expect(response.status).toBe(400);
+          await expect(response.json()).resolves.toStrictEqual({
+            code: "bad request",
+          });
+          expect(getOfframpDepositDetails).not.toHaveBeenCalled();
+          expect(getCryptoOfframpDepositDetails).not.toHaveBeenCalled();
+          expect(captureException).not.toHaveBeenCalled();
         });
 
         it("returns 400 when crypto offramp to_address is invalid", async () => {
@@ -2963,7 +3069,7 @@ describe("ramp api", () => {
         },
       );
 
-      it.each(["email already exists", "not supported account type", "not supported chain id"])(
+      it.each(["email already exists", "denylisted country", "not supported chain id"])(
         "returns 400 for %s",
         async (code) => {
           await setBridgeCredential({ bridgeId: null, salt: business });
@@ -3945,12 +4051,10 @@ describe("ramp api", () => {
       expect(prepareUserOp).toHaveBeenCalledExactlyOnceWith("ramp-test", account, expect.any(Promise));
       await expect(vi.mocked(prepareUserOp).mock.calls[0]?.[2]).resolves.toBe(receiver);
       expect(buildUserOp).toHaveBeenCalledExactlyOnceWith({ amount: "2", nonceKey, receiver });
-      expect(ended.map((span) => spanToJSON(span)).filter(({ op }) => op === "offramp.userOp")).toMatchObject([
-        {
-          description: "offramp userOp",
-          op: "offramp.userOp",
-          data: expect.objectContaining({ "ramp.id": externalId }) as unknown,
-        },
+      expect(
+        ended.map((span) => spanToJSON(span)).filter(({ attributes: { "sentry.op": op } }) => op === "offramp.userOp"),
+      ).toMatchObject([
+        { name: "offramp userOp", attributes: { "sentry.op": "offramp.userOp", "ramp.id": externalId } },
       ]);
       expect(captureException).not.toHaveBeenCalled();
     });
@@ -4866,7 +4970,6 @@ describe("ramp api", () => {
           "max_length",
         ],
       ])("%s", async (_, json, path, type) => {
-        const metadata = vi.spyOn(getIsolationScope(), "setSDKProcessingMetadata");
         const response = await appClient.off.$post(
           { json: { id, currency: "ARS", assets: "2", destination: cbu, ...json } as never },
           { headers: { "test-credential-id": "ramp-test" } },
@@ -4879,11 +4982,9 @@ describe("ramp api", () => {
           contexts: { validation: { issues: [{ type, path }] } },
         });
         expect(JSON.stringify(vi.mocked(captureException).mock.calls)).not.toContain(cbu);
-        expect(metadata).toHaveBeenCalledWith({ ignoreRequestBody: true });
       });
 
       it("a body over 1 kB", async () => {
-        const metadata = vi.spyOn(getIsolationScope(), "setSDKProcessingMetadata");
         const getUser = vi.spyOn(manteca, "getUser");
 
         const response = await appClient.off.$post(
@@ -4894,7 +4995,6 @@ describe("ramp api", () => {
         expect(response.status).toBe(400);
         await expect(response.json()).resolves.toStrictEqual({ code: "bad offramp" });
         expect(getUser).not.toHaveBeenCalled();
-        expect(metadata).toHaveBeenCalledWith({ ignoreRequestBody: true });
       });
 
       it("an unknown credential", async () => {
@@ -6391,13 +6491,9 @@ describe("ramp api", () => {
         off?.();
 
         expect(response.status).toBe(200);
-        expect(ended.map((span) => spanToJSON(span)).filter(({ op }) => op === "pay.userOp")).toMatchObject([
-          {
-            description: "pay userOp",
-            op: "pay.userOp",
-            data: expect.objectContaining({ "pay.code": code }) as unknown,
-          },
-        ]);
+        expect(
+          ended.map((span) => spanToJSON(span)).filter(({ attributes: { "sentry.op": op } }) => op === "pay.userOp"),
+        ).toMatchObject([{ name: "pay userOp", attributes: { "sentry.op": "pay.userOp", "pay.code": code } }]);
         const paying = {
           code,
           nonceKey: "0x65786100000000008d0f05d6fb174adc8003de9a0ec9c77a",
@@ -8002,14 +8098,14 @@ describe("ramp api", () => {
         expect(status).toBe(200);
         const { traceId, spanId } = request.spanContext();
         const spans = ended.map((span) => spanToJSON(span));
-        expect(spans.find(({ op }) => op === "pay")).toBeUndefined();
-        const locked = spans.find(({ op }) => op === "pay.lock");
+        expect(spans.find(({ attributes: { "sentry.op": op } }) => op === "pay")).toBeUndefined();
+        const locked = spans.find(({ attributes: { "sentry.op": op } }) => op === "pay.lock");
         expect(locked).toMatchObject({
-          description: "pay lock",
+          name: "pay lock",
           trace_id: "8d0f05d6fb174adc8003de9a0ec9c77a",
           parent_span_id: "8003de9a0ec9c77a",
           start_timestamp: spanToJSON(request).start_timestamp,
-          data: expect.objectContaining({
+          attributes: expect.objectContaining({
             "pay.code": code,
             "pay.asset": "ARS",
             "pay.amount": "1706.37",
@@ -9177,6 +9273,33 @@ describe("ramp api", () => {
         expect(getPaymentLock).toHaveBeenCalledExactlyOnceWith(code);
         expect(getSynthetic.mock.calls).toStrictEqual([[userOpHash], [userOpHash]]);
         expect(getRefund).toHaveBeenCalledExactlyOnceWith(userOpHash);
+        expect(captureException).not.toHaveBeenCalled();
+        expect(captureEvent).not.toHaveBeenCalled();
+      });
+
+      it("reads the block time of a payment from its own network", async () => {
+        const operation = await payOnSecondNetwork("ramp-second-network", code);
+        const client = clients.get(operation.network);
+        if (!client) throw new Error("missing client");
+        await mockAge(operation.blockNumber, 60, client);
+        const getBlock = vi.spyOn(publicClient, "getBlock");
+        const getSecondBlock = vi.spyOn(client, "getBlock");
+        const getPaymentLock = vi.spyOn(manteca, "getPaymentLock").mockResolvedValueOnce(null);
+        const getSynthetic = vi.spyOn(manteca, "getSynthetic").mockResolvedValue(null);
+        const getRefund = vi.spyOn(manteca, "getRefund").mockResolvedValueOnce(null);
+
+        const response = await appClient.pay[":userOpHash"].$get(
+          { param: { userOpHash: operation.args.userOpHash } },
+          { headers: { "test-credential-id": "ramp-second-network" } },
+        );
+
+        expect(response.status).toBe(404);
+        await expect(response.json()).resolves.toStrictEqual({ code: "payment not executed" });
+        expect(getSecondBlock).toHaveBeenCalledExactlyOnceWith({ blockNumber: operation.blockNumber });
+        expect(getBlock).not.toHaveBeenCalled();
+        expect(getPaymentLock).toHaveBeenCalledExactlyOnceWith(code);
+        expect(getSynthetic.mock.calls).toStrictEqual([[operation.args.userOpHash], [operation.args.userOpHash]]);
+        expect(getRefund).toHaveBeenCalledExactlyOnceWith(operation.args.userOpHash);
         expect(captureException).not.toHaveBeenCalled();
         expect(captureEvent).not.toHaveBeenCalled();
       });
@@ -10483,8 +10606,72 @@ const fixture = await publicClient.getContractEvents({
   fromBlock: 0n,
 });
 
-async function mockAge(blockNumber: bigint, seconds: number) {
-  const { timestamp } = await publicClient.getBlock({ blockNumber });
+async function payOnSecondNetwork(credentialId: string, code: string) {
+  const network = [...chains.values()].find(({ id }) => id !== chain.id);
+  if (!network) throw new Error("missing second network");
+  const owner = privateKeyToAccount(generatePrivateKey());
+  const client = createTestClient({ chain: network, mode: "anvil", transport: http(), account: owner })
+    .extend(publicActions)
+    .extend(walletActions);
+  const sender = deriveAddress(exaAccountFactoryAddress, { x: padHex(owner.address), y: zeroHash });
+  await database.insert(credentials).values({
+    id: credentialId,
+    publicKey: new Uint8Array(hexToBytes(owner.address)),
+    account: sender,
+    factory: exaAccountFactoryAddress,
+  });
+  await client.setBalance({ address: owner.address, value: 10n ** 20n });
+  await client.setBalance({ address: sender, value: 10n ** 18n });
+  await client.waitForTransactionReceipt({
+    hash: await client.writeContract({
+      address: exaAccountFactoryAddress,
+      abi: exaAccountFactoryAbi,
+      functionName: "createAccount",
+      args: [0n, [{ x: hexToBigInt(owner.address), y: 0n }]],
+    }),
+  });
+  const userOperation = {
+    sender,
+    nonce: BigInt(encodeNonceKey(code)) << 64n,
+    initCode: "0x",
+    callData: encodeFunctionData({ abi: upgradeableModularAccountAbi, functionName: "executeBatch", args: [[]] }),
+    callGasLimit: 1_000_000n,
+    verificationGasLimit: 1_000_000n,
+    preVerificationGas: 100_000n,
+    maxFeePerGas: 1_000_000_000n,
+    maxPriorityFeePerGas: 1_000_000n,
+    paymasterAndData: "0x",
+    signature: "0x",
+  } as const;
+  const raw = getUserOperationHash({
+    chainId: network.id,
+    entryPointAddress: entryPoint06Address,
+    entryPointVersion: "0.6",
+    userOperation,
+  });
+  const { logs } = await client.waitForTransactionReceipt({
+    hash: await client.writeContract({
+      address: entryPoint06Address,
+      abi: entryPoint06Abi,
+      functionName: "handleOps",
+      args: [
+        [
+          {
+            ...userOperation,
+            signature: encodePacked(["uint8", "bytes"], [0, await owner.signMessage({ message: { raw } })]),
+          },
+        ],
+        owner.address,
+      ],
+    }),
+  });
+  const [operation] = parseEventLogs({ abi: entryPoint06Abi, eventName: "UserOperationEvent", logs });
+  if (!operation) throw new Error("missing user operation");
+  return { ...operation, network: network.id };
+}
+
+async function mockAge(blockNumber: bigint, seconds: number, client: Pick<PublicClient, "getBlock"> = publicClient) {
+  const { timestamp } = await client.getBlock({ blockNumber });
   vi.setSystemTime(Number(timestamp + BigInt(seconds)) * 1000);
   onTestFinished(() => {
     vi.useRealTimers();

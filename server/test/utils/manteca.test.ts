@@ -16,6 +16,7 @@ import createManteca, {
   decodeNonceKey,
   encodeNonceKey,
   entityOf,
+  findOperation,
   isCPF,
   isSender,
   licenseDocuments,
@@ -34,6 +35,7 @@ import ServiceError from "../../utils/ServiceError";
 import type * as viem from "viem";
 
 const chainMock = vi.hoisted(() => ({ id: 10 }));
+const clientsMock = vi.hoisted(() => new Map<number, { request: () => Promise<unknown> }>());
 
 vi.mock("viem", async (importOriginal) => {
   const original = await importOriginal<typeof viem>();
@@ -53,7 +55,7 @@ vi.mock("@exactly/common/generated/chain", () => ({
   isBase: false,
 }));
 
-vi.mock("../../utils/publicClient", () => ({ default: {} }));
+vi.mock("../../utils/publicClient", () => ({ default: {}, clients: clientsMock }));
 
 const persona = createPersona("persona", "https://persona.test");
 const ramp = createManteca("manteca", "https://manteca.test");
@@ -103,6 +105,33 @@ function mockFetchError(status: number, message: string) {
     text: () => Promise.resolve(message),
   } as Response;
 }
+
+describe("find operation", () => {
+  const hash = padHex("0xa", { size: 32 });
+
+  afterEach(() => clientsMock.clear());
+
+  it("finds an operation on one network without waiting for the other", async () => {
+    const client = { request: () => Promise.resolve({ success: true, userOpHash: hash }) };
+    clientsMock.set(optimism.id, client);
+    clientsMock.set(base.id, { request: () => new Promise(() => undefined) });
+
+    await expect(findOperation(hash)).resolves.toStrictEqual({
+      success: true,
+      userOpHash: hash,
+      chainId: optimism.id,
+      client,
+    });
+  });
+
+  it("rejects when no network has the operation and one fails", async () => {
+    const failure = new Error("base down");
+    clientsMock.set(optimism.id, { request: () => Promise.resolve(null) });
+    clientsMock.set(base.id, { request: () => Promise.reject(failure) });
+
+    await expect(findOperation(hash)).rejects.toBe(failure);
+  });
+});
 
 describe("manteca utils", () => {
   beforeEach(() => {
@@ -5622,6 +5651,27 @@ describe("manteca utils", () => {
       expect(captureException).not.toHaveBeenCalled();
     });
 
+    it("refunds on the network of the payment", async () => {
+      const code = "360a2f93-988a-42c6-ba07-6b6ef05c1746";
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchResponse({ BASE: { code, cost: "0.01" } }))
+        .mockResolvedValueOnce(mockFetchResponse(refund))
+        .mockResolvedValueOnce(mockFetchResponse(principal("1000")));
+
+      await expect(manteca.refundPayment(userOpHash, address, 2_449_218n, "ARS", base.id)).resolves.toMatchObject({
+        id: refund.id,
+        created: true,
+      });
+      expect(JSON.parse(fetchSpy.mock.calls[0]?.[1]?.body as string)).toMatchObject({
+        destination: { address, network: "BASE" },
+      });
+      expect(JSON.parse(fetchSpy.mock.calls[1]?.[1]?.body as string)).toMatchObject({
+        withdrawLockCode: code,
+        destination: { address, network: "BASE" },
+      });
+    });
+
     it("throws for unsupported chain id", async () => {
       chainMock.id = 1;
       const fetchSpy = vi.spyOn(globalThis, "fetch");
@@ -6425,6 +6475,39 @@ describe("manteca utils", () => {
       await expect(settlements.getSettlement("PEN")).resolves.toBe(parse(Address, padHex("0xb1", { size: 20 })));
       expect(fetchSpy).toHaveBeenCalledOnce();
       expect(fetchSpy.mock.calls[0]?.[0]).toBe("https://manteca.test/crypto/v2/company");
+    });
+
+    it("returns the settlements of each requested network from a single company read", async () => {
+      const settlements = createManteca("manteca", "https://manteca.test");
+      const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+        mockFetchResponse({
+          banking: {
+            addresses: [
+              {
+                acceptedNetworks: ["OPTIMISM"],
+                legalEntity: "WALLET_ARG",
+                address: padHex("0xa5", { size: 20 }),
+                type: "SETTLEMENT",
+              },
+              {
+                acceptedNetworks: ["BASE"],
+                legalEntity: "WALLET_ARG",
+                address: padHex("0xba5e", { size: 20 }),
+                type: "SETTLEMENT",
+              },
+            ],
+          },
+        }),
+      );
+
+      await expect(settlements.getSettlements(base.id)).resolves.toStrictEqual({
+        WALLET_ARG: [parse(Address, padHex("0xba5e", { size: 20 }))],
+      });
+      await expect(settlements.getSettlements(optimism.id)).resolves.toStrictEqual({
+        WALLET_ARG: [parse(Address, padHex("0xa5", { size: 20 }))],
+      });
+      await expect(settlements.getSettlements(1)).resolves.toStrictEqual({});
+      expect(fetchSpy).toHaveBeenCalledOnce();
     });
 
     it("skips an entity without evm settlement and retries the company after a failure", async () => {

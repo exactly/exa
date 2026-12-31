@@ -1,7 +1,6 @@
 import {
   captureException,
   getActiveSpan,
-  getIsolationScope,
   getRootSpan,
   logger,
   setUser,
@@ -82,6 +81,7 @@ import {
   ExternalAccountId,
   ExternalAccountInput,
   fiatCurrencies,
+  SourceNetwork,
   UpdateExternalAccountInput,
 } from "../utils/ramps/bridge";
 import {
@@ -499,6 +499,7 @@ export default function route({
                         parse(Address, credential.account),
                         bridgeUser,
                         query.network === "STELLAR" ? query.memo : undefined,
+                        query.source,
                       ),
                     } satisfies InferOutput<typeof RampResponse>,
                     200,
@@ -522,6 +523,7 @@ export default function route({
                       credential.account,
                       bridgeUser,
                       query.currency,
+                      query.source,
                     ),
                   } satisfies InferOutput<typeof RampResponse>,
                   200,
@@ -641,7 +643,6 @@ Returns \`pending\` while a verification is in review. When manteca needs a live
                       "not enabled",
                       "not started",
                       "not supported",
-                      "not supported account type",
                       "not supported chain id",
                       "processing",
                     ]),
@@ -862,7 +863,6 @@ Returns \`pending\` while a verification is in review. When manteca needs a live
                   case "email already exists":
                   case "not available":
                   case "not enabled":
-                  case "not supported account type":
                   case "not supported chain id":
                     return c.json({ code: error.message }, 400);
                   case "invalid address": {
@@ -1194,10 +1194,7 @@ The response locks the \`price\` in \`currency\` per USDC until \`expireAt\`. Pa
       }),
       bodyLimit({
         maxSize: 1024,
-        onError: (c) => {
-          getIsolationScope().setSDKProcessingMetadata({ ignoreRequestBody: true });
-          return c.json({ code: "bad offramp" }, 400);
-        },
+        onError: (c) => c.json({ code: "bad offramp" }, 400),
       }),
       vValidator(
         "json",
@@ -1224,7 +1221,6 @@ The response locks the \`price\` in \`currency\` per USDC until \`expireAt\`. Pa
         ),
         (result, c) => {
           if (result.success) return;
-          getIsolationScope().setSDKProcessingMetadata({ ignoreRequestBody: true });
           captureException(new Error("bad offramp"), {
             fingerprint: ["{{ default }}", "bad offramp"],
             contexts: {
@@ -1240,7 +1236,6 @@ The response locks the \`price\` in \`currency\` per USDC until \`expireAt\`. Pa
         ]),
       ),
       async (c) => {
-        getIsolationScope().setSDKProcessingMetadata({ ignoreRequestBody: true });
         const { credentialId } = c.req.valid("cookie");
         const request = c.req.valid("json");
         const span = getActiveSpan();
@@ -1992,7 +1987,7 @@ Returns the synthetic of the payment once the server executed it, or \`FAILED\` 
         if (!code) return c.json({ code: "payment not found" }, 404);
         const payment = await getPayment(manteca, (id) => pay.getJob(id), {
           timestamp: () =>
-            publicClient
+            operation.client
               .getBlock({ blockNumber: operation.receipt.blockNumber })
               .then((block) => Number(block.timestamp)),
           code,
@@ -2361,6 +2356,7 @@ function quoteQuery<const On extends PicklistOptions, const Off extends Picklist
       direction: picklist(off),
       externalAccountId: ExternalAccountId,
       provider: literal("bridge"),
+      source: optional(picklist(SourceNetwork)),
     }),
     object({
       address: Address,
@@ -2368,6 +2364,7 @@ function quoteQuery<const On extends PicklistOptions, const Off extends Picklist
       direction: picklist(off),
       network: literal("BASE"),
       provider: literal("bridge"),
+      source: optional(picklist(SourceNetwork)),
     }),
     object({
       address: string(),
@@ -2375,6 +2372,7 @@ function quoteQuery<const On extends PicklistOptions, const Off extends Picklist
       direction: picklist(off),
       network: literal("SOLANA"),
       provider: literal("bridge"),
+      source: optional(picklist(SourceNetwork)),
     }),
     object({
       address: string(),
@@ -2383,6 +2381,7 @@ function quoteQuery<const On extends PicklistOptions, const Off extends Picklist
       memo: string(),
       network: literal("STELLAR"),
       provider: literal("bridge"),
+      source: optional(picklist(SourceNetwork)),
     }),
     object({
       address: string(),
@@ -2390,6 +2389,7 @@ function quoteQuery<const On extends PicklistOptions, const Off extends Picklist
       direction: picklist(off),
       network: literal("TRON"),
       provider: literal("bridge"),
+      source: optional(picklist(SourceNetwork)),
     }),
     object({
       currency: literal("USDT"),

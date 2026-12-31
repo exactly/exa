@@ -31,7 +31,6 @@ auditConfig:
     - GHSA-5p2g-fcmc-qvqq # cspell:ignore fcmc qvqq
     - GHSA-c859-jr93-m5j4
     - GHSA-mrhx-c7xc-m3w5 # cspell:ignore mrhx
-    - GHSA-q747-mqgr-4gh7 # cspell:ignore mqgr
     - GHSA-q84f-53jg-9ppm
     - GHSA-qr28-fpjm-wq7f # cspell:ignore fpjm
     - GHSA-r28c-9q8g-f849
@@ -52,7 +51,7 @@ catalog:
   "@nx/eslint": *nx
   "@nx/eslint-plugin": *nx
   "@nx/js": *nx
-  "@sentry/core": &sentry ^10.71.0
+  "@sentry/core": &sentry ^11.25.0
   "@sentry/node": *sentry
   "@sentry/profiling-node": *sentry
   tamagui: &tamagui ^3.2.0
@@ -69,9 +68,9 @@ catalog:
   i18next: ^26.7.2
   ioredis: ^5.11.1
   ox: ^0.14.67
-  react: &react "19.2.0"
+  react: &react "19.3.0"
   react-dom: *react
-  typescript: ^5.9.3
+  typescript: ^6.0.3
   valibot: ^1.6.0
   viem: ^2.58.8
   wagmi: ^3.7.8
@@ -84,15 +83,20 @@ overrides:
   "@astrojs/starlight>satteri@0.10": ^0.11.7 # cspell:ignore astrojs satteri
   "@fastify/cors@8": ^11.3.1 # cspell:ignore fastify
   "@fastify/websocket@10": ^11.3.4
+  "@graphql-tools/utils@10": ^12.1.0
+  "@graphql-tools/utils@11": ^12.1.0
   "@hono/node-server": "catalog:"
   "@humanfs/node@0.16.7": ^0.16.8
   "@modelcontextprotocol/server@2.0.0": ^2.3.1
   "@opentelemetry/core@<2.8.0": ^2.12.0
   "@opentelemetry/sdk-node@<0.217.0": ^0.223.0
-  "@sentry/core@10": "catalog:"
-  "@sentry/node@9": "catalog:"
-  "@sentry/node@10": "catalog:"
-  "@sentry/profiling-node@10": "catalog:"
+  "@sentry/browser@10": &sentry10 ^10.78.2
+  "@sentry/core@10": *sentry10
+  "@sentry/node@9": *sentry10
+  "@sentry/node@10": *sentry10
+  "@sentry/profiling-node@10": *sentry10
+  "@sentry/react@10": *sentry10
+  "@sentry/types@10": *sentry10
   "@tamagui/core": "catalog:"
   "@tamagui/web": "catalog:"
   "@valora/viem-account-hsm-gcp@1.2.19>@google-cloud/kms": ^6.0.0
@@ -108,6 +112,7 @@ overrides:
   css-select@<7: ^7.0.0
   css-what@<8.1.0: ^8.1.0
   d3-color@1: ^3.1.0
+  drizzle-orm@0.41.0: ^0.45.2
   esbuild@0.18.20: ^0.25.0
   esbuild@0.27.7: ^0.28.1
   fast-uri@3.1.5: ^3.1.7
@@ -134,7 +139,7 @@ overrides:
   postcss-selector-parser@7.1.1: ^7.1.3
   postcss@8: ^8.5.10
   qs@6.15.2: ^6.16.0
-  react-native-web: 0.21.2
+  react-native-web: ~0.22.0-rc.1
   semver@>=6 <6.3.2: ^6.3.2
   semver@>=7 <7.8.6: ^7.8.6
   sharp@<0.35.5: ^0.35.5
@@ -146,6 +151,7 @@ overrides:
   typescript@5: "catalog:"
   unicorn-magic@0.3.0: ^0.2.0
   use-sync-external-store@1.4.0: ^1.6.0
+  vite@8.3.1: ^8.3.4
   ws@>=8 <8.23.0: ^8.23.0
   ws@>=7 <7.5.14: ^7.5.14
   yauzl: ^3.2.1 # cspell:ignore yauzl
@@ -178,6 +184,7 @@ packages:
   - common
   - contracts
   - docs
+  - indexer
   - infra
   - server
   - .maestro
@@ -189,9 +196,14 @@ patchedDependencies:
   "@tamagui/web": patches/@tamagui__web.patch
   embedded-postgres: patches/embedded-postgres.patch
   eslint-config-universe: patches/eslint-config-universe.patch
+  expo-modules-autolinking: patches/expo-modules-autolinking.patch
+  expo-router@59.0.5: patches/expo-router@59.0.5.patch
   hono@4.13.26: patches/hono@4.13.26.patch
   nx: patches/nx.patch
+  ponder@0.18.10: patches/ponder@0.18.10.patch
   prool@0.2.17: patches/prool@0.2.17.patch
+  react-native-persona: patches/react-native-persona.patch
+  react-native-quick-base64: patches/react-native-quick-base64.patch
   react-native-wagmi-charts: patches/react-native-wagmi-charts.patch
   viem@2.58.8: patches/viem@2.58.8.patch
   whatwg-fetch@3.6.20: patches/whatwg-fetch@3.6.20.patch
@@ -225,17 +237,24 @@ update:
     - account-abstraction
     - babel-preset-expo
     - eslint
+    - expo
+    - expo-application
     - expo-asset
     - expo-build-properties
     - expo-camera
     - expo-clipboard
+    - expo-constants
     - expo-dev-client
     - expo-font
+    - expo-haptics
     - expo-image
     - expo-insights
     - expo-linear-gradient
     - expo-linking
+    - expo-local-authentication
+    - expo-localization
     - expo-router
+    - expo-splash-screen
     - expo-status-bar
     - expo-system-ui
     - expo-updates
@@ -251,5 +270,6 @@ update:
     - react-native-safe-area-context
     - react-native-screens
     - react-native-svg
+    - react-native-webview
     - react-native-worklets
     - typescript

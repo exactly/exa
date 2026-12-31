@@ -8,6 +8,7 @@ import { padHex } from "viem";
 import { privateKeyToAddress } from "viem/accounts";
 import { afterAll, describe, expect, it, onTestFinished, vi } from "vitest";
 
+import chain from "@exactly/common/generated/chain";
 import { Address } from "@exactly/common/validation";
 
 import { emit, listen, subscribe } from "../../utils/events";
@@ -31,19 +32,19 @@ describe("events", () => {
     });
     await observer.subscribe("card", "1:card");
 
-    emit(redis, account, "card", { block: 0n });
-    emit(scoped, account, "card", { block: 1n });
+    emit(redis, account, "card", { block: 0n, chainId: chain.id });
+    emit(scoped, account, "card", { block: 1n, chainId: chain.id });
 
     await vi.waitFor(() => expect(messages).toHaveLength(2));
     expect(Object.fromEntries(messages)).toStrictEqual({
-      card: JSON.stringify({ account, block: "0" }),
-      "1:card": JSON.stringify({ account, block: "1" }),
+      card: JSON.stringify({ account, block: "0", chainId: chain.id }),
+      "1:card": JSON.stringify({ account, block: "1", chainId: chain.id }),
     });
     expect(captureException).not.toHaveBeenCalled();
   });
 
   it("delivers events of its database only, also after reconnecting", async () => {
-    const events = listen(scoped);
+    const events = listen(JSON.stringify([database]));
     onTestFinished(async () => {
       await events.close();
     });
@@ -63,7 +64,7 @@ describe("events", () => {
     await redis.client("KILL", "ID", id);
     await vi.waitFor(() => expect(listener).toHaveBeenLastCalledWith("ready"));
     await redis.publish("activity", JSON.stringify({ account }));
-    await redis.publish("1:activity", JSON.stringify({ account, block: "1" }));
+    await redis.publish("1:activity", JSON.stringify({ account, block: "1", chainId: chain.id }));
     await vi.waitFor(() => expect(listener).toHaveBeenCalledTimes(3));
 
     expect(listener.mock.calls).toStrictEqual([["card", {}], ["ready"], ["activity", { block: "1" }]]);
@@ -72,7 +73,7 @@ describe("events", () => {
   });
 
   it("keeps bare channels on database 0", async () => {
-    const events = listen(redis);
+    const events = listen(JSON.stringify([env.REDIS_URL]));
     onTestFinished(async () => {
       await events.close();
     });

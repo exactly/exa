@@ -7,7 +7,7 @@ import {
 } from "@simplewebauthn/server";
 import { and, DrizzleQueryError, eq, inArray, or } from "drizzle-orm";
 import { Hono } from "hono";
-import { setCookie, setSignedCookie } from "hono/cookie";
+import { setCookie } from "hono/cookie";
 import { describeRoute, resolver } from "hono-openapi";
 import { randomBytes, randomUUID } from "node:crypto";
 import {
@@ -40,7 +40,6 @@ import {
 import { hexToBytes, isAddress, zeroAddress } from "viem";
 import { createSiweMessage, parseSiweMessage, validateSiweMessage } from "viem/siwe";
 
-import AUTH_EXPIRY from "@exactly/common/AUTH_EXPIRY";
 import deriveAddress from "@exactly/common/deriveAddress";
 import domain from "@exactly/common/domain";
 import chain, { factories } from "@exactly/common/generated/chain";
@@ -51,6 +50,7 @@ import { Address, Base64URL, Credential, Hex } from "@exactly/common/validation"
 import { credentials } from "../../database/schema";
 import androidOrigins from "../../utils/android/origins";
 import { origin, origins } from "../../utils/appOrigin";
+import { signIn } from "../../utils/auth";
 import clientIP from "../../utils/clientIP";
 import decodePublicKey from "../../utils/decodePublicKey";
 import publicClient from "../../utils/publicClient";
@@ -59,6 +59,7 @@ import vValidator from "../../utils/validator";
 import validatorHook from "../../utils/validatorHook";
 
 import type * as schema from "../../database/schema";
+import type createBetterAuth from "../../utils/auth";
 import type createCredentialFactory from "../../utils/createCredential";
 import type createIntercom from "../../utils/intercom";
 import type createSardine from "../../utils/sardine";
@@ -160,7 +161,7 @@ export const LegacyAuthentication = object({
 });
 
 export default function route({
-  authSecret,
+  betterAuth,
   business,
   createCredential,
   database,
@@ -170,7 +171,7 @@ export default function route({
   segment,
   walletExtension,
 }: {
-  authSecret: string;
+  betterAuth: ReturnType<typeof createBetterAuth>;
   business: boolean;
   createCredential: ReturnType<typeof createCredentialFactory>;
   database: NodePgDatabase<typeof schema>;
@@ -301,7 +302,7 @@ Authenticates a user using a WebAuthn credential. This endpoint verifies the aut
 
 **SIWE Authentication**
 
-Submit the signed SIWE message to prove ownership of an Ethereum address. The server validates the signature against the original challenge message, verifies the domain and nonce match the session, and checks the message hasn't expired. On successful verification, a signed HTTP-only \`credential_id\` cookie is set for authenticated API access.
+Submit the signed SIWE message to prove ownership of an Ethereum address. The server validates the signature against the original challenge message, verifies the domain and nonce match the session, and checks the message hasn't expired. On successful verification, an HTTP-only session cookie is set for authenticated API access.
 
 `,
         responses: {
@@ -619,17 +620,23 @@ Submit the signed SIWE message to prove ownership of an Ethereum address. The se
         ]).catch((error: unknown) => captureException(error, { level: "error" }));
 
         segment.identify(parse(Address, credential.account), parse(Address, credential.salt));
-        const expires = new Date(Date.now() + AUTH_EXPIRY);
-        const [intercomToken] = await Promise.all([
-          intercom(parse(Address, credential.account), expires, parse(Address, credential.salt)),
-          setSignedCookie(c, "credential_id", `${credential.id}.${expires.getTime()}`, authSecret, {
-            expires,
-            httpOnly: true,
-            ...(domain === "localhost"
-              ? { sameSite: "lax", secure: false }
-              : { sameSite: "none", secure: true, partitioned: true }),
-          }),
-        ]);
+        const id = credential.id;
+        const key = credential.publicKey;
+        const begin = () => database.transaction((tx) => signIn(betterAuth, tx, c, id, key));
+        const expires = await begin()
+          .catch((error: unknown) => {
+            if (conflict(error)) return begin();
+            throw error;
+          })
+          .catch((error: unknown) => {
+            captureException(error, { level: "error", tags: { unhandled: true } });
+          });
+        if (!expires) return c.json({ code: "ouch" }, 500);
+        const intercomToken = await intercom(
+          parse(Address, credential.account),
+          expires,
+          parse(Address, credential.salt),
+        );
 
         return c.json(
           {

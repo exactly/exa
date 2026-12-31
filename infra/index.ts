@@ -5,12 +5,15 @@ import {
   cloudrunv2,
   compute,
   kms,
+  logging,
+  monitoring,
   parametermanager,
   projects,
   secretmanager,
   serviceaccount,
 } from "@pulumi/gcp";
 import { automation, Config, getStack, interpolate } from "@pulumi/pulumi";
+import { execFileSync } from "node:child_process";
 import { hash } from "node:crypto";
 import { array, ipv4, number, object, optional, parse, parseJson, picklist, pipe, regex, string, union } from "valibot";
 
@@ -29,12 +32,18 @@ const disabled = new Set(
   parse(
     optional(
       array(
-        picklist([...Object.keys({ ...modules.services, ...modules.workers }), ...modules.features], "unknown module"),
+        picklist(
+          [...Object.keys({ ...modules.services, ...modules.workers }), ...modules.features, "indexer"],
+          "unknown module",
+        ),
       ),
       [],
     ),
     config.getObject("disabled"),
   ),
+);
+const stopped = new Set(
+  parse(optional(array(picklist(Object.keys(modules.services), "unknown service")), []), config.getObject("stopped")),
 );
 const memorystore = config.getBoolean("valkeyStandby")
   ? undefined
@@ -51,6 +60,7 @@ const databases = parse(
         parseJson(),
         object({
           database: object({ connections: number(), tier: string() }),
+          indexer: object({ connections: number(), tier: string() }),
         }),
       ),
     ]),
@@ -92,6 +102,7 @@ const run = new projects.Service("run", { service: "run.googleapis.com" });
 const engine = new projects.Service("compute", { service: "compute.googleapis.com" });
 const registry = new projects.Service("artifactregistry", { service: "artifactregistry.googleapis.com" });
 const parameterManager = new projects.Service("parametermanager", { service: "parametermanager.googleapis.com" });
+const monitor = new projects.Service("monitoring", { service: "monitoring.googleapis.com" });
 
 const network = new compute.Network(
   "network",
@@ -121,7 +132,7 @@ const gateway = new compute.RouterNat("egress", {
 });
 export const egressIp = address.address;
 
-const instance = (name: "database") =>
+const instance = (name: "database" | "indexer") =>
   `${project}:${location}:${typeof databases === "string" ? databases : stack}-${name}`;
 const user = (email: Output<string>) => email.apply((value) => value.replace(/\.gserviceaccount\.com$/, ""));
 
@@ -144,6 +155,7 @@ function module(
   name: string,
   {
     env,
+    indexer,
     postgres,
     secrets,
     signers,
@@ -155,6 +167,8 @@ function module(
   const account = serviceaccount.getAccountOutput({
     accountId: `${stack}-${name}${kind === "api" ? "" : `-${kind}`}`,
   });
+  const database = databases && postgres && indexer !== "only";
+  const views = databases && indexer && (typeof databases === "string" || !disabled.has("indexer"));
   return {
     name,
     template: {
@@ -172,11 +186,17 @@ function module(
           ],
           envs: [
             { name: "APP_DOMAIN", value: domain },
-            ...(databases && postgres
+            ...(database || views
               ? [
-                  { name: "DATABASE_INSTANCE", value: instance("database") },
+                  ...(database ? [{ name: "DATABASE_INSTANCE", value: instance("database") }] : []),
                   ...(typeof databases === "string" ? [{ name: "DATABASE_IP_TYPE", value: "PSC" }] : []),
                   { name: "DATABASE_USER", value: user(account.email) },
+                  ...(views
+                    ? [
+                        { name: "INDEXER_DATABASE", value: typeof databases === "string" ? databases : stack },
+                        { name: "INDEXER_INSTANCE", value: instance("indexer") },
+                      ]
+                    : []),
                 ]
               : []),
             { name: "DEBUG", value: "exa:*" },
@@ -278,16 +298,20 @@ const targets = Object.fromEntries(
     const target = new cloudrunv2.Service(
       name,
       {
-        ingress:
-          name === "api" || enforced.has(name) ? "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER" : "INGRESS_TRAFFIC_ALL",
+        ingress: stopped.has(name)
+          ? "INGRESS_TRAFFIC_INTERNAL_ONLY"
+          : name === "api" || enforced.has(name)
+            ? "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER"
+            : "INGRESS_TRAFFIC_ALL",
         location,
         name: `${stack}-${name}`,
         scaling: {
-          minInstanceCount: config.getNumber(`${name}Minimum`),
+          minInstanceCount: stopped.has(name) ? 0 : config.getNumber(`${name}Minimum`),
           maxInstanceCount: config.getNumber(`${name}Maximum`) ?? 1,
         },
         template: {
           ...service.template,
+          ...(stopped.has(name) && { healthCheckDisabled: true }),
           containers: service.template.containers.map((container) => ({
             ...container,
             ports: { containerPort: 3000 },
@@ -575,6 +599,159 @@ const pools = workers.map(({ dependencies, name, template, timeout }) => {
     ),
   };
 });
+
+if (!disabled.has("indexer")) {
+  const indexer = serviceaccount.getAccountOutput({ accountId: `${stack}-indexer` });
+  const indexerSources = execFileSync("git", [
+    "rev-parse",
+    "HEAD:common",
+    "HEAD:contracts",
+    "HEAD:indexer",
+    "HEAD:pnpm-lock.yaml",
+    "HEAD:server/Dockerfile",
+  ]);
+  const indexerDeployment = `${stack}-indexer-${hash("sha256", indexerSources).slice(0, 16)}`;
+  const indexerTimeout = config.getNumber("indexerTimeout") ?? 3600;
+  const indexerTemplate = {
+    serviceAccount: indexer.email,
+    vpcAccess: { egress: "ALL_TRAFFIC", networkInterfaces: [{ network: network.id, subnetwork: subnet.id }] },
+  };
+  const indexerContainer = {
+    image,
+    workingDir: "/prod/indexer",
+    envs: [
+      { name: "APP_STACK", value: stack },
+      ...(databases
+        ? [
+            ...(typeof databases === "string" ? [{ name: "DATABASE_IP_TYPE", value: "PSC" }] : []),
+            { name: "DATABASE_USER", value: user(indexer.email) },
+            { name: "INDEXER_INSTANCE", value: instance("indexer") },
+          ]
+        : []),
+    ],
+  };
+  const indexerAccess = (databases ? [] : modules.indexer).map(
+    (secret) =>
+      new secretmanager.SecretIamMember(`indexer-${secret}-access`, {
+        member: interpolate`serviceAccount:${indexer.email}`,
+        role: "roles/secretmanager.secretAccessor",
+        secretId: `projects/${project}/secrets/${stack}-${secret}`,
+      }),
+  );
+  const indexerPool = new cloudrunv2.WorkerPool(
+    indexerDeployment,
+    {
+      deletionProtection: false,
+      location,
+      name: indexerDeployment,
+      scaling: { manualInstanceCount: 1 },
+      template: {
+        ...indexerTemplate,
+        containers: [
+          {
+            ...indexerContainer,
+            commands: ["dumb-init", "node", "run.ts"],
+            args: ["node_modules/.bin/ponder", "start", "--schema", indexerDeployment, "--log-format", "json"],
+            resources: { limits: { memory: "1Gi" } },
+          },
+        ],
+      },
+    },
+    { dependsOn: [run, gateway, ...indexerAccess], ignoreChanges: ["template.containers[0].image"] },
+  );
+  new cloudrunv2.Job(
+    "indexer-promote",
+    {
+      location,
+      name: `${stack}-indexer-promote`,
+      runExecutionToken: rollout,
+      template: {
+        template: {
+          ...indexerTemplate,
+          containers: [
+            {
+              ...indexerContainer,
+              commands: ["node", "run.ts"],
+              args: ["node", "promote.ts", indexerDeployment],
+            },
+          ],
+          maxRetries: 0,
+          timeout: `${indexerTimeout}s`,
+        },
+      },
+    },
+    {
+      dependsOn: [run, gateway, ...indexerAccess, indexerPool],
+      customTimeouts: { create: `${indexerTimeout + 600}s`, update: `${indexerTimeout + 600}s` },
+    },
+  );
+  const indexerChannel = monitoring.getNotificationChannelOutput(
+    { type: "slack", labels: { channel_name: config.require("alertChannel") } },
+    { dependsOn: monitor },
+  );
+  const indexed = new logging.Metric("indexer-indexed", {
+    name: `${stack}-indexer-indexed`,
+    filter: `resource.type="cloud_run_worker_pool" AND resource.labels.worker_pool_name=~"^${stack}-indexer-" AND jsonPayload.msg="Indexed block"`,
+    metricDescriptor: { metricKind: "DELTA", valueType: "INT64" },
+  });
+  new monitoring.AlertPolicy(
+    "indexer-stalled",
+    {
+      displayName: `${stack} indexer stalled`,
+      combiner: "OR",
+      conditions: [
+        {
+          displayName: "no block indexed for 5 min",
+          conditionAbsent: {
+            filter: interpolate`resource.type="cloud_run_worker_pool" AND metric.type="logging.googleapis.com/user/${indexed.name}"`,
+            duration: "300s",
+            aggregations: [{ alignmentPeriod: "60s", perSeriesAligner: "ALIGN_SUM", crossSeriesReducer: "REDUCE_SUM" }],
+          },
+        },
+      ],
+      documentation: {
+        subject: `${stack} indexer stopped: no block indexed in 5 minutes`,
+        mimeType: "text/markdown",
+        content: `no ${stack} indexer pool indexed a block in the last 5 minutes. ${stack} activity is stale until one does.`,
+      },
+      notificationChannels: [indexerChannel.name],
+    },
+    { dependsOn: monitor },
+  );
+  new monitoring.AlertPolicy(
+    "indexer-errors",
+    {
+      displayName: `${stack} indexer errors`,
+      combiner: "OR",
+      conditions: [
+        {
+          displayName: "error logged",
+          conditionMatchedLog: {
+            filter: `resource.type="cloud_run_worker_pool" AND resource.labels.worker_pool_name=~"^${stack}-indexer-" AND (jsonPayload.level>=50 OR (log_id("run.googleapis.com/varlog/system") AND severity>=ERROR))`, // cspell:ignore varlog
+            labelExtractors: {
+              message: "EXTRACT(jsonPayload.msg)",
+              error: "EXTRACT(jsonPayload.error.message)",
+              system: "EXTRACT(textPayload)",
+            },
+          },
+        },
+      ],
+      documentation: {
+        subject: `${stack} indexer error: \${log.extracted_label.message}\${log.extracted_label.system}`,
+        mimeType: "text/markdown",
+        content: [
+          `the ${stack} indexer pool \${resource.label.worker_pool_name} logged an error.`,
+          "",
+          "- message: ${log.extracted_label.message}${log.extracted_label.system}",
+          "- error: ${log.extracted_label.error}",
+        ].join("\n"),
+      },
+      alertStrategy: { notificationRateLimit: { period: "300s" }, autoClose: "1800s" },
+      notificationChannels: [indexerChannel.name],
+    },
+    { dependsOn: monitor },
+  );
+}
 
 const crema = serviceaccount.getAccountOutput({ accountId: `${stack}-crema` });
 const cremaConfig = JSON.stringify({
