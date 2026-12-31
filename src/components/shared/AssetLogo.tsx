@@ -59,7 +59,7 @@ export default function AssetLogo({
       alignItems="center"
       justifyContent="center"
     >
-      <Text fontSize={width * 0.4} fontWeight="bold" color="uiNeutralSecondary">
+      <Text fontSize={width * 0.4} emphasized color="uiNeutralSecondary">
         {symbol ? symbol.slice(0, 2).toUpperCase() : "—"}
       </Text>
     </View>
