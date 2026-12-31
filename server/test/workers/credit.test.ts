@@ -42,6 +42,7 @@ const debit = derive("0xc12ed2");
 const empty = derive("0xc12ed3");
 const unknown = derive("0xc12ed4");
 const dust = derive("0xc12ed5");
+const holder = derive("0xc12ed6");
 const keeper = wallet(privateKeyToAccount(padHex("0x69")));
 const credit = createCredit(bullmq);
 const onesignal = createOnesignal('{"2f79a35c-8b11-4725-84d8-fc096f3f216e":"onesignal"}');
@@ -73,12 +74,17 @@ beforeAll(async () => {
     { id: "credit-debit", account: debit, factory: exaAccountFactoryAddress, publicKey: new Uint8Array() },
     { id: "credit-empty", account: empty, factory: exaAccountFactoryAddress, publicKey: new Uint8Array() },
     { id: "credit-dust", account: dust, factory: exaAccountFactoryAddress, publicKey: new Uint8Array() },
+    { id: "credit-holder", account: holder, factory: exaAccountFactoryAddress, publicKey: new Uint8Array() },
   ]);
   await database.insert(cards).values([
     { id: "credit-card", credentialId: "credit-worker", tenant: "OP", lastFour: "1234" },
     { id: "credit-debit-card", credentialId: "credit-debit", tenant: "OP", lastFour: "1234" },
     { id: "credit-empty-card", credentialId: "credit-empty", tenant: "OP", lastFour: "1234" },
     { id: "credit-dust-card", credentialId: "credit-dust", tenant: "OP", lastFour: "1234" },
+    { id: "credit-active", credentialId: "credit-holder", tenant: "OP", lastFour: "1111" },
+    { id: "credit-deleted", credentialId: "credit-holder", tenant: "OP", lastFour: "2222", status: "DELETED" },
+    { id: "credit-frozen", credentialId: "credit-holder", tenant: "OP", lastFour: "3333", status: "FROZEN" },
+    { id: "credit-installments", credentialId: "credit-holder", tenant: "OP", lastFour: "4444", mode: 3 },
   ]);
   await Promise.all([
     collateralize("0xc12ed1", [wethAddress, marketWETHAddress, parseEther("1")]),
@@ -89,6 +95,7 @@ beforeAll(async () => {
     ),
     collateralize("0xc12ed4", [wethAddress, marketWETHAddress, parseEther("1")]),
     collateralize("0xc12ed5", [wethAddress, marketWETHAddress, parseEther("0.000001")]),
+    collateralize("0xc12ed6", [wethAddress, marketWETHAddress, parseEther("1")]),
   ]);
 });
 
@@ -113,10 +120,12 @@ beforeEach(async () => {
 afterAll(async () => {
   await database
     .delete(cards)
-    .where(inArray(cards.credentialId, ["credit-worker", "credit-debit", "credit-empty", "credit-dust"]));
+    .where(
+      inArray(cards.credentialId, ["credit-worker", "credit-debit", "credit-empty", "credit-dust", "credit-holder"]),
+    );
   await database
     .delete(credentials)
-    .where(inArray(credentials.id, ["credit-worker", "credit-debit", "credit-empty", "credit-dust"]));
+    .where(inArray(credentials.id, ["credit-worker", "credit-debit", "credit-empty", "credit-dust", "credit-holder"]));
   await Promise.all([queue.close(), events.close(), credit.close()]);
 });
 
@@ -189,7 +198,7 @@ describe("credit worker", () => {
     ]);
     expect(setAttribute.mock.calls.filter(([attribute]) => String(attribute).startsWith("exa."))).toStrictEqual([
       ["exa.autoCredit", true],
-      ["exa.card", "credit-card"],
+      ["exa.cards", ["credit-card"]],
       ["exa.mode", 1],
     ]);
     expect(startSpan).toHaveBeenCalledWith(
@@ -201,6 +210,38 @@ describe("credit worker", () => {
       expect.any(Function),
     );
     expect(captures()).toStrictEqual([]);
+  });
+
+  it("activates credit mode on every active or frozen debit card", async () => {
+    const setAttribute = await spySpanSetAttribute(holder);
+
+    const job = await jobFinished(holder);
+
+    await expect(
+      database.query.cards.findMany({
+        columns: { id: true, mode: true },
+        where: eq(cards.credentialId, "credit-holder"),
+        orderBy: cards.id,
+      }),
+    ).resolves.toStrictEqual([
+      { id: "credit-active", mode: 1 },
+      { id: "credit-deleted", mode: 0 },
+      { id: "credit-frozen", mode: 1 },
+      { id: "credit-installments", mode: 3 },
+    ]);
+    expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith({
+      userId: holder,
+      headings: t("Credit mode activated"),
+      contents: t("Your card is now in credit mode", { count: 2 }),
+      idempotencyKey: v5(`https://exact.ly/credit/${holder}/${job.timestamp}`, v5.URL),
+    });
+    expect(setAttribute.mock.calls.filter(([attribute]) => String(attribute).startsWith("exa."))).toStrictEqual([
+      ["exa.autoCredit", true],
+      ["exa.cards", expect.arrayContaining(["credit-active", "credit-frozen"])],
+      ["exa.mode", 1],
+    ]);
+    expect(setAttribute.mock.calls.find(([attribute]) => attribute === "exa.cards")?.[1]).toHaveLength(2);
+    expect(captureException).not.toHaveBeenCalled();
   });
 
   it("keeps debit mode without deposits", async () => {
@@ -327,7 +368,7 @@ describe("credit worker", () => {
 
     await jobFinished(account);
 
-    expect(captures()).toStrictEqual([[error]]);
+    expect(captures()).toStrictEqual([[error, { level: "error" }]]);
     expect(reads(spy)).toHaveLength(2);
     await expect(
       database.query.cards.findFirst({ columns: { mode: true }, where: eq(cards.id, "credit-card") }),

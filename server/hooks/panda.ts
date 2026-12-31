@@ -396,7 +396,7 @@ export default function hook({
               segment.track({
                 userId: v.parse(Address, card.credential.account),
                 event: "CardDeleted",
-                properties: { source: card.credential.source },
+                properties: { cardId: card.id, source: card.credential.source },
               });
             }
           }
@@ -880,7 +880,7 @@ export default function hook({
         // falls through
         case "created": {
           const card = await database.query.cards.findFirst({
-            columns: { mode: true },
+            columns: { lastFour: true, mode: true },
             where: eq(cards.id, payload.body.spend.cardId),
             with: { credential: { columns: { account: true, id: true, source: true } } },
           });
@@ -927,6 +927,7 @@ export default function hook({
               sendDeclinedNotification(
                 account,
                 payload.id,
+                card.lastFour,
                 payload.body.spend,
                 mapped ?? (requested === undefined ? raw : undefined) ?? "transaction declined",
                 onesignal,
@@ -1369,7 +1370,7 @@ export default function hook({
                             low: f(payload.body.spend.amount / 100 - price(charged.low), "USD"),
                             high: f(payload.body.spend.amount / 100 - price(charged.high), "USD"),
                           })
-                      : t("Card purchase"),
+                      : t("Card purchase •••• {{lastFour}}", { lastFour: card.lastFour }),
                     contents: t(
                       charged
                         ? charged.low === charged.high
@@ -1451,6 +1452,7 @@ export default function hook({
                 userId: account,
                 event: "TransactionRejected",
                 properties: {
+                  cardId: payload.body.spend.cardId,
                   cardMode: authorized.mode,
                   declinedReason: `collection:${payload.action}:${functionName}:${reason}`,
                   id: payload.body.id,
@@ -1468,6 +1470,7 @@ export default function hook({
                   action: payload.action,
                   amount: payload.body.spend.amount,
                   authorizedAmount: payload.body.spend.authorizedAmount ?? null,
+                  cardId: payload.body.spend.cardId,
                   cardMode: authorized.mode,
                   functionName,
                   id: payload.body.id,
@@ -1609,6 +1612,7 @@ function trackAuthorized(
     event: "TransactionAuthorized",
     properties: {
       type: "panda",
+      cardId: payload.body.spend.cardId,
       cardMode,
       source,
       usdAmount: payload.body.spend.amount / 100,
@@ -1634,6 +1638,7 @@ function trackAuthorizationRejected(
     userId: account,
     event: "AuthorizationRejected",
     properties: {
+      cardId: payload.body.spend.cardId,
       cardMode,
       source,
       usdAmount: payload.body.spend.amount / 100,
@@ -1664,6 +1669,7 @@ function trackRejected(
     event: "TransactionRejected",
     properties: {
       id: payload.body.id,
+      cardId: payload.body.spend.cardId,
       cardMode,
       source,
       usdAmount: payload.body.spend.amount / 100,
@@ -2091,13 +2097,14 @@ function getRequestedDeclineReason(transactionPayload: unknown) {
 async function sendDeclinedNotification(
   account: Address,
   id: string,
+  lastFour: string,
   spend: v.InferOutput<typeof Transaction>["body"]["spend"],
   reason: string,
   onesignal: ReturnType<typeof createOnesignal>,
 ) {
   await onesignal.sendPushNotification({
     userId: account,
-    headings: t("Exa Card purchase rejected"),
+    headings: t("Card •••• {{lastFour}} purchase rejected", { lastFour }),
     contents: t("Transaction at {{merchantName}} for {{amount}} rejected: {{reason}}", {
       amount: f(spend.localAmount / 100, spend.localCurrency),
       merchantName: spend.merchantName.trim(),
