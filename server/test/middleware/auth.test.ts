@@ -81,8 +81,11 @@ describe("auth middleware", () => {
     const address = id.toLowerCase();
     await session(id);
     await expect(
-      database.query.users.findFirst({ where: eq(users.id, address), columns: { email: true } }),
-    ).resolves.toStrictEqual({ email: `${address}@siwe.placeholder.invalid` });
+      database.query.users.findFirst({
+        where: eq(users.id, address),
+        columns: { name: true, email: true, emailVerified: true },
+      }),
+    ).resolves.toStrictEqual({ name: address, email: `${address}@siwe.placeholder.invalid`, emailVerified: false });
     await expect(
       database.query.authenticators.findMany({
         where: eq(authenticators.userId, address),
@@ -95,8 +98,15 @@ describe("auth middleware", () => {
     const id = "middleware-passkey";
     await session(id);
     await expect(
-      database.query.users.findFirst({ where: eq(users.id, owner(id)), columns: { email: true } }),
-    ).resolves.toStrictEqual({ email: `${owner(id)}@webauthn.placeholder.invalid` });
+      database.query.users.findFirst({
+        where: eq(users.id, owner(id)),
+        columns: { name: true, email: true, emailVerified: true },
+      }),
+    ).resolves.toStrictEqual({
+      name: owner(id),
+      email: `${owner(id)}@webauthn.placeholder.invalid`,
+      emailVerified: false,
+    });
     await expect(
       database.query.authenticators.findMany({
         where: eq(authenticators.userId, owner(id)),
