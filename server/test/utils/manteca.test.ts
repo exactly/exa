@@ -6507,6 +6507,10 @@ describe("manteca utils", () => {
         WALLET_ARG: [parse(Address, padHex("0xa5", { size: 20 }))],
       });
       await expect(settlements.getSettlements(1)).resolves.toStrictEqual({});
+      await expect(settlements.getSettlement("ARS", base.id)).resolves.toBe(
+        parse(Address, padHex("0xba5e", { size: 20 })),
+      );
+      await expect(settlements.getSettlement("ARS", 1)).rejects.toThrow("missing settlement");
       expect(fetchSpy).toHaveBeenCalledOnce();
     });
 
