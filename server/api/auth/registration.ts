@@ -36,7 +36,6 @@ import {
 import { isAddress } from "viem";
 import { createSiweMessage, parseSiweMessage, validateSiweMessage } from "viem/siwe";
 
-import AUTH_EXPIRY from "@exactly/common/AUTH_EXPIRY";
 import deriveAddress from "@exactly/common/deriveAddress";
 import domain from "@exactly/common/domain";
 import chain, { factories } from "@exactly/common/generated/chain";
@@ -515,7 +514,7 @@ export default function route({
             ...(business && Object.hasOwn(tenants, allowedOrigin) && { salt: tenants[allowedOrigin] }),
           });
           const account = deriveAddress(result.factory, { x: result.x, y: result.y, salt: result.salt });
-          const intercomToken = await intercom(account, new Date(Date.now() + AUTH_EXPIRY), result.salt);
+          const intercomToken = await intercom(account, new Date(result.auth), result.salt);
           return c.json(
             {
               ...result,

@@ -12,6 +12,7 @@ import {
   hexToBigInt,
   http,
   keccak256,
+  numberToHex,
   padHex,
   parseEventLogs,
   toEventSelector,
@@ -35,12 +36,13 @@ import {
   proposalManagerAbi,
   upgradeableModularAccountAbi,
   usdcAddress,
+  webauthnOwnerPluginAbi,
 } from "@exactly/common/generated/chain";
 
 import { chains } from "./anvil";
 import anvilClient from "./anvilClient";
 import database from "../database";
-import { accounts, collectors, delays, deposits, exaPlugins, plugins } from "../database/indexer";
+import { accounts, collectors, delays, deposits, exaPlugins, owners, plugins } from "../database/indexer";
 
 const account = deriveAddress(exaAccountFactoryAddress, {
   x: padHex(privateKeyToAddress(padHex("0xb0b"))),
@@ -202,6 +204,67 @@ describe("indexer", () => {
     ).resolves.toStrictEqual([{ market: marketUSDCAddress.toLowerCase(), assets: 1_000_000n }]);
   });
 
+  it("indexes owner additions and removals", async () => {
+    const owner = createWalletClient({
+      chain: anvil,
+      transport: http(),
+      account: privateKeyToAccount(generatePrivateKey()),
+    });
+    const wallet = createWalletClient({
+      chain: anvil,
+      transport: http(),
+      account: privateKeyToAccount(generatePrivateKey()),
+    });
+    const passkey = { x: hexToBigInt(keccak256("0x01")), y: hexToBigInt(keccak256("0x02")) };
+    const created = deriveAddress(exaAccountFactoryAddress, { x: padHex(owner.account.address), y: zeroHash });
+    await Promise.all(
+      [owner, wallet].map((client) => anvilClient.setBalance({ address: client.account.address, value: 10n ** 24n })),
+    );
+    const creation = await anvilClient.waitForTransactionReceipt({
+      hash: await owner.writeContract({
+        address: exaAccountFactoryAddress,
+        abi: exaAccountFactoryAbi,
+        functionName: "createAccount",
+        args: [0n, [{ x: hexToBigInt(owner.account.address), y: 0n }]],
+      }),
+    });
+    await indexed(creation.blockNumber);
+    await expect(current(created)).resolves.toStrictEqual(await onchain(created));
+    await expect(current(created)).resolves.toStrictEqual([
+      { x: padHex(owner.account.address.toLowerCase() as Hex), y: zeroHash },
+    ]);
+
+    const replaced = await anvilClient.waitForTransactionReceipt({
+      hash: await owner.writeContract({
+        address: created,
+        abi: webauthnOwnerPluginAbi,
+        functionName: "updateOwnersPublicKeys",
+        args: [
+          [passkey, { x: hexToBigInt(wallet.account.address), y: 0n }],
+          [{ x: hexToBigInt(owner.account.address), y: 0n }],
+        ],
+      }),
+    });
+    expect(replaced.status).toBe("success");
+    await indexed(replaced.blockNumber);
+    await expect(current(created)).resolves.toStrictEqual(await onchain(created));
+
+    const removed = await anvilClient.waitForTransactionReceipt({
+      hash: await wallet.writeContract({
+        address: created,
+        abi: webauthnOwnerPluginAbi,
+        functionName: "updateOwners",
+        args: [[], [wallet.account.address]],
+      }),
+    });
+    expect(removed.status).toBe("success");
+    await indexed(removed.blockNumber);
+    await expect(current(created)).resolves.toStrictEqual(await onchain(created));
+    await expect(current(created)).resolves.toStrictEqual([
+      { x: numberToHex(passkey.x, { size: 32 }), y: numberToHex(passkey.y, { size: 32 }) },
+    ]);
+  });
+
   it("trusts plugins allowed by an exa plugin", async () => {
     const allowed = padHex("0xa110", { size: 20 });
     await anvilClient.waitForTransactionReceipt({
@@ -347,6 +410,31 @@ async function indexed(block: bigint) {
     },
     { timeout: 30_000 },
   );
+}
+
+function current(address: Hex) {
+  return database
+    .select({ x: owners.x, y: owners.y })
+    .from(owners)
+    .where(and(eq(owners.chainId, anvil.id), eq(owners.account, address.toLowerCase() as Hex)))
+    .orderBy(owners.x, owners.y);
+}
+
+async function onchain(address: Hex) {
+  const plugin = await anvilClient.readContract({
+    address: exaAccountFactoryAddress,
+    abi: exaAccountFactoryAbi,
+    functionName: "WEBAUTHN_OWNER_PLUGIN",
+  });
+  const keys = await anvilClient.readContract({
+    address: plugin,
+    abi: webauthnOwnerPluginAbi,
+    functionName: "ownersPublicKeysOf",
+    args: [address],
+  });
+  return keys
+    .map(({ x, y }) => ({ x: numberToHex(x, { size: 32 }), y: numberToHex(y, { size: 32 }) }))
+    .toSorted((a, b) => (a.x === b.x ? a.y.localeCompare(b.y) : a.x.localeCompare(b.x)));
 }
 
 async function installMock(plugin: Hex) {

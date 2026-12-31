@@ -14,6 +14,22 @@ export const accounts = onchainTable(
   (table) => ({ pk: primaryKey({ columns: [table.chainId, table.address] }) }),
 );
 
+export const owners = onchainTable(
+  "owners",
+  (t) => ({
+    chainId: t.integer().notNull(),
+    account: t.hex().notNull(),
+    x: t.hex().notNull(),
+    y: t.hex().notNull(),
+    block: t.bigint().notNull(),
+    timestamp: t.bigint().notNull(),
+  }),
+  (table) => ({
+    pk: primaryKey({ columns: [table.chainId, table.account, table.x, table.y] }),
+    owner: index().on(table.x, table.y),
+  }),
+);
+
 export const plugins = onchainTable(
   "plugins",
   (t) => ({

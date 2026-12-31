@@ -28,7 +28,7 @@ import vValidator from "../utils/validator";
 import validatorHook from "../utils/validatorHook";
 
 import type * as schema from "../database/schema";
-import type { Org } from "../middleware/org";
+import type { Auth } from "../middleware/auth";
 import type createBetterAuth from "../utils/auth";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 
@@ -76,13 +76,13 @@ const CreateResponse = object({
 });
 
 export default function route({
+  auth,
   betterAuth,
   database,
-  org,
 }: {
+  auth: Auth;
   betterAuth: ReturnType<typeof createBetterAuth>;
   database: NodePgDatabase<typeof schema>;
-  org: Org;
 }) {
   const mutexes = new Map<string, Mutex>();
   function createMutex(organizationId: string) {
@@ -152,7 +152,7 @@ export default function route({
           },
         },
       }),
-      org,
+      auth,
       vValidator(
         "param",
         object({ name: optional(pipe(string("invalid name"), regex(slug, "invalid name"))) }),
@@ -246,7 +246,7 @@ export default function route({
           },
         },
       }),
-      org,
+      auth,
       vValidator(
         "param",
         object({ name: optional(pipe(string("invalid name"), regex(slug, "invalid name"))) }),
@@ -352,7 +352,7 @@ export default function route({
           },
         },
       }),
-      org,
+      auth,
       vValidator(
         "param",
         object({ name: pipe(string("invalid name"), regex(slug, "invalid name")) }),
@@ -463,7 +463,7 @@ export default function route({
           },
         },
       }),
-      org,
+      auth,
       vValidator(
         "param",
         object({ name: pipe(string("invalid name"), regex(slug, "invalid name")) }),

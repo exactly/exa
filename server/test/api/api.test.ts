@@ -265,11 +265,10 @@ describe("api", () => {
         status: 401,
       });
       expect(client.verifyMessage).not.toHaveBeenCalled();
-      const user = await context.internalAdapter.createUser({
-        name: "origin",
-        email: `${crypto.randomUUID()}@example.com`,
-        emailVerified: true,
-      });
+      const user = await context.internalAdapter.createUser(
+        { name: "origin", email: `${crypto.randomUUID()}@example.com`, emailVerified: true },
+        { method: "siwe" },
+      );
       onTestFinished(async () => {
         await database.delete(users).where(eq(users.id, user.id));
       });
@@ -371,7 +370,7 @@ describe("api", () => {
       views: database,
       walletExtension: undefined as never,
     });
-    const authentication = createAuth(authSecret);
+    const authentication = createAuth({} as never);
     const shared = uniqueSymbol in authentication ? authentication[uniqueSymbol] : undefined;
     const documented = new Set(
       app.routes

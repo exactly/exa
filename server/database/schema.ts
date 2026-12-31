@@ -125,6 +125,7 @@ export const sessions = pgTable(
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
     activeOrganizationId: text("active_organization_id"),
+    credentialId: text("credential_id").references(() => credentials.id, { onDelete: "cascade" }),
   },
   (table) => [index("sessions_user_idx").on(table.userId)],
 );

@@ -70,7 +70,6 @@ import chain, {
   mockPluginAddress,
   mockSwapperAbi,
   proposalManagerAbi,
-  proposalManagerAddress,
   swapperAddress,
   upgradeableModularAccountAbi,
   usdcAddress,
@@ -113,7 +112,7 @@ function removeUndefined(object: unknown): unknown {
   return result;
 }
 
-const appClient = testClient(route({ auth: authenticate(""), database, views: database }));
+const appClient = testClient(route({ auth: authenticate(undefined as never), database, views: database }));
 const account = deriveAddress(exaAccountFactoryAddress, {
   x: padHex(privateKeyToAddress(padHex("0xb0b"))),
   y: zeroHash,
@@ -171,10 +170,9 @@ describe.concurrent("validation", () => {
       await Promise.all([server.$client.end(), views.$client.end()]);
     });
 
-    const response = await testClient(route({ auth: authenticate(""), database: server, views })).index.$get(
-      undefined,
-      { headers: { "test-credential-id": "bob" } },
-    );
+    const response = await testClient(
+      route({ auth: authenticate(undefined as never), database: server, views }),
+    ).index.$get(undefined, { headers: { "test-credential-id": "bob" } });
 
     expect(response.status).toBe(200);
     expect(queries.database).toContainEqual(expect.stringContaining('from "credentials"'));
@@ -2706,12 +2704,11 @@ describe.concurrent("authenticated", () => {
       const withdraws = parseEventLogs({ abi: marketAbi, eventName: "Withdraw", logs: receipt.logs });
       const [{ timestamp }, nonce] = await Promise.all([
         anvilClient.getBlock({ blockNumber: receipt.blockNumber }),
-        publicClient.readContract({
-          address: proposalManagerAddress,
-          abi: proposalManagerAbi,
-          functionName: "nonces",
-          args: [withdrawer],
-        }),
+        publicClient
+          .readContract({ address: plugin, abi: exaPluginAbi, functionName: "proposalManager" })
+          .then((address) =>
+            publicClient.readContract({ address, abi: proposalManagerAbi, functionName: "nonces", args: [withdrawer] }),
+          ),
       ]);
 
       await indexed(receipt.blockNumber);

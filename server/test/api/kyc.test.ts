@@ -67,7 +67,7 @@ const manteca = createManteca(
   parse(pipe(string(), nonEmpty()), env.MANTECA_API_URL),
 );
 const app = route({
-  auth: authenticate(""),
+  auth: authenticate(undefined as never),
   business: true,
   database,
   manteca,
@@ -2432,7 +2432,7 @@ describe("authenticated", () => {
       const response = await getPersonal(
         testClient(
           route({
-            auth: authenticate(""),
+            auth: authenticate(undefined as never),
             business: false,
             database,
             manteca,
@@ -2668,7 +2668,7 @@ describe("authenticated", () => {
       async (scope) => {
         const client = testClient(
           route({
-            auth: authenticate(""),
+            auth: authenticate(undefined as never),
             business: false,
             database,
             manteca,
@@ -3927,7 +3927,7 @@ describe("authenticated", () => {
 
       beforeAll(async () => {
         const adminNonceResult = await auth.api.getSiweNonce({
-          body: { walletAddress: owner.address, chainId: chain.id },
+          body: {},
         });
 
         const statement = "I accept Exa terms and conditions";
@@ -3947,8 +3947,6 @@ describe("authenticated", () => {
           body: {
             message: ownerMessage,
             signature: await owner.signMessage({ message: ownerMessage }),
-            walletAddress: owner.address,
-            chainId: chain.id,
           },
           request: new Request(`https://${domain}`),
           asResponse: true,
@@ -3967,7 +3965,7 @@ describe("authenticated", () => {
         await database.update(organizations).set({ role: "kyc" }).where(eq(organizations.id, organizationId));
 
         const outsiderNonceResult = await auth.api.getSiweNonce({
-          body: { walletAddress: outsider.address, chainId: chain.id },
+          body: {},
         });
         const message = createSiweMessage({
           statement,
@@ -3982,7 +3980,7 @@ describe("authenticated", () => {
         });
         const signature = await outsider.signMessage({ message });
         const response = await auth.api.verifySiweMessage({
-          body: { message, signature, walletAddress: outsider.address, chainId: chain.id },
+          body: { message, signature },
           request: new Request(`https://${domain}`),
           asResponse: true,
         });
