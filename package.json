@@ -96,6 +96,7 @@
     "expo-glass-effect": "~59.0.0",
     "expo-haptics": "~59.0.0",
     "expo-image": "~59.0.4",
+    "expo-image-picker": "~59.0.1",
     "expo-insights": "~59.0.1",
     "expo-intent-launcher": "~59.0.0",
     "expo-linear-gradient": "~59.0.0",
