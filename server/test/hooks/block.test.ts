@@ -8614,7 +8614,7 @@ describe("pay", () => {
 
         const locked = await testClient(
           ramp({
-            auth: authenticate(""),
+            auth: authenticate(undefined as never),
             bridge: createBridge("bridge", "https://bridge.test"),
             database,
             manteca,
@@ -12164,7 +12164,7 @@ describe("pay", () => {
 
       const response = await testClient(
         ramp({
-          auth: authenticate(""),
+          auth: authenticate(undefined as never),
           bridge: createBridge("bridge", "https://bridge.test"),
           database,
           manteca,
@@ -13088,10 +13088,9 @@ async function list(credentialId: string, include: ("pay" | "sent")[] = ["pay", 
     },
     { timeout: 30_000 },
   );
-  const response = await testClient(activity({ auth: authenticate(""), database, views: database })).index.$get(
-    { query: { include } },
-    { headers: { "test-credential-id": credentialId } },
-  );
+  const response = await testClient(
+    activity({ auth: authenticate(undefined as never), database, views: database }),
+  ).index.$get({ query: { include } }, { headers: { "test-credential-id": credentialId } });
   expect(response.status).toBe(200);
   return (await response.json()) as Listed[];
 }

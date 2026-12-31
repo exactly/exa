@@ -24,7 +24,6 @@ import paxRoute from "./pax";
 import ramp from "./ramp";
 import webhook from "./webhook";
 import createAuth from "../middleware/auth";
-import createOrg from "../middleware/org";
 import androidFingerprints from "../utils/android/fingerprints";
 import appOrigin, { origins, related } from "../utils/appOrigin";
 import createBetterAuth from "../utils/auth";
@@ -86,9 +85,8 @@ export default function api({
   walletExtension: ReturnType<typeof createWalletExtension>;
 }) {
   const betterAuth = createBetterAuth(database, authSecret);
-  const auth = createAuth(authSecret);
-  const org = createOrg(betterAuth);
-  const credential = createCredential({ authSecret, database, redis, sardine, segment, subscribe });
+  const auth = createAuth(betterAuth);
+  const credential = createCredential({ betterAuth, database, redis, sardine, segment, subscribe });
   const app = new Hono()
     .use(
       cors({
@@ -109,7 +107,7 @@ export default function api({
     .route(
       "/auth/authentication",
       authentication({
-        authSecret,
+        betterAuth,
         business,
         createCredential: credential,
         database,
@@ -127,7 +125,7 @@ export default function api({
     .route("/passkey", passkey({ auth, database })) // eslint-disable-line @typescript-eslint/no-deprecated -- // TODO remove
     .route("/pax", paxRoute({ auth, database, pax }))
     .route("/ramp", ramp({ auth, bridge, database, manteca, persona, pay, redis, sardine, segment }))
-    .route("/webhook", webhook({ betterAuth, database, org }))
+    .route("/webhook", webhook({ auth, betterAuth, database }))
     .on(["POST", "GET"], "/auth/*", describeRoute({ hide: true }), (c) => betterAuth.handler(c.req.raw));
   return { app, ready: Promise.resolve() };
 }

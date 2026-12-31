@@ -370,7 +370,7 @@ describe("api", () => {
       views: database,
       walletExtension: undefined as never,
     });
-    const authentication = createAuth(authSecret);
+    const authentication = createAuth(undefined as never);
     const shared = uniqueSymbol in authentication ? authentication[uniqueSymbol] : undefined;
     const documented = new Set(
       app.routes

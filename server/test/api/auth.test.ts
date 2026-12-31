@@ -10,7 +10,6 @@ import { decodeCredentialPublicKey, isoCBOR } from "@simplewebauthn/server/helpe
 import { DrizzleQueryError, eq } from "drizzle-orm";
 import { hc } from "hono/client";
 import { testClient } from "hono/testing";
-import { parseSigned } from "hono/utils/cookie";
 import { decodeJwt, decodeProtectedHeader, jwtVerify } from "jose";
 import assert from "node:assert";
 import { createHash } from "node:crypto";
@@ -33,6 +32,7 @@ import registration from "../../api/auth/registration";
 import database, { credentials } from "../../database";
 import androidOrigins from "../../utils/android/origins";
 import appOrigin, { origins } from "../../utils/appOrigin";
+import createBetterAuth from "../../utils/auth";
 import authSecret from "../../utils/authSecret";
 import createCredentialFactory from "../../utils/createCredential";
 import decodePublicKey from "../../utils/decodePublicKey";
@@ -73,8 +73,9 @@ const sardine = createSardine(
   parse(pipe(string(), nonEmpty()), env.SARDINE_API_URL),
 );
 const segment = createSegment(parse(pipe(string(), nonEmpty()), env.SEGMENT_WRITE_KEY));
+const betterAuth = createBetterAuth(database, authSecret);
 const createCredential = createCredentialFactory({
-  authSecret,
+  betterAuth,
   database,
   redis,
   sardine,
@@ -85,7 +86,7 @@ const intercomKey = parse(pipe(string(), nonEmpty()), env.INTERCOM_IDENTITY_KEY)
 const intercom = createIntercom(intercomKey);
 const appClient = testClient(
   authentication({
-    authSecret,
+    betterAuth,
     business: true,
     createCredential,
     database,
@@ -457,6 +458,57 @@ describe("authentication", () => {
     await expect(redis.exists("session:test-session")).resolves.toBe(0);
   });
 
+  it("retries a conflicting sign-in", async () => {
+    vi.spyOn(database, "transaction").mockRejectedValueOnce(
+      new DrizzleQueryError("insert into users", [], Object.assign(new Error("rejected"), { code: "23505" })),
+    );
+    const response = await appClient.index.$post(
+      {
+        json: {
+          method: "webauthn",
+          id: "dGVzdC1jcmVkLWlk",
+          rawId: "dGVzdC1jcmVkLWlk",
+          response: { clientDataJSON: "dGVzdA", authenticatorData: "dGVzdA", signature: "dGVzdA" },
+          clientExtensionResults: {},
+          type: "public-key",
+        },
+      },
+      { headers: { cookie: "session_id=test-session", origin: consumer } },
+    );
+    expect(response.status).toBe(200);
+    const { auth } = parse(Authentication, await response.json());
+    await expect(signedIn(response)).resolves.toMatchObject({
+      user: { id: "dGVzdC1jcmVkLWlk" },
+      session: { expiresAt: new Date(auth) },
+    });
+  });
+
+  it("fails a sign-in that the database rejects", async () => {
+    const error = new DrizzleQueryError(
+      "insert into users",
+      [],
+      Object.assign(new Error("rejected"), { code: "23503" }),
+    );
+    vi.spyOn(database, "transaction").mockRejectedValueOnce(error);
+    const response = await appClient.index.$post(
+      {
+        json: {
+          method: "webauthn",
+          id: "dGVzdC1jcmVkLWlk",
+          rawId: "dGVzdC1jcmVkLWlk",
+          response: { clientDataJSON: "dGVzdA", authenticatorData: "dGVzdA", signature: "dGVzdA" },
+          clientExtensionResults: {},
+          type: "public-key",
+        },
+      },
+      { headers: { cookie: "session_id=test-session", origin: consumer } },
+    );
+    expect(response.status).toBe(500);
+    expect(response.headers.getSetCookie().some((value) => value.includes("better-auth.session_token="))).toBe(false);
+    await expect(response.json()).resolves.toStrictEqual({ code: "ouch" });
+    expect(captureException).toHaveBeenCalledExactlyOnceWith(error, { level: "error", tags: { unhandled: true } });
+  });
+
   it("keeps the session for three days", async () => {
     const before = Date.now();
     const response = await appClient.index.$post(
@@ -478,13 +530,10 @@ describe("authentication", () => {
     const { auth, expires } = parse(LegacyAuthentication, await response.json());
     expect(auth).toBeGreaterThanOrEqual(before + 3 * 86_400_000);
     expect(auth).toBeLessThanOrEqual(after + 3 * 86_400_000);
-    expect(
-      Date.parse(
-        /expires=([^;]+)/i.exec(
-          response.headers.getSetCookie().find((value) => value.startsWith("credential_id=")) ?? "",
-        )?.[1] ?? "",
-      ),
-    ).toBe(Math.floor(auth / 1000) * 1000);
+    expect(response.headers.getSetCookie().find((value) => value.includes("better-auth.session_token="))).toContain(
+      `Max-Age=${AUTH_EXPIRY / 1000}`,
+    );
+    await expect(signedIn(response)).resolves.toMatchObject({ session: { expiresAt: new Date(auth) } });
     expect(expires).toBe(auth);
     await vi.waitFor(() => expect(redis.ttl(session("dGVzdC1jcmVkLWlk"))).resolves.toBeGreaterThan(3 * 86_400 - 60));
     expect(captureException).not.toHaveBeenCalled();
@@ -524,7 +573,7 @@ describe("authentication", () => {
     );
 
     expect(response.status).toBe(200);
-    expect(response.headers.get("set-cookie")).toContain("credential_id=");
+    expect(response.headers.get("set-cookie")).toContain("better-auth.session_token=");
     assert.ok(parse(Authentication, await response.json()).intercomToken);
     await vi.waitFor(() => expect(captureException).toHaveBeenCalledExactlyOnceWith(error, { level: "error" }));
     const sessionKey = sardineCustomer.mock.calls[0]?.[0].sessionKey;
@@ -753,7 +802,7 @@ describe("authentication", () => {
     const { default: create } = await import("../../api/auth/authentication");
     const client = testClient(
       create({
-        authSecret,
+        betterAuth,
         business: true,
         createCredential,
         database,
@@ -1260,7 +1309,7 @@ describe("authentication", () => {
 
     const response = await testClient(
       authentication({
-        authSecret,
+        betterAuth,
         business: false,
         createCredential,
         database,
@@ -1291,7 +1340,7 @@ describe("authentication", () => {
     vi.spyOn(publicClient.default, "verifySiweMessage").mockResolvedValue(true);
     const id = own(parse(Address, slice(keccak256(toBytes("auth:siwe-tenant-host")), 12)));
     const app = authentication({
-      authSecret,
+      betterAuth,
       business: true,
       createCredential,
       database,
@@ -1351,14 +1400,10 @@ describe("authentication", () => {
         { headers: { cookie: "session_id=test-session", ...header } },
       );
       expect(response.status).toBe(200);
-      const cookie = await parseSigned(
-        response.headers.getSetCookie().find((value) => value.startsWith("credential_id=")) ?? "",
-        authSecret,
-        "credential_id",
-      );
+      const signed = await signedIn(response);
       const json = parse(Authentication, await response.json());
-      const [credentialId, expires] = String(cookie.credential_id).split(".");
-      expect(Number(expires)).toBe(json.auth);
+      const credentialId = signed?.user.id;
+      expect(signed?.session.expiresAt.getTime()).toBe(json.auth);
       assert.ok(json.intercomToken);
       const { payload } = await jwtVerify(json.intercomToken, new TextEncoder().encode(intercomKey));
       return { cookie: credentialId, json, profile: payload.exa_profile };
@@ -1574,12 +1619,11 @@ describe("authentication", () => {
       expires: expect.any(Number) as number,
       intercomToken: expect.any(String) as string,
     });
-    const { credential_id: signed } = await parseSigned(
-      response.headers.getSetCookie().find((cookie) => cookie.startsWith("credential_id=")) ?? "",
-      authSecret,
-      "credential_id",
-    );
-    expect(String(signed).split(".")).toStrictEqual([account, String("expires" in body && body.expires)]);
+    const signed = await signedIn(response);
+    expect([signed?.user.id, signed?.session.expiresAt.getTime()]).toStrictEqual([
+      account,
+      "expires" in body && body.expires,
+    ]);
     await expect(
       database.query.credentials.findMany({
         where: eq(credentials.publicKey, publicKey),
@@ -1648,12 +1692,7 @@ describe("authentication", () => {
       expires: expect.any(Number) as number,
       intercomToken: expect.any(String) as string,
     });
-    const { credential_id: signed } = await parseSigned(
-      response.headers.getSetCookie().find((cookie) => cookie.startsWith("credential_id=")) ?? "",
-      authSecret,
-      "credential_id",
-    );
-    expect(String(signed).split(".")).toStrictEqual([id, expect.stringMatching(/^\d+$/)]);
+    await expect(signedIn(response)).resolves.toMatchObject({ user: { id } });
     expect(verify).toHaveBeenCalledTimes(2);
     await expect(
       database.query.credentials.findMany({
@@ -1675,22 +1714,18 @@ describe("authentication", () => {
     const publicKey = new Uint8Array(hexToBytes(id));
     const owner = decodePublicKey(publicKey);
     const personal = own(deriveAddress(factory, { ...owner, salt: zeroAddress }));
-    const insert = database.insert.bind(database);
-    vi.spyOn(database, "insert").mockImplementationOnce(
-      () =>
-        ({
-          values: async () => {
-            await insert(credentials).values([
-              { id, publicKey, factory, salt: tenant, account: deriveAddress(factory, { ...owner, salt: tenant }) },
-            ]);
-            throw new DrizzleQueryError(
-              "insert into credentials",
-              [],
-              Object.assign(new Error("duplicate key"), { code: "23505" }),
-            );
-          },
-        }) as unknown as ReturnType<typeof database.insert>,
-    );
+    vi.spyOn(database, "transaction").mockImplementationOnce(async () => {
+      await database
+        .insert(credentials)
+        .values([
+          { id, publicKey, factory, salt: tenant, account: deriveAddress(factory, { ...owner, salt: tenant }) },
+        ]);
+      throw new DrizzleQueryError(
+        "insert into credentials",
+        [],
+        Object.assign(new Error("duplicate key"), { code: "23505" }),
+      );
+    });
 
     const response = await appClient.index.$post(
       { json: { method: "siwe", id, signature: "0xdeadbeef" } },
@@ -1699,12 +1734,7 @@ describe("authentication", () => {
 
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toEqual(expect.objectContaining({ credentialId: id, salt: zeroAddress }));
-    const { credential_id: signed } = await parseSigned(
-      response.headers.getSetCookie().find((cookie) => cookie.startsWith("credential_id=")) ?? "",
-      authSecret,
-      "credential_id",
-    );
-    expect(String(signed).split(".")).toStrictEqual([personal, expect.stringMatching(/^\d+$/)]);
+    await expect(signedIn(response)).resolves.toMatchObject({ user: { id: personal } });
     expect(captureException).not.toHaveBeenCalled();
   });
 
@@ -1715,13 +1745,7 @@ describe("authentication", () => {
       [],
       Object.assign(new Error("duplicate key"), { code: "23505" }),
     );
-    vi.spyOn(database, "insert")
-      .mockImplementationOnce(() => {
-        throw error;
-      })
-      .mockImplementationOnce(() => {
-        throw error;
-      });
+    vi.spyOn(database, "transaction").mockRejectedValueOnce(error).mockRejectedValueOnce(error);
     const id = own(parse(Address, slice(keccak256(toBytes("auth:siwe-conflict")), 12)));
 
     const response = await appClient.index.$post(
@@ -1731,7 +1755,7 @@ describe("authentication", () => {
 
     expect(response.status).toBe(400);
     expect(await response.json()).toStrictEqual({ code: "no credential" });
-    expect(response.headers.getSetCookie().some((cookie) => cookie.startsWith("credential_id="))).toBe(false);
+    expect(response.headers.getSetCookie().some((cookie) => cookie.includes("better-auth.session_token="))).toBe(false);
     await expect(database.query.credentials.findFirst({ where: eq(credentials.id, id) })).resolves.toBeUndefined();
     expect(sardineCustomer).not.toHaveBeenCalled();
     expect(subscribe.enqueue).not.toHaveBeenCalled();
@@ -1746,9 +1770,7 @@ describe("authentication", () => {
   ])("reports siwe authentication database errors with %s", async (_, cause) => {
     vi.spyOn(publicClient.default, "verifySiweMessage").mockResolvedValue(true);
     const error = new DrizzleQueryError("insert into credentials", [], cause);
-    vi.spyOn(database, "insert").mockImplementationOnce(() => {
-      throw error;
-    });
+    vi.spyOn(database, "transaction").mockRejectedValueOnce(error);
     const id = own(parse(Address, slice(keccak256(toBytes("auth:siwe-database-error")), 12)));
 
     const response = await appClient.index.$post(
@@ -1758,7 +1780,7 @@ describe("authentication", () => {
 
     expect(response.status).toBe(500);
     expect(await response.json()).toStrictEqual({ code: "ouch" });
-    expect(response.headers.getSetCookie().some((cookie) => cookie.startsWith("credential_id="))).toBe(false);
+    expect(response.headers.getSetCookie().some((cookie) => cookie.includes("better-auth.session_token="))).toBe(false);
     expect(captureException).toHaveBeenCalledExactlyOnceWith(error, { level: "error", tags: { unhandled: true } });
     await expect(database.query.credentials.findFirst({ where: eq(credentials.id, id) })).resolves.toBeUndefined();
     expect(sardineCustomer).not.toHaveBeenCalled();
@@ -2909,4 +2931,12 @@ async function slowChallenge(query: { credentialId?: string }) {
   expect(expires).toBeLessThanOrEqual(after + 10 * 60_000);
   await expect(redis.pttl(`session:${sessionId}`)).resolves.toBeGreaterThan(9 * 60_000); // cspell:ignore pttl
   return response.json();
+}
+
+function signedIn(response: Response) {
+  const cookie = response.headers
+    .getSetCookie()
+    .map((value) => value.split(";")[0])
+    .join("; ");
+  return betterAuth.api.getSession({ headers: new Headers({ cookie }) });
 }

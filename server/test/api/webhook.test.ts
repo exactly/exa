@@ -13,7 +13,7 @@ import chain from "@exactly/common/generated/chain";
 
 import route from "../../api/webhook";
 import database, { sources } from "../../database";
-import organization from "../../middleware/org";
+import authenticate from "../../middleware/auth";
 import createAuth from "../../utils/auth";
 import authSecret from "../../utils/authSecret";
 
@@ -23,7 +23,7 @@ vi.mock("node:dns/promises", () => ({
 }));
 
 const auth = createAuth(database, authSecret);
-const appClient = testClient(route({ betterAuth: auth, database, org: organization(auth) }));
+const appClient = testClient(route({ auth: authenticate(auth), betterAuth: auth, database }));
 
 const owner = mnemonicToAccount("test test test test test test test test test test test junk");
 const integratorAccount = mnemonicToAccount("test test test test test test test test test test test integrator");

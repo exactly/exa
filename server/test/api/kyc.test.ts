@@ -67,7 +67,7 @@ const manteca = createManteca(
   parse(pipe(string(), nonEmpty()), env.MANTECA_API_URL),
 );
 const app = route({
-  auth: authenticate(""),
+  auth: authenticate(undefined as never),
   business: true,
   database,
   manteca,
@@ -2432,7 +2432,7 @@ describe("authenticated", () => {
       const response = await getPersonal(
         testClient(
           route({
-            auth: authenticate(""),
+            auth: authenticate(undefined as never),
             business: false,
             database,
             manteca,
@@ -2668,7 +2668,7 @@ describe("authenticated", () => {
       async (scope) => {
         const client = testClient(
           route({
-            auth: authenticate(""),
+            auth: authenticate(undefined as never),
             business: false,
             database,
             manteca,

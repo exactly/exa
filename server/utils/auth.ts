@@ -2,13 +2,17 @@ import { captureException } from "@sentry/core";
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { APIError, createAuthMiddleware } from "better-auth/api";
+import { createInternalAdapter } from "better-auth/db";
 import { organization, siwe } from "better-auth/plugins";
 import { createAccessControl } from "better-auth/plugins/access";
 import { adminAc, defaultStatements, memberAc, ownerAc } from "better-auth/plugins/organization/access";
-import { randomBytes } from "node:crypto";
+import { deleteCookie, getCookie, setSignedCookie } from "hono/cookie";
+import { createHash, randomBytes } from "node:crypto";
 import { array, object, safeParse, string, union } from "valibot";
+import { isAddress } from "viem";
 import { parseSiweMessage } from "viem/siwe";
 
+import AUTH_EXPIRY from "@exactly/common/AUTH_EXPIRY";
 import domain from "@exactly/common/domain";
 import chain from "@exactly/common/generated/chain";
 import { Address, Hex } from "@exactly/common/validation";
@@ -18,31 +22,40 @@ import publicClient from "./publicClient";
 import * as schema from "../database/schema";
 
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
+import type { Context } from "hono";
+
 const ac = createAccessControl({
   ...defaultStatements,
   webhook: ["create", "delete", "read", "update"],
   kyc: ["create", "delete", "read"],
 });
 
+const tables = {
+  user: schema.users,
+  session: schema.sessions,
+  account: schema.authenticators,
+  verification: schema.verifications,
+  walletAddress: schema.walletAddresses,
+  organization: schema.organizations,
+  member: schema.members,
+  invitation: schema.invitations,
+};
+
 export default function auth(database: NodePgDatabase<typeof schema>, secret: string) {
   return betterAuth({
-    database: drizzleAdapter(database, {
-      provider: "pg",
-      schema: {
-        user: schema.users,
-        session: schema.sessions,
-        account: schema.authenticators,
-        verification: schema.verifications,
-        walletAddress: schema.walletAddresses,
-        organization: schema.organizations,
-        member: schema.members,
-        invitation: schema.invitations,
-      },
-    }),
+    database: drizzleAdapter(database, { provider: "pg", schema: tables }),
     baseURL: appOrigin,
     trustedOrigins: [appOrigin],
     secret,
     rateLimit: { enabled: false },
+    session: { expiresIn: AUTH_EXPIRY / 1000 },
+    advanced: {
+      database: { joins: true },
+      defaultCookieAttributes:
+        domain === "localhost"
+          ? { sameSite: "lax", secure: false }
+          : { sameSite: "none", secure: true, partitioned: true },
+    },
     hooks: {
       before: createAuthMiddleware(({ path, body }) => {
         const invitation = safeParse(object({ role: union([string(), array(string())]) }), body);
@@ -147,4 +160,42 @@ export default function auth(database: NodePgDatabase<typeof schema>, secret: st
       },
     ],
   });
+}
+
+export async function signIn(
+  instance: ReturnType<typeof auth>,
+  database: Parameters<typeof drizzleAdapter>[0],
+  c: Context,
+  id: string,
+) {
+  const context = await instance.$context;
+  const { options, logger, generateId } = context;
+  const db = drizzleAdapter(database, { provider: "pg", schema: tables })(options);
+  const adapter = createInternalAdapter(db, { options, logger, generateId, hooks: [] });
+  const providerId = isAddress(id) ? "siwe" : "webauthn";
+  if (await adapter.findAccountByKey({ providerId, accountId: id })) {
+    await db.deleteMany({
+      model: "session",
+      where: [
+        { field: "userId", value: id },
+        { field: "expiresAt", operator: "lt", value: new Date() },
+      ],
+    });
+  } else {
+    const user = {
+      id,
+      name: id,
+      email: `${createHash("sha256").update(id).digest("hex")}@${providerId}.placeholder.invalid`,
+      emailVerified: false,
+    };
+    await adapter.createOAuthUser(user, { providerId, accountId: id });
+  }
+  const session = await adapter.createSession(id);
+  const { name, attributes } = context.authCookies.sessionToken;
+  await setSignedCookie(c, name, session.token, context.secret, {
+    ...attributes,
+    maxAge: context.sessionConfig.expiresIn,
+  });
+  if (getCookie(c, "credential_id") !== undefined) deleteCookie(c, "credential_id", attributes);
+  return session.expiresAt;
 }

@@ -113,7 +113,7 @@ function removeUndefined(object: unknown): unknown {
   return result;
 }
 
-const appClient = testClient(route({ auth: authenticate(""), database, views: database }));
+const appClient = testClient(route({ auth: authenticate(undefined as never), database, views: database }));
 const account = deriveAddress(exaAccountFactoryAddress, {
   x: padHex(privateKeyToAddress(padHex("0xb0b"))),
   y: zeroHash,
@@ -171,10 +171,9 @@ describe.concurrent("validation", () => {
       await Promise.all([server.$client.end(), views.$client.end()]);
     });
 
-    const response = await testClient(route({ auth: authenticate(""), database: server, views })).index.$get(
-      undefined,
-      { headers: { "test-credential-id": "bob" } },
-    );
+    const response = await testClient(
+      route({ auth: authenticate(undefined as never), database: server, views }),
+    ).index.$get(undefined, { headers: { "test-credential-id": "bob" } });
 
     expect(response.status).toBe(200);
     expect(queries.database).toContainEqual(expect.stringContaining('from "credentials"'));
