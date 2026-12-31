@@ -1,8 +1,16 @@
-import React, { useMemo } from "react";
+import React, { useEffect, useMemo } from "react";
+import { AppState, Platform } from "react-native";
 import QRCode, { useQRCodeData } from "react-native-qrcode-styled";
 import { Path } from "react-native-svg";
 
+import { getBrightnessAsync, restoreSystemBrightnessAsync, setBrightnessAsync } from "expo-brightness";
+import { useIsFocused } from "expo-router";
+
 import { View } from "tamagui";
+
+import { useQuery } from "@tanstack/react-query";
+
+import reportError from "../../utils/reportError";
 
 export default function QR({
   children,
@@ -13,6 +21,19 @@ export default function QR({
   data: string;
   size: number;
 }) {
+  const focused = useIsFocused();
+  const { data: lock } = useQuery<number>({ queryKey: ["lock"] });
+  useEffect(() => {
+    if (Platform.OS === "web" || !focused || lock) return;
+    shown++;
+    adjust();
+    const subscription = AppState.addEventListener("change", adjust);
+    return () => {
+      subscription.remove();
+      shown--;
+      adjust();
+    };
+  }, [focused, lock]);
   const logo = !!children;
   const options = logo ? withLogo : withoutLogo;
   const { bitMatrix, qrCodeSize: modules } = useQRCodeData(data, options);
@@ -56,6 +77,27 @@ export default function QR({
   );
 }
 
+function adjust() {
+  adjusting = adjusting
+    .then(async () => {
+      const bright = shown > 0 && AppState.currentState === "active";
+      if (bright === (previous !== undefined)) return;
+      if (previous === undefined) {
+        const level = Platform.OS === "android" ? 1 : await getBrightnessAsync();
+        await setBrightnessAsync(1);
+        previous = level;
+      } else {
+        const level = previous;
+        previous = undefined;
+        await (Platform.OS === "android" ? restoreSystemBrightnessAsync() : setBrightnessAsync(level));
+      }
+    })
+    .catch(reportError);
+}
+
+let adjusting: Promise<unknown> = Promise.resolve();
+let previous: number | undefined;
+let shown = 0;
 const clear = 9;
 const radius = 2;
 const withLogo = { errorCorrectionLevel: "H" } as const;
