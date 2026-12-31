@@ -620,9 +620,8 @@ Submit the signed SIWE message to prove ownership of an Ethereum address. The se
         ]).catch((error: unknown) => captureException(error, { level: "error" }));
 
         segment.identify(parse(Address, credential.account), parse(Address, credential.salt));
-        const id = credential.id;
         const key = credential.publicKey;
-        const begin = () => database.transaction((tx) => signIn(betterAuth, tx, c, id, key));
+        const begin = () => database.transaction((tx) => signIn(betterAuth, tx, c, credential.id, key));
         const expires = await begin()
           .catch((error: unknown) => {
             if (conflict(error)) return begin();

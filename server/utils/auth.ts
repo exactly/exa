@@ -174,9 +174,8 @@ export async function signIn(
   publicKey: Uint8Array<ArrayBuffer>,
 ) {
   const context = await instance.$context;
-  const { options, logger, generateId } = context;
-  const db = drizzleAdapter(database, { provider: "pg", schema: tables })(options);
-  const adapter = createInternalAdapter(db, { options, logger, generateId, hooks: [] });
+  const db = drizzleAdapter(database, { provider: "pg", schema: tables })(context.options);
+  const adapter = createInternalAdapter(db, { ...context, hooks: [] });
   const wallet = publicKey.length === 20;
   const owner = wallet ? bytesToHex(publicKey) : concat(Object.values(decodePublicKey(publicKey)));
   const method = { providerId: wallet ? "siwe" : "webauthn", accountId: wallet ? owner : id };
