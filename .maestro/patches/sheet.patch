@@ -1,0 +1,27 @@
+From 9055c7fe282889130fb45fc5eebce2b9b1e6b052 Mon Sep 17 00:00:00 2001
+From: danilo neves cruz <cruzdanilo@gmail.com>
+Date: Thu, 31 Dec 2026 19:56:04 +0000
+Subject: [PATCH] fix: read the iOS passkey sheet from its own process
+
+The passkey sheet runs in com.apple.AuthenticationServicesUI, and while it is up the only active app is SpringBoard, whose snapshot normally carries the sheet. Sometimes that snapshot leaves the sheet out for as long as it stays open, so its buttons are on the screen but never found.
+
+The handler now snapshots that process too when SpringBoard's snapshot misses the sheet, as it already does with the photo pickers.
+---
+ .../Routes/Handlers/ViewHierarchyHandler.swift                   | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/maestro-ios-xctest-runner/maestro-driver-iosUITests/Routes/Handlers/ViewHierarchyHandler.swift b/maestro-ios-xctest-runner/maestro-driver-iosUITests/Routes/Handlers/ViewHierarchyHandler.swift
+index aef947c..71a0c6b 100644
+--- a/maestro-ios-xctest-runner/maestro-driver-iosUITests/Routes/Handlers/ViewHierarchyHandler.swift
++++ b/maestro-ios-xctest-runner/maestro-driver-iosUITests/Routes/Handlers/ViewHierarchyHandler.swift
+@@ -251,6 +251,7 @@ struct ViewHierarchyHandler: HTTPHandler {
+ 
+     /// Extension processes whose UI is hosted inside the app on iOS 26+.
+     private static let hostedExtensionBundleIDs = [
++        "com.apple.AuthenticationServicesUI",
+         "com.apple.mobileslideshow.photo-picker", // UIImagePickerController photo library
+         "com.apple.mobileslideshow.photospicker", // PHPickerViewController
+     ]
+-- 
+2.43.0
+
