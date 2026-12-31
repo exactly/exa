@@ -7,6 +7,7 @@ import {
   deposits,
   exaPlugins,
   legacyProposals,
+  owners,
   plugins,
   proposalManagers,
   proposals,
@@ -47,11 +48,27 @@ ponder.on("ExaAccountFactory:ExaAccountInitialized", async ({ event, context }) 
 ponder.on(
   "WebauthnOwnerPlugin:OwnerUpdated(address indexed account, (uint256 x, uint256 y)[] addedOwners, (uint256 x, uint256 y)[] removedOwners)",
   async ({ event, context }) => {
-    const [owner] = event.args.addedOwners;
-    const key = { chainId: context.chain.id, address: event.args.account };
+    const { account, addedOwners, removedOwners } = event.args;
+    const chainId = context.chain.id;
+    for (const owner of removedOwners) await context.db.delete(owners, { chainId, account, ...publicKey(owner) });
+    if (addedOwners.length > 0) {
+      await context.db
+        .insert(owners)
+        .values(
+          addedOwners.map((owner) => ({
+            chainId,
+            account,
+            ...publicKey(owner),
+            block: event.block.number,
+            timestamp: event.block.timestamp,
+          })),
+        )
+        .onConflictDoNothing();
+    }
+    const [owner] = addedOwners;
+    const key = { chainId, address: account };
     if (!owner || (await context.db.find(accounts, key))) return; // eslint-disable-line unicorn/no-array-method-this-argument -- ponder store
-    const x = numberToHex(owner.x, { size: 32 });
-    const y = numberToHex(owner.y, { size: 32 });
+    const { x, y } = publicKey(owner);
     const factory = chains
       .get(key.chainId)
       ?.factories.legacy.find((address) => isAddressEqual(deriveAddress(address, { x, y }), key.address));
@@ -305,3 +322,7 @@ type CallFrame = {
   logs?: { address: Hex; data: Hex; topics: Hex[] }[];
   to?: Hex;
 };
+
+function publicKey({ x, y }: { x: bigint; y: bigint }) {
+  return { x: numberToHex(x, { size: 32 }), y: numberToHex(y, { size: 32 }) };
+}

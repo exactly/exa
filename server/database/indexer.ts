@@ -16,6 +16,17 @@ export const accounts = indexer
   })
   .existing();
 
+export const owners = indexer
+  .view("owners", {
+    chainId: integer("chain_id").notNull(),
+    account: text("account").$type<Hex>().notNull(),
+    x: text("x").$type<Hex>().notNull(),
+    y: text("y").$type<Hex>().notNull(),
+    block: numeric("block", { mode: "bigint" }).notNull(),
+    timestamp: numeric("timestamp", { mode: "bigint" }).notNull(),
+  })
+  .existing();
+
 export const plugins = indexer
   .view("plugins", {
     chainId: integer("chain_id").notNull(),
