@@ -10,7 +10,7 @@ import assert from "node:assert";
 import { createHmac } from "node:crypto";
 import { env } from "node:process";
 import { object, parse, string } from "valibot";
-import { padHex } from "viem";
+import { keccak256, padHex, slice, toHex, zeroAddress } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { base } from "viem/chains";
 import { createSiweMessage } from "viem/siwe";
@@ -18,10 +18,11 @@ import { afterAll, afterEach, beforeAll, describe, expect, expectTypeOf, it, onT
 
 import chain from "@exactly/common/generated/chain";
 
-import database, { organizations, sources, users } from "../../database";
+import database, { credentials, organizations, sessions, sources, users } from "../../database";
 import androidFingerprints from "../../utils/android/fingerprints";
 import authSecret from "../../utils/authSecret";
 
+import type createApi from "../../api";
 import type { ErrorCode, ExaAPI } from "../../api";
 import type { ServeStaticOptions } from "@hono/node-server/serve-static";
 import type { Context, Env, Next, Schema } from "hono";
@@ -204,28 +205,7 @@ describe("api", () => {
       const auth = authentication.default(database, authSecret);
       const context = await auth.$context;
       vi.spyOn(authentication, "default").mockReturnValue(auth);
-      const app = new Hono().route(
-        "/api",
-        api({
-          authSecret,
-          database,
-          bridge: undefined as never,
-          business: true,
-          credit: undefined as never,
-          intercom: undefined as never,
-          manteca: undefined as never,
-          panda: undefined as never,
-          pax: undefined as never,
-          persona: undefined as never,
-          pay: undefined as never,
-          redis: undefined as never,
-          sardine: undefined as never,
-          segment: undefined as never,
-          subscribe: undefined as never,
-          views: database,
-          walletExtension: undefined as never,
-        }).app,
-      );
+      const app = mount(api);
 
       expect(authentication.default).toHaveBeenCalledExactlyOnceWith(database, authSecret);
       expect(auth.options.baseURL).toBe(origin);
@@ -341,6 +321,83 @@ describe("api", () => {
       expect(captureException).not.toHaveBeenCalled();
     },
   );
+
+  it("forbids app sessions on better-auth routes but sign-out", async () => {
+    const [{ default: api }, { default: createAuth }, { default: origin }] = await Promise.all([
+      import("../../api"),
+      import("../../utils/auth"),
+      import("../../utils/appOrigin"),
+    ]);
+    const app = mount(api);
+    const context = await createAuth(database, authSecret).$context;
+    const user = await context.internalAdapter.createUser(
+      { name: "app", email: `${crypto.randomUUID()}@example.com`, emailVerified: false },
+      { method: "webauthn" },
+    );
+    const credential = crypto.randomUUID();
+    await database.insert(credentials).values({
+      id: credential,
+      publicKey: new Uint8Array(20),
+      factory: zeroAddress,
+      account: slice(keccak256(toHex(credential)), 12),
+    });
+    onTestFinished(async () => {
+      await database.delete(users).where(eq(users.id, user.id));
+      await database.delete(credentials).where(eq(credentials.id, credential));
+    });
+    const session = await context.internalAdapter.createSession(user.id, false, { credentialId: credential });
+    assert.ok(session);
+    const { expiresIn, updateAge } = context.sessionConfig;
+    await database
+      .update(sessions)
+      .set({ expiresAt: new Date(Date.now() + (expiresIn - updateAge) * 1000 - 1000) })
+      .where(eq(sessions.token, session.token));
+    const stored = await database.query.sessions.findFirst({ where: eq(sessions.token, session.token) });
+    const signature = createHmac("sha256", authSecret).update(session.token).digest("base64");
+    const cookie = `${context.authCookies.sessionToken.name}=${encodeURIComponent(`${session.token}.${signature}`)}`;
+    const before = await database.query.users.findFirst({ where: eq(users.id, user.id) });
+
+    for (const [method, path] of [
+      ["GET", "get-session"],
+      ["GET", "list-sessions"],
+      ["GET", "list-accounts"],
+      ["GET", "organization/list"],
+      ["POST", "organization/create"],
+      ["POST", "update-user"],
+      ["POST", "revoke-sessions"],
+      ["POST", "sign-out/"],
+      ["POST", "signout"],
+      ["POST", "siwe/verify"],
+    ] as const) {
+      const forbidden = await app.request(`${origin}/api/auth/${path}`, {
+        method,
+        ...(method === "POST"
+          ? {
+              headers: { cookie, "content-type": "application/json" },
+              body: JSON.stringify({ name: "forbidden", slug: crypto.randomUUID() }),
+            }
+          : { headers: { cookie } }),
+      });
+      expect(forbidden.status, `${method} ${path}`).toBe(403);
+      expect(forbidden.headers.getSetCookie()).toStrictEqual([]);
+      await expect(forbidden.json()).resolves.toStrictEqual({ code: "forbidden" });
+    }
+    await expect(
+      database.query.sessions.findFirst({ where: eq(sessions.token, session.token) }),
+    ).resolves.toStrictEqual(stored);
+    await expect(database.query.users.findFirst({ where: eq(users.id, user.id) })).resolves.toStrictEqual(before);
+
+    const out = await app.request(`${origin}/api/auth/sign-out`, {
+      method: "POST",
+      headers: { origin, cookie },
+    });
+    expect(out.status).toBe(200);
+    await expect(out.json()).resolves.toStrictEqual({ success: true });
+    await expect(
+      database.query.sessions.findFirst({ where: eq(sessions.token, session.token) }),
+    ).resolves.toBeUndefined();
+    expect(captureException).not.toHaveBeenCalled();
+  });
 
   it("preserves every client response type", () => {
     expectTypeOf<AnyResponses<ReturnType<typeof hc<ExaAPI>>>>().toBeNever();
@@ -618,6 +675,31 @@ async function connectSources(host: string) {
       .map((directive) => directive.trim().split(" "))
       .find(([name]) => name === "connect-src")
       ?.slice(1) ?? []
+  );
+}
+
+function mount(api: typeof createApi) {
+  return new Hono().route(
+    "/api",
+    api({
+      authSecret,
+      database,
+      bridge: undefined as never,
+      business: true,
+      credit: undefined as never,
+      intercom: undefined as never,
+      manteca: undefined as never,
+      panda: undefined as never,
+      pax: undefined as never,
+      persona: undefined as never,
+      pay: undefined as never,
+      redis: undefined as never,
+      sardine: undefined as never,
+      segment: undefined as never,
+      subscribe: undefined as never,
+      views: database,
+      walletExtension: undefined as never,
+    }).app,
   );
 }
 
