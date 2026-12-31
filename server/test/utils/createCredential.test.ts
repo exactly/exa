@@ -35,9 +35,10 @@ describe("createCredential", () => {
   });
 
   it("keeps no credential when the session fails", async () => {
-    await database.insert(users).values({ id: credentialId, name: "taken", email: "taken@example.com" });
+    const email = `${credentialId.toLowerCase()}@siwe.placeholder.invalid`;
+    await database.insert(users).values({ id: "taken", name: "taken", email });
     onTestFinished(async () => {
-      await database.delete(users).where(eq(users.id, credentialId));
+      await database.delete(users).where(eq(users.id, "taken"));
     });
 
     const response = await request();

@@ -478,8 +478,7 @@ describe("authentication", () => {
     expect(response.status).toBe(200);
     const { auth } = parse(Authentication, await response.json());
     await expect(signedIn(response)).resolves.toMatchObject({
-      user: { id: "dGVzdC1jcmVkLWlk" },
-      session: { expiresAt: new Date(auth) },
+      session: { credentialId: "dGVzdC1jcmVkLWlk", expiresAt: new Date(auth) },
     });
   });
 
@@ -1402,7 +1401,7 @@ describe("authentication", () => {
       expect(response.status).toBe(200);
       const signed = await signedIn(response);
       const json = parse(Authentication, await response.json());
-      const credentialId = signed?.user.id;
+      const credentialId = signed?.session.credentialId;
       expect(signed?.session.expiresAt.getTime()).toBe(json.auth);
       assert.ok(json.intercomToken);
       const { payload } = await jwtVerify(json.intercomToken, new TextEncoder().encode(intercomKey));
@@ -1620,7 +1619,7 @@ describe("authentication", () => {
       intercomToken: expect.any(String) as string,
     });
     const signed = await signedIn(response);
-    expect([signed?.user.id, signed?.session.expiresAt.getTime()]).toStrictEqual([
+    expect([signed?.session.credentialId, signed?.session.expiresAt.getTime()]).toStrictEqual([
       account,
       "expires" in body && body.expires,
     ]);
@@ -1692,7 +1691,7 @@ describe("authentication", () => {
       expires: expect.any(Number) as number,
       intercomToken: expect.any(String) as string,
     });
-    await expect(signedIn(response)).resolves.toMatchObject({ user: { id } });
+    await expect(signedIn(response)).resolves.toMatchObject({ session: { credentialId: id } });
     expect(verify).toHaveBeenCalledTimes(2);
     await expect(
       database.query.credentials.findMany({
@@ -1734,7 +1733,7 @@ describe("authentication", () => {
 
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toEqual(expect.objectContaining({ credentialId: id, salt: zeroAddress }));
-    await expect(signedIn(response)).resolves.toMatchObject({ user: { id: personal } });
+    await expect(signedIn(response)).resolves.toMatchObject({ session: { credentialId: personal } });
     expect(captureException).not.toHaveBeenCalled();
   });
 

@@ -24,7 +24,10 @@ export default function auth(betterAuth: ReturnType<typeof createBetterAuth>): A
           return;
         }
         for (const cookie of headers.getSetCookie()) c.header("set-cookie", cookie, { append: true });
-        c.req.addValidatedData("cookie", { credentialId: found.user.id, expires: found.session.expiresAt.getTime() });
+        c.req.addValidatedData("cookie", {
+          credentialId: found.session.credentialId ?? found.user.id,
+          expires: found.session.expiresAt.getTime(),
+        });
         await next();
       });
       return c.res;

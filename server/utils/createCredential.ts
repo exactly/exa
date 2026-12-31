@@ -87,7 +87,7 @@ export default function createCredential({
           source: options?.source,
         },
       ]);
-      return signIn(betterAuth, tx, c, id);
+      return signIn(betterAuth, tx, c, id, publicKey);
     });
 
     const device = signals(c, options?.ip);
