@@ -17,7 +17,6 @@ import {
   digits,
   fallback,
   literal,
-  maxLength,
   metadata,
   minValue,
   nullable,
@@ -51,6 +50,7 @@ import { Address, Base64URL, Credential, Hex } from "@exactly/common/validation"
 import { credentials } from "../../database/schema";
 import androidOrigins from "../../utils/android/origins";
 import { origin, origins } from "../../utils/appOrigin";
+import ClientFid from "../../utils/ClientFid";
 import clientIP from "../../utils/clientIP";
 import decodePublicKey from "../../utils/decodePublicKey";
 import publicClient from "../../utils/publicClient";
@@ -346,7 +346,7 @@ Submit the signed SIWE message to prove ownership of an Ethereum address. The se
         "header",
         optional(
           clientIP({
-            "client-fid": optional(pipe(string(), maxLength(36))),
+            "client-fid": optional(ClientFid),
             "client-platform": optional(literal("ios")),
             "x-session-id": optional(Base64URL),
           }),

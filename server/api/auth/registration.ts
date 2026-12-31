@@ -19,7 +19,6 @@ import {
   description,
   fallback,
   literal,
-  maxLength,
   nullish,
   number,
   object,
@@ -47,6 +46,7 @@ import { Address, Base64URL, Hex } from "@exactly/common/validation";
 import { Authentication, WalletChain } from "./authentication";
 import androidOrigins from "../../utils/android/origins";
 import { origin, origins } from "../../utils/appOrigin";
+import ClientFid from "../../utils/ClientFid";
 import clientIP from "../../utils/clientIP";
 import decodePublicKey from "../../utils/decodePublicKey";
 import publicClient from "../../utils/publicClient";
@@ -326,7 +326,7 @@ export default function route({
         "header",
         optional(
           clientIP({
-            "client-fid": optional(pipe(string(), maxLength(36))),
+            "client-fid": optional(ClientFid),
             "client-platform": optional(literal("ios")),
             "x-session-id": optional(Base64URL),
           }),
