@@ -1,5 +1,8 @@
+import "../mocks/sentry";
+
+import { captureException } from "@sentry/node";
 import { isoCBOR } from "@simplewebauthn/server/helpers";
-import { eq } from "drizzle-orm";
+import { DrizzleQueryError, eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { serializeSigned } from "hono/utils/cookie";
 import { describeRoute, resolver } from "hono-openapi";
@@ -42,6 +45,15 @@ import anvilClient from "../anvilClient";
 
 const betterAuth = createBetterAuth(database, authSecret);
 
+const documented = describeRoute({
+  responses: {
+    200: {
+      description: "Credential",
+      content: { "application/json": { schema: resolver(object({ credentialId: string(), expires: number() })) } },
+    },
+  },
+});
+
 const app = new Hono()
   .post("/sign-in/:id", async (c) => {
     const id = c.req.param("id");
@@ -50,19 +62,7 @@ const app = new Hono()
     await signIn(betterAuth, database, c, id, found.publicKey);
     return c.body(null);
   })
-  .get(
-    "/",
-    createAuth({ betterAuth, database, views: database }),
-    describeRoute({
-      responses: {
-        200: {
-          description: "Credential",
-          content: { "application/json": { schema: resolver(object({ credentialId: string(), expires: number() })) } },
-        },
-      },
-    }),
-    (c) => c.json(c.req.valid("cookie")),
-  );
+  .get("/", createAuth({ betterAuth, database, views: database }), documented, (c) => c.json(c.req.valid("cookie")));
 
 describe("auth middleware", () => {
   it("accepts a session", async () => {
@@ -74,6 +74,7 @@ describe("auth middleware", () => {
       credentialId: "middleware-accept",
       expires: found?.expiresAt.getTime(),
     });
+    expect(captureException).not.toHaveBeenCalled();
   });
 
   it("keys a wallet owner by its address", async () => {
@@ -346,6 +347,45 @@ describe("auth middleware", () => {
     const response = await app.request("/", { headers: { cookie } });
     expect(response.status).toBe(401);
     await expect(response.json()).resolves.toStrictEqual({ code: "unauthorized" });
+  });
+
+  it("passes a session while indexer owners are missing", async () => {
+    const id = "middleware-indexer-down";
+    const { cookie, token } = await session(id);
+    const error = new DrizzleQueryError(
+      "select from indexer.owners",
+      [],
+      Object.assign(new Error('relation "indexer.owners" does not exist'), { code: "42P01" }),
+    );
+    const views = {
+      select: () => ({ from: () => ({ where: () => Promise.reject(error) }) }),
+    } as unknown as typeof database;
+    const response = await new Hono()
+      .get("/", createAuth({ betterAuth, database, views }), documented, (c) => c.json(c.req.valid("cookie")))
+      .request("/", { headers: { cookie } });
+    expect(response.status).toBe(200);
+    const found = await database.query.sessions.findFirst({ where: eq(sessions.token, token) });
+    await expect(response.json()).resolves.toStrictEqual({ credentialId: id, expires: found?.expiresAt.getTime() });
+    expect(captureException).toHaveBeenCalledExactlyOnceWith(error, { level: "error" });
+  });
+
+  it.each([
+    ["57014", "canceling statement due to statement timeout"],
+    ["42501", "permission denied for view owners"],
+    ["42703", "column owners.x does not exist"],
+    ["3F000", 'schema "indexer" does not exist'],
+  ])("fails when the indexer read fails with %s", async (code, message) => {
+    const { cookie } = await session(`middleware-indexer-failure-${code}`);
+    const error = new DrizzleQueryError("select from indexer.owners", [], Object.assign(new Error(message), { code }));
+    const views = {
+      select: () => ({ from: () => ({ where: () => Promise.reject(error) }) }),
+    } as unknown as typeof database;
+    const response = await new Hono()
+      .get("/", createAuth({ betterAuth, database, views }), documented, (c) => c.json(c.req.valid("cookie")))
+      .request("/", { headers: { cookie } });
+    expect(response.status).toBe(500);
+    await expect(response.text()).resolves.toBe("Internal Server Error");
+    expect(captureException).not.toHaveBeenCalled();
   });
 
   it("rejects missing cookie", async () => {
