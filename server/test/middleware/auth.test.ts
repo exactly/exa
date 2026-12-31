@@ -221,8 +221,14 @@ describe("auth middleware", () => {
       }),
     });
     await indexed(created.blockNumber);
-    const { cookie } = await session(wallet.account.address, undefined, account);
-    await expect(app.request("/", { headers: { cookie } })).resolves.toHaveProperty("status", 200);
+    const { cookie, token } = await session(wallet.account.address, undefined, account);
+    const accepted = await app.request("/", { headers: { cookie } });
+    expect(accepted.status).toBe(200);
+    const found = await database.query.sessions.findFirst({ where: eq(sessions.token, token) });
+    await expect(accepted.json()).resolves.toStrictEqual({
+      credentialId: wallet.account.address,
+      expires: found?.expiresAt.getTime(),
+    });
 
     const removed = await anvilClient.waitForTransactionReceipt({
       hash: await wallet.writeContract({
@@ -258,10 +264,11 @@ describe("auth middleware", () => {
       }),
     });
     await indexed(created.blockNumber);
-    const { cookie } = await session(id, undefined, account);
+    const { cookie, token } = await session(id, undefined, account);
     const response = await app.request("/", { headers: { cookie } });
     expect(response.status).toBe(200);
-    await expect(response.json()).resolves.toStrictEqual({ credentialId: id, expires: expect.any(Number) as number });
+    const found = await database.query.sessions.findFirst({ where: eq(sessions.token, token) });
+    await expect(response.json()).resolves.toStrictEqual({ credentialId: id, expires: found?.expiresAt.getTime() });
   });
 
   it("fails when the session lookup fails", async () => {
