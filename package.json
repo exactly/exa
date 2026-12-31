@@ -125,6 +125,7 @@
     "react-dom": "catalog:",
     "react-i18next": "^17.0.0",
     "react-native": "0.89.1",
+    "react-native-capture-protection": "^2.4.3",
     "react-native-gesture-handler": "~3.5.1",
     "react-native-nitro-modules": "^0.37.2",
     "react-native-onesignal": "^5.7.1",
