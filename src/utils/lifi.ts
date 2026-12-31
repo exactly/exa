@@ -22,6 +22,7 @@ import { queryOptions, skipToken, experimental_streamedQuery as streamedQuery } 
 import {
   array,
   assert,
+  boolean,
   check,
   decimal,
   digits,
@@ -66,6 +67,7 @@ import chain, {
   exaAddress,
   exaPreviewerAbi,
   exaPreviewerCode,
+  lifiDiamonds,
   lifiURL,
   marketUSDCAddress,
   marketWETHAddress,
@@ -451,18 +453,22 @@ export type RouteFrom = {
 
 export type Spend = { amount: bigint; token: Address };
 
-export function routeCalls(route: RouteFrom, allowed: bigint) {
+export function routeCalls(route: RouteFrom, allowed: bigint, atomic = true) {
   const { amount: required, token } = route.spend;
+  const approve = (value: bigint) => ({
+    to: token,
+    data: encodeFunctionData({
+      abi: erc20Abi,
+      functionName: "approve",
+      args: [getAddress(route.estimate.approvalAddress), value],
+    }),
+  });
   return [
-    ...(allowed >= required ? [] : allowed > 0n ? [0n, required] : [required]).map((value) => ({
-      to: token,
-      data: encodeFunctionData({
-        abi: erc20Abi,
-        functionName: "approve",
-        args: [getAddress(route.estimate.approvalAddress), value],
-      }),
-    })),
+    ...(allowed >= required ? [] : allowed > 0n && token !== bnbAddress ? [0n, required] : [required]).map((value) =>
+      approve(value),
+    ),
     { to: route.to, data: route.data, value: route.value },
+    ...(atomic && token !== zeroAddress && token !== bnbAddress ? [approve(0n)] : []),
   ];
 }
 
@@ -551,7 +557,7 @@ export async function getRouteFrom({
   toAddress: string;
   toChainId?: number;
   toTokenAddress: string;
-}): Promise<RouteFrom> {
+}): Promise<null | RouteFrom> {
   ensureConfig();
   if (!lifiURL) {
     const from = getAddress(fromTokenAddress);
@@ -613,9 +619,38 @@ export async function getRouteFrom({
   }
   const { estimate, transactionRequest, tool } = quote;
   assert(QuoteEstimate, estimate);
+  const transaction = parse(QuoteTransaction, { chainId: request.fromChain, value: "0", ...transactionRequest });
+  const mismatch = (reason: string, expected: bigint | string, actual: bigint | string) => {
+    reportError(new Error(reason), {
+      fingerprint: [reason],
+      extra: { chainId: request.fromChain, tool, expected: String(expected), actual: String(actual) },
+    });
+    return null;
+  };
+  if (getAddress(estimate.approvalAddress) !== transaction.to) {
+    return mismatch("approval address mismatch", transaction.to, estimate.approvalAddress);
+  }
+  const target = lifiDiamonds[request.fromChain];
+  if (!target || !isAddressEqual(transaction.to, target) || transaction.chainId !== request.fromChain) {
+    return mismatch(
+      "route target mismatch",
+      `${target ?? "none"}@${request.fromChain}`,
+      `${transaction.to}@${transaction.chainId}`,
+    );
+  }
+  if (BigInt(estimate.fromAmount) !== fromAmount) {
+    return mismatch("route amount mismatch", fromAmount, estimate.fromAmount);
+  }
+  const token = getAddress(fromTokenAddress);
+  const fees = (estimate.feeCosts ?? []).reduce(
+    (sum, { amount, included, token: fee }) => (!included && fee.address === zeroAddress ? sum + BigInt(amount) : sum),
+    0n,
+  );
+  const limit = (token === zeroAddress ? fromAmount : 0n) + fees;
+  if (transaction.value > limit) return mismatch("route value mismatch", limit, transaction.value);
   return {
-    ...parse(QuoteTransaction, { chainId: request.fromChain, value: "0", ...transactionRequest }),
-    spend: { amount: BigInt(estimate.fromAmount), token: getAddress(fromTokenAddress) },
+    ...transaction,
+    spend: { amount: BigInt(estimate.fromAmount), token },
     tool,
     exchange: quote.includedSteps.find(({ type }) => type === "swap")?.tool,
     estimate,
@@ -756,8 +791,8 @@ async function* getWalletBalances(account: Address, lifiTokens: Token[], chains:
   lastScans.delete(account);
   let scanned = 0;
   const pending = new Set(
-    chains.map(async ({ chainType, diamondAddress, id, mainnet, multicallAddress }) => {
-      if (!mainnet || chainType !== ChainType.EVM || !diamondAddress || !multicallAddress) return;
+    chains.map(async ({ chainType, id, mainnet, multicallAddress }) => {
+      if (!mainnet || chainType !== ChainType.EVM || !lifiDiamonds[id] || !multicallAddress) return;
       if (id !== chain.id) scanned++;
       const at = Date.now();
       const url = alchemyURLs[id];
@@ -1068,9 +1103,21 @@ const QuoteEstimate = object({
   fromAmount: pipe(string(), digits()),
   toAmountMin: pipe(string(), digits()),
   approvalAddress: AddressSchema,
-  feeCosts: optional(array(object({ amountUSD: pipe(string(), decimal()), percentage: pipe(string(), decimal()) }))),
+  feeCosts: optional(
+    array(
+      object({
+        amount: pipe(string(), digits()),
+        amountUSD: pipe(string(), decimal()),
+        included: boolean(),
+        percentage: pipe(string(), decimal()),
+        token: object({ address: string() }),
+      }),
+    ),
+  ),
   gasCosts: optional(array(object({ amount: pipe(string(), digits()), amountUSD: pipe(string(), decimal()) }))),
 });
+
+const bnbAddress = "0xB8c77482e45F1F44dE1745F52C74426C631bDD52";
 
 const QuoteTransaction = object({
   chainId: number(),

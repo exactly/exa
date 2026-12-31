@@ -265,7 +265,7 @@ export default function Repay() {
       enableSimulations &&
       (externalAsset ? !!externalAssetAvailable : !!repayMarketAvailable) &&
       (mode === "crossRepay" || mode === "external"),
-    refetchInterval: 20_000,
+    refetchInterval: ({ state }) => (state.data === null ? false : 20_000),
     placeholderData: keepPreviousData,
   });
 
