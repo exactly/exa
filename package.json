@@ -88,6 +88,7 @@
     "expo-application": "~59.0.0",
     "expo-asset": "~59.0.2",
     "expo-blur": "~59.0.1",
+    "expo-calendar": "~59.0.2",
     "expo-camera": "~59.0.1",
     "expo-clipboard": "~59.0.0",
     "expo-constants": "~59.0.1",
