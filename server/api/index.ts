@@ -1,5 +1,4 @@
 import { serveStatic } from "@hono/node-server/serve-static";
-import { setExtra } from "@sentry/node";
 import { isoBase64URL } from "@simplewebauthn/server/helpers";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
@@ -207,10 +206,6 @@ export type { Data as EventData, Kind as EventKind } from "../utils/events";
 export type ErrorCode = Code<Endpoint<ExaAPI extends Hono<Env, infer S> ? S : never>>;
 
 const frontend = new Hono();
-frontend.use((_, next) => {
-  setExtra("exa.ignore", true);
-  return next();
-});
 const reportUri = `https://o1351734.ingest.us.sentry.io/api/4506186349674496/security/?sentry_key=ac8875331e4cecd67dd0a7519a36dfeb&sentry_environment=${
   { "web.exactly.app": "production" }[domain] ?? /^(.+)\.exactly\.app$/.exec(domain)?.[1] ?? domain
 }`;
