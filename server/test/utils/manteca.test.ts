@@ -334,6 +334,7 @@ describe("manteca utils", () => {
         .mockResolvedValueOnce(mockFetchResponse({ id: "va1", address: "a1b2", status: "PENDING", externalId }));
 
       await expect(manteca.assignVirtualAccount(account, "BRL")).resolves.toStrictEqual({
+        address: "a1b2",
         externalId,
         status: "PENDING",
       });
@@ -355,6 +356,7 @@ describe("manteca utils", () => {
         .mockResolvedValueOnce(mockFetchResponse({ address: "a1b2", status: "ACTIVE", externalId }));
 
       await expect(manteca.assignVirtualAccount(account, "BRL")).resolves.toStrictEqual({
+        address: "a1b2",
         externalId,
         status: "ACTIVE",
       });
@@ -400,6 +402,7 @@ describe("manteca utils", () => {
         .mockResolvedValueOnce(mockFetchResponse({ address: "a1b2", status: "PENDING", externalId }));
 
       await expect(manteca.assignVirtualAccount(account, "BRL")).resolves.toStrictEqual({
+        address: "a1b2",
         externalId,
         status: "PENDING",
       });
@@ -6009,6 +6012,39 @@ describe("manteca utils", () => {
       await expect(manteca.getOrder(order.id)).resolves.toStrictEqual(order);
       expect(fetchSpy.mock.calls[0]?.[0]).toBe(`https://manteca.test/crypto/v2/orders/${order.id}`);
       expect(fetchSpy.mock.calls[0]?.[1]?.method).toBe("GET");
+    });
+  });
+
+  describe("getAccountBalance", () => {
+    it("reads the balance of a virtual account in a currency", async () => {
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchResponse({ address: "a1b2", platform: "WALLET", balance: { BRL: "200.00" } }));
+
+      await expect(manteca.getAccountBalance("a1b2", "BRL")).resolves.toBe("200.00");
+      expect(fetchSpy.mock.calls[0]?.[0]).toBe("https://manteca.test/wallet/v1/account-balances/a1b2");
+      expect(fetchSpy.mock.calls[0]?.[1]?.method).toBe("GET");
+    });
+
+    it.each([
+      ["an empty balance", { balance: {} }],
+      ["another currency only", { balance: { ARS: "10.00" } }],
+      ["a malformed amount in another currency only", { balance: { ARS: "NaN" } }],
+    ])("reads zero for %s", async (_, body) => {
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchResponse({ address: "a1b2", ...body }));
+
+      await expect(manteca.getAccountBalance("a1b2", "BRL")).resolves.toBe("0");
+    });
+
+    it.each([
+      ["no balance", {}],
+      ["an empty amount", { balance: { BRL: "" } }],
+      ["a non-numeric amount", { balance: { BRL: "NaN" } }],
+      ["a negative amount", { balance: { BRL: "-1.00" } }],
+    ])("fails on an answer with %s", async (_, body) => {
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchResponse({ address: "a1b2", ...body }));
+
+      await expect(manteca.getAccountBalance("a1b2", "BRL")).rejects.toBeInstanceOf(ValiError);
     });
   });
 
