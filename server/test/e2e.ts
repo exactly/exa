@@ -361,11 +361,9 @@ describe("e2e", () => {
 
           const expiring = new Set<string>();
           const holds = new Map<string, { held: boolean; released: PromiseWithResolvers<void> }>();
-          const argentina = new Set<string>();
           const { fetch } = app;
-          app.fetch = async (incoming, ...rest) => {
-            const { pathname } = new URL(incoming.url);
-            const request = await locate(incoming);
+          app.fetch = async (request, ...rest) => {
+            const { pathname } = new URL(request.url);
             if (request.method === "POST" && pathname === "/hooks/panda") {
               const payload: unknown = await request
                 .clone()
@@ -397,33 +395,10 @@ describe("e2e", () => {
               { status: response.status, headers },
             );
           };
-          async function locate(request: Request) {
-            const { pathname } = new URL(request.url);
-            if (!pathname.startsWith("/api/ramp/pay") && !pathname.startsWith("/api/kyc")) return request;
-            const headers = new Headers(request.headers);
-            headers.set("time-zone", (await local()) ? "America/Argentina/Buenos_Aires" : "UTC");
-            return new Request(request, { headers });
-            async function local() {
-              if (argentina.size === 0) return false;
-              const session = await fetch(
-                new Request(new URL("/e2e/session", request.url), {
-                  headers: { cookie: request.headers.get("cookie") ?? "" },
-                }),
-              );
-              if (!session.ok) return false;
-              const { credentialId } = (await session.json()) as { credentialId: string };
-              return argentina.has(credentialId.toLowerCase());
-            }
-          }
           app.use("/e2e/*", cors());
           app.post("/e2e/expiry", async (c) => {
             const id = await c.req.text();
             expiring.add(id.toLowerCase());
-            return c.json({ code: "ok" });
-          });
-          app.post("/e2e/argentina", async (c) => {
-            const id = await c.req.text();
-            argentina.add(id.toLowerCase());
             return c.json({ code: "ok" });
           });
           app.post("/e2e/document", async (c) => {
@@ -1179,8 +1154,7 @@ vi.mock("../utils/persona", async (importOriginal: () => Promise<typeof persona>
         addDocument: vi
           .fn()
           .mockImplementation((referenceId: string, { id_class }: InferOutput<typeof persona.IdentityDocument>) => {
-            const identity = identities.get(referenceId);
-            if (identity) identity.document = id_class.value;
+            identities.set(referenceId, { document: id_class.value });
             return Promise.resolve({ data: { id: "acc_mock" } });
           }),
         getCardLimitStatus: vi.fn().mockResolvedValue({ status: "noTemplate" as const }),

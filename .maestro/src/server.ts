@@ -160,17 +160,35 @@ export function persona(referenceId: string, event = "approved") {
       },
     },
   });
-  const t = Date.now();
-  const { ok, status, body } = http.post("http://localhost:3000/hooks/persona", {
-    headers: {
-      "content-type": "application/json",
-      "persona-signature": `t=${t},v1=${bytesToHex(
-        hmac(sha256, utf8ToBytes("persona"), utf8ToBytes(`${t}.${payload}`)),
-      )}`,
-    },
-    body: payload,
-  });
-  if (!ok) throw new Error(`${status} ${body}`);
+  inquiry(payload);
+}
+
+export function document(referenceId: string) {
+  inquiry(
+    JSON.stringify({
+      data: {
+        id: `evt_document_${referenceId}`,
+        attributes: {
+          payload: {
+            data: {
+              id: `inq_document_${referenceId}`,
+              attributes: {
+                status: "approved",
+                referenceId,
+                fields: {
+                  selectedCountryCode: { value: "AR" },
+                  currentGovernmentId1: { value: { id: "doc_e2e" } },
+                  selectedIdClass1: { value: "dl" },
+                  identificationNumber: { value: "12345678" },
+                },
+              },
+              relationships: { inquiryTemplate: { data: { id: "itmpl_AWN3X1RgpHX9XdMybSZJcZuHopa9uh" } } },
+            },
+          },
+        },
+      },
+    }),
+  );
 }
 
 export function purchase(cardId: string, amount: number, merchantName: string) {
@@ -217,3 +235,17 @@ export function purchase(cardId: string, amount: number, merchantName: string) {
 }
 
 export const keeper = publicKeyToAddress(toHex(secp256k1.getPublicKey(keccak256(toBytes("e2e.ts"), "bytes"), false)));
+
+function inquiry(payload: string) {
+  const t = Date.now();
+  const { ok, status, body } = http.post("http://localhost:3000/hooks/persona", {
+    headers: {
+      "content-type": "application/json",
+      "persona-signature": `t=${t},v1=${bytesToHex(
+        hmac(sha256, utf8ToBytes("persona"), utf8ToBytes(`${t}.${payload}`)),
+      )}`,
+    },
+    body: payload,
+  });
+  if (!ok) throw new Error(`${status} ${body}`);
+}
