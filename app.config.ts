@@ -2,7 +2,16 @@ import buildProperties from "expo-build-properties/plugin";
 import type { FontProps } from "expo-font/plugin/build/withFonts";
 import splashScreen from "expo-splash-screen/plugin";
 
-import { AndroidConfig, withAndroidManifest, withAppBuildGradle, type ConfigPlugin } from "expo/config-plugins";
+import { withXcodeProjectBeta } from "@bacons/apple-targets/build/with-bacons-xcode";
+import {
+  AndroidConfig,
+  withAndroidManifest,
+  withAppBuildGradle,
+  withDangerousMod,
+  type ConfigPlugin,
+} from "expo/config-plugins";
+import { cp } from "node:fs/promises";
+import path from "node:path";
 import { env } from "node:process";
 
 import metadata from "./package.json";
@@ -49,6 +58,10 @@ export default {
     icon: "src/assets/exa.icon",
     bundleIdentifier: "app.exactly",
     associatedDomains: [`applinks:${associatedDomain}`, `webcredentials:${associatedDomain}`],
+    entitlements: {
+      "com.apple.developer.pass-type-identifiers": ["$(TeamIdentifierPrefix)*"],
+      "com.apple.developer.payment-pass-provisioning": true,
+    },
     appleTeamId: env.APPLE_TEAM_ID,
     supportsTablet: false,
     buildNumber: String(versionCode),
@@ -277,6 +290,42 @@ androidComponents {
         },
       )) satisfies ConfigPlugin,
     "expo-app-intents",
+    // @ts-expect-error inline plugin
+    ((config) =>
+      withXcodeProjectBeta(
+        withDangerousMod(config, [
+          "android",
+          async (c) => {
+            await cp(
+              "targets/wallet/_shared/mea_config",
+              path.join(c.modRequest.platformProjectRoot, "app/src/main/res/raw/mea_config"),
+            );
+            return c;
+          },
+        ]),
+        (c) => {
+          const { rootObject } = c.modResults;
+          const wallet = rootObject.props.targets.find(({ props }) => props.name === "ExaWalletExtension");
+          if (!wallet || !("getFrameworksBuildPhase" in wallet)) throw new Error("missing wallet extension");
+          const app = rootObject.getMainAppTarget("ios");
+          if (!app) throw new Error("missing main target");
+          const fileRef = rootObject.getFrameworksGroup().createFile({
+            path: "../node_modules/@meawallet/react-native-mpp/ios/Frameworks/prod/MeaPushProvisioning.xcframework", // cspell:ignore xcframework
+          });
+          wallet.getFrameworksBuildPhase().ensureFile({ fileRef });
+          const embed = c.modResults.createModel({
+            isa: "PBXCopyFilesBuildPhase",
+            dstPath: "",
+            dstSubfolderSpec: 10,
+            files: [],
+            name: "Embed Frameworks",
+          }) as ReturnType<typeof app.getCopyBuildPhaseForTarget>;
+          embed.ensureFile({ fileRef, settings: { ATTRIBUTES: ["CodeSignOnCopy", "RemoveHeadersOnCopy"] } });
+          app.props.buildPhases.push(embed);
+          return c;
+        },
+      )) satisfies ConfigPlugin,
+    "@bacons/apple-targets",
   ],
   experiments: {
     reactCompiler: true,

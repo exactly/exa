@@ -8,6 +8,7 @@ import { logout as logoutOnesignal } from "./onesignal";
 import { cancelKYC } from "./persona";
 import queryClient, { migrateAccount } from "./queryClient";
 import reportError from "./reportError";
+import saveWallet from "./saveWallet";
 import { reset as resetSegment } from "./segment";
 import exaConfig from "./wagmi/exa";
 
@@ -18,6 +19,8 @@ export default async function logout() {
   clearClipboard().catch(reportError);
   deleteDonationsAsync({ intent: "payWithQR" }).catch(reportError);
   logoutOnesignal();
+  saveWallet("cards");
+  saveWallet("session");
   resetSegment();
   queryClient.getMutationCache().clear();
   queryClient.removeQueries({ queryKey: ["auth"] });

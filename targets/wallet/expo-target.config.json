@@ -1,0 +1,12 @@
+{
+  "type": "wallet",
+  "name": "ExaWalletExtension",
+  "displayName": "Exa",
+  "bundleIdentifier": ".WalletExtension",
+  "deploymentTarget": "16.4",
+  "entitlements": {
+    "com.apple.developer.pass-type-identifiers": ["$(TeamIdentifierPrefix)*"],
+    "com.apple.developer.payment-pass-provisioning": true,
+    "keychain-access-groups": ["$(AppIdentifierPrefix)app.exactly"]
+  }
+}

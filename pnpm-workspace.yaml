@@ -100,6 +100,7 @@ overrides:
   "@tamagui/web": "catalog:"
   "@valora/viem-account-hsm-gcp@1.2.19>@google-cloud/kms": ^6.0.0
   "@wagmi/core": "catalog:"
+  "@xmldom/xmldom@0.7": ^0.8.15
   "@xmldom/xmldom@0.8.13": ^0.8.15 # cspell:ignore xmldom
   abitype>zod: ^4.0.0
   axios@>=1 <1.20.0: ^1.20.0 # cspell:ignore axios
