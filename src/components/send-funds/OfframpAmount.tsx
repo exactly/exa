@@ -139,7 +139,11 @@ export default function OfframpAmount() {
               color={hasError ? "uiErrorSecondary" : entered ? "uiNeutralPrimary" : "uiNeutralPlaceholder"}
             />
             {Platform.OS === "ios" && (
-              <InputAccessoryView nativeID={accessoryId}>
+              // eslint-disable-next-line @typescript-eslint/no-deprecated -- react native names no replacement yet
+              <InputAccessoryView
+                nativeID={accessoryId}
+                style={{ pointerEvents: "box-none" }} // HACK react/react-native#59354
+              >
                 <XStack
                   justifyContent="flex-end"
                   paddingHorizontal="s4"

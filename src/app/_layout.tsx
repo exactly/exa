@@ -26,13 +26,12 @@ import type { Href } from "expo-router";
 import { channel, isEnabled } from "expo-updates";
 
 import { sdk } from "@farcaster/miniapp-sdk";
-import { chromeStackLineParser, instrumentOutgoingRequests } from "@sentry/browser";
+import { chromeStackLineParser } from "@sentry/browser";
 import {
   ErrorBoundary,
   extraErrorDataIntegration,
   feedbackIntegration,
   init,
-  reactNativeTracingIntegration,
   reactNavigationIntegration,
   setContext,
   wrap,
@@ -107,7 +106,6 @@ configI18n(initReactI18next)
 
 export { ErrorBoundary } from "expo-router";
 const routingInstrumentation = reactNavigationIntegration(); // TODO enable time to initial display after sentry upgrade
-const tracing = reactNativeTracingIntegration({ traceXHR: Platform.OS === "web" }); // TODO remove after react native upgrade
 const userFeedback = feedbackIntegration({
   showName: false,
   showEmail: false,
@@ -173,20 +171,6 @@ init({
     routingInstrumentation,
     userFeedback,
     extraErrorDataIntegration(),
-    {
-      ...tracing,
-      setup(client) {
-        tracing.setup?.(client);
-        if (Platform.OS === "web") return;
-        instrumentOutgoingRequests(client, {
-          ...tracing.options,
-          traceFetch: false,
-          traceXHR: true,
-          enableHTTPTimings: false,
-          tracePropagationTargets: client.getOptions().tracePropagationTargets,
-        });
-      },
-    },
     {
       name: "HermesInternals",
       preprocessEvent: (event) => {
@@ -304,7 +288,9 @@ const ReactQueryDevtools =
     ? (require("@tanstack/react-query-devtools") as typeof Devtools).ReactQueryDevtools // eslint-disable-line unicorn/prefer-module
     : undefined;
 
-export default wrap(function RootLayout() {
+export default wrap(RootLayout, { touchEventBoundaryProps: { extractTextFromChildren: false } });
+
+function RootLayout() {
   const navigationContainer = useNavigationContainerRef();
   const [restoring, setRestoring] = useState(true);
   const { data: held } = useQuery<boolean>({ queryKey: ["update", "held"] }, queryClient);
@@ -398,7 +384,7 @@ export default wrap(function RootLayout() {
       </QueryClientProvider>
     </WagmiProvider>
   );
-});
+}
 
 function unused(query: Query) {
   return (
