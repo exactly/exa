@@ -85,7 +85,7 @@ export default function api({
   walletExtension: ReturnType<typeof createWalletExtension>;
 }) {
   const betterAuth = createBetterAuth(database, authSecret);
-  const auth = createAuth(betterAuth);
+  const auth = createAuth({ betterAuth, database, views });
   const credential = createCredential({ betterAuth, database, redis, sardine, segment, subscribe });
   const app = new Hono()
     .use(

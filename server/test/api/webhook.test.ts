@@ -23,7 +23,9 @@ vi.mock("node:dns/promises", () => ({
 }));
 
 const auth = createAuth(database, authSecret);
-const appClient = testClient(route({ auth: authenticate(auth), betterAuth: auth, database }));
+const appClient = testClient(
+  route({ auth: authenticate({ betterAuth: auth, database, views: database }), betterAuth: auth, database }),
+);
 
 const owner = mnemonicToAccount("test test test test test test test test test test test junk");
 const integratorAccount = mnemonicToAccount("test test test test test test test test test test test integrator");

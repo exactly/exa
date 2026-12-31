@@ -511,7 +511,11 @@ describe("e2e", () => {
             });
             return c.json({ code: "ok" });
           });
-          app.get("/e2e/session", auth(createBetterAuth(database, authSecret)), (c) => c.json(c.req.valid("cookie")));
+          app.get(
+            "/e2e/session",
+            auth({ betterAuth: createBetterAuth(database, authSecret), database, views: database }),
+            (c) => c.json(c.req.valid("cookie")),
+          );
           app.route("/e2e/lifi", lifi(chains));
           app.route("/e2e/updates", updates(root));
           app.get("/e2e/credential", async (c) => {

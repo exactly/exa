@@ -8,23 +8,37 @@ import { number, object, string } from "valibot";
 import {
   bytesToHex,
   concat,
+  createWalletClient,
   getAddress,
+  hexToBigInt,
   hexToBytes,
+  http,
   isAddress,
   keccak256,
+  padHex,
   slice,
   toHex,
   zeroAddress,
+  zeroHash,
   type Hex,
 } from "viem";
+import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
+import { anvil } from "viem/chains";
 import { describe, expect, it, vi } from "vitest";
 
 import AUTH_EXPIRY from "@exactly/common/AUTH_EXPIRY";
+import deriveAddress from "@exactly/common/deriveAddress";
+import {
+  exaAccountFactoryAbi,
+  exaAccountFactoryAddress,
+  webauthnOwnerPluginAbi,
+} from "@exactly/common/generated/chain";
 
 import database, { authenticators, credentials, sessions, users } from "../../database";
 import createAuth from "../../middleware/auth";
 import createBetterAuth, { signIn } from "../../utils/auth";
 import authSecret from "../../utils/authSecret";
+import anvilClient from "../anvilClient";
 
 const betterAuth = createBetterAuth(database, authSecret);
 
@@ -38,7 +52,7 @@ const app = new Hono()
   })
   .get(
     "/",
-    createAuth(betterAuth),
+    createAuth({ betterAuth, database, views: database }),
     describeRoute({
       responses: {
         200: {
@@ -178,6 +192,65 @@ describe("auth middleware", () => {
     await expect(response.json()).resolves.toStrictEqual({ code: "unauthorized" });
   });
 
+  it("rejects a session once its owner is removed onchain", async () => {
+    const [wallet, next] = [generatePrivateKey(), generatePrivateKey()].map((key) =>
+      createWalletClient({ chain: anvil, transport: http(), account: privateKeyToAccount(key) }),
+    );
+    if (!wallet || !next) throw new Error("no wallet");
+    await anvilClient.setBalance({ address: wallet.account.address, value: 10n ** 24n });
+    const account = deriveAddress(exaAccountFactoryAddress, { x: padHex(wallet.account.address), y: zeroHash });
+    const created = await anvilClient.waitForTransactionReceipt({
+      hash: await wallet.writeContract({
+        address: exaAccountFactoryAddress,
+        abi: exaAccountFactoryAbi,
+        functionName: "createAccount",
+        args: [0n, [{ x: hexToBigInt(wallet.account.address), y: 0n }]],
+      }),
+    });
+    await indexed(created.blockNumber);
+    const { cookie } = await session(wallet.account.address, undefined, account);
+    await expect(app.request("/", { headers: { cookie } })).resolves.toHaveProperty("status", 200);
+
+    const removed = await anvilClient.waitForTransactionReceipt({
+      hash: await wallet.writeContract({
+        address: account,
+        abi: webauthnOwnerPluginAbi,
+        functionName: "updateOwners",
+        args: [[next.account.address], [wallet.account.address]],
+      }),
+    });
+    expect(removed.status).toBe("success");
+    await indexed(removed.blockNumber);
+    const response = await app.request("/", { headers: { cookie } });
+    expect(response.status).toBe(401);
+    await expect(response.json()).resolves.toStrictEqual({ code: "unauthorized" });
+  });
+
+  it("accepts a passkey owner of a deployed account", async () => {
+    const id = "middleware-deployed";
+    const key = { x: bytesToHex(coordinate("x", id)), y: bytesToHex(coordinate("y", id)) };
+    const account = deriveAddress(exaAccountFactoryAddress, key);
+    const sender = createWalletClient({
+      chain: anvil,
+      transport: http(),
+      account: privateKeyToAccount(generatePrivateKey()),
+    });
+    await anvilClient.setBalance({ address: sender.account.address, value: 10n ** 24n });
+    const created = await anvilClient.waitForTransactionReceipt({
+      hash: await sender.writeContract({
+        address: exaAccountFactoryAddress,
+        abi: exaAccountFactoryAbi,
+        functionName: "createAccount",
+        args: [0n, [{ x: hexToBigInt(key.x), y: hexToBigInt(key.y) }]],
+      }),
+    });
+    await indexed(created.blockNumber);
+    const { cookie } = await session(id, undefined, account);
+    const response = await app.request("/", { headers: { cookie } });
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ credentialId: id, expires: expect.any(Number) as number });
+  });
+
   it("fails when the session lookup fails", async () => {
     const { cookie } = await session("middleware-failure");
     const { internalAdapter } = await betterAuth.$context;
@@ -229,8 +302,8 @@ describe("auth middleware", () => {
   });
 });
 
-async function session(id: string, wallet?: Hex) {
-  await credential(id, wallet);
+async function session(id: string, wallet?: Hex, account?: Hex) {
+  await credential(id, wallet, account);
   const response = await app.request(`/sign-in/${id}`, { method: "POST" });
   expect(response.status).toBe(200);
   const [cookie = ""] = response.headers.getSetCookie().map((value) => value.split(";")[0]);
@@ -238,16 +311,33 @@ async function session(id: string, wallet?: Hex) {
   return { cookie, token };
 }
 
-async function credential(id: string, wallet = isAddress(id) ? id : undefined) {
+async function credential(
+  id: string,
+  wallet = isAddress(id) ? id : undefined,
+  account: Hex = slice(keccak256(toHex(id)), 12),
+) {
   await database
     .insert(credentials)
     .values({
       id,
       publicKey: wallet ? new Uint8Array(hexToBytes(wallet)) : publicKey(id),
       factory: zeroAddress,
-      account: slice(keccak256(toHex(id)), 12),
+      account,
     })
     .onConflictDoNothing();
+}
+
+async function indexed(block: bigint) {
+  await vi.waitFor(
+    async () => {
+      const status = (await fetch("http://localhost:42069/status").then((response) => response.json())) as Record<
+        string,
+        { block: { number: number } }
+      >;
+      expect(status[anvil.name]?.block.number).toBeGreaterThanOrEqual(Number(block));
+    },
+    { timeout: 30_000 },
+  );
 }
 
 function publicKey(id: string) {
