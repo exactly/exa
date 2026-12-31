@@ -91,6 +91,7 @@
     "expo-camera": "~59.0.1",
     "expo-clipboard": "~59.0.0",
     "expo-constants": "~59.0.1",
+    "expo-contacts": "~59.0.0",
     "expo-file-system": "~59.0.2",
     "expo-font": "~59.0.1",
     "expo-glass-effect": "~59.0.0",
