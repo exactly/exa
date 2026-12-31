@@ -3,9 +3,10 @@ import { and, eq, inArray } from "drizzle-orm";
 import { v5 } from "uuid";
 import { zeroAddress } from "viem";
 
-import {
+import chain, {
   auditorAbi,
   auditorAddress,
+  chains,
   isBase,
   marketUSDCAddress,
   previewerAbi,
@@ -15,6 +16,7 @@ import {
 import { attempts, floor, name, type Job } from "./job";
 import { cards, credentials } from "../../database/schema";
 import t from "../../i18n";
+import { refresh } from "../../utils/liquidity";
 import publicClient from "../../utils/publicClient";
 import createWorker from "../worker";
 
@@ -47,12 +49,14 @@ export default function worker({
     },
     name,
     async process(job, span) {
-      const markets = await publicClient.readContract({
+      const read = publicClient.readContract({
         address: previewerAddress,
         functionName: "exactly",
         abi: previewerAbi,
         args: [job.data.account],
       });
+      refresh(database, bullmq, job.data.account, [...chains.keys()], { markets: new Map([[chain.id, read]]) });
+      const markets = await read;
       let auto = false;
       for (const { floatingDepositAssets, market } of markets) {
         if (floatingDepositAssets <= 0n) continue;
