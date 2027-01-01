@@ -533,7 +533,7 @@ describe("authentication", () => {
     expect(
       response.headers
         .getSetCookie()
-        .find((value) => value.startsWith("__Secure-better-auth.session_token="))
+        .find((value) => value.startsWith("__Host-better-auth.session_token="))
         ?.split("; ")
         .slice(1),
     ).toStrictEqual([`Max-Age=${AUTH_EXPIRY / 1000}`, "Path=/", "HttpOnly", "Secure", "SameSite=None", "Partitioned"]);

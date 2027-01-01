@@ -4202,7 +4202,7 @@ describe("wallet extension", () => {
   it("rejects better auth", async () => {
     const session = vi.spyOn(auth.api, "getSession");
     const response = await app.request("/provisioning", {
-      headers: { cookie: "__Secure-better-auth.session_token=session" },
+      headers: { cookie: "__Host-better-auth.session_token=session" },
     });
 
     expect(response.status).toBe(401);

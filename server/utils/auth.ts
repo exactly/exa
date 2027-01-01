@@ -55,10 +55,13 @@ export default function auth(database: NodePgDatabase<typeof schema>, secret: st
     },
     advanced: {
       database: { joins: true },
-      defaultCookieAttributes:
-        domain === "localhost"
-          ? { sameSite: "lax", secure: false }
-          : { sameSite: "none", secure: true, partitioned: true },
+      ...(domain === "localhost"
+        ? { defaultCookieAttributes: { sameSite: "lax", secure: false } }
+        : {
+            useSecureCookies: false,
+            cookies: { session_token: { name: "__Host-better-auth.session_token" } },
+            defaultCookieAttributes: { sameSite: "none", secure: true, partitioned: true },
+          }),
     },
     hooks: {
       before: createAuthMiddleware(({ path, body }) => {
