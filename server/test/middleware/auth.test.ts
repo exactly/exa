@@ -1,5 +1,8 @@
+import "../mocks/sentry";
+
+import { captureException } from "@sentry/node";
 import { isoCBOR } from "@simplewebauthn/server/helpers";
-import { eq } from "drizzle-orm";
+import { DrizzleQueryError, eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { serializeSigned } from "hono/utils/cookie";
 import { describeRoute, resolver } from "hono-openapi";
@@ -42,6 +45,15 @@ import anvilClient from "../anvilClient";
 
 const betterAuth = createBetterAuth(database, authSecret);
 
+const documented = describeRoute({
+  responses: {
+    200: {
+      description: "Credential",
+      content: { "application/json": { schema: resolver(object({ credentialId: string(), expires: number() })) } },
+    },
+  },
+});
+
 const app = new Hono()
   .post("/sign-in/:id", async (c) => {
     const id = c.req.param("id");
@@ -50,19 +62,7 @@ const app = new Hono()
     await signIn(betterAuth, database, c, id, found.publicKey);
     return c.body(null);
   })
-  .get(
-    "/",
-    createAuth({ betterAuth, database, views: database }),
-    describeRoute({
-      responses: {
-        200: {
-          description: "Credential",
-          content: { "application/json": { schema: resolver(object({ credentialId: string(), expires: number() })) } },
-        },
-      },
-    }),
-    (c) => c.json(c.req.valid("cookie")),
-  );
+  .get("/", createAuth({ betterAuth, database, views: database }), documented, (c) => c.json(c.req.valid("cookie")));
 
 describe("auth middleware", () => {
   it("accepts a session", async () => {
@@ -74,6 +74,7 @@ describe("auth middleware", () => {
       credentialId: "middleware-accept",
       expires: found?.expiresAt.getTime(),
     });
+    expect(captureException).not.toHaveBeenCalled();
   });
 
   it("keys a wallet owner by its address", async () => {
@@ -81,8 +82,11 @@ describe("auth middleware", () => {
     const address = id.toLowerCase();
     await session(id);
     await expect(
-      database.query.users.findFirst({ where: eq(users.id, address), columns: { email: true } }),
-    ).resolves.toStrictEqual({ email: `${address}@siwe.placeholder.invalid` });
+      database.query.users.findFirst({
+        where: eq(users.id, address),
+        columns: { name: true, email: true, emailVerified: true },
+      }),
+    ).resolves.toStrictEqual({ name: address, email: `${address}@siwe.placeholder.invalid`, emailVerified: false });
     await expect(
       database.query.authenticators.findMany({
         where: eq(authenticators.userId, address),
@@ -95,8 +99,15 @@ describe("auth middleware", () => {
     const id = "middleware-passkey";
     await session(id);
     await expect(
-      database.query.users.findFirst({ where: eq(users.id, owner(id)), columns: { email: true } }),
-    ).resolves.toStrictEqual({ email: `${owner(id)}@webauthn.placeholder.invalid` });
+      database.query.users.findFirst({
+        where: eq(users.id, owner(id)),
+        columns: { name: true, email: true, emailVerified: true },
+      }),
+    ).resolves.toStrictEqual({
+      name: owner(id),
+      email: `${owner(id)}@webauthn.placeholder.invalid`,
+      emailVerified: false,
+    });
     await expect(
       database.query.authenticators.findMany({
         where: eq(authenticators.userId, owner(id)),
@@ -129,7 +140,10 @@ describe("auth middleware", () => {
       method: "POST",
       headers: { cookie: "credential_id=old" },
     });
-    expect(response.headers.getSetCookie().find((value) => value.startsWith("credential_id="))).toContain("Max-Age=0");
+    expect(response.status).toBe(200);
+    expect(response.headers.getSetCookie().filter((value) => value.startsWith("credential_id="))).toStrictEqual([
+      "credential_id=; Max-Age=0; Path=/; HttpOnly; Secure; SameSite=None; Partitioned",
+    ]);
   });
 
   it("reuses the user on the next sign-in", async () => {
@@ -208,15 +222,32 @@ describe("auth middleware", () => {
       }),
     });
     await indexed(created.blockNumber);
-    const { cookie } = await session(wallet.account.address, undefined, account);
-    await expect(app.request("/", { headers: { cookie } })).resolves.toHaveProperty("status", 200);
+    const added = await anvilClient.waitForTransactionReceipt({
+      hash: await wallet.writeContract({
+        address: account,
+        abi: webauthnOwnerPluginAbi,
+        functionName: "updateOwners",
+        args: [[next.account.address], []],
+      }),
+    });
+    expect(added.status).toBe("success");
+    await indexed(added.blockNumber);
+    const { cookie, token } = await session(wallet.account.address, undefined, account);
+    const elsewhere = await session(`middleware-elsewhere-${wallet.account.address}`, wallet.account.address);
+    const accepted = await app.request("/", { headers: { cookie } });
+    expect(accepted.status).toBe(200);
+    const found = await database.query.sessions.findFirst({ where: eq(sessions.token, token) });
+    await expect(accepted.json()).resolves.toStrictEqual({
+      credentialId: wallet.account.address,
+      expires: found?.expiresAt.getTime(),
+    });
 
     const removed = await anvilClient.waitForTransactionReceipt({
       hash: await wallet.writeContract({
         address: account,
         abi: webauthnOwnerPluginAbi,
         functionName: "updateOwners",
-        args: [[next.account.address], [wallet.account.address]],
+        args: [[], [wallet.account.address]],
       }),
     });
     expect(removed.status).toBe("success");
@@ -224,6 +255,15 @@ describe("auth middleware", () => {
     const response = await app.request("/", { headers: { cookie } });
     expect(response.status).toBe(401);
     await expect(response.json()).resolves.toStrictEqual({ code: "unauthorized" });
+    await expect(database.query.sessions.findFirst({ where: eq(sessions.token, token) })).resolves.toBeUndefined();
+
+    const kept = await app.request("/", { headers: { cookie: elsewhere.cookie } });
+    expect(kept.status).toBe(200);
+    const other = await database.query.sessions.findFirst({ where: eq(sessions.token, elsewhere.token) });
+    await expect(kept.json()).resolves.toStrictEqual({
+      credentialId: `middleware-elsewhere-${wallet.account.address}`,
+      expires: other?.expiresAt.getTime(),
+    });
   });
 
   it("accepts a passkey owner of a deployed account", async () => {
@@ -245,10 +285,11 @@ describe("auth middleware", () => {
       }),
     });
     await indexed(created.blockNumber);
-    const { cookie } = await session(id, undefined, account);
+    const { cookie, token } = await session(id, undefined, account);
     const response = await app.request("/", { headers: { cookie } });
     expect(response.status).toBe(200);
-    await expect(response.json()).resolves.toStrictEqual({ credentialId: id, expires: expect.any(Number) as number });
+    const found = await database.query.sessions.findFirst({ where: eq(sessions.token, token) });
+    await expect(response.json()).resolves.toStrictEqual({ credentialId: id, expires: found?.expiresAt.getTime() });
   });
 
   it("fails when the session lookup fails", async () => {
@@ -257,6 +298,7 @@ describe("auth middleware", () => {
     vi.spyOn(internalAdapter, "findSession").mockRejectedValueOnce(new Error("down"));
     const response = await app.request("/", { headers: { cookie } });
     expect(response.status).toBe(500);
+    await expect(response.text()).resolves.toBe("Internal Server Error");
   });
 
   it("rejects an expired session", async () => {
@@ -275,6 +317,7 @@ describe("auth middleware", () => {
     await database.delete(sessions).where(eq(sessions.token, token));
     const response = await app.request("/", { headers: { cookie } });
     expect(response.status).toBe(401);
+    await expect(response.json()).resolves.toStrictEqual({ code: "unauthorized" });
   });
 
   it("passes a session without a credential as its user", async () => {
@@ -294,6 +337,55 @@ describe("auth middleware", () => {
     const cookie = await serializeSigned("credential_id", `credential.${Date.now() + 60_000}`, authSecret);
     const response = await app.request("/", { headers: { cookie } });
     expect(response.status).toBe(401);
+    await expect(response.json()).resolves.toStrictEqual({ code: "unauthorized" });
+  });
+
+  it("ends the sessions of a deleted credential", async () => {
+    const { cookie, token } = await session("middleware-deleted");
+    await database.delete(credentials).where(eq(credentials.id, "middleware-deleted"));
+    await expect(database.query.sessions.findFirst({ where: eq(sessions.token, token) })).resolves.toBeUndefined();
+    const response = await app.request("/", { headers: { cookie } });
+    expect(response.status).toBe(401);
+    await expect(response.json()).resolves.toStrictEqual({ code: "unauthorized" });
+  });
+
+  it("passes a session while indexer owners are missing", async () => {
+    const id = "middleware-indexer-down";
+    const { cookie, token } = await session(id);
+    const error = new DrizzleQueryError(
+      "select from indexer.owners",
+      [],
+      Object.assign(new Error('relation "indexer.owners" does not exist'), { code: "42P01" }),
+    );
+    const views = {
+      select: () => ({ from: () => ({ where: () => Promise.reject(error) }) }),
+    } as unknown as typeof database;
+    const response = await new Hono()
+      .get("/", createAuth({ betterAuth, database, views }), documented, (c) => c.json(c.req.valid("cookie")))
+      .request("/", { headers: { cookie } });
+    expect(response.status).toBe(200);
+    const found = await database.query.sessions.findFirst({ where: eq(sessions.token, token) });
+    await expect(response.json()).resolves.toStrictEqual({ credentialId: id, expires: found?.expiresAt.getTime() });
+    expect(captureException).toHaveBeenCalledExactlyOnceWith(error, { level: "error" });
+  });
+
+  it.each([
+    ["57014", "canceling statement due to statement timeout"],
+    ["42501", "permission denied for view owners"],
+    ["42703", "column owners.x does not exist"],
+    ["3F000", 'schema "indexer" does not exist'],
+  ])("fails when the indexer read fails with %s", async (code, message) => {
+    const { cookie } = await session(`middleware-indexer-failure-${code}`);
+    const error = new DrizzleQueryError("select from indexer.owners", [], Object.assign(new Error(message), { code }));
+    const views = {
+      select: () => ({ from: () => ({ where: () => Promise.reject(error) }) }),
+    } as unknown as typeof database;
+    const response = await new Hono()
+      .get("/", createAuth({ betterAuth, database, views }), documented, (c) => c.json(c.req.valid("cookie")))
+      .request("/", { headers: { cookie } });
+    expect(response.status).toBe(500);
+    await expect(response.text()).resolves.toBe("Internal Server Error");
+    expect(captureException).not.toHaveBeenCalled();
   });
 
   it("rejects missing cookie", async () => {

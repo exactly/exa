@@ -126,7 +126,18 @@ export default function api({
     .route("/pax", paxRoute({ auth, database, pax }))
     .route("/ramp", ramp({ auth, bridge, database, manteca, persona, pay, redis, sardine, segment }))
     .route("/webhook", webhook({ auth, betterAuth, database }))
-    .on(["POST", "GET"], "/auth/*", describeRoute({ hide: true }), (c) => betterAuth.handler(c.req.raw));
+    .on(
+      ["POST", "GET"],
+      "/auth/*",
+      describeRoute({ hide: true }),
+      async (c, next) => {
+        if (c.req.path === "/api/auth/sign-out") return next();
+        const found = await betterAuth.api.getSession({ headers: c.req.raw.headers, query: { disableRefresh: true } });
+        if (found?.session.credentialId) return c.json({ code: "forbidden" }, 403);
+        return next();
+      },
+      (c) => betterAuth.handler(c.req.raw),
+    );
   return { app, ready: Promise.resolve() };
 }
 

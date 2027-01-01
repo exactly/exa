@@ -1,5 +1,6 @@
+import { captureException } from "@sentry/node";
 import { isAPIError } from "better-auth/api";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, DrizzleQueryError, eq, inArray } from "drizzle-orm";
 import { describeRoute, resolver } from "hono-openapi";
 import { literal, object } from "valibot";
 import { padHex, size, slice, zeroHash, type Hex } from "viem";
@@ -38,6 +39,10 @@ export default function auth({
           });
         const credentialId = found?.session.credentialId;
         if (!found || (credentialId && !(await owns(found.user.id as Hex, credentialId)))) {
+          if (found) {
+            const { internalAdapter } = await betterAuth.$context;
+            await internalAdapter.deleteSession(found.session.token);
+          }
           c.res = c.json({ code: "unauthorized" }, 401);
           return;
         }
@@ -69,7 +74,19 @@ export default function auth({
             accounts.map(({ account }) => account.toLowerCase() as Hex),
           ),
         ),
-      );
+      )
+      .catch((error: unknown) => {
+        if (
+          error instanceof DrizzleQueryError &&
+          error.cause &&
+          "code" in error.cause &&
+          error.cause.code === "42P01"
+        ) {
+          captureException(error, { level: "error" });
+          return [];
+        }
+        throw error;
+      });
     const [x, y] = size(owner) === 20 ? [padHex(owner), zeroHash] : [slice(owner, 0, 32), slice(owner, 32)];
     return rows.length === 0 || rows.some((row) => row.x === x && row.y === y);
   }

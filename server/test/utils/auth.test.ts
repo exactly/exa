@@ -341,23 +341,34 @@ describe("siwe compatibility", () => {
     ["a non-string address", { message, walletAddress: 1 }],
     ["another chain", { message, chainId: chain.id + 1 }],
     ["no message", { walletAddress: account.address }],
+    ["a message without an address", { message: "exa", walletAddress: account.address }],
   ])("rejects legacy fields with %s", async (_, body) => {
     const response = await siwe("verify", { signature: "0x", ...body });
     expect(response.status).toBe(401);
-    await expect(response.json()).resolves.toMatchObject({ code: "UNAUTHORIZED_SIWE_MESSAGE_MISMATCH" });
+    await expect(response.json()).resolves.toStrictEqual({
+      code: "UNAUTHORIZED_SIWE_MESSAGE_MISMATCH",
+      message: "Unauthorized: SIWE message does not match the expected nonce, domain, address, or chain ID",
+      status: 401,
+    });
+    expect(captureException).not.toHaveBeenCalled();
   });
 
   it("drops matching legacy fields", async () => {
     const response = await siwe("nonce", { walletAddress: account.address, chainId: chain.id });
     expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ nonce: expect.stringMatching(/^[\da-f]{64}$/) as string });
   });
 
   it("drops the legacy nonce address", async () => {
     const response = await siwe("nonce", { address: account.address, chainId: chain.id });
     expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ nonce: expect.stringMatching(/^[\da-f]{64}$/) as string });
   });
 
-  it("signs in with matching legacy fields", async () => {
+  it.each([
+    ["checksummed", (address: string) => address],
+    ["lowercase", (address: string) => address.toLowerCase()],
+  ])("signs in with a matching %s legacy address", async (_, format) => {
     const wallet = privateKeyToAccount(padHex("0xa11ce5"));
     const issued = await siwe("nonce", { walletAddress: wallet.address });
     const { nonce: siweNonce } = (await issued.json()) as { nonce: string };
@@ -372,24 +383,37 @@ describe("siwe compatibility", () => {
     const response = await siwe("verify", {
       message: signed,
       signature: await wallet.signMessage({ message: signed }),
-      walletAddress: wallet.address,
+      walletAddress: format(wallet.address),
       chainId: chain.id,
     });
     expect(response.status).toBe(200);
     const session = await auth.api.getSession({
       headers: new Headers({ cookie: String(response.headers.get("set-cookie")) }),
     });
-    expect(session?.user.name).toBe(wallet.address);
+    expect(session?.user).toStrictEqual({
+      id: expect.any(String) as string,
+      name: wallet.address,
+      email: `${wallet.address.toLowerCase()}@${domain}`,
+      emailVerified: false,
+      image: "",
+      createdAt: expect.any(Date) as Date,
+      updatedAt: expect.any(Date) as Date,
+    });
   });
 
   it("leaves a body that is not an object to validation", async () => {
     const response = await siwe("nonce", 1);
     expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toStrictEqual({
+      code: "VALIDATION_ERROR",
+      message: "[body] Invalid input: expected object, received number",
+    });
   });
 
   it("ignores requests without a body", async () => {
     const response = await auth.handler(new Request(`${appOrigin}/api/auth/siwe/nonce`, { method: "POST" }));
     expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ nonce: expect.stringMatching(/^[\da-f]{64}$/) as string });
   });
 });
 

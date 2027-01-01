@@ -480,6 +480,7 @@ describe("authentication", () => {
     await expect(signedIn(response)).resolves.toMatchObject({
       session: { credentialId: "dGVzdC1jcmVkLWlk", expiresAt: new Date(auth) },
     });
+    expect(captureException).not.toHaveBeenCalled();
   });
 
   it("fails a sign-in that the database rejects", async () => {
@@ -529,9 +530,13 @@ describe("authentication", () => {
     const { auth, expires } = parse(LegacyAuthentication, await response.json());
     expect(auth).toBeGreaterThanOrEqual(before + 3 * 86_400_000);
     expect(auth).toBeLessThanOrEqual(after + 3 * 86_400_000);
-    expect(response.headers.getSetCookie().find((value) => value.includes("better-auth.session_token="))).toContain(
-      `Max-Age=${AUTH_EXPIRY / 1000}`,
-    );
+    expect(
+      response.headers
+        .getSetCookie()
+        .find((value) => value.startsWith("__Host-better-auth.session_token="))
+        ?.split("; ")
+        .slice(1),
+    ).toStrictEqual([`Max-Age=${AUTH_EXPIRY / 1000}`, "Path=/", "HttpOnly", "Secure", "SameSite=None", "Partitioned"]);
     await expect(signedIn(response)).resolves.toMatchObject({ session: { expiresAt: new Date(auth) } });
     expect(expires).toBe(auth);
     await vi.waitFor(() => expect(redis.ttl(session("dGVzdC1jcmVkLWlk"))).resolves.toBeGreaterThan(3 * 86_400 - 60));

@@ -55,10 +55,13 @@ export default function auth(database: NodePgDatabase<typeof schema>, secret: st
     },
     advanced: {
       database: { joins: true },
-      defaultCookieAttributes:
-        domain === "localhost"
-          ? { sameSite: "lax", secure: false }
-          : { sameSite: "none", secure: true, partitioned: true },
+      ...(domain === "localhost"
+        ? { defaultCookieAttributes: { sameSite: "lax", secure: false } }
+        : {
+            useSecureCookies: false,
+            cookies: { session_token: { name: "__Host-better-auth.session_token" } },
+            defaultCookieAttributes: { sameSite: "none", secure: true, partitioned: true },
+          }),
     },
     hooks: {
       before: createAuthMiddleware(({ path, body }) => {
@@ -174,9 +177,8 @@ export async function signIn(
   publicKey: Uint8Array<ArrayBuffer>,
 ) {
   const context = await instance.$context;
-  const { options, logger, generateId } = context;
-  const db = drizzleAdapter(database, { provider: "pg", schema: tables })(options);
-  const adapter = createInternalAdapter(db, { options, logger, generateId, hooks: [] });
+  const db = drizzleAdapter(database, { provider: "pg", schema: tables })(context.options);
+  const adapter = createInternalAdapter(db, { ...context, hooks: [] });
   const wallet = publicKey.length === 20;
   const owner = wallet ? bytesToHex(publicKey) : concat(Object.values(decodePublicKey(publicKey)));
   const method = { providerId: wallet ? "siwe" : "webauthn", accountId: wallet ? owner : id };
@@ -195,10 +197,7 @@ export async function signIn(
   }
   const session = await adapter.createSession(owner, false, { credentialId: id });
   const { name, attributes } = context.authCookies.sessionToken;
-  await setSignedCookie(c, name, session.token, context.secret, {
-    ...attributes,
-    maxAge: context.sessionConfig.expiresIn,
-  });
+  await setSignedCookie(c, name, session.token, context.secret, attributes);
   if (getCookie(c, "credential_id") !== undefined) deleteCookie(c, "credential_id", attributes);
   return session.expiresAt;
 }
